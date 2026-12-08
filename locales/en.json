@@ -294,7 +294,7 @@
         "setting.frame_generation.label": "Frame generation",
         "setting.frame_generator.about": "What generates the pictures between the title's frames: NVIDIA DLSS frame generation, AMD FSR's, MVFG, the layer's own (any card, up to 6x), or DittoSR's (its ini's frame_gen=1). Each works with each upscaler.",
         "setting.frame_generator.label": "Frame generator",
-        "setting.frame_rate.about": "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock.",
+        "setting.frame_rate.about": "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock. uncap is no cap at all (the frame's work is the limit).",
         "setting.frame_rate.label": "Frame-rate cap",
         "setting.fur_display_quality.about": "Quality of fur.",
         "setting.fur_display_quality.label": "Fur display quality",
