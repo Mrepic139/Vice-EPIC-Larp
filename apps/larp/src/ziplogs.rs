@@ -560,7 +560,8 @@ fn is_log_text(path: &Path) -> bool {
 /// report on pipelines compiled again or drawn wrong needs and which are in
 /// no logs folder: the static samplers' order (Wine) and the pipelines
 /// lists.
-const PIPELINE_NOTES: [&str; 3] = ["static-samplers.txt", "quad-pipelines.txt", "drawn-pipelines.txt"];
+const PIPELINE_NOTES: [&str; 4] =
+    ["static-samplers.txt", "quad-pipelines.txt", "drawn-pipelines.txt", "dispatched-pipelines.txt"];
 /// The largest of them taken: they are lists of names, a few hundred KB.
 const PIPELINE_NOTE_MAX: u64 = 8 << 20;
 

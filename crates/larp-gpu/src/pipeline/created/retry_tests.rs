@@ -269,9 +269,9 @@ fn new_and_empty_quad_files_start_with_the_first_key() {
     let scratch = TestDir::new();
     let path = scratch.0.join(QUADS_FILE);
     let keys = ["first".to_owned(), "second".to_owned()];
-    append_quads(&path, &keys).unwrap();
+    append_keys(&path, &keys).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "first\nsecond\n");
     fs::write(&path, "").unwrap();
-    append_quads(&path, &keys).unwrap();
+    append_keys(&path, &keys).unwrap();
     assert_eq!(fs::read_to_string(path).unwrap(), "first\nsecond\n");
 }
