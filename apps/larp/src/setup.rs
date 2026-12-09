@@ -11,20 +11,21 @@ use anyhow::{bail, Context, Result};
 
 use crate::Console;
 
-/// From here on the card gets Series X. Cards sold as 12 GB report a little
-/// less than 12,288 MB of their own memory (the driver and the firmware keep
-/// some), so the line is drawn half a GiB lower: still far above the 10 GB
-/// cards (10,240 MB), which get Series S.
-const SERIES_X_FROM_MB: u64 = 11 * 1024 + 512;
+/// From here on the card gets Series X: 16 GB cards, as the setup guide and
+/// the troubleshooting table say (8-12 GB cards removed the device on Series X
+/// until moved to Series S). Cards sold as 16 GB report a little less than
+/// 16,384 MB of their own memory (the driver and the firmware keep some), so
+/// the line is drawn at 15 GiB: far above the 12 GB cards (about 12,272 MB).
+const SERIES_X_FROM_MB: u64 = 15 * 1024;
 
 /// The console for a card with `own_mb` MB of its own memory, and why.
 fn pick(own_mb: u64) -> (Console, &'static str) {
     if own_mb >= SERIES_X_FROM_MB {
-        (Console::SeriesX, "the card has 12 GB or more, room for the Series X's textures and geometry")
+        (Console::SeriesX, "the card has 16 GB or more, room for the Series X's textures and geometry")
     } else {
         (
             Console::SeriesS,
-            "the card has less than 12 GB; the Series S's smaller texture and geometry budget keeps it from running out",
+            "the card has less than 16 GB; the Series S's smaller texture and geometry budget keeps it from running out",
         )
     }
 }
@@ -130,14 +131,16 @@ mod tests {
     use super::{pick, value, SERIES_X_FROM_MB};
 
     #[test]
-    fn twelve_gb_cards_get_series_x_and_smaller_ones_series_s() {
+    fn sixteen_gb_cards_get_series_x_and_smaller_ones_series_s() {
         let console = |mb| value(pick(mb).0);
-        // 16 GB and 12 GB cards as they report themselves, a little under the
-        // size on the box.
+        // 24, 20 and 16 GB cards as they report themselves, a little under the
+        // size on the box (an RX 9070 / 9070 XT reports about 16,304 MB).
+        assert_eq!(console(24_560), "series-x");
+        assert_eq!(console(20_464), "series-x");
         assert_eq!(console(16_304), "series-x");
-        assert_eq!(console(12_272), "series-x");
-        assert_eq!(console(11_776), "series-x");
-        // 10 GB, 8 GB, 6 GB, and a card that reports none of its own.
+        assert_eq!(console(15_872), "series-x");
+        // 12 GB, 10 GB, 8 GB, 6 GB, and a card that reports none of its own.
+        assert_eq!(console(12_272), "series-s");
         assert_eq!(console(10_240), "series-s");
         assert_eq!(console(8_188), "series-s");
         assert_eq!(console(6_144), "series-s");
