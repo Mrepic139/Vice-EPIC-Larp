@@ -12320,6 +12320,21 @@ impl HostList {
         Some(layout)
     }
 
+    /// The host layout subresource `subresource` of `copy` is in at this
+    /// point of the list's recording: as [`HostList::layout_now`], for a
+    /// texture of any shape, with only this list's barrier entries whose
+    /// range covers the subresource applied.
+    pub(crate) fn layout_of_now(
+        &self,
+        copy: &std::sync::Arc<crate::resource::HostTexture>,
+        subresource: u32,
+    ) -> Option<u32> {
+        let initial = copy.layout_of(subresource)?;
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let own = entries.iter().filter(|(held, ..)| std::sync::Arc::ptr_eq(held, copy)).map(|(_, sub, stated)| (*sub, *stated));
+        crate::barriers::resolve_subresource_layout(copy.shape(), initial, own, subresource)
+    }
+
     /// A texture of the layer's own (`crate::resource::HostTexture::rest`)
     /// is about to be used in this list in a way that needs legacy state
     /// `wanted`: moved there from the state the list has it in, its resting
