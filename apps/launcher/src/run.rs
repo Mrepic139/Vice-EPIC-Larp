@@ -1,0 +1,476 @@
+//! Starting `larp.exe`: the game run (its output kept in the window and in
+//! `logs\larp-play-*.log`, logs zipped when it ends badly) and the one-shot
+//! tools (`setup --dry-run`, `config`, `zip-logs`, `nv-profile`).
+
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::config::{Layout, Settings, stamp};
+
+/// Lines of the game's output the window keeps.
+const KEPT_LINES: usize = 4000;
+
+/// Wakes the window when something it shows changed.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Where a game run is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Phase {
+    Idle,
+    /// Picking the console by the card (`larp setup --if-unset`).
+    Preparing,
+    Running { pid: u32, since: Instant },
+    /// Ended: its exit code, and the zip of the logs when it ended badly.
+    Ended { code: Option<i32>, zip: Option<PathBuf>, after: Duration },
+    Failed(String),
+}
+
+impl Phase {
+    pub fn busy(&self) -> bool {
+        matches!(self, Phase::Preparing | Phase::Running { .. })
+    }
+}
+
+/// A game run's state, shared with the threads that follow it.
+pub struct Game {
+    pub phase: Mutex<Phase>,
+    pub lines: Mutex<VecDeque<String>>,
+    pub log: Mutex<Option<PathBuf>>,
+    child: Mutex<Option<Child>>,
+    stop: Mutex<bool>,
+}
+
+impl Default for Game {
+    fn default() -> Self {
+        Self {
+            phase: Mutex::new(Phase::Idle),
+            lines: Mutex::new(VecDeque::new()),
+            log: Mutex::new(None),
+            child: Mutex::new(None),
+            stop: Mutex::new(false),
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Game {
+    pub fn phase(&self) -> Phase {
+        lock(&self.phase).clone()
+    }
+
+    fn set(&self, phase: Phase, wake: &Wake) {
+        *lock(&self.phase) = phase;
+        wake();
+    }
+
+    pub fn push(&self, line: String) {
+        let mut lines = lock(&self.lines);
+        if lines.len() >= KEPT_LINES {
+            lines.pop_front();
+        }
+        lines.push_back(line);
+    }
+
+    /// Ends the running game (the window's Stop button).
+    pub fn stop(&self) {
+        *lock(&self.stop) = true;
+        if let Some(child) = lock(&self.child).as_mut() {
+            let _ = child.kill();
+        }
+    }
+}
+
+/// A command with no console window of its own.
+fn quiet(program: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+fn now_stamp() -> String {
+    stamp(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+}
+
+/// Starts the game on a thread of its own and returns at once.
+pub fn start(game: Arc<Game>, layout: Layout, settings: Settings, wake: Wake) {
+    if game.phase().busy() {
+        return;
+    }
+    lock(&game.lines).clear();
+    *lock(&game.stop) = false;
+    game.set(Phase::Preparing, &wake);
+    std::thread::spawn(move || {
+        let result = run(&game, &layout, &settings, &wake);
+        if let Err(e) = result {
+            game.push(format!("[launcher] {e}"));
+            game.set(Phase::Failed(e), &wake);
+        }
+    });
+}
+
+fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> Result<(), String> {
+    let exe = settings.game_exe().ok_or("Pick the game folder first (Play page).")?;
+    if !exe.is_file() {
+        return Err(format!("{} is not there. Pick the folder that holds it.", exe.display()));
+    }
+    if !layout.larp_exe.is_file() {
+        return Err(format!(
+            "{} is missing. Put LarpCity.exe in the Larp folder, next to bin\\.",
+            layout.larp_exe.display()
+        ));
+    }
+    for dir in ["cache", "data", "logs", "mods"] {
+        let _ = std::fs::create_dir_all(layout.root.join(dir));
+    }
+    let env = settings.environment(layout);
+    game.push(format!("[launcher] LarpCity V2 launcher {}", env!("CARGO_PKG_VERSION")));
+    game.push(format!("[launcher] game: {}", exe.display()));
+    for (k, v) in &env {
+        game.push(format!("[launcher] {k}={v}"));
+    }
+
+    if settings.console.is_empty() {
+        // As Play.cmd: the card picks the console once; a choice made since
+        // in F10 (or by an earlier setup) stays.
+        let args: Vec<OsString> = vec!["setup".into(), exe.as_os_str().to_owned(), "--if-unset".into()];
+        let (code, out) = capture(&layout.larp_exe, &args, &env, &layout.root);
+        for line in out.lines() {
+            game.push(format!("[setup] {line}"));
+        }
+        if code != Some(0) {
+            return Err("The console could not be picked by the card. Choose Series X or Series S on the Play page.".into());
+        }
+    }
+    if *lock(&game.stop) {
+        game.set(Phase::Idle, wake);
+        return Ok(());
+    }
+
+    let log_path = layout.logs().join(format!("larp-play-{}.log", now_stamp()));
+    let log = File::create(&log_path).ok().map(|f| Arc::new(Mutex::new(f)));
+    *lock(&game.log) = Some(log_path.clone());
+    game.push(format!("[launcher] log: {}", log_path.display()));
+
+    let mut child = quiet(&layout.larp_exe)
+        .args(settings.run_args(&exe))
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .current_dir(&layout.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("larp.exe did not start: {e}"))?;
+    let since = Instant::now();
+    let pid = child.id();
+    let readers: Vec<_> = [
+        child.stdout.take().map(|o| Box::new(o) as Box<dyn Read + Send>),
+        child.stderr.take().map(|e| Box::new(e) as Box<dyn Read + Send>),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|stream| follow(stream, Arc::clone(game), log.clone(), wake.clone()))
+    .collect();
+    *lock(&game.child) = Some(child);
+    game.set(Phase::Running { pid, since }, wake);
+
+    let code = loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let mut guard = lock(&game.child);
+        let Some(child) = guard.as_mut() else { break None };
+        match child.try_wait() {
+            Ok(Some(status)) => break status.code(),
+            Ok(None) => {}
+            Err(_) => break None,
+        }
+    };
+    *lock(&game.child) = None;
+    for r in readers {
+        let _ = r.join();
+    }
+    let after = since.elapsed();
+    let stopped = *lock(&game.stop);
+    game.push(format!("[launcher] larp.exe ended with code {code:?} after {}", minutes(after)));
+
+    let zip = if code != Some(0) && !stopped {
+        game.push("[launcher] bundling the logs for a report (larp.exe zip-logs)".into());
+        let (_, out) = capture(&layout.larp_exe, &["zip-logs".into()], &env, &layout.root);
+        for line in out.lines() {
+            game.push(format!("[zip-logs] {line}"));
+        }
+        zip_path(&out)
+    } else {
+        None
+    };
+    game.set(Phase::Ended { code, zip, after }, wake);
+    Ok(())
+}
+
+fn follow(
+    stream: Box<dyn Read + Send>,
+    game: Arc<Game>,
+    log: Option<Arc<Mutex<File>>>,
+    wake: Wake,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stream);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            if let Some(log) = &log {
+                let _ = lock(log).write_all(&buf);
+            }
+            let line = String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_owned();
+            game.push(strip_ansi(&line));
+            wake();
+        }
+    })
+}
+
+/// A line without terminal colour codes (`ESC [ ... m`).
+pub fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The `.zip` path `larp zip-logs` printed.
+pub fn zip_path(out: &str) -> Option<PathBuf> {
+    out.lines().rev().find_map(|line| {
+        let end = line.to_ascii_lowercase().rfind(".zip")? + 4;
+        let start = line[..end]
+            .char_indices()
+            .rev()
+            .find(|&(i, c)| c == ' ' && looks_like_path_start(&line[i + 1..end]))
+            .map_or(0, |(i, _)| i + 1);
+        let path = line[start..end].trim().trim_matches(['"', '\'', '`']);
+        (!path.is_empty()).then(|| PathBuf::from(path))
+    })
+}
+
+fn looks_like_path_start(s: &str) -> bool {
+    let b = s.as_bytes();
+    (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':') || s.starts_with("\\\\") || s.starts_with('/')
+}
+
+fn minutes(d: Duration) -> String {
+    let s = d.as_secs();
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// Runs `larp.exe` with `args` to its end and returns its exit code and
+/// output (both streams).
+pub fn capture(larp: &Path, args: &[OsString], env: &[(String, String)], dir: &Path) -> (Option<i32>, String) {
+    match quiet(larp)
+        .args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(out) => {
+            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+            let err = String::from_utf8_lossy(&out.stderr);
+            if !err.trim().is_empty() {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&err);
+            }
+            (out.status.code(), strip_ansi(&text))
+        }
+        Err(e) => (None, format!("could not start {}: {e}", larp.display())),
+    }
+}
+
+/// A tool's output, filled in by its thread.
+#[derive(Default)]
+pub struct Tool {
+    pub busy: Mutex<bool>,
+    pub title: Mutex<String>,
+    pub output: Mutex<String>,
+}
+
+impl Tool {
+    pub fn is_busy(&self) -> bool {
+        *lock(&self.busy)
+    }
+
+    pub fn snapshot(&self) -> (String, String) {
+        (lock(&self.title).clone(), lock(&self.output).clone())
+    }
+
+    /// Runs `job` on a thread; its text replaces the tool output.
+    pub fn spawn(self: &Arc<Self>, title: &str, wake: Wake, job: impl FnOnce() -> String + Send + 'static) {
+        if self.is_busy() {
+            return;
+        }
+        *lock(&self.busy) = true;
+        *lock(&self.title) = title.to_owned();
+        *lock(&self.output) = "Working...".into();
+        wake();
+        let me = Arc::clone(self);
+        std::thread::spawn(move || {
+            let text = job();
+            *lock(&me.output) = text;
+            *lock(&me.busy) = false;
+            wake();
+        });
+    }
+}
+
+/// Runs `program` with `parameters` as Administrator (the UAC prompt) and
+/// waits for it; its exit code, or why it did not run.
+#[cfg(windows)]
+pub fn elevated(program: &str, parameters: &str, dir: &Path) -> Result<u32, String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::PCWSTR;
+
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (verb, file, params) = (wide("runas"), wide(program), wide(parameters));
+    let directory = wide(&dir.to_string_lossy());
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        lpDirectory: PCWSTR(directory.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: every string outlives the call; the process handle it returns
+    // is waited on and closed here.
+    unsafe {
+        ShellExecuteExW(&mut info).map_err(|e| format!("not started (UAC declined?): {e}"))?;
+        if info.hProcess.is_invalid() {
+            return Ok(0);
+        }
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let mut code = 0u32;
+        let _ = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+        Ok(code)
+    }
+}
+
+/// Opens a folder or file with its usual program.
+pub fn open(path: &Path) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("explorer.exe").arg(path).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+    }
+}
+
+/// Opens a text file in Notepad.
+pub fn edit(path: &Path) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("notepad.exe").arg(path).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+    }
+}
+
+/// Deletes what is inside `dir` (not `dir` itself); how many entries went
+/// and the first error.
+pub fn empty_dir(dir: &Path) -> (usize, Option<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return (0, None) };
+    let mut gone = 0;
+    let mut first_err = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let r = if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        match r {
+            Ok(()) => gone += 1,
+            Err(e) if first_err.is_none() => first_err = Some(format!("{}: {e}", path.display())),
+            Err(_) => {}
+        }
+    }
+    (gone, first_err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colour_codes_are_stripped() {
+        assert_eq!(strip_ansi("\u{1b}[32m INFO\u{1b}[0m larp: ok"), " INFO larp: ok");
+        assert_eq!(strip_ansi("plain"), "plain");
+    }
+
+    #[test]
+    fn the_zip_path_is_found_in_zip_logs_output() {
+        let out = "Collected 12 files\nWrote C:\\Games\\Larp\\logs\\larp-logs-20261209-101500.zip (1.2 MB)\nReview it first.";
+        assert_eq!(zip_path(out), Some(PathBuf::from("C:\\Games\\Larp\\logs\\larp-logs-20261209-101500.zip")));
+        let spaced = "Saved: D:\\My Games\\Larp\\logs\\larp-logs-1.zip";
+        assert_eq!(zip_path(spaced), Some(PathBuf::from("D:\\My Games\\Larp\\logs\\larp-logs-1.zip")));
+        assert_eq!(zip_path("nothing here"), None);
+    }
+
+    #[test]
+    fn the_output_buffer_keeps_the_newest_lines() {
+        let g = Game::default();
+        for i in 0..KEPT_LINES + 10 {
+            g.push(i.to_string());
+        }
+        let lines = g.lines.lock().unwrap();
+        assert_eq!(lines.len(), KEPT_LINES);
+        assert_eq!(lines.front().map(String::as_str), Some("10"));
+    }
+
+    #[test]
+    fn emptying_a_folder_keeps_the_folder() {
+        let dir = std::env::temp_dir().join(format!("larpcity-launcher-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("pipelines").join("blobs")).unwrap();
+        std::fs::write(dir.join("a.bin"), b"x").unwrap();
+        std::fs::write(dir.join("pipelines").join("blobs").join("b.blob"), b"y").unwrap();
+        assert_eq!(empty_dir(&dir), (2, None));
+        assert!(dir.is_dir());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        std::fs::remove_dir(&dir).unwrap();
+    }
+}

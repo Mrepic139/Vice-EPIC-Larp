@@ -1,0 +1,43 @@
+LarpCity V2 (AMD edition)
+=========================
+
+An unofficial build of LarpCity (github.com/larpcity/larp) with the RDNA 4
+fixes of iceboerg00/larp-amd, an uncapped frame rate, faster starts and a
+launcher. GPL-3.0-or-later. You need your own copy of the game.
+
+Install
+-------
+1. Start from a working LarpCity "AMD FULL" package (the Larp\ folder that
+   holds bin\, cache\, data\, controls.ini and the .bat launchers).
+2. Copy everything from this download over it:
+     LarpCity.exe          -> Larp\LarpCity.exe        (the launcher)
+     bin\larp.exe          -> Larp\bin\larp.exe        (replace)
+     bin\shader-replace\   -> Larp\bin\shader-replace\ (replace)
+   Keep cache\ and data\: your shaders, saves and settings stay.
+3. Start Larp\LarpCity.exe (not as Administrator).
+
+First start
+-----------
+- Play page: Browse to the folder that holds game_scarlett_master.exe.
+- "Use recommended settings" picks the console by your card's memory
+  (Series X from 16 GB, e.g. RX 9070 / 9070 XT), FSR for AMD cards and a
+  frame cap that fits your display.
+- Press PLAY. The launcher steps aside while you play and comes back when
+  the game closes. If the game ends with an error, the logs are zipped into
+  Larp\logs\ for a report (review the zip before you share it).
+
+Over 60 fps
+-----------
+Graphics page -> Frame-rate cap: 90 to 240, or Uncapped. V2's frame clock
+follows the cap and the game is offered 120 Hz and your display's refresh.
+The game was made for 30/60: if physics or animation act up, go back to 60.
+FSR frame generation (2x) on top gives smooth 120+ on an RX 9070.
+
+The old .bat launchers keep working: LarpCity.exe writes game-dir.txt too.
+In game: F10 settings, F9 overlay, F7 first person, Alt+Enter fullscreen.
+
+Credits
+-------
+LarpCity and its contributors; iceboerg00/larp-amd; VIctory and the projects
+LarpCity credits. Not affiliated with or endorsed by the game's publisher,
+AMD or NVIDIA.

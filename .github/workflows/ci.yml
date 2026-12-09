@@ -166,10 +166,11 @@ jobs:
         if: steps.filter.outputs.code_changed == 'true'
         env:
           LARP_BUILD: 2.0.0-amd
-        run: cargo build --release -p larp
+        run: cargo build --release -p larp -p larpcity-launcher
 
       # The game looks for the compiled replacement shaders in bin\shader-replace
-      # beside larp.exe, so the artifact is a bin\ folder to drop over a Larp\ package.
+      # beside larp.exe, so the artifact is a bin\ folder to drop over a Larp\
+      # package, with the launcher (LarpCity.exe) for the package's root.
       - name: Stage bin folder
         if: steps.filter.outputs.code_changed == 'true' && github.event_name != 'pull_request'
         shell: bash
@@ -177,6 +178,8 @@ jobs:
           mkdir -p dist/bin
           cp target/release/larp.exe dist/bin/
           cp -r target/shader-replace dist/bin/shader-replace
+          cp target/release/larpcity.exe dist/LarpCity.exe
+          cp docs/v2/README-LarpCity-V2.txt dist/
 
       - name: Upload LarpCity V2 build
         if: steps.filter.outputs.code_changed == 'true' && github.event_name != 'pull_request'

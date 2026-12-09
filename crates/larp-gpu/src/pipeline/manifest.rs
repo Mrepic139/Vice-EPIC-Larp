@@ -47,8 +47,12 @@ const HEADER: usize = MAGIC.len() + IDENTITY;
 const RECORD: usize = 32;
 
 /// Variables of these names change nothing a blob's name follows from:
-/// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 17] = [
+/// runtime knobs, logging and this switch itself, and the input, window,
+/// pacing and language switches a launcher sets (none is read by the
+/// translator or a pipeline's description), so changing controls or the
+/// frame-rate cap does not make the next start translate every listed
+/// pipeline again.
+const RUNTIME_ONLY: [&str; 32] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -66,6 +70,21 @@ const RUNTIME_ONLY: [&str; 17] = [
     "LARP_TRACY_FINE",
     "LARP_TRACY_WAIT",
     "LARP_WARM_MANIFEST",
+    "LARP_FRAME_RATE",
+    "LARP_EVEN_PACING",
+    "LARP_NO_TEARING",
+    "LARP_SWAP_BUFFERS",
+    "LARP_DISPLAY_MODE",
+    "LARP_DARK_TITLE",
+    "LARP_SKIP_INTRO",
+    "LARP_LANGUAGE",
+    "LARP_CONTROLS",
+    "LARP_CONTROLS_INI",
+    "LARP_PROMPTS",
+    "LARP_MOUSE_CAMERA",
+    "LARP_KEYBOARD_DRIVING",
+    "LARP_VEHICLE_AUTO_CENTER",
+    "LARP_DS_TRIGGERS",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
@@ -655,6 +674,26 @@ mod tests {
         let env = blob_env(vars.iter().rev().map(|k| (OsString::from(k), OsString::from("v"))));
         let names: Vec<&[u8]> = env.iter().map(|(k, _)| k.as_slice()).collect();
         assert_eq!(names, [&b"LARP_PRELOADX"[..], b"LARP_SHADER_REPLACE", b"Larp_Pipeline_Blobs", b"VKD3D_CONFIG"]);
+    }
+
+    #[test]
+    fn changing_a_launchers_controls_or_frame_rate_reuses_the_warm_manifest() {
+        let base = parts();
+        let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
+        for (key, value) in [
+            ("LARP_FRAME_RATE", "uncap"),
+            ("LARP_CONTROLS", "mnk"),
+            ("LARP_PROMPTS", "playstation"),
+            ("LARP_DISPLAY_MODE", "windowed"),
+            ("LARP_SKIP_INTRO", "0"),
+            ("LARP_LANGUAGE", "de"),
+        ] {
+            let mut launched = base.clone();
+            launched.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));
+            let entries = decode(&bytes, &launched.identity())
+                .unwrap_or_else(|| panic!("{key} invalidated the manifest"));
+            assert_eq!(entries.get(&name(1)), Some(&name(2)));
+        }
     }
 
     #[test]

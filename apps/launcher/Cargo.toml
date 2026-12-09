@@ -1,0 +1,39 @@
+[package]
+name = "larpcity-launcher"
+description = "LarpCity V2 launcher: picks the game folder, the card's console and the graphics and controls, then starts bin\\larp.exe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "larpcity"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+# The window and its dialogs are Windows-only; on other hosts the crate builds
+# its settings and launch logic alone, for the tests.
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "glow"] }
+rfd = { version = "0.18.0", default-features = false }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# `--features preview`: the same window on Linux (X11), with a stand-in card,
+# to look at the pages while working on them. Not part of a release.
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.38.0", optional = true, default-features = false, features = ["default_fonts", "glow", "x11"] }
+
+[features]
+preview = ["dep:eframe"]
