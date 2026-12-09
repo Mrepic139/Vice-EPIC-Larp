@@ -1962,9 +1962,11 @@ fn next(worker: usize) -> Arc<Pending> {
 /// while the title is held at its menu ([`hold_workers_for`]): the second
 /// count, of which those past the first leave when the hold ends.
 /// On AMD the default is capped at 8: the driver's compiler (amdxc64)
-/// crashes under parallel load (larp #208). An explicit
-/// `LARP_PRELOAD_THREADS` (or `LARP_PRELOAD_CPU`) value still wins:
-/// `low`, `medium`, `high`, `max` or a number.
+/// crashes under parallel load (larp #208). The named levels of
+/// `LARP_PRELOAD_THREADS` (or `LARP_PRELOAD_CPU`) — `low`, `medium`,
+/// `high`, `max` — are capped there too: the shipped launchers set `high`
+/// for every vendor, which on a 16-thread Ryzen is 12 compiles at once,
+/// the load the cap is for. A number still wins as written.
 fn worker_count() -> (usize, usize) {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
     let ram_gib = total_ram_gib();
@@ -1972,30 +1974,49 @@ fn worker_count() -> (usize, usize) {
     let env_val = std::env::var("LARP_PRELOAD_THREADS")
         .or_else(|_| std::env::var("LARP_PRELOAD_CPU"))
         .ok();
-    let asked = match env_val.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        Some("low") => Some((logical / 4).max(1)),
-        Some("medium" | "med") => Some((logical / 2).max(2)),
-        Some("high") => Some((logical * 3 / 4).clamp(2, 24)),
-        Some("max" | "full") => Some(logical.clamp(2, 32)),
-        Some(n) => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)),
-        None => None,
-    };
+    let asked = asked_workers(env_val.as_deref(), logical);
     let (mut workers, mut while_held) = match asked {
-        Some(n) => (n, n),
+        Some(Asked { workers, .. }) => (workers, workers),
         None => (default, hold_workers_for(logical, ram_gib)),
     };
-    if asked.is_none() && amd_host() {
-        workers = workers.min(8);
-        while_held = while_held.min(8);
+    if asked.is_none_or(|a| a.named) && amd_host() && while_held > AMD_WORKER_CAP {
+        workers = workers.min(AMD_WORKER_CAP);
+        while_held = while_held.min(AMD_WORKER_CAP);
         tracing::info!(
             workers,
             while_held,
             logical,
-            "host pipeline workers: AMD default capped at 8 (amdxc64 compiler crashes, larp #208; LARP_PRELOAD_THREADS wins)"
+            "host pipeline workers: AMD capped at 8 (amdxc64 compiler crashes, larp #208; a number in LARP_PRELOAD_THREADS wins)"
         );
     }
     tracing::info!(workers, while_held, logical, ram_gib = ?ram_gib, "host pipeline workers: started");
     (workers, while_held)
+}
+
+/// The most pipeline workers on an AMD host unless a number is asked for ([`worker_count`]).
+const AMD_WORKER_CAP: usize = 8;
+
+/// A worker count `LARP_PRELOAD_THREADS` asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Asked {
+    workers: usize,
+    /// A named level (`low`, `medium`, `high`, `max`), which scales with the processors and
+    /// takes the AMD cap; else a number, taken as written.
+    named: bool,
+}
+
+/// What `LARP_PRELOAD_THREADS` (`value`) asks for on a PC of `logical` processors; `None`
+/// when unset or unreadable (the default count).
+fn asked_workers(value: Option<&str>, logical: usize) -> Option<Asked> {
+    let named = |workers| Some(Asked { workers, named: true });
+    match value.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("low") => named((logical / 4).max(1)),
+        Some("medium" | "med") => named((logical / 2).max(2)),
+        Some("high") => named((logical * 3 / 4).clamp(2, 24)),
+        Some("max" | "full") => named(logical.clamp(2, 32)),
+        Some(n) => n.parse::<usize>().ok().map(|v| Asked { workers: v.clamp(1, 32), named: false }),
+        None => None,
+    }
 }
 
 /// Installed physical RAM in GiB (rounded down), or `None` if unavailable.
@@ -3170,6 +3191,22 @@ mod tests {
         // Never fewer than 2, and memory never raises the count.
         assert_eq!(default_workers_for(1, Some(7)), 2);
         assert_eq!(default_workers_for(4, Some(127)), 3);
+    }
+
+    #[test]
+    fn named_worker_levels_are_marked_for_the_amd_cap_and_numbers_are_not() {
+        let named = |workers| Some(Asked { workers, named: true });
+        // The launchers' `high` on a 16-thread Ryzen: 12, which the AMD cap brings to 8.
+        assert_eq!(asked_workers(Some("high"), 16), named(12));
+        assert_eq!(asked_workers(Some(" HIGH "), 16), named(12));
+        assert_eq!(asked_workers(Some("low"), 16), named(4));
+        assert_eq!(asked_workers(Some("med"), 16), named(8));
+        assert_eq!(asked_workers(Some("max"), 32), named(32));
+        // A number is taken as written (clamped 1..32), past the cap.
+        assert_eq!(asked_workers(Some("12"), 16), Some(Asked { workers: 12, named: false }));
+        assert_eq!(asked_workers(Some("0"), 16), Some(Asked { workers: 1, named: false }));
+        assert_eq!(asked_workers(Some("lots"), 16), None);
+        assert_eq!(asked_workers(None, 16), None);
     }
 
     fn pending(stage: &'static str, name: &str) -> Arc<Pending> {
