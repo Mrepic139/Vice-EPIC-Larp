@@ -1412,6 +1412,22 @@ mod gpu {
         assert!(all_non_uniform(&handles), "{handles:?}");
     }
 
+    /// On an AMD host the skip is not taken wave-wide (amdxc64 crashes on the widened form,
+    /// iceboerg00/larp-amd #348), even in a group of one console wave where another host
+    /// would widen it: a wave32 program and a wave64 one on a host of 64-lane waves keep each
+    /// lane's own descriptor (non-uniform) and still translate.
+    #[test]
+    fn a_join_on_an_amd_host_falls_back_to_non_uniform() {
+        let was = lower::TEST_HOST_AMD.replace(Some(true));
+        let wave32 = handles_of(&per_lane_skip());
+        let wave64 = translated(&per_lane_skip64(), 64, true, false);
+        lower::TEST_HOST_AMD.set(was);
+        for (handles, widened) in [wave32, wave64] {
+            assert_eq!(widened, 0, "{handles:?}");
+            assert!(all_non_uniform(&handles), "{handles:?}");
+        }
+    }
+
     /// The same join after a branch on SCC of a scalar compare: the whole wave goes one way;
     /// uniform, nothing asked.
     #[test]
