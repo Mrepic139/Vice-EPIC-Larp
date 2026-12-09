@@ -3220,17 +3220,28 @@ fn create() -> windows::core::Result<Host> {
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
             .ok();
-        let is_amd = adapter
+        let amd_device = adapter
             .as_ref()
             .and_then(|a| a.GetDesc1().ok())
-            .is_some_and(|d| d.VendorId == 0x1002);
+            .filter(|d| d.VendorId == 0x1002)
+            .map(|d| d.DeviceId);
+        let is_amd = amd_device.is_some();
         larp_shader::emit::set_host_amd(is_amd);
-        if is_amd {
+        if let Some(device_id) = amd_device {
+            let generation = crate::amdgen::generation(device_id);
             tracing::info!(
+                generation = generation.map_or("not in larp's table", crate::amdgen::AmdGen::name),
                 bvh_fences = larp_shader::emit::bvh_fences_enabled(),
                 heap_first_lane = larp_shader::emit::heap_first_lane_enabled(),
                 "host device: AMD GPU detected (AMD workarounds active; NVIDIA unaffected)"
             );
+            if crate::amdgen::driver_too_old(generation, crate::byteviews::driver_offers(&device)) {
+                tracing::warn!(
+                    "host device: this AMD driver offers no buffer views by byte offset (D3D12_OPTIONS22), which \
+                     every RX 7000/RX 9000 driver since 2026-11 does: it is older than larp is tested with, so \
+                     update AMD Software (Adrenalin) before reporting a crash"
+                );
+            }
         }
         if let Some(programs) = larp_shader::emit::no_live_quads_key() {
             tracing::info!(

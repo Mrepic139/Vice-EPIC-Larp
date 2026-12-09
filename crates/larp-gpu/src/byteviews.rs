@@ -69,6 +69,24 @@ unsafe impl Send for ByOffset {}
 // SAFETY: as above.
 unsafe impl Sync for ByOffset {}
 
+/// Whether the driver offers buffer views by byte offset
+/// (`D3D12_OPTIONS22.CreateByteOffsetViewsSupported`), whatever `LARP_BYTE_VIEWS` says:
+/// [`crate::amdgen::driver_too_old`] reads it.
+pub(crate) fn driver_offers(device: &ID3D12Device) -> bool {
+    options22(device).1
+}
+
+/// `D3D12_OPTIONS22` asked of `device`, and whether it says byte offset views are supported.
+fn options22(device: &ID3D12Device) -> (windows::core::Result<()>, bool) {
+    // `D3D12_FEATURE_DATA_D3D12_OPTIONS22`: BOOL ShaderExecutionReorderingActuallyReorders,
+    // BOOL CreateByteOffsetViewsSupported, UINT Max1DDispatchSize, UINT Max1DDispatchMeshSize.
+    let mut options = [0i32; 4];
+    // SAFETY: writes `options` of the given size.
+    let asked = unsafe { device.CheckFeatureSupport(OPTIONS22, options.as_mut_ptr().cast(), size_of_val(&options) as u32) };
+    let supported = asked.is_ok() && options[1] != 0;
+    (asked, supported)
+}
+
 /// Asked of the host device once, and said.
 fn by_offset(device: &ID3D12Device) -> Option<&'static ByOffset> {
     static BY_OFFSET: OnceLock<Option<ByOffset>> = OnceLock::new();
@@ -80,13 +98,7 @@ fn by_offset(device: &ID3D12Device) -> Option<&'static ByOffset> {
                 );
                 return None;
             }
-            // `D3D12_FEATURE_DATA_D3D12_OPTIONS22`: BOOL ShaderExecutionReorderingActuallyReorders,
-            // BOOL CreateByteOffsetViewsSupported, UINT Max1DDispatchSize, UINT Max1DDispatchMeshSize.
-            let mut options = [0i32; 4];
-            // SAFETY: writes `options` of the given size.
-            let asked =
-                unsafe { device.CheckFeatureSupport(OPTIONS22, options.as_mut_ptr().cast(), size_of_val(&options) as u32) };
-            let supported = asked.is_ok() && options[1] != 0;
+            let (asked, supported) = options22(device);
             let mut raw: *mut c_void = std::ptr::null_mut();
             // SAFETY: a live device; `raw` takes a reference of its own.
             let device15 = unsafe { device.query(&DEVICE15, &mut raw) }
