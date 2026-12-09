@@ -549,7 +549,7 @@ fn dispatched_list() -> &'static HashSet<String> {
 ///   the graphics pipelines of the drawn list (about 2,200, at most 6,000)
 ///   and the compute pipelines dispatches of earlier runs asked for (of some
 ///   2,700; all of them while none is listed), and the world's load's kept
-///   pipelines with `LARP_KEEP_WORLD_LOAD=1`; what the title asks for
+///   pipelines (`LARP_KEEP_WORLD_LOAD`, on by default); what the title asks for
 ///   meanwhile goes ahead of them. The rest is made after the hold, beside
 ///   the title, by fewer workers at a lower priority ([`role`],
 ///   `LARP_PIPELINE_BACKGROUND_THREADS`). A draw with one of the rest not
@@ -1503,7 +1503,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
     // The world's load (after the menu's hold, before the render phases):
-    // kept once made (`LARP_KEEP_WORLD_LOAD=1`, opt-in). Otherwise these
+    // kept once made (`LARP_KEEP_WORLD_LOAD`, on unless `0`). Otherwise these
     // are made and let go with nothing asking, and the world's first frames
     // make them again at their draws (139 in the first second of one run, a
     // 1.6 s frame).
@@ -1580,7 +1580,7 @@ fn world_load_may_mark(marked: u64, commit_low: bool) -> bool {
 }
 
 /// Whether `LARP_KEEP_WORLD_LOAD` keeps the pipelines made for the world's
-/// load: opt-in, only when it is `1`.
+/// load: only when it is `1`, which the unset variable reads as.
 fn parse_keep_world_load(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim() == "1")
 }
@@ -1603,7 +1603,7 @@ static HOLD_ENDED_MS: AtomicU64 = AtomicU64::new(0);
 const WORLD_LOAD_WINDOW_MS: u64 = 600_000;
 
 /// The menu's hold ended: opens the world-load window ([`in_world_load`]).
-/// The clock is read only with `LARP_KEEP_WORLD_LOAD=1`.
+/// The clock is read only while the world's load is kept ([`keep_world_load`]).
 fn note_hold_ended() {
     if keep_world_load() {
         HOLD_ENDED_MS.store(crate::host::now_ms().max(1), Ordering::Relaxed);
