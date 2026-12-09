@@ -1697,6 +1697,7 @@ fn listed() {
             ms = began.elapsed().as_millis() as u64,
             "pipelines: those of the title's creations in earlier runs are queued"
         );
+        LISTED_ANY.store(queued > 0, Ordering::Relaxed);
         LISTED_QUEUED.store(true, Ordering::Relaxed);
     });
     if let Err(e) = spawned {
@@ -1737,15 +1738,24 @@ static QUAD_AT_CREATION: AtomicU64 = AtomicU64::new(0);
 /// Whether [`listed`] has queued all it had.
 static LISTED_QUEUED: AtomicBool = AtomicBool::new(false);
 
+/// Whether what [`listed`] queued was anything: an earlier run's list
+/// ([`hold_empty`]).
+static LISTED_ANY: AtomicBool = AtomicBool::new(false);
+
 /// Whether the title is kept at its menu ([`holding_input`]).
 static HOLD: AtomicBool = AtomicBool::new(false);
 
 /// When the hold began (the title's first creation of a pipeline).
 static HELD_FROM: OnceLock<Instant> = OnceLock::new();
 
+/// How long since the hold began.
+fn held_for() -> Duration {
+    HELD_FROM.get().map_or(Duration::ZERO, Instant::elapsed)
+}
+
 /// Milliseconds since the hold began.
 fn held_ms() -> u64 {
-    HELD_FROM.get().map_or(0, |at| u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX))
+    u64::try_from(held_for().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// A `drawn` hold is over ([`hold_drawn`]): the workers take their roles
@@ -1754,7 +1764,7 @@ static DRAWN_RELEASED: AtomicBool = AtomicBool::new(false);
 
 /// Whether the title gets no input yet: from its first creation of a
 /// pipeline until the workers' queue has been empty for [`HOLD_EMPTY`]
-/// with the listed pipelines queued. The title's menu shows and its world
+/// (or less, [`hold_empty`]) with the listed pipelines queued. The title's menu shows and its world
 /// does not start; the menu's own first batch is created within 4 s of
 /// the first creation (58,003 graphics pipelines), far
 /// faster than the workers make it, so a queue that long empty has no
@@ -1767,6 +1777,24 @@ pub fn holding_input() -> bool {
 }
 
 const HOLD_EMPTY: Duration = Duration::from_secs(3);
+
+/// How long the queue (the first lanes with a `drawn` hold) stands empty
+/// before the title gets its input ([`holding_input`]): [`HOLD_EMPTY`], for
+/// the creations still coming when no list was queued (a first run: the
+/// menu's own batch arrives in bursts); [`HOLD_EMPTY_LISTED`] once an
+/// earlier run's list was queued whole (`listed_any`) and the menu's batch
+/// is created ([`MENU_BATCH`] since the hold began, `held_for`): what the
+/// title creates at its menu is then in the list, queued already, and
+/// nothing more is coming before a button is pressed.
+fn hold_empty(listed_any: bool, held_for: Duration) -> Duration {
+    if listed_any && held_for >= MENU_BATCH { HOLD_EMPTY_LISTED } else { HOLD_EMPTY }
+}
+
+const HOLD_EMPTY_LISTED: Duration = Duration::from_secs(1);
+
+/// The menu's own first batch is created within this of the title's first
+/// creation of a pipeline ([`holding_input`]).
+const MENU_BATCH: Duration = Duration::from_secs(4);
 
 /// The title's render phases are built ([`wait_until_all_made`] returned):
 /// its creations from then are in play.
@@ -1913,7 +1941,10 @@ fn progress() {
             let hold = HOLD.load(Ordering::Relaxed);
             if waiting == 0 {
                 let since = *empty_since.get_or_insert_with(Instant::now);
-                if hold && LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
+                if hold
+                    && LISTED_QUEUED.load(Ordering::Relaxed)
+                    && since.elapsed() >= hold_empty(LISTED_ANY.load(Ordering::Relaxed), held_for())
+                {
                     note_hold_ended();
                     HOLD.store(false, Ordering::Relaxed);
                     if drawn {
@@ -3635,6 +3666,20 @@ mod tests {
         assert!(parse_hold_drawn(Some("other")));
         assert!(!parse_hold_drawn(Some("all")));
         assert!(!parse_hold_drawn(Some(" ALL ")));
+    }
+
+    #[test]
+    fn the_hold_ends_sooner_only_after_a_list_queued_whole_and_the_menus_batch() {
+        let s = Duration::from_secs;
+        assert_eq!(HOLD_EMPTY, s(3));
+        assert_eq!(HOLD_EMPTY_LISTED, s(1));
+        // No list (a first run): the creations still coming keep the 3 s.
+        assert_eq!(hold_empty(false, s(0)), HOLD_EMPTY);
+        assert_eq!(hold_empty(false, s(600)), HOLD_EMPTY);
+        // A list queued whole, but the menu's batch may still be on its way.
+        assert_eq!(hold_empty(true, MENU_BATCH - Duration::from_millis(1)), HOLD_EMPTY);
+        assert_eq!(hold_empty(true, MENU_BATCH), HOLD_EMPTY_LISTED);
+        assert_eq!(hold_empty(true, s(60)), HOLD_EMPTY_LISTED);
     }
 
     #[test]
