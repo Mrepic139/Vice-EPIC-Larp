@@ -113,8 +113,9 @@ pub fn run(
         inner: &resolver,
         dlls: &dlls,
     };
-    // The title's Bink exports go through the movie skipper when
-    // LARP_SKIP_BINK / LARP_SKIP_INTRO ask for it (bound as before otherwise).
+    // The title's Bink exports go through the movie skipper unless both
+    // LARP_SKIP_BINK and LARP_SKIP_INTRO are off (bound as before then); the
+    // intro skip is on by default.
     let with_dlls = larp_hle::modules::bink::SkipMovies { inner: &with_dlls };
     let show = |name: &str, report: BindReport| {
         println!(

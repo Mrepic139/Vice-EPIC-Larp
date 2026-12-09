@@ -4,10 +4,11 @@
 //! frame of it is decoded, so the title's own end-of-movie check ends it at
 //! once. Off unless asked for: `1` skips the movies that do not loop (logos,
 //! intros), `all` those that loop too (menu backgrounds, which then stay
-//! dark). `LARP_SKIP_INTRO=1` skips only the intro, straight to the menu:
-//! the title opens its movies from memory, so no name reaches the DLL, and
-//! the intro is the first movie, skipped only when its size and length are
-//! the intro's ([`INTRO`]); no later movie is skipped.
+//! dark). With those off the intro alone is skipped, straight to the menu,
+//! unless `LARP_SKIP_INTRO=0` ([`skips_intro`]): the title opens its movies
+//! from memory, so no name reaches the DLL, and the intro is the first movie,
+//! skipped only when its size and length are the intro's ([`INTRO`]); no
+//! later movie is skipped.
 //!
 //! Only the exports a player loop calls on an open movie are wrapped; they
 //! all take the movie first and at most three integer or pointer arguments,
@@ -60,6 +61,17 @@ fn parse_mode(value: Option<&OsStr>) -> Mode {
         Some("all") => Mode::All,
         _ => Mode::Off,
     }
+}
+
+/// `LARP_SKIP_INTRO`: on unless set to an off word (`0`, `off`, `false`, `no`); an unknown word
+/// is warned about and read as on. The intro is 450 frames between launch and the menu, and
+/// nothing else depends on it playing, so V2 skips it by default where it was opt-in.
+fn skips_intro(value: Option<&OsStr>) -> bool {
+    let words = ["1", "on", "true", "yes", "0", "off", "false", "no"];
+    !matches!(
+        larp_core::switch::word_in("LARP_SKIP_INTRO", value, &words),
+        Some("0" | "off" | "false" | "no")
+    )
 }
 
 /// The start of the player's movie structure (`HBINK` points at it).
@@ -123,7 +135,7 @@ pub fn wrap(dll: &str, name: &str, address: usize) -> usize {
     static FROM_ENV: OnceLock<Mode> = OnceLock::new();
     let mode = *FROM_ENV.get_or_init(|| {
         let mut mode = parse_mode(std::env::var_os("LARP_SKIP_BINK").as_deref());
-        if mode == Mode::Off && std::env::var("LARP_SKIP_INTRO").is_ok_and(|v| v.trim() == "1") {
+        if mode == Mode::Off && skips_intro(std::env::var_os("LARP_SKIP_INTRO").as_deref()) {
             mode = Mode::Intro;
         }
         if mode != Mode::Off {
@@ -281,6 +293,20 @@ mod tests {
         assert_eq!(mode("all"), Mode::All);
         assert_eq!(mode(" ALL "), Mode::All);
         assert_eq!(mode("yes"), Mode::Off);
+    }
+
+    #[test]
+    fn intro_skip_values() {
+        let skips = |v: &str| skips_intro(Some(OsStr::new(v)));
+        assert!(skips_intro(None));
+        assert!(skips(""));
+        assert!(skips("1"));
+        assert!(skips(" YES "));
+        assert!(skips("maybe"));
+        assert!(!skips("0"));
+        assert!(!skips(" Off "));
+        assert!(!skips("false"));
+        assert!(!skips("no"));
     }
 
     static CALLS: AtomicUsize = AtomicUsize::new(0);
