@@ -14568,31 +14568,30 @@ fn buffers() -> u32 {
     if crate::slfg::ready() { crate::slfg::buffers() } else { own_buffers() }
 }
 
-/// The back buffers of a swap chain of ours: three, or what
-/// `LARP_SWAP_BUFFERS` asks (2 to 4). With frame generation two pictures or
-/// more are presented to each of the title's, and with two buffers a present
-/// of ours waited for a buffer to come free under the presenting side's lock,
-/// which the title's present waits for (`crate::dlssfg`): the frame it ends
-/// waited with it (larp-amd pull request 384: on an RX 7800 XT with FSR frame
-/// generation at about 21 title fps, the median interval between the title's
-/// presents went from 67-73 ms to 45-48 ms with three buffers and pacer-only
-/// presenting).
+/// The back buffers of a swap chain of ours: what `LARP_SWAP_BUFFERS` asks
+/// (2 to 4), else three while frame generation is asked for and two
+/// otherwise, as the swap chain is made or resized. With frame generation two
+/// pictures or more are presented to each of the title's, and with two
+/// buffers a present of ours waited for a buffer to come free under the
+/// presenting side's lock, which the title's present waits for
+/// (`crate::dlssfg`): the frame it ends waited with it (larp-amd pull request
+/// 384: on an RX 7800 XT with FSR frame generation at about 21 title fps, the
+/// median interval between the title's presents went from 67-73 ms to
+/// 45-48 ms with three buffers and pacer-only presenting). Without it a third
+/// buffer only lets one more frame queue (nothing here limits the frame
+/// latency below DXGI's default of three), which a card held at its limit
+/// pays for in input latency.
 fn own_buffers() -> u32 {
-    static BUFFERS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *BUFFERS.get_or_init(|| {
-        let asked = std::env::var("LARP_SWAP_BUFFERS").ok();
-        match asked.as_deref().map(str::trim).map(str::parse::<u32>) {
-            None => 3,
-            Some(Ok(n)) if (2..=4).contains(&n) => n,
-            Some(_) => {
-                tracing::warn!(
-                    asked = asked.as_deref().unwrap_or_default(),
-                    "swap chain: LARP_SWAP_BUFFERS is not 2 to 4; 3 are made"
-                );
-                3
-            }
+    static ASKED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| {
+        let asked = std::env::var("LARP_SWAP_BUFFERS").ok()?;
+        let n = asked.trim().parse::<u32>().ok().filter(|n| (2..=4).contains(n));
+        if n.is_none() {
+            tracing::warn!(asked, "swap chain: LARP_SWAP_BUFFERS is not 2 to 4; it is read as unset");
         }
-    })
+        n
+    });
+    asked.unwrap_or(if crate::dlssfg::asked_count() > 0 { 3 } else { 2 })
 }
 
 /// Whether the swap chain was made to present without waiting for the
