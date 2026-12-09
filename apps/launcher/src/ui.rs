@@ -70,6 +70,7 @@ pub struct App {
     wake: Wake,
     last_phase: Phase,
     confirm_clear: bool,
+    close_blocked: bool,
     show_output: bool,
     save_error: Option<String>,
 }
@@ -112,6 +113,7 @@ impl App {
             wake,
             last_phase: Phase::Idle,
             confirm_clear: false,
+            close_blocked: false,
             show_output: false,
             save_error: None,
         }
@@ -146,6 +148,9 @@ impl App {
         if running && !was_running && self.settings.minimize_while_playing {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
         }
+        if !phase.busy() {
+            self.close_blocked = false;
+        }
         if was_running && !running {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -179,6 +184,13 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.follow_phase(&ctx);
+        // The game writes to the launcher's pipes: closing the launcher under
+        // it would end its output mid-run, so the window waits for the game.
+        if ctx.input(|i| i.viewport().close_requested()) && self.game.phase().busy() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+            self.close_blocked = true;
+        }
 
         egui::Panel::left("nav").exact_size(232.0).resizable(false).frame(egui::Frame::new().fill(PANEL).inner_margin(Margin::same(16))).show(ui, |ui| {
             self.nav(ui);
@@ -258,6 +270,9 @@ impl App {
                 ui.add_space(6.0);
                 ui.label(RichText::new(status).size(15.0).color(TEXT));
                 let detail = match &phase {
+                    _ if self.close_blocked && phase.busy() => {
+                        "The launcher stays open while the game runs: stop the game, or close it in game, first.".into()
+                    }
                     Phase::Ended { zip: Some(zip), .. } => format!("Logs zipped: {}", zip.display()),
                     Phase::Failed(e) => e.clone(),
                     _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),

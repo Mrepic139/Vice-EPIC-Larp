@@ -301,6 +301,9 @@ impl Settings {
             ("LARP_CONTROLS_INI".into(), dir(&["controls.ini"])),
             ("LARP_DISPLAY_MODE".into(), self.display_mode.clone()),
             ("LARP_SKIP_INTRO".into(), flag(self.skip_intro).into()),
+            // Plain lines in play.log: the log's colour codes are for a
+            // console, and its output goes to the window and a file here.
+            ("NO_COLOR".into(), "1".into()),
         ];
         let mut set = |k: &str, v: &str| {
             if !v.is_empty() {

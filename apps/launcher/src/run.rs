@@ -1,5 +1,6 @@
 //! Starting `larp.exe`: the game run (its output kept in the window and in
-//! `logs\larp-play-*.log`, logs zipped when it ends badly) and the one-shot
+//! `logs\play.log`, the last run's in `play.prev.log`, logs zipped when it
+//! ends badly) and the one-shot
 //! tools (`setup --dry-run`, `config`, `zip-logs`, `nv-profile`).
 
 use std::collections::VecDeque;
@@ -160,8 +161,15 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
         return Ok(());
     }
 
-    let log_path = layout.logs().join(format!("larp-play-{}.log", now_stamp()));
+    // `play.log`, as the docs name the run's output; the run before it
+    // stays as `play.prev.log`. `zip-logs` takes every log in the folder, so
+    // two files rather than one a run keep a report small.
+    let log_path = layout.logs().join("play.log");
+    let _ = std::fs::rename(&log_path, layout.logs().join("play.prev.log"));
     let log = File::create(&log_path).ok().map(|f| Arc::new(Mutex::new(f)));
+    if let Some(log) = &log {
+        let _ = writeln!(lock(log), "[launcher] LarpCity V2 launcher {}, started {} UTC", env!("CARGO_PKG_VERSION"), now_stamp());
+    }
     *lock(&game.log) = Some(log_path.clone());
     game.push(format!("[launcher] log: {}", log_path.display()));
 
