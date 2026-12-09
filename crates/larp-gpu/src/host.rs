@@ -14562,12 +14562,37 @@ pub(crate) fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     })
 }
 
-const BUFFERS: u32 = 2;
-
-/// The swap chain's back buffers: [`BUFFERS`], or more where Streamline's
-/// frame generation owns it (`crate::slfg::buffers`).
+/// The swap chain's back buffers: [`own_buffers`], or Streamline's count
+/// where its frame generation owns it (`crate::slfg::buffers`).
 fn buffers() -> u32 {
-    if crate::slfg::ready() { crate::slfg::buffers() } else { BUFFERS }
+    if crate::slfg::ready() { crate::slfg::buffers() } else { own_buffers() }
+}
+
+/// The back buffers of a swap chain of ours: three, or what
+/// `LARP_SWAP_BUFFERS` asks (2 to 4). With frame generation two pictures or
+/// more are presented to each of the title's, and with two buffers a present
+/// of ours waited for a buffer to come free under the presenting side's lock,
+/// which the title's present waits for (`crate::dlssfg`): the frame it ends
+/// waited with it (larp-amd pull request 384: on an RX 7800 XT with FSR frame
+/// generation at about 21 title fps, the median interval between the title's
+/// presents went from 67-73 ms to 45-48 ms with three buffers and pacer-only
+/// presenting).
+fn own_buffers() -> u32 {
+    static BUFFERS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BUFFERS.get_or_init(|| {
+        let asked = std::env::var("LARP_SWAP_BUFFERS").ok();
+        match asked.as_deref().map(str::trim).map(str::parse::<u32>) {
+            None => 3,
+            Some(Ok(n)) if (2..=4).contains(&n) => n,
+            Some(_) => {
+                tracing::warn!(
+                    asked = asked.as_deref().unwrap_or_default(),
+                    "swap chain: LARP_SWAP_BUFFERS is not 2 to 4; 3 are made"
+                );
+                3
+            }
+        }
+    })
 }
 
 /// Whether the swap chain was made to present without waiting for the
@@ -17655,6 +17680,7 @@ impl Host {
                 height,
                 format = format.0,
                 tearing = TEARING.load(Ordering::Relaxed),
+                buffers = buffers(),
                 "swap chain: presenting to a window"
             );
             self.log_video_memory("right after the swap chain is made");
