@@ -2678,6 +2678,15 @@ impl Drop for Resource {
         // A running submission may still read the host copy (and a depth
         // texture's colour twin).
         if let Some((host, twin)) = made {
+            // Host slots the title never writes again keep showing it: let go of those
+            // (`crate::descriptor::released`). An object at a loaded handle shows the
+            // registry's texture, which stays loaded.
+            if !matches!(self.backing, Backing::Handle(_)) {
+                crate::descriptor::released(&host.texture);
+                if let Some(twin) = &twin {
+                    crate::descriptor::released(&twin.colour.texture);
+                }
+            }
             crate::host::retire(host);
             if let Some(twin) = twin {
                 crate::host::retire(twin);

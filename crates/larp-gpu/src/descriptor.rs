@@ -309,6 +309,101 @@ pub(crate) fn unmake_shown(handle: u64, texture: &windows::Win32::Graphics::Dire
     }
 }
 
+/// Host copies of title texture objects the title released, with the last submission started
+/// and the frame at the release, until the host slots that still show them are made null
+/// ([`released`]). Held here so no new resource takes their address before that.
+static RELEASED: std::sync::Mutex<Vec<(u64, u64, windows::Win32::Graphics::Direct3D12::ID3D12Resource)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Frames that go by after a release before its slots are made null, as a registry texture's
+/// linger (`crate::texevents::lingered`): lists of the frame being recorded may still pick a
+/// slot by an index in their data.
+const RELEASED_FRAMES: u64 = 2;
+
+/// `LARP_RELEASED_SLOTS=0` (or `off`/`false`/`no`): slots keep showing released textures until
+/// the title writes them again, as before (read once).
+fn released_slots_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !std::env::var("LARP_RELEASED_SLOTS")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
+}
+
+/// The title released a texture object whose host copy is `texture`. A host slot holds the
+/// resource it shows until the title writes the slot again (`host::HostHeap::keep`), but at a
+/// frame reset (a respawn, an upscaler change in F10) the title makes its render targets anew in
+/// other slots and never writes the old ones again: they held a whole frame's targets of the old
+/// size (about 100, 0.4 to 0.9 GB of the card's memory) for the rest of the run, and near the
+/// card's budget the driver moved hot resources to the PC's memory (2 to 8 fps until a restart;
+/// larp-amd issues 341, 351, 369, 389). Such slots are made null, as before their view was made,
+/// on a thread of their own once every submission started by the release has finished and
+/// [`RELEASED_FRAMES`] frames have begun (`host::HostHeap::unmake_released`); a slot the title
+/// uses again is made again. Not for an object at a loaded handle: its host copy is the
+/// registry's texture, whose slots the registry's linger makes null.
+pub(crate) fn released(texture: &windows::Win32::Graphics::Direct3D12::ID3D12Resource) {
+    static THREAD: std::sync::Once = std::sync::Once::new();
+    if !released_slots_on() {
+        return;
+    }
+    RELEASED.lock().unwrap_or_else(|e| e.into_inner()).push((
+        crate::host::started(),
+        crate::frame::current(),
+        texture.clone(),
+    ));
+    THREAD.call_once(|| {
+        let _ = std::thread::Builder::new().name("larp-released-slots".into()).spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let (finished, frame) = (crate::host::finished(), crate::frame::current());
+            let gone: Vec<_> = {
+                let mut all = RELEASED.lock().unwrap_or_else(|e| e.into_inner());
+                let (over, waiting) = std::mem::take(&mut *all)
+                    .into_iter()
+                    .partition(|&(number, since, _)| number <= finished && since + RELEASED_FRAMES <= frame);
+                *all = waiting;
+                over
+            };
+            if gone.is_empty() {
+                continue;
+            }
+            let_go_released(&gone);
+            // The slots' references were retired by the nulls (`host::HostHeap::keep`); these
+            // go now, or with the last submission that holds them.
+            for (_, _, texture) in gone {
+                crate::host::retire(texture);
+            }
+        });
+    });
+}
+
+/// Makes null the host slots of every shader heap that show one of `gone`'s textures.
+fn let_go_released(gone: &[(u64, u64, windows::Win32::Graphics::Direct3D12::ID3D12Resource)]) {
+    use windows::core::Interface;
+    static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let ptrs: std::collections::HashSet<usize> = gone.iter().map(|(_, _, t)| t.as_raw() as usize).collect();
+    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+    let mut n = [0, 0];
+    for &(_, _, heap) in heaps.iter() {
+        // SAFETY: registered heaps are live (removed when dropped, under the write lock this
+        // read holds off).
+        if let Some(Some(host)) = unsafe { &*(heap as *const Heap) }.host.get() {
+            let [made, unmade] = host.unmake_released(&ptrs);
+            n[0] += made;
+            n[1] += unmade;
+        }
+    }
+    drop(heaps);
+    // (A frame reset lets go of a hundred or so: said for the first few such.)
+    if n[0] >= 16 && SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 8 {
+        tracing::info!(
+            slots = n[0],
+            not_counted_made = n[1],
+            textures = gone.len(),
+            "descriptors: host slots that showed textures the title released made null (LARP_RELEASED_SLOTS)"
+        );
+    }
+}
+
 /// Gives back dynamic slots of the host heap behind the title heap at
 /// `heap`, if that heap still exists.
 pub(crate) fn release_dynamic(heap: usize, first: u32, n: u32) {
