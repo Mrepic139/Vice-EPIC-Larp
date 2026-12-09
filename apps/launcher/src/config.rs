@@ -29,7 +29,10 @@ pub const CONTROLS: &[Choice] = &[
     ("playstation", "Controller (PlayStation buttons)"),
 ];
 
-pub const DISPLAY_MODES: &[Choice] = &[("borderless", "Borderless fullscreen"), ("windowed", "Windowed")];
+pub const DISPLAY_MODES: &[Choice] = &[
+    ("borderless", "Borderless fullscreen"),
+    ("windowed", "Windowed"),
+];
 
 pub const RESOLUTIONS: &[Choice] = &[
     ("", "Game default"),
@@ -73,11 +76,20 @@ pub const UPSCALER_SCALES: &[Choice] = &[
     ("ultra performance", "Ultra performance"),
 ];
 
-pub const FRAME_GENERATIONS: &[Choice] =
-    &[("", "F10 menu decides"), ("off", "Off"), ("2x", "2x"), ("3x", "3x"), ("4x", "4x")];
+pub const FRAME_GENERATIONS: &[Choice] = &[
+    ("", "F10 menu decides"),
+    ("off", "Off"),
+    ("2x", "2x"),
+    ("3x", "3x"),
+    ("4x", "4x"),
+];
 
-pub const FRAME_GENERATORS: &[Choice] =
-    &[("", "Automatic"), ("fsr", "AMD FSR"), ("dlss", "NVIDIA DLSS"), ("mvfg", "MVFG")];
+pub const FRAME_GENERATORS: &[Choice] = &[
+    ("", "Automatic"),
+    ("fsr", "AMD FSR"),
+    ("dlss", "NVIDIA DLSS"),
+    ("mvfg", "MVFG"),
+];
 
 pub const COMPILE_THREADS: &[Choice] = &[
     ("", "Automatic"),
@@ -104,7 +116,10 @@ pub const LANGUAGES: &[Choice] = &[
 
 /// The words for `value` among `choices` (the value itself when unknown).
 pub fn label(choices: &[Choice], value: &str) -> String {
-    choices.iter().find(|c| c.0 == value).map_or_else(|| value.to_owned(), |c| c.1.to_owned())
+    choices
+        .iter()
+        .find(|c| c.0 == value)
+        .map_or_else(|| value.to_owned(), |c| c.1.to_owned())
 }
 
 /// What the launcher keeps between starts.
@@ -191,10 +206,16 @@ impl Settings {
         let mut extra = Vec::new();
         for line in text.lines() {
             let line = line.trim_start_matches('\u{feff}').trim();
-            if line.is_empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with('[') {
+            if line.is_empty()
+                || line.starts_with('#')
+                || line.starts_with(';')
+                || line.starts_with('[')
+            {
                 continue;
             }
-            let Some((key, value)) = line.split_once('=') else { continue };
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
             let (key, value) = (key.trim(), value.trim());
             let choice = |field: &mut String, choices: &[Choice]| {
                 if let Some(v) = pick(choices, value) {
@@ -238,7 +259,8 @@ impl Settings {
 
     /// The text `launcher.ini` keeps.
     pub fn to_ini(&self) -> String {
-        let mut out = String::from("; LarpCity V2 launcher settings (written by LarpCity.exe)\n[launcher]\n");
+        let mut out =
+            String::from("; LarpCity V2 launcher settings (written by LarpCity.exe)\n[launcher]\n");
         let mut put = |k: &str, v: &str| {
             let _ = writeln!(out, "{k}={v}");
         };
@@ -263,7 +285,12 @@ impl Settings {
         put("vehicle_auto_center", flag(self.vehicle_auto_center));
         put("adaptive_triggers", flag(self.adaptive_triggers));
         put("minimize_while_playing", flag(self.minimize_while_playing));
-        for line in self.extra_env.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        for line in self
+            .extra_env
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+        {
             put("env", line);
         }
         out
@@ -274,7 +301,10 @@ impl Settings {
     pub fn game_exe(&self) -> Option<PathBuf> {
         let dir = clean_path(&self.game_dir)?;
         let path = PathBuf::from(dir);
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        {
             return Some(path);
         }
         Some(path.join(GAME_EXE))
@@ -290,14 +320,21 @@ impl Settings {
     pub fn environment(&self, layout: &Layout) -> Vec<(String, String)> {
         let root = &layout.root;
         let dir = |parts: &[&str]| {
-            parts.iter().fold(root.clone(), |p, part| p.join(part)).to_string_lossy().into_owned()
+            parts
+                .iter()
+                .fold(root.clone(), |p, part| p.join(part))
+                .to_string_lossy()
+                .into_owned()
         };
         let mut env: Vec<(String, String)> = vec![
             ("LARP_CACHE_DIR".into(), dir(&["cache"])),
             ("LARP_DATA_DIR".into(), dir(&["data"])),
             ("LARP_DLSS_PATH".into(), dir(&["bin", "dlss"])),
             ("LARP_FSR_PATH".into(), dir(&["bin", "fsr"])),
-            ("LARP_SHADER_REPLACE".into(), dir(&["bin", "shader-replace"])),
+            (
+                "LARP_SHADER_REPLACE".into(),
+                dir(&["bin", "shader-replace"]),
+            ),
             ("LARP_CONTROLS_INI".into(), dir(&["controls.ini"])),
             ("LARP_DISPLAY_MODE".into(), self.display_mode.clone()),
             ("LARP_SKIP_INTRO".into(), flag(self.skip_intro).into()),
@@ -331,7 +368,10 @@ impl Settings {
             "kbm" => {
                 set("LARP_CONTROLS", "mnk");
                 set("LARP_PROMPTS", "keys");
-                set("LARP_MOUSE_CAMERA", if self.direct_mouse { "direct" } else { "stick" });
+                set(
+                    "LARP_MOUSE_CAMERA",
+                    if self.direct_mouse { "direct" } else { "stick" },
+                );
                 set("LARP_KEYBOARD_DRIVING", flag(self.keyboard_driving));
                 set("LARP_VEHICLE_AUTO_CENTER", flag(self.vehicle_auto_center));
             }
@@ -358,7 +398,11 @@ impl Settings {
 
     /// `larp.exe run`'s arguments for this run.
     pub fn run_args(&self, game_exe: &Path) -> Vec<OsString> {
-        let mut args: Vec<OsString> = vec!["run".into(), game_exe.as_os_str().to_owned(), "--execute".into()];
+        let mut args: Vec<OsString> = vec![
+            "run".into(),
+            game_exe.as_os_str().to_owned(),
+            "--execute".into(),
+        ];
         if !self.console.is_empty() {
             args.push("--console".into());
             args.push(self.console.clone().into());
@@ -384,7 +428,12 @@ pub fn extra_vars(text: &str) -> Vec<(String, String)> {
 
 /// A path as typed or pasted: quotes, a BOM and a trailing separator off.
 pub fn clean_path(text: &str) -> Option<String> {
-    let t = text.trim().trim_start_matches('\u{feff}').trim().trim_matches('"').trim();
+    let t = text
+        .trim()
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .trim_matches('"')
+        .trim();
     let t = t.trim_end_matches(['\\', '/']);
     (!t.is_empty()).then(|| t.to_owned())
 }
@@ -403,18 +452,29 @@ impl Layout {
     pub fn find(exe_dir: &Path, exists: impl Fn(&Path) -> bool) -> Self {
         let in_bin = exe_dir.join("bin").join("larp.exe");
         if exists(&in_bin) {
-            return Self { root: exe_dir.to_owned(), larp_exe: in_bin };
+            return Self {
+                root: exe_dir.to_owned(),
+                larp_exe: in_bin,
+            };
         }
         let beside = exe_dir.join("larp.exe");
         if exists(&beside) {
-            let named_bin = exe_dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin"));
+            let named_bin = exe_dir
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("bin"));
             let root = match exe_dir.parent() {
                 Some(parent) if named_bin => parent.to_owned(),
                 _ => exe_dir.to_owned(),
             };
-            return Self { root, larp_exe: beside };
+            return Self {
+                root,
+                larp_exe: beside,
+            };
         }
-        Self { root: exe_dir.to_owned(), larp_exe: in_bin }
+        Self {
+            root: exe_dir.to_owned(),
+            larp_exe: in_bin,
+        }
     }
 
     pub fn settings_file(&self) -> PathBuf {
@@ -454,7 +514,12 @@ pub fn stamp(unix_secs: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}{m:02}{d:02}-{:02}{:02}{:02}", rem / 3600, rem / 60 % 60, rem % 60)
+    format!(
+        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
+        rem / 3600,
+        rem / 60 % 60,
+        rem % 60
+    )
 }
 
 #[cfg(test)]
@@ -462,7 +527,10 @@ mod tests {
     use super::*;
 
     fn layout() -> Layout {
-        Layout { root: PathBuf::from("C:\\Larp"), larp_exe: PathBuf::from("C:\\Larp\\bin\\larp.exe") }
+        Layout {
+            root: PathBuf::from("C:\\Larp"),
+            larp_exe: PathBuf::from("C:\\Larp\\bin\\larp.exe"),
+        }
     }
 
     fn get<'a>(env: &'a [(String, String)], k: &str) -> Option<&'a str> {
@@ -489,7 +557,8 @@ mod tests {
 
     #[test]
     fn values_the_launcher_does_not_offer_are_skipped() {
-        let s = Settings::parse("console=xbox-one\nframe_rate=59\nhdr=maybe\nupscaler=fsr\nnonsense\n");
+        let s =
+            Settings::parse("console=xbox-one\nframe_rate=59\nhdr=maybe\nupscaler=fsr\nnonsense\n");
         assert_eq!(s.console, "");
         assert_eq!(s.frame_rate, "");
         assert!(!s.hdr);
@@ -499,11 +568,21 @@ mod tests {
     #[test]
     fn game_decides_sets_no_variable() {
         let env = Settings::default().environment(&layout());
-        for k in ["LARP_FRAME_RATE", "LARP_UPSCALER", "LARP_CONTROLS", "LARP_PROMPTS", "LARP_RESOLUTION", "LARP_HDR"] {
+        for k in [
+            "LARP_FRAME_RATE",
+            "LARP_UPSCALER",
+            "LARP_CONTROLS",
+            "LARP_PROMPTS",
+            "LARP_RESOLUTION",
+            "LARP_HDR",
+        ] {
             assert_eq!(get(&env, k), None, "{k} was set");
         }
         let cache = layout().root.join("cache");
-        assert_eq!(get(&env, "LARP_CACHE_DIR"), Some(cache.to_string_lossy().as_ref()));
+        assert_eq!(
+            get(&env, "LARP_CACHE_DIR"),
+            Some(cache.to_string_lossy().as_ref())
+        );
         assert_eq!(get(&env, "LARP_DISPLAY_MODE"), Some("borderless"));
         assert_eq!(get(&env, "LARP_SKIP_INTRO"), Some("1"));
         assert_eq!(get(&env, "LARP_PRELOAD_THREADS"), Some("high"));
@@ -511,13 +590,21 @@ mod tests {
 
     #[test]
     fn controls_set_what_the_batch_launchers_set() {
-        let kbm = Settings { controls: "kbm".into(), ..Settings::default() }.environment(&layout());
+        let kbm = Settings {
+            controls: "kbm".into(),
+            ..Settings::default()
+        }
+        .environment(&layout());
         assert_eq!(get(&kbm, "LARP_CONTROLS"), Some("mnk"));
         assert_eq!(get(&kbm, "LARP_PROMPTS"), Some("keys"));
         assert_eq!(get(&kbm, "LARP_MOUSE_CAMERA"), Some("direct"));
         assert_eq!(get(&kbm, "LARP_KEYBOARD_DRIVING"), Some("1"));
         assert_eq!(get(&kbm, "LARP_VEHICLE_AUTO_CENTER"), Some("0"));
-        let ps = Settings { controls: "playstation".into(), ..Settings::default() }.environment(&layout());
+        let ps = Settings {
+            controls: "playstation".into(),
+            ..Settings::default()
+        }
+        .environment(&layout());
         assert_eq!(get(&ps, "LARP_CONTROLS"), Some("pad"));
         assert_eq!(get(&ps, "LARP_PROMPTS"), Some("playstation"));
         assert_eq!(get(&ps, "LARP_DS_TRIGGERS"), Some("1"));
@@ -528,12 +615,17 @@ mod tests {
     fn extra_variables_win_and_bad_lines_are_dropped() {
         let s = Settings {
             frame_rate: "120".into(),
-            extra_env: "# a comment\nLARP_FRAME_RATE=144\nnot a var\nBAD-NAME=1\n=empty\nLARP_X = y ".into(),
+            extra_env:
+                "# a comment\nLARP_FRAME_RATE=144\nnot a var\nBAD-NAME=1\n=empty\nLARP_X = y "
+                    .into(),
             ..Settings::default()
         };
         let env = s.environment(&layout());
         assert_eq!(get(&env, "LARP_FRAME_RATE"), Some("144"));
-        assert_eq!(env.iter().filter(|(k, _)| k == "LARP_FRAME_RATE").count(), 1);
+        assert_eq!(
+            env.iter().filter(|(k, _)| k == "LARP_FRAME_RATE").count(),
+            1
+        );
         assert_eq!(get(&env, "LARP_X"), Some("y"));
         assert_eq!(get(&env, "BAD-NAME"), None);
     }
@@ -542,22 +634,41 @@ mod tests {
     fn run_args_name_the_console_only_when_one_is_chosen() {
         let exe = Path::new("D:\\G\\game_scarlett_master.exe");
         let auto = Settings::default().run_args(exe);
-        assert_eq!(auto, ["run", "D:\\G\\game_scarlett_master.exe", "--execute"].map(OsString::from));
-        let x = Settings { console: "series-x".into(), ..Settings::default() }.run_args(exe);
+        assert_eq!(
+            auto,
+            ["run", "D:\\G\\game_scarlett_master.exe", "--execute"].map(OsString::from)
+        );
+        let x = Settings {
+            console: "series-x".into(),
+            ..Settings::default()
+        }
+        .run_args(exe);
         assert_eq!(x[3..], ["--console", "series-x"].map(OsString::from));
     }
 
     #[test]
     fn the_game_folder_or_its_executable_is_accepted() {
-        let s = |d: &str| Settings { game_dir: d.into(), ..Settings::default() };
-        assert_eq!(s("  \"D:\\Games\\GTA\\\"  ").game_exe(), Some(PathBuf::from("D:\\Games\\GTA").join(GAME_EXE)));
-        assert_eq!(s("D:\\Games\\GTA\\game_scarlett_master.exe").game_exe(), Some(PathBuf::from("D:\\Games\\GTA\\game_scarlett_master.exe")));
+        let s = |d: &str| Settings {
+            game_dir: d.into(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            s("  \"D:\\Games\\GTA\\\"  ").game_exe(),
+            Some(PathBuf::from("D:\\Games\\GTA").join(GAME_EXE))
+        );
+        assert_eq!(
+            s("D:\\Games\\GTA\\game_scarlett_master.exe").game_exe(),
+            Some(PathBuf::from("D:\\Games\\GTA\\game_scarlett_master.exe"))
+        );
         assert_eq!(s("\u{feff}  ").game_exe(), None);
     }
 
     #[test]
     fn caps_above_sixty_are_flagged() {
-        let s = |r: &str| Settings { frame_rate: r.into(), ..Settings::default() };
+        let s = |r: &str| Settings {
+            frame_rate: r.into(),
+            ..Settings::default()
+        };
         assert!(!s("").frame_rate_above_sixty());
         assert!(!s("60").frame_rate_above_sixty());
         assert!(s("120").frame_rate_above_sixty());
@@ -568,11 +679,23 @@ mod tests {
     fn the_layout_is_found_from_the_root_or_from_bin() {
         let root = Path::new("/L");
         let at_root = Layout::find(root, |p| p == Path::new("/L/bin/larp.exe"));
-        assert_eq!(at_root, Layout { root: root.into(), larp_exe: "/L/bin/larp.exe".into() });
+        assert_eq!(
+            at_root,
+            Layout {
+                root: root.into(),
+                larp_exe: "/L/bin/larp.exe".into()
+            }
+        );
         let in_bin = Layout::find(Path::new("/L/bin"), |p| p == Path::new("/L/bin/larp.exe"));
         assert_eq!(in_bin.root, PathBuf::from("/L"));
         let elsewhere = Layout::find(Path::new("/X"), |p| p == Path::new("/X/larp.exe"));
-        assert_eq!(elsewhere, Layout { root: "/X".into(), larp_exe: "/X/larp.exe".into() });
+        assert_eq!(
+            elsewhere,
+            Layout {
+                root: "/X".into(),
+                larp_exe: "/X/larp.exe".into()
+            }
+        );
     }
 
     #[test]

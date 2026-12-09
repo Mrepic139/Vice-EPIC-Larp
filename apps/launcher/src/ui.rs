@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontId, Layout, Margin, RichText, Sense, Stroke, Vec2, ViewportCommand,
+    self, Align, Color32, CornerRadius, FontId, Layout, Margin, RichText, Sense, Stroke, Vec2,
+    ViewportCommand,
 };
 
 use crate::config::{self, Choice, Layout as Paths, Settings};
@@ -102,7 +103,10 @@ impl App {
         #[cfg(not(feature = "preview"))]
         let page = Page::Play;
         Self {
-            saved: Settings { game_dir: "\u{0}".into(), ..settings.clone() },
+            saved: Settings {
+                game_dir: "\u{0}".into(),
+                ..settings.clone()
+            },
             settings,
             paths,
             card,
@@ -131,7 +135,9 @@ impl App {
         {
             let _ = std::fs::write(self.paths.game_dir_file(), format!("{dir}\r\n"));
         }
-        self.save_error = ini.err().map(|e| format!("launcher.ini could not be saved: {e}"));
+        self.save_error = ini
+            .err()
+            .map(|e| format!("launcher.ini could not be saved: {e}"));
         self.saved = self.settings.clone();
     }
 
@@ -170,7 +176,12 @@ impl App {
         let s = &mut self.settings;
         s.console = String::new();
         s.upscaler = card.recommended_upscaler().into();
-        s.upscaler_scale = if card.vram_mb >= gpu::SERIES_X_FROM_MB { "quality" } else { "balanced" }.into();
+        s.upscaler_scale = if card.vram_mb >= gpu::SERIES_X_FROM_MB {
+            "quality"
+        } else {
+            "balanced"
+        }
+        .into();
         s.frame_rate = match self.refresh_hz {
             Some(hz) if hz >= 120 => "120".into(),
             _ => "60".into(),
@@ -192,25 +203,45 @@ impl eframe::App for App {
             self.close_blocked = true;
         }
 
-        egui::Panel::left("nav").exact_size(232.0).resizable(false).frame(egui::Frame::new().fill(PANEL).inner_margin(Margin::same(16))).show(ui, |ui| {
-            self.nav(ui);
-        });
+        egui::Panel::left("nav")
+            .exact_size(232.0)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(PANEL)
+                    .inner_margin(Margin::same(16)),
+            )
+            .show(ui, |ui| {
+                self.nav(ui);
+            });
 
         egui::Panel::bottom("play_bar")
             .exact_size(84.0)
             .resizable(false)
-            .frame(egui::Frame::new().fill(PANEL).inner_margin(Margin::symmetric(24, 14)))
+            .frame(
+                egui::Frame::new()
+                    .fill(PANEL)
+                    .inner_margin(Margin::symmetric(24, 14)),
+            )
             .show(ui, |ui| self.play_bar(ui));
 
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(28, 22))).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.page {
-                Page::Play => self.play_page(ui),
-                Page::Graphics => self.graphics_page(ui),
-                Page::Controls => self.controls_page(ui),
-                Page::Tools => self.tools_page(ui),
-                Page::About => self.about_page(ui),
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(BG)
+                    .inner_margin(Margin::symmetric(28, 22)),
+            )
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| match self.page {
+                        Page::Play => self.play_page(ui),
+                        Page::Graphics => self.graphics_page(ui),
+                        Page::Controls => self.controls_page(ui),
+                        Page::Tools => self.tools_page(ui),
+                        Page::About => self.about_page(ui),
+                    });
             });
-        });
 
         self.save_if_changed();
     }
@@ -225,7 +256,8 @@ impl App {
         for (page, icon, name) in PAGES {
             let selected = self.page == page;
             let colour = if selected { TEXT } else { WEAK };
-            let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+            let (rect, r) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
             let fill = if selected {
                 CARD
             } else if r.hovered() {
@@ -236,12 +268,32 @@ impl App {
             let p = ui.painter();
             p.rect_filled(rect, 10.0, fill);
             if selected {
-                p.rect_stroke(rect, 10.0, Stroke::new(1.0, CARD_EDGE), egui::StrokeKind::Inside);
-                let bar = egui::Rect::from_min_size(rect.left_top() + Vec2::new(0.0, 9.0), Vec2::new(3.0, rect.height() - 18.0));
+                p.rect_stroke(
+                    rect,
+                    10.0,
+                    Stroke::new(1.0, CARD_EDGE),
+                    egui::StrokeKind::Inside,
+                );
+                let bar = egui::Rect::from_min_size(
+                    rect.left_top() + Vec2::new(0.0, 9.0),
+                    Vec2::new(3.0, rect.height() - 18.0),
+                );
                 p.rect_filled(bar, 2.0, ACCENT);
             }
-            paint_icon(p, icon, rect.left_center() + Vec2::new(26.0, 0.0), 16.0, if selected { ACCENT } else { colour });
-            p.text(rect.left_center() + Vec2::new(48.0, 0.0), egui::Align2::LEFT_CENTER, name, FontId::proportional(16.0), colour);
+            paint_icon(
+                p,
+                icon,
+                rect.left_center() + Vec2::new(26.0, 0.0),
+                16.0,
+                if selected { ACCENT } else { colour },
+            );
+            p.text(
+                rect.left_center() + Vec2::new(48.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                name,
+                FontId::proportional(16.0),
+                colour,
+            );
             let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
             if r.clicked() {
                 self.page = page;
@@ -249,7 +301,11 @@ impl App {
             ui.add_space(4.0);
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.label(RichText::new(format!("Launcher {}", env!("CARGO_PKG_VERSION"))).size(11.0).color(WEAK));
+            ui.label(
+                RichText::new(format!("Launcher {}", env!("CARGO_PKG_VERSION")))
+                    .size(11.0)
+                    .color(WEAK),
+            );
             if let Some(card) = &self.card {
                 let (colour, vendor) = vendor_colour(card);
                 ui.horizontal(|ui| {
@@ -317,8 +373,14 @@ impl App {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 110.0;
-                ui.add(egui::TextEdit::singleline(&mut self.settings.game_dir).desired_width(w).hint_text("D:\\Games\\...\\Content"));
-                if ui.add(egui::Button::new("Browse...").min_size(Vec2::new(100.0, 28.0))).clicked()
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.game_dir)
+                        .desired_width(w)
+                        .hint_text("D:\\Games\\...\\Content"),
+                );
+                if ui
+                    .add(egui::Button::new("Browse...").min_size(Vec2::new(100.0, 28.0)))
+                    .clicked()
                     && let Some(dir) = pick_folder()
                 {
                     self.settings.game_dir = dir.to_string_lossy().into_owned();
@@ -331,51 +393,91 @@ impl App {
                 None => bad_line(ui, "No folder picked yet"),
             }
             if !self.paths.larp_exe.is_file() {
-                bad_line(ui, &format!("{} is missing: keep LarpCity.exe in the Larp folder next to bin\\", self.paths.larp_exe.display()));
+                bad_line(
+                    ui,
+                    &format!(
+                        "{} is missing: keep LarpCity.exe in the Larp folder next to bin\\",
+                        self.paths.larp_exe.display()
+                    ),
+                );
             }
         });
 
-        card(ui, "Your system", |ui| {
-            match &self.card {
-                Some(c) => {
-                    ui.horizontal(|ui| {
-                        let (colour, vendor) = vendor_colour(c);
-                        badge(ui, vendor, colour);
-                        if let Some(generation) = c.amd_generation() {
-                            badge(ui, generation, ACCENT_2);
-                        }
-                        ui.label(RichText::new(c.summary()).color(TEXT));
-                    });
-                    ui.add_space(4.0);
-                    let hz = self.refresh_hz.map_or_else(|| "unknown".into(), |hz| format!("{hz} Hz"));
-                    ui.label(RichText::new(format!(
+        card(ui, "Your system", |ui| match &self.card {
+            Some(c) => {
+                ui.horizontal(|ui| {
+                    let (colour, vendor) = vendor_colour(c);
+                    badge(ui, vendor, colour);
+                    if let Some(generation) = c.amd_generation() {
+                        badge(ui, generation, ACCENT_2);
+                    }
+                    ui.label(RichText::new(c.summary()).color(TEXT));
+                });
+                ui.add_space(4.0);
+                let hz = self
+                    .refresh_hz
+                    .map_or_else(|| "unknown".into(), |hz| format!("{hz} Hz"));
+                ui.label(
+                    RichText::new(format!(
                         "Display: {hz}   ·   Recommended console: {}",
                         config::label(config::CONSOLES, c.recommended_console())
                     ))
-                    .color(WEAK));
-                    for note in c.notes() {
-                        ui.label(RichText::new(format!("•  {note}")).size(13.0).color(WEAK));
-                    }
-                    ui.add_space(6.0);
-                    if ui.button("Use recommended settings").on_hover_text("Console by memory, the card's upscaler, a frame cap that fits your display").clicked() {
+                    .color(WEAK),
+                );
+                for note in c.notes() {
+                    ui.label(RichText::new(format!("•  {note}")).size(13.0).color(WEAK));
+                }
+                ui.add_space(6.0);
+                if ui.button("Use recommended settings").on_hover_text("Console by memory, the card's upscaler, a frame cap that fits your display").clicked() {
                         self.apply_recommended();
                     }
-                }
-                None => warn_line(ui, "No DirectX 12 card was found. The game needs one with shader model 6.6 and ray tracing."),
             }
+            None => warn_line(
+                ui,
+                "No DirectX 12 card was found. The game needs one with shader model 6.6 and ray tracing.",
+            ),
         });
 
         card(ui, "This session", |ui| {
-            egui::Grid::new("session").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
-                row(ui, "Console", "session_console", &mut self.settings.console, config::CONSOLES);
-                row(ui, "Controls", "session_controls", &mut self.settings.controls, config::CONTROLS);
-                row(ui, "Frame-rate cap", "session_fps", &mut self.settings.frame_rate, config::FRAME_RATES);
-            });
+            egui::Grid::new("session")
+                .num_columns(2)
+                .spacing([24.0, 10.0])
+                .show(ui, |ui| {
+                    row(
+                        ui,
+                        "Console",
+                        "session_console",
+                        &mut self.settings.console,
+                        config::CONSOLES,
+                    );
+                    row(
+                        ui,
+                        "Controls",
+                        "session_controls",
+                        &mut self.settings.controls,
+                        config::CONTROLS,
+                    );
+                    row(
+                        ui,
+                        "Frame-rate cap",
+                        "session_fps",
+                        &mut self.settings.frame_rate,
+                        config::FRAME_RATES,
+                    );
+                });
             ui.add_space(4.0);
-            ui.checkbox(&mut self.settings.minimize_while_playing, "Minimize the launcher while playing");
+            ui.checkbox(
+                &mut self.settings.minimize_while_playing,
+                "Minimize the launcher while playing",
+            );
         });
 
-        let lines = self.game.lines.lock().map(|l| l.iter().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        let lines = self
+            .game
+            .lines
+            .lock()
+            .map(|l| l.iter().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
         if !lines.is_empty() {
             card(ui, "Game output", |ui| {
                 ui.horizontal(|ui| {
@@ -391,33 +493,72 @@ impl App {
                     ui.label(RichText::new(format!("{} lines", lines.len())).color(WEAK));
                 });
                 if self.show_output {
-                    egui::ScrollArea::vertical().max_height(260.0).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
-                        for line in &lines {
-                            ui.label(RichText::new(line).font(FontId::monospace(12.0)).color(line_colour(line)));
-                        }
-                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(260.0)
+                        .stick_to_bottom(true)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for line in &lines {
+                                ui.label(
+                                    RichText::new(line)
+                                        .font(FontId::monospace(12.0))
+                                        .color(line_colour(line)),
+                                );
+                            }
+                        });
                 }
             });
         }
     }
 
     fn graphics_page(&mut self, ui: &mut egui::Ui) {
-        header(ui, "Graphics", "\"F10 menu decides\" keeps what you set in game; anything else wins over it at every start.");
+        header(
+            ui,
+            "Graphics",
+            "\"F10 menu decides\" keeps what you set in game; anything else wins over it at every start.",
+        );
 
         card(ui, "Display", |ui| {
-            egui::Grid::new("display").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
-                row(ui, "Window", "display_mode", &mut self.settings.display_mode, config::DISPLAY_MODES);
-                row(ui, "Resolution", "resolution", &mut self.settings.resolution, config::RESOLUTIONS);
-            });
+            egui::Grid::new("display")
+                .num_columns(2)
+                .spacing([24.0, 10.0])
+                .show(ui, |ui| {
+                    row(
+                        ui,
+                        "Window",
+                        "display_mode",
+                        &mut self.settings.display_mode,
+                        config::DISPLAY_MODES,
+                    );
+                    row(
+                        ui,
+                        "Resolution",
+                        "resolution",
+                        &mut self.settings.resolution,
+                        config::RESOLUTIONS,
+                    );
+                });
             ui.add_space(4.0);
             ui.checkbox(&mut self.settings.hdr, "HDR10 (when Windows HDR is on)");
-            ui.checkbox(&mut self.settings.no_tearing, "No tearing (turn on if you see a tear band; leave off for VRR)");
+            ui.checkbox(
+                &mut self.settings.no_tearing,
+                "No tearing (turn on if you see a tear band; leave off for VRR)",
+            );
         });
 
         card(ui, "Frame rate", |ui| {
-            egui::Grid::new("fps").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
-                row(ui, "Frame-rate cap", "frame_rate", &mut self.settings.frame_rate, config::FRAME_RATES);
-            });
+            egui::Grid::new("fps")
+                .num_columns(2)
+                .spacing([24.0, 10.0])
+                .show(ui, |ui| {
+                    row(
+                        ui,
+                        "Frame-rate cap",
+                        "frame_rate",
+                        &mut self.settings.frame_rate,
+                        config::FRAME_RATES,
+                    );
+                });
             if let Some(hz) = self.refresh_hz {
                 ui.label(RichText::new(format!("Your display runs at {hz} Hz.")).color(WEAK));
             }
@@ -427,54 +568,120 @@ impl App {
                     "Above 60 is past what the game was made for. V2's frame clock and display modes follow the cap; if physics or animation act up, go back to 60. Pair it with frame generation for smooth 120+.",
                 );
             }
-            ui.checkbox(&mut self.settings.even_pacing, "Even frame pacing (steadier with frame generation)");
+            ui.checkbox(
+                &mut self.settings.even_pacing,
+                "Even frame pacing (steadier with frame generation)",
+            );
         });
 
         card(ui, "Upscaling and frame generation", |ui| {
-            egui::Grid::new("upscale").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
-                row(ui, "Upscaler", "upscaler", &mut self.settings.upscaler, config::UPSCALERS);
-                row(ui, "Render size", "upscaler_scale", &mut self.settings.upscaler_scale, config::UPSCALER_SCALES);
-                row(ui, "Frame generation", "frame_generation", &mut self.settings.frame_generation, config::FRAME_GENERATIONS);
-                row(ui, "Frame generator", "frame_generator", &mut self.settings.frame_generator, config::FRAME_GENERATORS);
-            });
+            egui::Grid::new("upscale")
+                .num_columns(2)
+                .spacing([24.0, 10.0])
+                .show(ui, |ui| {
+                    row(
+                        ui,
+                        "Upscaler",
+                        "upscaler",
+                        &mut self.settings.upscaler,
+                        config::UPSCALERS,
+                    );
+                    row(
+                        ui,
+                        "Render size",
+                        "upscaler_scale",
+                        &mut self.settings.upscaler_scale,
+                        config::UPSCALER_SCALES,
+                    );
+                    row(
+                        ui,
+                        "Frame generation",
+                        "frame_generation",
+                        &mut self.settings.frame_generation,
+                        config::FRAME_GENERATIONS,
+                    );
+                    row(
+                        ui,
+                        "Frame generator",
+                        "frame_generator",
+                        &mut self.settings.frame_generator,
+                        config::FRAME_GENERATORS,
+                    );
+                });
             if let Some(c) = &self.card
                 && c.vendor == gpu::AMD
                 && self.settings.upscaler == "dlss"
             {
                 warn_line(ui, "DLSS needs an NVIDIA card; on your AMD card pick FSR.");
             }
-            if !matches!(self.settings.frame_generation.as_str(), "" | "off") && self.settings.upscaler == "off" {
+            if !matches!(self.settings.frame_generation.as_str(), "" | "off")
+                && self.settings.upscaler == "off"
+            {
                 warn_line(ui, "Frame generation needs DLSS, FSR or DittoSR upscaling.");
             }
         });
 
         card(ui, "Start-up", |ui| {
-            egui::Grid::new("startup").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
-                row(ui, "Shader compile threads", "threads", &mut self.settings.compile_threads, config::COMPILE_THREADS);
-            });
+            egui::Grid::new("startup")
+                .num_columns(2)
+                .spacing([24.0, 10.0])
+                .show(ui, |ui| {
+                    row(
+                        ui,
+                        "Shader compile threads",
+                        "threads",
+                        &mut self.settings.compile_threads,
+                        config::COMPILE_THREADS,
+                    );
+                });
             ui.checkbox(&mut self.settings.skip_intro, "Skip the intro movie");
         });
     }
 
     fn controls_page(&mut self, ui: &mut egui::Ui) {
-        header(ui, "Controls", "Keyboard and mouse, or a controller with matching button prompts.");
+        header(
+            ui,
+            "Controls",
+            "Keyboard and mouse, or a controller with matching button prompts.",
+        );
         card(ui, "Input", |ui| {
-            egui::Grid::new("input").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
-                row(ui, "Play with", "controls", &mut self.settings.controls, config::CONTROLS);
-            });
+            egui::Grid::new("input")
+                .num_columns(2)
+                .spacing([24.0, 10.0])
+                .show(ui, |ui| {
+                    row(
+                        ui,
+                        "Play with",
+                        "controls",
+                        &mut self.settings.controls,
+                        config::CONTROLS,
+                    );
+                });
             ui.add_space(4.0);
             match self.settings.controls.as_str() {
                 "kbm" => {
                     ui.checkbox(&mut self.settings.direct_mouse, "Direct 1:1 mouse camera");
-                    ui.checkbox(&mut self.settings.keyboard_driving, "Keyboard driving (W/S gas and brake, A/D steer)");
-                    ui.checkbox(&mut self.settings.vehicle_auto_center, "Vehicle camera re-centers by itself");
+                    ui.checkbox(
+                        &mut self.settings.keyboard_driving,
+                        "Keyboard driving (W/S gas and brake, A/D steer)",
+                    );
+                    ui.checkbox(
+                        &mut self.settings.vehicle_auto_center,
+                        "Vehicle camera re-centers by itself",
+                    );
                 }
                 "playstation" => {
-                    ui.checkbox(&mut self.settings.adaptive_triggers, "DualSense adaptive triggers and light bar");
+                    ui.checkbox(
+                        &mut self.settings.adaptive_triggers,
+                        "DualSense adaptive triggers and light bar",
+                    );
                     ui.label(RichText::new("DualSense and DualShock 4 work over USB and Bluetooth; no DS4Windows needed.").color(WEAK));
                 }
                 "xbox" => {
-                    ui.label(RichText::new("Pure controller mode: the mouse cursor stays free.").color(WEAK));
+                    ui.label(
+                        RichText::new("Pure controller mode: the mouse cursor stays free.")
+                            .color(WEAK),
+                    );
                 }
                 _ => {
                     ui.label(RichText::new("The F10 menu's Controls tab decides (keyboard and mouse until a controller is used).").color(WEAK));
@@ -487,18 +694,24 @@ impl App {
             }
         });
         card(ui, "In game", |ui| {
-            egui::Grid::new("keys").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
-                for (key, what) in [
-                    ("F10", "Settings menu (graphics, controls, console, frame rate)"),
-                    ("F9", "Overlay: frame rate, frame times, memory"),
-                    ("F7", "First-person camera"),
-                    ("Alt + Enter", "Fullscreen on and off"),
-                ] {
-                    ui.label(RichText::new(key).strong().color(ACCENT));
-                    ui.label(RichText::new(what).color(TEXT));
-                    ui.end_row();
-                }
-            });
+            egui::Grid::new("keys")
+                .num_columns(2)
+                .spacing([24.0, 6.0])
+                .show(ui, |ui| {
+                    for (key, what) in [
+                        (
+                            "F10",
+                            "Settings menu (graphics, controls, console, frame rate)",
+                        ),
+                        ("F9", "Overlay: frame rate, frame times, memory"),
+                        ("F7", "First-person camera"),
+                        ("Alt + Enter", "Fullscreen on and off"),
+                    ] {
+                        ui.label(RichText::new(key).strong().color(ACCENT));
+                        ui.label(RichText::new(what).color(TEXT));
+                        ui.end_row();
+                    }
+                });
         });
     }
 
@@ -512,19 +725,41 @@ impl App {
 
         card(ui, "Check", |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(!busy, egui::Button::new("Check folders")).on_hover_text("larp.exe config").clicked() {
+                if ui
+                    .add_enabled(!busy, egui::Button::new("Check folders"))
+                    .on_hover_text("larp.exe config")
+                    .clicked()
+                {
                     let (p, e) = (paths.clone(), env.clone());
-                    self.tool.spawn("larp.exe config", wake.clone(), move || run::capture(&p.larp_exe, &["config".into()], &e, &p.root).1);
+                    self.tool.spawn("larp.exe config", wake.clone(), move || {
+                        run::capture(&p.larp_exe, &["config".into()], &e, &p.root).1
+                    });
                 }
-                if ui.add_enabled(!busy && exe.is_some(), egui::Button::new("Which console fits my card")).on_hover_text("larp.exe setup --dry-run").clicked()
+                if ui
+                    .add_enabled(
+                        !busy && exe.is_some(),
+                        egui::Button::new("Which console fits my card"),
+                    )
+                    .on_hover_text("larp.exe setup --dry-run")
+                    .clicked()
                     && let Some(exe) = exe.clone()
                 {
                     let (p, e) = (paths.clone(), env.clone());
-                    self.tool.spawn("larp.exe setup --dry-run", wake.clone(), move || {
-                        run::capture(&p.larp_exe, &["setup".into(), exe.into_os_string(), "--dry-run".into()], &e, &p.root).1
-                    });
+                    self.tool
+                        .spawn("larp.exe setup --dry-run", wake.clone(), move || {
+                            run::capture(
+                                &p.larp_exe,
+                                &["setup".into(), exe.into_os_string(), "--dry-run".into()],
+                                &e,
+                                &p.root,
+                            )
+                            .1
+                        });
                 }
-                if ui.add_enabled(!busy, egui::Button::new("Zip logs for a report")).clicked() {
+                if ui
+                    .add_enabled(!busy, egui::Button::new("Zip logs for a report"))
+                    .clicked()
+                {
                     let (p, e) = (paths.clone(), env.clone());
                     self.tool.spawn("larp.exe zip-logs", wake.clone(), move || {
                         let out = run::capture(&p.larp_exe, &["zip-logs".into()], &e, &p.root).1;
@@ -539,7 +774,12 @@ impl App {
 
         card(ui, "Folders", |ui| {
             ui.horizontal_wrapped(|ui| {
-                for (name, dir) in [("Logs", paths.logs()), ("Cache", paths.cache()), ("Data and saves", paths.data()), ("Larp folder", paths.root.clone())] {
+                for (name, dir) in [
+                    ("Logs", paths.logs()),
+                    ("Cache", paths.cache()),
+                    ("Data and saves", paths.data()),
+                    ("Larp folder", paths.root.clone()),
+                ] {
                     if ui.button(format!("Open {name}")).clicked() {
                         let _ = std::fs::create_dir_all(&dir);
                         run::open(&dir);
@@ -548,19 +788,44 @@ impl App {
             });
             ui.add_space(6.0);
             if !self.confirm_clear {
-                if ui.add_enabled(!busy && !self.game.phase().busy(), egui::Button::new("Clear cache...")).on_hover_text("The documented fix after a driver or larp update that keeps crashing").clicked() {
+                if ui
+                    .add_enabled(
+                        !busy && !self.game.phase().busy(),
+                        egui::Button::new("Clear cache..."),
+                    )
+                    .on_hover_text(
+                        "The documented fix after a driver or larp update that keeps crashing",
+                    )
+                    .clicked()
+                {
                     self.confirm_clear = true;
                 }
             } else {
-                warn_line(ui, "This deletes Larp\\cache. The next start compiles every shader again (several minutes). Saves and settings are in data\\ and stay.");
+                warn_line(
+                    ui,
+                    "This deletes Larp\\cache. The next start compiles every shader again (several minutes). Saves and settings are in data\\ and stay.",
+                );
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(RichText::new("Delete the cache").color(Color32::WHITE)).fill(BAD)).clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Delete the cache").color(Color32::WHITE),
+                            )
+                            .fill(BAD),
+                        )
+                        .clicked()
+                    {
                         self.confirm_clear = false;
                         let cache = paths.cache();
-                        self.tool.spawn("Clear cache", wake.clone(), move || match run::empty_dir(&cache) {
-                            (n, None) => format!("Deleted {n} entries from {}.", cache.display()),
-                            (n, Some(e)) => format!("Deleted {n} entries; stopped at {e}"),
-                        });
+                        self.tool
+                            .spawn("Clear cache", wake.clone(), move || {
+                                match run::empty_dir(&cache) {
+                                    (n, None) => {
+                                        format!("Deleted {n} entries from {}.", cache.display())
+                                    }
+                                    (n, Some(e)) => format!("Deleted {n} entries; stopped at {e}"),
+                                }
+                            });
                     }
                     if ui.button("Keep it").clicked() {
                         self.confirm_clear = false;
@@ -572,22 +837,45 @@ impl App {
         let nvidia = self.card.as_ref().is_some_and(|c| c.vendor == gpu::NVIDIA);
         card(ui, "Fixes (need Administrator)", |ui| {
             if nvidia {
-                let mb = if self.card.as_ref().is_some_and(|c| c.vram_mb >= 11 * 1024) { 2048 } else { 1024 };
-                if ui.add_enabled(!busy, egui::Button::new(format!("Fix NVIDIA shader heap ({mb} MiB)"))).on_hover_text("Prevents 0x887A0005 device-lost crashes").clicked() {
+                let mb = if self.card.as_ref().is_some_and(|c| c.vram_mb >= 11 * 1024) {
+                    2048
+                } else {
+                    1024
+                };
+                if ui
+                    .add_enabled(
+                        !busy,
+                        egui::Button::new(format!("Fix NVIDIA shader heap ({mb} MiB)")),
+                    )
+                    .on_hover_text("Prevents 0x887A0005 device-lost crashes")
+                    .clicked()
+                {
                     let p = paths.clone();
                     let e = env.clone();
-                    self.tool.spawn("NVIDIA shader heap", wake.clone(), move || {
-                        let larp = p.larp_exe.to_string_lossy().into_owned();
-                        let ran = elevated(&larp, &format!("nv-profile --mb {mb}"), &p.root);
-                        let check = run::capture(&p.larp_exe, &["nv-profile".into()], &e, &p.root).1;
-                        format!("{ran}\n\n{check}")
-                    });
+                    self.tool
+                        .spawn("NVIDIA shader heap", wake.clone(), move || {
+                            let larp = p.larp_exe.to_string_lossy().into_owned();
+                            let ran = elevated(&larp, &format!("nv-profile --mb {mb}"), &p.root);
+                            let check =
+                                run::capture(&p.larp_exe, &["nv-profile".into()], &e, &p.root).1;
+                            format!("{ran}\n\n{check}")
+                        });
                 }
             } else {
-                ui.label(RichText::new("The NVIDIA shader heap fix is only for NVIDIA cards.").color(WEAK));
+                ui.label(
+                    RichText::new("The NVIDIA shader heap fix is only for NVIDIA cards.")
+                        .color(WEAK),
+                );
             }
             let pipelines = paths.cache().join("pipelines");
-            if ui.add_enabled(!busy, egui::Button::new("Windows Defender: skip scanning cache\\pipelines")).on_hover_text("The first start writes about 75,000 small files there").clicked() {
+            if ui
+                .add_enabled(
+                    !busy,
+                    egui::Button::new("Windows Defender: skip scanning cache\\pipelines"),
+                )
+                .on_hover_text("The first start writes about 75,000 small files there")
+                .clicked()
+            {
                 let p = paths.clone();
                 self.tool.spawn("Defender exclusion", wake.clone(), move || {
                     let _ = std::fs::create_dir_all(&pipelines);
@@ -599,26 +887,55 @@ impl App {
         });
 
         card(ui, "Advanced", |ui| {
-            egui::Grid::new("adv").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
-                row(ui, "Language", "language", &mut self.settings.language, config::LANGUAGES);
-            });
+            egui::Grid::new("adv")
+                .num_columns(2)
+                .spacing([24.0, 10.0])
+                .show(ui, |ui| {
+                    row(
+                        ui,
+                        "Language",
+                        "language",
+                        &mut self.settings.language,
+                        config::LANGUAGES,
+                    );
+                });
             ui.add_space(6.0);
             ui.label(RichText::new("More variables for larp.exe, one NAME=value a line (they win over the pages above):").color(WEAK));
-            ui.add(egui::TextEdit::multiline(&mut self.settings.extra_env).font(egui::TextStyle::Monospace).desired_rows(4).desired_width(f32::INFINITY).hint_text("LARP_HDR_PAPER_WHITE=200"));
+            ui.add(
+                egui::TextEdit::multiline(&mut self.settings.extra_env)
+                    .font(egui::TextStyle::Monospace)
+                    .desired_rows(4)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("LARP_HDR_PAPER_WHITE=200"),
+            );
         });
 
         let (title, output) = self.tool.snapshot();
         if !title.is_empty() {
             card(ui, &title, |ui| {
-                egui::ScrollArea::vertical().max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(output).font(FontId::monospace(12.0)).color(TEXT)).selectable(true));
-                });
+                egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(output)
+                                    .font(FontId::monospace(12.0))
+                                    .color(TEXT),
+                            )
+                            .selectable(true),
+                        );
+                    });
             });
         }
     }
 
     fn about_page(&mut self, ui: &mut egui::Ui) {
-        header(ui, "About", "LarpCity V2: an unofficial build of LarpCity tuned for AMD Radeon, with a launcher.");
+        header(
+            ui,
+            "About",
+            "LarpCity V2: an unofficial build of LarpCity tuned for AMD Radeon, with a launcher.",
+        );
         card(ui, "What V2 adds", |ui| {
             for line in [
                 "RX 9000 (RDNA 4) support: the larp-amd fixes for amdxc64 shader crashes, page faults after tile copies and the frame-rate collapse after respawn at 4K.",
@@ -662,7 +979,9 @@ fn elevated(_program: &str, _params: &str, _dir: &std::path::Path) -> String {
 
 #[cfg(windows)]
 fn pick_folder() -> Option<std::path::PathBuf> {
-    rfd::FileDialog::new().set_title("Pick the game folder (game_scarlett_master.exe)").pick_folder()
+    rfd::FileDialog::new()
+        .set_title("Pick the game folder (game_scarlett_master.exe)")
+        .pick_folder()
 }
 
 #[cfg(not(windows))]
@@ -725,10 +1044,26 @@ fn logo(ui: &mut egui::Ui) {
     let base = rect.right_bottom() - Vec2::new(14.0, 10.0);
     for (i, h) in [14.0, 24.0, 18.0, 30.0, 12.0].iter().enumerate() {
         let x = base.x - (5 - i) as f32 * 9.0;
-        p.rect_filled(egui::Rect::from_min_max(egui::pos2(x, base.y - h), egui::pos2(x + 7.0, base.y)), 1.0, Color32::from_black_alpha(70));
+        p.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(x, base.y - h), egui::pos2(x + 7.0, base.y)),
+            1.0,
+            Color32::from_black_alpha(70),
+        );
     }
-    p.text(rect.left_center() + Vec2::new(14.0, -8.0), egui::Align2::LEFT_CENTER, "LARPCITY", FontId::proportional(24.0), Color32::WHITE);
-    p.text(rect.left_center() + Vec2::new(15.0, 16.0), egui::Align2::LEFT_CENTER, "V2  ·  AMD EDITION", FontId::proportional(11.0), Color32::from_white_alpha(220));
+    p.text(
+        rect.left_center() + Vec2::new(14.0, -8.0),
+        egui::Align2::LEFT_CENTER,
+        "LARPCITY",
+        FontId::proportional(24.0),
+        Color32::WHITE,
+    );
+    p.text(
+        rect.left_center() + Vec2::new(15.0, 16.0),
+        egui::Align2::LEFT_CENTER,
+        "V2  ·  AMD EDITION",
+        FontId::proportional(11.0),
+        Color32::from_white_alpha(220),
+    );
 }
 
 /// A rounded rectangle filled left to right from `a` to `b`.
@@ -742,10 +1077,23 @@ fn gradient(p: &egui::Painter, rect: egui::Rect, a: Color32, b: Color32, radius:
         let x0 = egui::lerp(inner.x_range(), t0);
         let x1 = egui::lerp(inner.x_range(), t1);
         let colour = lerp_colour(a, b, (t0 + t1) / 2.0);
-        p.rect_filled(egui::Rect::from_x_y_ranges(x0..=x1 + 0.5, rect.y_range()), 0.0, colour);
+        p.rect_filled(
+            egui::Rect::from_x_y_ranges(x0..=x1 + 0.5, rect.y_range()),
+            0.0,
+            colour,
+        );
     }
     let right = egui::Rect::from_x_y_ranges(inner.max.x..=rect.max.x, rect.y_range());
-    p.rect_filled(right, CornerRadius { nw: 0, sw: 0, ne: radius as u8, se: radius as u8 }, b);
+    p.rect_filled(
+        right,
+        CornerRadius {
+            nw: 0,
+            sw: 0,
+            ne: radius as u8,
+            se: radius as u8,
+        },
+        b,
+    );
 }
 
 fn lerp_colour(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -755,20 +1103,55 @@ fn lerp_colour(a: Color32, b: Color32, t: f32) -> Color32 {
 
 fn play_button(ui: &mut egui::Ui, ready: bool) -> egui::Response {
     let size = Vec2::new(200.0, 54.0);
-    let (rect, response) = ui.allocate_exact_size(size, if ready { Sense::click() } else { Sense::hover() });
+    let (rect, response) = ui.allocate_exact_size(
+        size,
+        if ready {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
     let p = ui.painter();
     if ready {
         let lift = if response.hovered() { 1.0 } else { 0.0 };
-        p.rect_filled(rect.translate(Vec2::new(0.0, 3.0)), 14.0, Color32::from_black_alpha(90));
+        p.rect_filled(
+            rect.translate(Vec2::new(0.0, 3.0)),
+            14.0,
+            Color32::from_black_alpha(90),
+        );
         let rect = rect.translate(Vec2::new(0.0, -lift));
         gradient(p, rect, ACCENT, ACCENT_2, 14.0);
-        paint_icon(p, Icon::Play, rect.center() - Vec2::new(38.0, 0.0), 18.0, Color32::WHITE);
-        p.text(rect.center() + Vec2::new(12.0, 0.0), egui::Align2::CENTER_CENTER, "PLAY", FontId::proportional(22.0), Color32::WHITE);
+        paint_icon(
+            p,
+            Icon::Play,
+            rect.center() - Vec2::new(38.0, 0.0),
+            18.0,
+            Color32::WHITE,
+        );
+        p.text(
+            rect.center() + Vec2::new(12.0, 0.0),
+            egui::Align2::CENTER_CENTER,
+            "PLAY",
+            FontId::proportional(22.0),
+            Color32::WHITE,
+        );
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         p.rect_filled(rect, 14.0, Color32::from_rgb(40, 45, 58));
-        paint_icon(p, Icon::Play, rect.center() - Vec2::new(38.0, 0.0), 18.0, WEAK);
-        p.text(rect.center() + Vec2::new(12.0, 0.0), egui::Align2::CENTER_CENTER, "PLAY", FontId::proportional(22.0), WEAK);
+        paint_icon(
+            p,
+            Icon::Play,
+            rect.center() - Vec2::new(38.0, 0.0),
+            18.0,
+            WEAK,
+        );
+        p.text(
+            rect.center() + Vec2::new(12.0, 0.0),
+            egui::Align2::CENTER_CENTER,
+            "PLAY",
+            FontId::proportional(22.0),
+            WEAK,
+        );
         response.on_hover_text("Pick the game folder first")
     }
 }
@@ -776,11 +1159,32 @@ fn play_button(ui: &mut egui::Ui, ready: bool) -> egui::Response {
 fn stop_button(ui: &mut egui::Ui) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(170.0, 54.0), Sense::click());
     let p = ui.painter();
-    let fill = if response.hovered() { Color32::from_rgb(52, 58, 76) } else { Color32::from_rgb(40, 45, 58) };
+    let fill = if response.hovered() {
+        Color32::from_rgb(52, 58, 76)
+    } else {
+        Color32::from_rgb(40, 45, 58)
+    };
     p.rect_filled(rect, 14.0, fill);
-    p.rect_stroke(rect, 14.0, Stroke::new(1.0, BAD.linear_multiply(0.8)), egui::StrokeKind::Inside);
-    paint_icon(p, Icon::Stop, rect.center() - Vec2::new(34.0, 0.0), 14.0, BAD);
-    p.text(rect.center() + Vec2::new(12.0, 0.0), egui::Align2::CENTER_CENTER, "STOP", FontId::proportional(20.0), TEXT);
+    p.rect_stroke(
+        rect,
+        14.0,
+        Stroke::new(1.0, BAD.linear_multiply(0.8)),
+        egui::StrokeKind::Inside,
+    );
+    paint_icon(
+        p,
+        Icon::Stop,
+        rect.center() - Vec2::new(34.0, 0.0),
+        14.0,
+        BAD,
+    );
+    p.text(
+        rect.center() + Vec2::new(12.0, 0.0),
+        egui::Align2::CENTER_CENTER,
+        "STOP",
+        FontId::proportional(20.0),
+        TEXT,
+    );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -791,17 +1195,29 @@ fn paint_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, size: f32, colour: C
     let thin = Stroke::new((size / 9.0).max(1.4), colour);
     match icon {
         Icon::Play => {
-            let pts = vec![pos2(c.x - h * 0.7, c.y - h), pos2(c.x + h, c.y), pos2(c.x - h * 0.7, c.y + h)];
+            let pts = vec![
+                pos2(c.x - h * 0.7, c.y - h),
+                pos2(c.x + h, c.y),
+                pos2(c.x - h * 0.7, c.y + h),
+            ];
             p.add(Shape::convex_polygon(pts, colour, Stroke::NONE));
         }
         Icon::Stop => {
-            p.rect_filled(egui::Rect::from_center_size(c, vec2(size, size)), 2.0, colour);
+            p.rect_filled(
+                egui::Rect::from_center_size(c, vec2(size, size)),
+                2.0,
+                colour,
+            );
         }
         Icon::Display => {
-            let screen = egui::Rect::from_center_size(c - vec2(0.0, h * 0.2), vec2(size, size * 0.66));
+            let screen =
+                egui::Rect::from_center_size(c - vec2(0.0, h * 0.2), vec2(size, size * 0.66));
             p.rect_stroke(screen, 2.0, thin, egui::StrokeKind::Middle);
             p.line_segment([pos2(c.x, screen.max.y), pos2(c.x, c.y + h)], thin);
-            p.line_segment([pos2(c.x - h * 0.5, c.y + h), pos2(c.x + h * 0.5, c.y + h)], thin);
+            p.line_segment(
+                [pos2(c.x - h * 0.5, c.y + h), pos2(c.x + h * 0.5, c.y + h)],
+                thin,
+            );
         }
         Icon::Pad => {
             let body = egui::Rect::from_center_size(c, vec2(size * 1.15, size * 0.7));
@@ -826,18 +1242,35 @@ fn paint_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, size: f32, colour: C
         }
         Icon::Check => {
             let s = Stroke::new((size / 6.0).max(1.6), colour);
-            p.line(vec![pos2(c.x - h * 0.8, c.y), pos2(c.x - h * 0.2, c.y + h * 0.6), pos2(c.x + h * 0.85, c.y - h * 0.6)], s);
+            p.line(
+                vec![
+                    pos2(c.x - h * 0.8, c.y),
+                    pos2(c.x - h * 0.2, c.y + h * 0.6),
+                    pos2(c.x + h * 0.85, c.y - h * 0.6),
+                ],
+                s,
+            );
         }
         Icon::Cross => {
             let s = Stroke::new((size / 6.0).max(1.6), colour);
             p.line_segment([c - vec2(h * 0.7, h * 0.7), c + vec2(h * 0.7, h * 0.7)], s);
-            p.line_segment([c + vec2(-h * 0.7, h * 0.7), c + vec2(h * 0.7, -h * 0.7)], s);
+            p.line_segment(
+                [c + vec2(-h * 0.7, h * 0.7), c + vec2(h * 0.7, -h * 0.7)],
+                s,
+            );
         }
         Icon::Warn => {
-            let pts = vec![pos2(c.x, c.y - h), pos2(c.x + h, c.y + h * 0.8), pos2(c.x - h, c.y + h * 0.8)];
+            let pts = vec![
+                pos2(c.x, c.y - h),
+                pos2(c.x + h, c.y + h * 0.8),
+                pos2(c.x - h, c.y + h * 0.8),
+            ];
             p.add(Shape::convex_polygon(pts, colour, Stroke::NONE));
             let dark = Color32::from_rgb(30, 24, 8);
-            p.line_segment([pos2(c.x, c.y - h * 0.35), pos2(c.x, c.y + h * 0.25)], Stroke::new((size / 8.0).max(1.4), dark));
+            p.line_segment(
+                [pos2(c.x, c.y - h * 0.35), pos2(c.x, c.y + h * 0.25)],
+                Stroke::new((size / 8.0).max(1.4), dark),
+            );
             p.circle_filled(pos2(c.x, c.y + h * 0.52), size * 0.06, dark);
         }
     }
@@ -857,7 +1290,12 @@ fn card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
         .inner_margin(Margin::same(18))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title.to_uppercase()).size(12.0).strong().color(ACCENT_2));
+            ui.label(
+                RichText::new(title.to_uppercase())
+                    .size(12.0)
+                    .strong()
+                    .color(ACCENT_2),
+            );
             ui.add_space(6.0);
             add(ui);
         });
@@ -867,18 +1305,26 @@ fn card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
 /// A label and a drop-down of `choices` in a two-column grid.
 fn row(ui: &mut egui::Ui, name: &str, id: &str, value: &mut String, choices: &[Choice]) {
     ui.label(RichText::new(name).color(TEXT));
-    egui::ComboBox::from_id_salt(id).width(280.0).selected_text(config::label(choices, value)).show_ui(ui, |ui| {
-        for (v, words) in choices {
-            ui.selectable_value(value, (*v).to_owned(), *words);
-        }
-    });
+    egui::ComboBox::from_id_salt(id)
+        .width(280.0)
+        .selected_text(config::label(choices, value))
+        .show_ui(ui, |ui| {
+            for (v, words) in choices {
+                ui.selectable_value(value, (*v).to_owned(), *words);
+            }
+        });
     ui.end_row();
 }
 
 fn badge(ui: &mut egui::Ui, text: &str, colour: Color32) {
-    egui::Frame::new().fill(colour.linear_multiply(0.25)).stroke(Stroke::new(1.0, colour)).corner_radius(6).inner_margin(Margin::symmetric(6, 2)).show(ui, |ui| {
-        ui.label(RichText::new(text).size(11.0).strong().color(colour));
-    });
+    egui::Frame::new()
+        .fill(colour.linear_multiply(0.25))
+        .stroke(Stroke::new(1.0, colour))
+        .corner_radius(6)
+        .inner_margin(Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(11.0).strong().color(colour));
+        });
 }
 
 /// A line of `text` after a painted `icon`, wrapping under itself.
@@ -933,10 +1379,26 @@ fn status_line(phase: &Phase) -> (Color32, String) {
         Phase::Preparing => (WARN, "Starting...".into()),
         Phase::Running { pid, since } => {
             let s = since.elapsed().as_secs();
-            (GOOD, format!("Playing  ·  {}:{:02}  ·  pid {pid}", s / 60, s % 60))
+            (
+                GOOD,
+                format!("Playing  ·  {}:{:02}  ·  pid {pid}", s / 60, s % 60),
+            )
         }
-        Phase::Ended { code: Some(0), after, .. } => (WEAK, format!("Game closed after {} min", after.as_secs() / 60)),
-        Phase::Ended { code, .. } => (BAD, format!("The game ended with an error ({})", code.map_or("no code".into(), |c| format!("code {c}")))),
+        Phase::Ended {
+            code: Some(0),
+            after,
+            ..
+        } => (
+            WEAK,
+            format!("Game closed after {} min", after.as_secs() / 60),
+        ),
+        Phase::Ended { code, .. } => (
+            BAD,
+            format!(
+                "The game ended with an error ({})",
+                code.map_or("no code".into(), |c| format!("code {c}"))
+            ),
+        ),
         Phase::Failed(_) => (BAD, "Could not start".into()),
     }
 }
@@ -946,7 +1408,10 @@ fn line_colour(line: &str) -> Color32 {
         BAD
     } else if line.contains("WARN") {
         WARN
-    } else if line.starts_with("[launcher]") || line.starts_with("[setup]") || line.starts_with("[zip-logs]") {
+    } else if line.starts_with("[launcher]")
+        || line.starts_with("[setup]")
+        || line.starts_with("[zip-logs]")
+    {
         ACCENT_2
     } else {
         WEAK
@@ -972,11 +1437,20 @@ pub fn icon() -> egui::IconData {
                 continue;
             }
             let c = lerp_colour(ACCENT, ACCENT_2, (fx + fy) / 2.0);
-            let tower = towers.iter().any(|&(x0, x1, top)| x >= x0 && x < x1 && y >= top && y < 54);
-            let c = if tower { lerp_colour(c, Color32::from_rgb(20, 10, 30), 0.75) } else { c };
+            let tower = towers
+                .iter()
+                .any(|&(x0, x1, top)| x >= x0 && x < x1 && y >= top && y < 54);
+            let c = if tower {
+                lerp_colour(c, Color32::from_rgb(20, 10, 30), 0.75)
+            } else {
+                c
+            };
             rgba.extend_from_slice(&[c.r(), c.g(), c.b(), 255]);
         }
     }
-    egui::IconData { rgba, width: N, height: N }
+    egui::IconData {
+        rgba,
+        width: N,
+        height: N,
+    }
 }
-

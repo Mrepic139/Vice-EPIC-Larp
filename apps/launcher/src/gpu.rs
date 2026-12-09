@@ -32,7 +32,11 @@ impl Card {
 
     /// The console `larp setup` would pick for this card.
     pub fn recommended_console(&self) -> &'static str {
-        if self.vram_mb >= SERIES_X_FROM_MB { "series-x" } else { "series-s" }
+        if self.vram_mb >= SERIES_X_FROM_MB {
+            "series-x"
+        } else {
+            "series-s"
+        }
     }
 
     /// The upscaler and frame generator that suit the card.
@@ -42,13 +46,23 @@ impl Card {
 
     /// The AMD generation, by PCI device id (as `larp_gpu::amdgen`).
     pub fn amd_generation(&self) -> Option<&'static str> {
-        (self.vendor == AMD).then(|| amd_generation(self.device)).flatten()
+        (self.vendor == AMD)
+            .then(|| amd_generation(self.device))
+            .flatten()
     }
 
     /// One line about the card for the home page.
     pub fn summary(&self) -> String {
-        let generation = self.amd_generation().map(|g| format!(", {g}")).unwrap_or_default();
-        format!("{} ({}{generation}), {:.1} GB of its own memory", self.name, self.vendor_name(), self.vram_mb as f64 / 1024.0)
+        let generation = self
+            .amd_generation()
+            .map(|g| format!(", {g}"))
+            .unwrap_or_default();
+        format!(
+            "{} ({}{generation}), {:.1} GB of its own memory",
+            self.name,
+            self.vendor_name(),
+            self.vram_mb as f64 / 1024.0
+        )
     }
 
     /// Advice for this card, shown under its name.
@@ -62,7 +76,9 @@ impl Card {
                             .into(),
                     );
                 } else {
-                    notes.push("AMD card: FSR upscaling and FSR frame generation are the best fit.".into());
+                    notes.push(
+                        "AMD card: FSR upscaling and FSR frame generation are the best fit.".into(),
+                    );
                 }
                 notes.push("Keep the Adrenalin driver current: older drivers lack the byte-offset views larp uses.".into());
             }
@@ -70,12 +86,17 @@ impl Card {
                 notes.push("NVIDIA card: run the shader heap fix once (Tools) to prevent 0x887A0005 device-lost crashes.".into());
             }
             INTEL => {
-                notes.push("Intel graphics: start with Series S, 1080p and a 30 or 60 fps cap.".into());
+                notes.push(
+                    "Intel graphics: start with Series S, 1080p and a 30 or 60 fps cap.".into(),
+                );
             }
             _ => {}
         }
         if self.vram_mb < 8 * 1024 {
-            notes.push("Less than 8 GB of card memory: Series S at 1080p or lower is the safe choice.".into());
+            notes.push(
+                "Less than 8 GB of card memory: Series S at 1080p or lower is the safe choice."
+                    .into(),
+            );
         }
         notes
     }
@@ -103,31 +124,46 @@ pub fn detect() -> (Option<Card>, Option<u32>) {
 /// The preview's stand-in: an RX 9070 XT on a 165 Hz display.
 #[cfg(not(windows))]
 pub fn detect() -> (Option<Card>, Option<u32>) {
-    let card = Card { name: "AMD Radeon RX 9070 XT".into(), vendor: AMD, device: 0x7550, vram_mb: 16_304 };
+    let card = Card {
+        name: "AMD Radeon RX 9070 XT".into(),
+        vendor: AMD,
+        device: 0x7550,
+        vram_mb: 16_304,
+    };
     (Some(card), Some(165))
 }
 
 #[cfg(windows)]
 fn first_card() -> Option<Card> {
     use windows::Win32::Graphics::Dxgi::{
-        CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
-        IDXGIAdapter1, IDXGIFactory6,
+        CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS,
+        DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIFactory6,
     };
     // SAFETY: plain DXGI queries on objects this function owns.
     unsafe {
         let factory: IDXGIFactory6 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).ok()?;
         for i in 0..16 {
-            let Ok(adapter) = factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)
-            else {
+            let Ok(adapter) = factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(
+                i,
+                DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+            ) else {
                 break;
             };
-            let Ok(desc) = adapter.GetDesc1() else { continue };
+            let Ok(desc) = adapter.GetDesc1() else {
+                continue;
+            };
             if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
                 continue;
             }
-            let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+            let end = desc
+                .Description
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(desc.Description.len());
             return Some(Card {
-                name: String::from_utf16_lossy(&desc.Description[..end]).trim().to_owned(),
+                name: String::from_utf16_lossy(&desc.Description[..end])
+                    .trim()
+                    .to_owned(),
                 vendor: desc.VendorId,
                 device: desc.DeviceId,
                 vram_mb: (desc.DedicatedVideoMemory >> 20) as u64,
@@ -157,7 +193,12 @@ mod tests {
     use super::*;
 
     fn card(vendor: u32, device: u32, vram_mb: u64) -> Card {
-        Card { name: "card".into(), vendor, device, vram_mb }
+        Card {
+            name: "card".into(),
+            vendor,
+            device,
+            vram_mb,
+        }
     }
 
     #[test]
@@ -172,7 +213,13 @@ mod tests {
 
     #[test]
     fn consoles_follow_larp_setup() {
-        for (mb, want) in [(24_560, "series-x"), (15_872, "series-x"), (12_272, "series-s"), (8_188, "series-s"), (0, "series-s")] {
+        for (mb, want) in [
+            (24_560, "series-x"),
+            (15_872, "series-x"),
+            (12_272, "series-s"),
+            (8_188, "series-s"),
+            (0, "series-s"),
+        ] {
             assert_eq!(card(NVIDIA, 0x2684, mb).recommended_console(), want, "{mb}");
         }
     }

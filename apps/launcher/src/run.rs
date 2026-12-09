@@ -26,9 +26,16 @@ pub enum Phase {
     Idle,
     /// Picking the console by the card (`larp setup --if-unset`).
     Preparing,
-    Running { pid: u32, since: Instant },
+    Running {
+        pid: u32,
+        since: Instant,
+    },
     /// Ended: its exit code, and the zip of the logs when it ended badly.
-    Ended { code: Option<i32>, zip: Option<PathBuf>, after: Duration },
+    Ended {
+        code: Option<i32>,
+        zip: Option<PathBuf>,
+        after: Duration,
+    },
     Failed(String),
 }
 
@@ -103,7 +110,11 @@ fn quiet(program: &Path) -> Command {
 }
 
 fn now_stamp() -> String {
-    stamp(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+    stamp(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+    )
 }
 
 /// Starts the game on a thread of its own and returns at once.
@@ -124,9 +135,14 @@ pub fn start(game: Arc<Game>, layout: Layout, settings: Settings, wake: Wake) {
 }
 
 fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> Result<(), String> {
-    let exe = settings.game_exe().ok_or("Pick the game folder first (Play page).")?;
+    let exe = settings
+        .game_exe()
+        .ok_or("Pick the game folder first (Play page).")?;
     if !exe.is_file() {
-        return Err(format!("{} is not there. Pick the folder that holds it.", exe.display()));
+        return Err(format!(
+            "{} is not there. Pick the folder that holds it.",
+            exe.display()
+        ));
     }
     if !layout.larp_exe.is_file() {
         return Err(format!(
@@ -138,7 +154,10 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
         let _ = std::fs::create_dir_all(layout.root.join(dir));
     }
     let env = settings.environment(layout);
-    game.push(format!("[launcher] LarpCity V2 launcher {}", env!("CARGO_PKG_VERSION")));
+    game.push(format!(
+        "[launcher] LarpCity V2 launcher {}",
+        env!("CARGO_PKG_VERSION")
+    ));
     game.push(format!("[launcher] game: {}", exe.display()));
     for (k, v) in &env {
         game.push(format!("[launcher] {k}={v}"));
@@ -147,7 +166,11 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     if settings.console.is_empty() {
         // As Play.cmd: the card picks the console once; a choice made since
         // in F10 (or by an earlier setup) stays.
-        let args: Vec<OsString> = vec!["setup".into(), exe.as_os_str().to_owned(), "--if-unset".into()];
+        let args: Vec<OsString> = vec![
+            "setup".into(),
+            exe.as_os_str().to_owned(),
+            "--if-unset".into(),
+        ];
         let (code, out) = capture(&layout.larp_exe, &args, &env, &layout.root);
         for line in out.lines() {
             game.push(format!("[setup] {line}"));
@@ -166,9 +189,16 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     // two files rather than one a run keep a report small.
     let log_path = layout.logs().join("play.log");
     let _ = std::fs::rename(&log_path, layout.logs().join("play.prev.log"));
-    let log = File::create(&log_path).ok().map(|f| Arc::new(Mutex::new(f)));
+    let log = File::create(&log_path)
+        .ok()
+        .map(|f| Arc::new(Mutex::new(f)));
     if let Some(log) = &log {
-        let _ = writeln!(lock(log), "[launcher] LarpCity V2 launcher {}, started {} UTC", env!("CARGO_PKG_VERSION"), now_stamp());
+        let _ = writeln!(
+            lock(log),
+            "[launcher] LarpCity V2 launcher {}, started {} UTC",
+            env!("CARGO_PKG_VERSION"),
+            now_stamp()
+        );
     }
     *lock(&game.log) = Some(log_path.clone());
     game.push(format!("[launcher] log: {}", log_path.display()));
@@ -185,8 +215,14 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     let since = Instant::now();
     let pid = child.id();
     let readers: Vec<_> = [
-        child.stdout.take().map(|o| Box::new(o) as Box<dyn Read + Send>),
-        child.stderr.take().map(|e| Box::new(e) as Box<dyn Read + Send>),
+        child
+            .stdout
+            .take()
+            .map(|o| Box::new(o) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|e| Box::new(e) as Box<dyn Read + Send>),
     ]
     .into_iter()
     .flatten()
@@ -198,7 +234,9 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     let code = loop {
         std::thread::sleep(Duration::from_millis(250));
         let mut guard = lock(&game.child);
-        let Some(child) = guard.as_mut() else { break None };
+        let Some(child) = guard.as_mut() else {
+            break None;
+        };
         match child.try_wait() {
             Ok(Some(status)) => break status.code(),
             Ok(None) => {}
@@ -211,7 +249,10 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     }
     let after = since.elapsed();
     let stopped = *lock(&game.stop);
-    game.push(format!("[launcher] larp.exe ended with code {code:?} after {}", minutes(after)));
+    game.push(format!(
+        "[launcher] larp.exe ended with code {code:?} after {}",
+        minutes(after)
+    ));
 
     let zip = if code != Some(0) && !stopped {
         game.push("[launcher] bundling the logs for a report (larp.exe zip-logs)".into());
@@ -245,7 +286,9 @@ fn follow(
             if let Some(log) = &log {
                 let _ = lock(log).write_all(&buf);
             }
-            let line = String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_owned();
+            let line = String::from_utf8_lossy(&buf)
+                .trim_end_matches(['\r', '\n'])
+                .to_owned();
             game.push(strip_ansi(&line));
             wake();
         }
@@ -287,7 +330,9 @@ pub fn zip_path(out: &str) -> Option<PathBuf> {
 
 fn looks_like_path_start(s: &str) -> bool {
     let b = s.as_bytes();
-    (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':') || s.starts_with("\\\\") || s.starts_with('/')
+    (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+        || s.starts_with("\\\\")
+        || s.starts_with('/')
 }
 
 fn minutes(d: Duration) -> String {
@@ -297,7 +342,12 @@ fn minutes(d: Duration) -> String {
 
 /// Runs `larp.exe` with `args` to its end and returns its exit code and
 /// output (both streams).
-pub fn capture(larp: &Path, args: &[OsString], env: &[(String, String)], dir: &Path) -> (Option<i32>, String) {
+pub fn capture(
+    larp: &Path,
+    args: &[OsString],
+    env: &[(String, String)],
+    dir: &Path,
+) -> (Option<i32>, String) {
     match quiet(larp)
         .args(args)
         .envs(env.iter().map(|(k, v)| (k, v)))
@@ -338,7 +388,12 @@ impl Tool {
     }
 
     /// Runs `job` on a thread; its text replaces the tool output.
-    pub fn spawn(self: &Arc<Self>, title: &str, wake: Wake, job: impl FnOnce() -> String + Send + 'static) {
+    pub fn spawn(
+        self: &Arc<Self>,
+        title: &str,
+        wake: Wake,
+        job: impl FnOnce() -> String + Send + 'static,
+    ) {
         if self.is_busy() {
             return;
         }
@@ -366,7 +421,11 @@ pub fn elevated(program: &str, parameters: &str, dir: &Path) -> Result<u32, Stri
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::PCWSTR;
 
-    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let wide = |s: &str| {
+        s.encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
     let (verb, file, params) = (wide("runas"), wide(program), wide(parameters));
     let directory = wide(&dir.to_string_lossy());
     let mut info = SHELLEXECUTEINFOW {
@@ -421,7 +480,9 @@ pub fn edit(path: &Path) {
 /// Deletes what is inside `dir` (not `dir` itself); how many entries went
 /// and the first error.
 pub fn empty_dir(dir: &Path) -> (usize, Option<String>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return (0, None) };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, None);
+    };
     let mut gone = 0;
     let mut first_err = None;
     for entry in entries.flatten() {
@@ -446,16 +507,27 @@ mod tests {
 
     #[test]
     fn colour_codes_are_stripped() {
-        assert_eq!(strip_ansi("\u{1b}[32m INFO\u{1b}[0m larp: ok"), " INFO larp: ok");
+        assert_eq!(
+            strip_ansi("\u{1b}[32m INFO\u{1b}[0m larp: ok"),
+            " INFO larp: ok"
+        );
         assert_eq!(strip_ansi("plain"), "plain");
     }
 
     #[test]
     fn the_zip_path_is_found_in_zip_logs_output() {
         let out = "Collected 12 files\nWrote C:\\Games\\Larp\\logs\\larp-logs-20261209-101500.zip (1.2 MB)\nReview it first.";
-        assert_eq!(zip_path(out), Some(PathBuf::from("C:\\Games\\Larp\\logs\\larp-logs-20261209-101500.zip")));
+        assert_eq!(
+            zip_path(out),
+            Some(PathBuf::from(
+                "C:\\Games\\Larp\\logs\\larp-logs-20261209-101500.zip"
+            ))
+        );
         let spaced = "Saved: D:\\My Games\\Larp\\logs\\larp-logs-1.zip";
-        assert_eq!(zip_path(spaced), Some(PathBuf::from("D:\\My Games\\Larp\\logs\\larp-logs-1.zip")));
+        assert_eq!(
+            zip_path(spaced),
+            Some(PathBuf::from("D:\\My Games\\Larp\\logs\\larp-logs-1.zip"))
+        );
         assert_eq!(zip_path("nothing here"), None);
     }
 
@@ -472,7 +544,8 @@ mod tests {
 
     #[test]
     fn emptying_a_folder_keeps_the_folder() {
-        let dir = std::env::temp_dir().join(format!("larpcity-launcher-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("larpcity-launcher-test-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("pipelines").join("blobs")).unwrap();
         std::fs::write(dir.join("a.bin"), b"x").unwrap();
         std::fs::write(dir.join("pipelines").join("blobs").join("b.blob"), b"y").unwrap();

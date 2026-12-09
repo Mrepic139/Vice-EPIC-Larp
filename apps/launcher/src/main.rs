@@ -31,7 +31,11 @@ fn main() -> eframe::Result {
         centered: true,
         ..Default::default()
     };
-    eframe::run_native("LarpCity V2", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, paths)))))
+    eframe::run_native(
+        "LarpCity V2",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, paths)))),
+    )
 }
 
 #[cfg(not(any(windows, feature = "preview")))]
