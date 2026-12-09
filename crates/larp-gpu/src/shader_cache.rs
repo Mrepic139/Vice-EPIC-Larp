@@ -41,10 +41,11 @@ pub(crate) fn counts() -> (u64, u64) {
     (HITS.load(Ordering::Relaxed), MISSES.load(Ordering::Relaxed))
 }
 
-/// What identifies this translator: the BLAKE3 of its sources
-/// (`larp_shader::sources`: the rules by hash are not among them, each
-/// program's key takes its own, [`cached`]), of this file (the entries' encoding), of
-/// and of the translation settings it runs with (the loop limit, the view heap's null slot and the
+/// What identifies this translator: the BLAKE3 of its sources' code
+/// (`larp_shader::sources_digest`, without comments, doc comments and tests: the rules by
+/// hash are not among them, each program's key takes its own, [`cached`]), of this file's
+/// code (the entries' encoding, `LARP_SHADER_CACHE_SOURCE` from `build.rs`), and of the
+/// translation settings it runs with (the loop limit, the view heap's null slot and the
 /// end of the title's slots there, the clean-up passes, and every
 /// `LARP_` switch a translation reads, `larp_shader::SWITCHES`).
 fn build() -> &'static [u8; 32] {
@@ -58,10 +59,9 @@ fn build() -> &'static [u8; 32] {
             );
         }
         let mut hash = blake3::Hasher::new();
-        for source in larp_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
-            hash.update(&(source.len() as u64).to_le_bytes());
-            hash.update(source.as_bytes());
-        }
+        hash.update(b"canonical sources");
+        hash.update(larp_shader::sources_digest());
+        hash.update(env!("LARP_SHADER_CACHE_SOURCE").as_bytes());
         hash.update(&limit.to_le_bytes());
         // So are the view heap's null slot (it differs by host GPU) and the
         // null slot that ends the title's slots there (it follows from the

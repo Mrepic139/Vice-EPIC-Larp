@@ -53,9 +53,30 @@ pub(crate) const SCOPED_INTERSECT: &str = include_str!("emit/intersect.rs");
 pub(crate) const SCOPED_PERM: &str = include_str!("emit/lower/perm.rs");
 pub(crate) const SCOPED_COUNTED: &str = include_str!("emit/counted.rs");
 
-/// The translator's core sources, by which translations kept on disk tell
-/// whether this translator made them (`larp-gpu` `shader_cache`): a
-/// rebuild that changed no file here keeps them (the fork larp-amd,
+/// The digests `build.rs` made of [`sources`] and of each of [`scoped_sources`]
+/// without comments, doc comments and `#[cfg(test)]` items (`src_hash.rs`).
+pub(crate) mod source_digests {
+    include!(concat!(env!("OUT_DIR"), "/source_digests.rs"));
+}
+
+/// The digest of [`sources`] in their order, without comments, doc comments and
+/// `#[cfg(test)]` items: by it translations kept on disk tell whether this
+/// translator made them (`larp-gpu` `shader_cache`). A rebuild that changed only
+/// those parts keeps them, where keying the files' bytes translated every program
+/// again after a comment edit (larp-amd 3be4257: some 24,000 programs, about 5
+/// minutes).
+pub fn sources_digest() -> &'static [u8; 32] {
+    &source_digests::CORE
+}
+
+/// The digests of [`scoped_sources`], in their order, as [`emit::rules_for`] keys
+/// them (see [`sources_digest`]).
+pub fn scoped_digests() -> &'static [[u8; 32]] {
+    &source_digests::SCOPED_ALL
+}
+
+/// The translator's core sources (their key is [`sources_digest`]): a rebuild
+/// that changed no file here keeps the translations on disk (the fork larp-amd,
 /// 4436f8f1).
 ///
 /// Excluded here (all verified in `tests/sources.rs`):
