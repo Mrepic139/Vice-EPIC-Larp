@@ -1418,7 +1418,7 @@ fn parse_keep_world_load(value: Option<&str>) -> bool {
 
 fn keep_world_load() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| parse_keep_world_load(std::env::var("LARP_KEEP_WORLD_LOAD").ok().as_deref()))
+    *ON.get_or_init(|| parse_keep_world_load(Some(std::env::var("LARP_KEEP_WORLD_LOAD").as_deref().unwrap_or("1"))))
 }
 
 /// The detour of the title's render-phase build is placed
