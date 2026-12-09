@@ -19,6 +19,7 @@ mod mods;
 mod nvprofile;
 mod pieces;
 mod run;
+mod setup;
 mod shader;
 mod subrender;
 mod translate;
@@ -164,6 +165,20 @@ enum Command {
         #[arg(last = true)]
         title_args: Vec<String>,
     },
+    /// Pick Series X or Series S by the graphics card's memory (Series X
+    /// from 12 GB) and keep it as the settings menu's console, which
+    /// `larp run` without --console uses.
+    Setup {
+        /// The title's executable (as `larp run` is given it) or its folder.
+        game: PathBuf,
+        /// Say what would be picked; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Keep a console already chosen (in F10 or by an earlier setup):
+        /// for a launcher that runs this at every start.
+        #[arg(long)]
+        if_unset: bool,
+    },
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
@@ -294,6 +309,7 @@ fn main() -> Result<()> {
                 &title_args,
             )
         }
+        Command::Setup { game, dry_run, if_unset } => setup::run(&game, dry_run, if_unset),
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),
         #[cfg(windows)]

@@ -1,0 +1,79 @@
+@echo off
+setlocal
+title LarpCity - Play
+set "LARP_ROOT=%~dp0"
+if "%LARP_ROOT:~-1%"=="\" set "LARP_ROOT=%LARP_ROOT:~0,-1%"
+
+rem One launcher for every card and controller. The console comes from the F10 menu's
+rem choice; on the first start, when there is none yet, "larp setup" picks it by the
+rem graphics card's memory (Series X from 12 GB, else Series S) and keeps it there.
+rem Controls and prompts are F10's too (Controls tab), as no LARP_CONTROLS is set here.
+
+if not exist "%LARP_ROOT%\game-dir.txt" (
+    echo ERROR: game-dir.txt not found!
+    echo Please run 1-Select-Game-Folder.bat first to choose your game folder.
+    pause
+    exit /b 1
+)
+
+rem game-dir.txt is UTF-8 (written by 1-Select-Game-Folder.bat): read it with code page 65001, then restore.
+set "LARP_OLD_CP="
+for /f "tokens=2 delims=:." %%c in ('chcp') do set /a "LARP_OLD_CP=%%c"
+chcp 65001 >nul
+set /p "LARP_GAME_DIR="<"%LARP_ROOT%\game-dir.txt"
+if defined LARP_OLD_CP chcp %LARP_OLD_CP% >nul
+set "LARP_GAME_DIR=%LARP_GAME_DIR:"=%"
+if "%LARP_GAME_DIR:~-1%"=="\" set "LARP_GAME_DIR=%LARP_GAME_DIR:~0,-1%"
+set "LARP_GAME_EXE=%LARP_GAME_DIR%\game_scarlett_master.exe"
+
+if not exist "%LARP_GAME_EXE%" (
+    echo ERROR: game_scarlett_master.exe not found at:
+    echo   %LARP_GAME_EXE%
+    echo Please re-run 1-Select-Game-Folder.bat and pick the correct folder.
+    pause
+    exit /b 1
+)
+
+if not exist "%LARP_ROOT%\cache" mkdir "%LARP_ROOT%\cache"
+if not exist "%LARP_ROOT%\data" mkdir "%LARP_ROOT%\data"
+if not exist "%LARP_ROOT%\logs" mkdir "%LARP_ROOT%\logs"
+if not exist "%LARP_ROOT%\mods" mkdir "%LARP_ROOT%\mods"
+
+rem Before "larp setup": the console choice is kept under the data folder.
+set "LARP_CACHE_DIR=%LARP_ROOT%\cache"
+set "LARP_DATA_DIR=%LARP_ROOT%\data"
+set "LARP_DLSS_PATH=%LARP_ROOT%\bin\dlss"
+set "LARP_FSR_PATH=%LARP_ROOT%\bin\fsr"
+set "LARP_SHADER_REPLACE=%LARP_ROOT%\bin\shader-replace"
+set "LARP_CONTROLS_INI=%LARP_ROOT%\controls.ini"
+set "LARP_DISPLAY_MODE=borderless"
+set "LARP_PRELOAD_THREADS=high"
+
+rem --if-unset: a console chosen since (in F10, or by running setup again) stays.
+"%LARP_ROOT%\bin\larp.exe" setup "%LARP_GAME_EXE%" --if-unset
+if errorlevel 1 (
+    echo.
+    echo The console could not be picked. Use a 3-, 4- or 5-Play launcher for Series S or X instead.
+    pause
+    exit /b 1
+)
+
+echo Starting Larp...
+echo Game:     %LARP_GAME_DIR%
+echo Data:     %LARP_DATA_DIR%
+echo Cache:    %LARP_CACHE_DIR%
+echo In-game:  F10 = Settings, F9 = Overlay, F7 = 1st-Person, Alt+Enter = Fullscreen
+echo.
+
+pushd "%LARP_ROOT%"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$log = Join-Path (Join-Path $env:LARP_ROOT 'logs') ('larp-play-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date)); Write-Host ('Log: ' + $log); & (Join-Path $env:LARP_ROOT 'bin\larp.exe') run $env:LARP_GAME_EXE --execute 2>&1 | Tee-Object -LiteralPath $log; exit $LASTEXITCODE"
+set "RC=%ERRORLEVEL%"
+popd
+if not "%RC%"=="0" (
+    echo.
+    echo Larp ended with code %RC%. Bundling the logs for a bug report:
+    "%LARP_ROOT%\bin\larp.exe" zip-logs
+    echo Attach the zip named above to your report. Review it for personal information first.
+    pause
+)
+exit /b %RC%

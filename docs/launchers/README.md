@@ -1,12 +1,12 @@
 # Windows Launcher Templates (KB+M, Xbox, PlayStation)
 
-Ready-to-use, pure-ASCII `.bat` launchers for the root of a LarpCity `Larp\` runtime folder (next to `bin\`, `controls.ini`, `cache\`, and `data\`).
+Ready-to-use, pure-ASCII `.bat` launchers (and one `Play.cmd`) for the root of a LarpCity `Larp\` runtime folder (next to `bin\`, `controls.ini`, `cache\`, and `data\`).
 
 Each launcher pairs the right input mode (`LARP_CONTROLS`) with matching on-screen button prompts (`LARP_PROMPTS`) and writes timestamped logs under `logs\`. When the game ends with a code other than `0`, the play launchers run `bin\larp.exe zip-logs` and print the path of the zip to attach to a report. The console window of each play launcher is titled `LarpCity - Series S/X (...)`; folder, file and `LARP_*` variable names are unchanged.
 
 ## Quick Usage
 
-Copy the `.bat` files from this folder into the root of your `Larp\` folder, then:
+Copy the `.bat` files (and `Play.cmd`) from this folder into the root of your `Larp\` folder, then:
 
 1. **`1-Select-Game-Folder.bat`** — opens a folder picker for the directory containing `game_scarlett_master.exe` and writes `game-dir.txt`.
    - *Creating `game-dir.txt` by hand:* put the full path of the game folder on the first line and save the file as UTF-8 without a BOM (Notepad: **UTF-8**, not *UTF-8 with BOM* or *ANSI*), the same way the folder picker writes it. With another encoding, letters outside English (e.g. Cyrillic) can be misread, and older copies of these launchers reject any path saved with a BOM.
@@ -19,6 +19,14 @@ Copy the `.bat` files from this folder into the root of your `Larp\` folder, the
 | `3-Play-SeriesS-KBM.bat` / `3-Play-SeriesX-KBM.bat` | Series S / X | `LARP_CONTROLS=mnk` | PC key caps (`LARP_PROMPTS=keys`) | Direct 1:1 mouse (`LARP_MOUSE_CAMERA=direct`), `LARP_KEYBOARD_DRIVING=1`, `LARP_VEHICLE_AUTO_CENTER=0`, uses `controls.ini` |
 | `4-Play-SeriesS-Gamepad-Xbox.bat` / `4-Play-SeriesX-Gamepad-Xbox.bat` | Series S / X | `LARP_CONTROLS=pad` | Xbox (`A/B/X/Y`, `LARP_PROMPTS=xbox`) | Pure gamepad mode, mouse cursor stays free |
 | `5-Play-SeriesS-Gamepad-PS.bat` / `5-Play-SeriesX-Gamepad-PS.bat` | Series S / X | `LARP_CONTROLS=pad` | PlayStation (`LARP_PROMPTS=playstation`) | Native DualSense / DualShock 4 over USB & Bluetooth (no DS4Windows needed) + `LARP_DS_TRIGGERS=1` adaptive triggers |
+
+### One launcher for any card: `Play.cmd`
+
+`Play.cmd` is the alternative to picking one of the six play launchers above. On its first start it runs `bin\larp.exe setup`, which reads how much memory the graphics card has of its own and keeps **Series X** for 12 GB or more, else **Series S**, as the F10 menu's console (`console` in `data\<title id>\menu_style.ini`). Every start then runs `larp.exe run` without `--console`, so the title starts as that console. Controls and prompts come from F10 too (**Controls** tab): `Play.cmd` sets no `LARP_CONTROLS` or `LARP_PROMPTS`.
+
+- To change the console later: F10 → **Display** → **Console** (taken at the next start), or run `bin\larp.exe setup "<game folder>"` to pick by the card again. With `--dry-run` it only says what it would pick and why.
+- `larp setup` keeps its choice under the folder `LARP_DATA_DIR` names; run by hand, set `LARP_DATA_DIR` to your `Larp\data` folder first, as `Play.cmd` does.
+- The keyboard-and-mouse launchers' extra switches (`LARP_MOUSE_CAMERA=direct`, `LARP_KEYBOARD_DRIVING=1`, `LARP_VEHICLE_AUTO_CENTER=0`) are not set by `Play.cmd`; keep a `3-Play-*` launcher for those.
 
 ## Optional: External MFG Unlocker (RTX 20/30)
 

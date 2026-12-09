@@ -495,7 +495,24 @@ fn layer_value_in(text: &str, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod layer_tests {
-    use super::{LAYER_KEYS, SETTINGS, file, layer_value, layer_value_in, menu_value};
+    use super::{LAYER_KEYS, SETTINGS, choose_console, chosen_console, file, layer_value, layer_value_in, menu_value};
+
+    /// `larp setup`'s choice lands where the menu and `larp run` read it,
+    /// beside the menu's other values, in a folder not made yet.
+    #[test]
+    fn a_chosen_console_is_kept_beside_the_menus_other_values() {
+        let dir = std::env::temp_dir().join(format!("larp-settings-console-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let settings = dir.join("4F1A2B3C").join("settings.ini");
+        let first = choose_console(&settings, false).map(|()| chosen_console(&settings));
+        std::fs::write(settings.with_file_name("menu_style.ini"), "style = new\nconsole = series-x\n").unwrap();
+        let second = choose_console(&settings, true).map(|()| chosen_console(&settings));
+        let style = menu_value(&settings, "style");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(first.ok(), Some(Some(false)));
+        assert_eq!(second.ok(), Some(Some(true)));
+        assert_eq!(style.as_deref(), Some("new"));
+    }
 
     #[test]
     fn a_layer_key_is_read_as_written_whatever_its_section() {
@@ -566,6 +583,27 @@ pub fn chosen_console(settings: &Path) -> Option<bool> {
         "series-x" => Some(false),
         _ => None,
     }
+}
+
+/// Keeps a console as the menu's choice for the next start (`larp setup`):
+/// `console` in the menu's own file beside `settings`, written as the
+/// menu's own console switch writes it, the file's other values kept. A
+/// menu file that is there but cannot be read is left alone rather than
+/// written anew with only this value.
+pub fn choose_console(settings: &Path, series_s: bool) -> std::io::Result<()> {
+    let path = menu_path(settings);
+    if let Err(e) = read_text(&path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e);
+    }
+    let mut values = menu_values(settings);
+    values.insert("console".to_owned(), (if series_s { "series-s" } else { "series-x" }).to_owned());
+    let text: String = values.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    save(&path, &text)
 }
 
 static CONSOLE_FROM_COMMAND_LINE: AtomicBool = AtomicBool::new(false);
