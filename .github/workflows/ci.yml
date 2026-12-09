@@ -2,11 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main, amd-test, linux-test]
+    branches: [main, v2]
   pull_request:
-    branches: [main, amd-test, linux-test]
-  merge_group:
-    branches: [main]
+    branches: [main, v2]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -168,13 +167,25 @@ jobs:
 
       - name: Build release binary
         if: steps.filter.outputs.code_changed == 'true'
+        env:
+          LARP_BUILD: 2.0.0-amd
         run: cargo build --release -p larp
 
-      - name: Upload PR test binary (7-day artifact, trusted authors only)
-        if: github.event_name == 'pull_request' && steps.filter.outputs.code_changed == 'true' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      # The game looks for the compiled replacement shaders in bin\shader-replace
+      # beside larp.exe, so the artifact is a bin\ folder to drop over a Larp\ package.
+      - name: Stage bin folder
+        if: steps.filter.outputs.code_changed == 'true' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          mkdir -p dist/bin
+          cp target/release/larp.exe dist/bin/
+          cp -r target/shader-replace dist/bin/shader-replace
+
+      - name: Upload LarpCity V2 build
+        if: steps.filter.outputs.code_changed == 'true' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: larp-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-          path: target/release/larp.exe
-          retention-days: 7
+          name: larpcity-v2-${{ github.sha }}
+          path: dist/
+          retention-days: 30
           if-no-files-found: error
