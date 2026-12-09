@@ -877,7 +877,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
     let Ok(storage) = cfg.data_subdir(&format!("{:08X}/storage", title.id)) else { return (stream, card) };
     let settings = storage.with_file_name("settings.ini");
     let value = |key: &str| larp_hle::settings::menu_value(&settings, key);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 18] = [
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 23] = [
         ("controls", "LARP_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
@@ -973,9 +973,26 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             "midnight" => Some("midnight"),
             _ => None,
         }),
+        // The Problems tab (`larp_hle::settings` `extra::STARTS`).
+        ("host_wave", "LARP_HOST_MAX_WAVE", |v| (v == "32").then_some("32")),
+        ("released_slots", "LARP_RELEASED_SLOTS", |v| (v == "0").then_some("0")),
+        ("pipeline_wait", "LARP_PIPELINE_WAIT_MS", |v| match v {
+            "4" => Some("4"),
+            "8" => Some("8"),
+            "16" => Some("16"),
+            _ => None,
+        }),
+        ("swap_buffers", "LARP_SWAP_BUFFERS", |v| match v {
+            "2" => Some("2"),
+            "3" => Some("3"),
+            _ => None,
+        }),
+        ("fsr_fg_version", "LARP_FSR_FG_VERSION", |v| (v == "3.1").then_some("3.1")),
     ];
     for (key, var, to) in vars {
-        if std::env::var_os(var).is_some() {
+        // (`LARP_HOST_WAVE` is the older name the host reads after `LARP_HOST_MAX_WAVE`: set by
+        // the user, it goes first too, so the menu's value must not shadow it.)
+        if std::env::var_os(var).is_some() || (var == "LARP_HOST_MAX_WAVE" && std::env::var_os("LARP_HOST_WAVE").is_some()) {
             continue;
         }
         if let Some(to) = value(key).as_deref().and_then(to) {

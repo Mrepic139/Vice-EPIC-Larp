@@ -124,6 +124,13 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale"]),
         ],
     ),
+    (
+        "look.tab.problems",
+        &[
+            ("look.section.crashes", &["+host_wave", "+released_slots"]),
+            ("look.section.smoothness", &["+pipeline_wait", "+swap_buffers", "+fsr_fg_version"]),
+        ],
+    ),
 ];
 
 /// The untested options' tabs, by their keys.
@@ -188,7 +195,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                                 return Some(Item::KeyboardDriving);
                             }
                             if let Some(key) = k.strip_prefix('+') {
-                                return super::extra::start(key).map(Item::Start);
+                                return super::extra::start(key).filter(|&i| super::extra::shown(i)).map(Item::Start);
                             }
                             if k == "*console" {
                                 return Some(Item::Console);
@@ -1762,6 +1769,18 @@ mod tests {
                 .iter()
                 .any(|(_, items)| items.contains(&"*keyboard_driving"))
         );
+    }
+
+    /// A `+key` the layout names that is no start option would leave its row out silently.
+    #[test]
+    fn every_start_key_of_the_layout_is_a_start_option() {
+        for (tab, sections) in LAYOUT {
+            for (_, keys) in *sections {
+                for key in keys.iter().filter_map(|k| k.strip_prefix('+')) {
+                    assert!(super::super::extra::start(key).is_some(), "{tab}: +{key}");
+                }
+            }
+        }
     }
 
     fn sample(ask_reset: bool) -> View {

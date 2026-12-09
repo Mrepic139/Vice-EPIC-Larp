@@ -192,10 +192,52 @@ pub(super) const STARTS: &[Start] = &[
         ],
         first: None,
     },
+    // The Problems tab: the switches the troubleshooting guide names, so a crash or
+    // stutter can be answered from F10 instead of a launcher's environment line.
+    Start {
+        key: "host_wave",
+        store: Store::Menu,
+        values: &[("auto", "menu.choice.auto"), ("32", "32")],
+        first: Some("LARP_HOST_MAX_WAVE"),
+    },
+    Start { key: "released_slots", store: Store::Menu, values: ON_OFF, first: Some("LARP_RELEASED_SLOTS") },
+    Start {
+        key: "pipeline_wait",
+        store: Store::Menu,
+        values: &[("0", "menu.choice.off"), ("4", "4 ms"), ("8", "8 ms"), ("16", "16 ms")],
+        first: Some("LARP_PIPELINE_WAIT_MS"),
+    },
+    Start {
+        key: "swap_buffers",
+        store: Store::Menu,
+        values: &[("auto", "menu.choice.auto"), ("2", "2"), ("3", "3")],
+        first: Some("LARP_SWAP_BUFFERS"),
+    },
+    Start {
+        key: "fsr_fg_version",
+        store: Store::Menu,
+        values: &[("newest", "look.fsr_fg_version.newest"), ("3.1", "3.1")],
+        first: Some("LARP_FSR_FG_VERSION"),
+    },
 ];
+
+/// Start options whose switch acts on an AMD card only: hidden on another, where the row
+/// would change nothing (NVIDIA's and Intel's waves are 32 lanes whatever
+/// `LARP_HOST_MAX_WAVE` asks).
+const AMD_ONLY: &[&str] = &["host_wave"];
 
 pub(super) fn start(key: &str) -> Option<usize> {
     STARTS.iter().position(|s| s.key == key)
+}
+
+/// Whether the start option `i` is shown on this host ([`AMD_ONLY`]). Asked as the menu is
+/// drawn, after the host device has said its vendor.
+pub(super) fn shown(i: usize) -> bool {
+    shown_on(STARTS[i].key, larp_shader::emit::host_is_amd())
+}
+
+fn shown_on(key: &str, amd: bool) -> bool {
+    amd || !AMD_ONLY.contains(&key)
 }
 
 /// A value's name as shown.
@@ -736,6 +778,20 @@ mod tests {
         assert_eq!(controls_value_in(text, "invert_y").as_deref(), Some("0"));
         assert_eq!(controls_value_in(text, "wheel_invert").as_deref(), Some("1"));
         assert_eq!(controls_value_in(text, "vehicle_auto_center"), None);
+    }
+
+    /// The wave width row shows on an AMD card only; the Problems tab's other rows everywhere.
+    #[test]
+    fn amd_only_rows_hide_on_other_cards() {
+        assert!(shown_on("host_wave", true));
+        assert!(!shown_on("host_wave", false));
+        for key in ["released_slots", "pipeline_wait", "swap_buffers", "fsr_fg_version"] {
+            assert!(start(key).is_some(), "{key}");
+            assert!(shown_on(key, false), "{key}");
+        }
+        for key in AMD_ONLY {
+            assert!(start(key).is_some(), "{key} is no start option");
+        }
     }
 
     #[test]
