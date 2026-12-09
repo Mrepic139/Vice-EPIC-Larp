@@ -89,6 +89,8 @@ pipelines: every queued one is made, the title gets its input
 ```
 your controller, keyboard, and mouse will immediately work!
 
+From the second launch on, the counter covers only the pipelines your earlier runs actually drew and dispatched (`LARP_PIPELINE_HOLD=drawn`, the default), so the hold is much shorter after a driver or translator change; the rest keep compiling in the background, at the lowest priority, once you have control. Set `LARP_PIPELINE_HOLD=all` to hold input until every pipeline is made, as before.
+
 Right after the counter reaches 100%, the title lands on its idle screen, which can look like a plain grey screen that waits for a **Start** press — that is expected, not a hang. Press **Enter** (keyboard) or **Start**/**A** (controller) to continue to the title menu.
 
 ---
