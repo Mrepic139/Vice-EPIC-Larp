@@ -166,7 +166,7 @@ enum Command {
         title_args: Vec<String>,
     },
     /// Pick Series X or Series S by the graphics card's memory (Series X
-    /// from 12 GB) and keep it as the settings menu's console, which
+    /// from 16 GB) and keep it as the settings menu's console, which
     /// `larp run` without --console uses.
     Setup {
         /// The title's executable (as `larp run` is given it) or its folder.

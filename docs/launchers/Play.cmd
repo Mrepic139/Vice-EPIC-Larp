@@ -6,7 +6,7 @@ if "%LARP_ROOT:~-1%"=="\" set "LARP_ROOT=%LARP_ROOT:~0,-1%"
 
 rem One launcher for every card and controller. The console comes from the F10 menu's
 rem choice; on the first start, when there is none yet, "larp setup" picks it by the
-rem graphics card's memory (Series X from 12 GB, else Series S) and keeps it there.
+rem graphics card's memory (Series X from 16 GB, else Series S) and keeps it there.
 rem Controls and prompts are F10's too (Controls tab), as no LARP_CONTROLS is set here.
 
 if not exist "%LARP_ROOT%\game-dir.txt" (

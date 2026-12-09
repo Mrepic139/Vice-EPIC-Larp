@@ -22,7 +22,7 @@ Copy the `.bat` files (and `Play.cmd`) from this folder into the root of your `L
 
 ### One launcher for any card: `Play.cmd`
 
-`Play.cmd` is the alternative to picking one of the six play launchers above. On its first start it runs `bin\larp.exe setup`, which reads how much memory the graphics card has of its own and keeps **Series X** for 12 GB or more, else **Series S**, as the F10 menu's console (`console` in `data\<title id>\menu_style.ini`). Every start then runs `larp.exe run` without `--console`, so the title starts as that console. Controls and prompts come from F10 too (**Controls** tab): `Play.cmd` sets no `LARP_CONTROLS` or `LARP_PROMPTS`.
+`Play.cmd` is the alternative to picking one of the six play launchers above. On its first start it runs `bin\larp.exe setup`, which reads how much memory the graphics card has of its own and keeps **Series X** for 16 GB or more, else **Series S**, as the F10 menu's console (`console` in `data\<title id>\menu_style.ini`). Every start then runs `larp.exe run` without `--console`, so the title starts as that console. Controls and prompts come from F10 too (**Controls** tab): `Play.cmd` sets no `LARP_CONTROLS` or `LARP_PROMPTS`.
 
 - To change the console later: F10 → **Display** → **Console** (taken at the next start), or run `bin\larp.exe setup "<game folder>"` to pick by the card again. With `--dry-run` it only says what it would pick and why.
 - `larp setup` keeps its choice under the folder `LARP_DATA_DIR` names; run by hand, set `LARP_DATA_DIR` to your `Larp\data` folder first, as `Play.cmd` does.
