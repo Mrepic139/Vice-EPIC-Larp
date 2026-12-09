@@ -42,7 +42,9 @@
 //!   whose cores are all alike to the process binds nothing. A CPU whose
 //!   fastest cores sit under several third-level caches of one size (a
 //!   symmetric multi-CCD part) counts as all alike: binding the title to one
-//!   CCD gave more long frames while streaming (#1802).
+//!   CCD gave more long frames while streaming (#1802). So does one whose
+//!   larger cache is over fewer processors than the console's 14 (the
+//!   6-core stacked-cache CCD of a Ryzen 9 7900X3D).
 //! - `ccd`: as `fast`, but on such a CPU the title's threads are bound to the
 //!   first CCD that holds all of the console's processors (the placement of
 //!   #1223, for CPU-bound runs that gain from one shared cache).
@@ -184,6 +186,11 @@ fn classed_cores() -> Result<Vec<(u8, u64)>, NoCores> {
 /// cores are all alike), unless `one_domain` (`LARP_CORES=ccd`): then the
 /// lowest-numbered domain is picked when it can provide all console
 /// processors; otherwise the union is kept.
+///
+/// None (0: the fastest class as a whole, [`better`]) where the largest cache is over fewer
+/// processors than the console has: a Ryzen 9 7900X3D's stacked-cache CCD has 6 cores, 12
+/// processors, and binding the title's and the frame threads there would put a title made
+/// for 14 processors on 12 while the other CCD's idle. The same bar `ccd` sets for one domain.
 fn largest_cache_mask(caches: &[(u64, u64)], fast: u64, one_domain: bool) -> u64 {
     let largest = caches
         .iter()
@@ -210,7 +217,13 @@ fn largest_cache_mask(caches: &[(u64, u64)], fast: u64, one_domain: bool) -> u64
     {
         return mask;
     }
-    masks.into_iter().fold(0, |all, mask| all | mask)
+    let under = masks.into_iter().fold(0, |all, mask| all | mask);
+    // Only where the cache narrows the fastest class: a 6-core CPU under one cache, or the
+    // performance cores of a hybrid part, stay as they were.
+    if under != fast && under.count_ones() < CONSOLE_PROCESSORS as u32 {
+        return 0;
+    }
+    under
 }
 
 /// The host's better cores, as a mask of their processors: of its cores of
@@ -644,15 +657,24 @@ mod tests {
     }
 
     #[test]
-    fn a_single_largest_l3_domain_keeps_existing_selection() {
-        let larger_cache = 0x0fff;
-        let smaller_cache = 0xffff_0000;
+    fn a_larger_l3_domain_under_the_console_count_falls_back_to_the_fastest_class() {
+        // A 7900X3D: the stacked-cache CCD is 6 cores, 12 processors; the title's 14 would
+        // share them while the other CCD idles. 0: `better` takes the fastest class whole.
+        let stacked = 0x0fff;
+        let other = 0x00ff_f000;
         for one_domain in [false, true] {
-            assert_eq!(
-                largest_cache_mask(&[(96, larger_cache), (32, smaller_cache)], larger_cache | smaller_cache, one_domain),
-                larger_cache
-            );
+            assert_eq!(largest_cache_mask(&[(96, stacked), (32, other)], stacked | other, one_domain), 0);
         }
+        // A domain of exactly the console's count is kept.
+        let fourteen = (1u64 << CONSOLE_PROCESSORS) - 1;
+        let rest = 0xffff_0000;
+        assert_eq!(largest_cache_mask(&[(96, fourteen), (32, rest)], fourteen | rest, false), fourteen);
+    }
+
+    #[test]
+    fn a_cache_over_the_whole_fastest_class_keeps_it_however_few() {
+        // A 6-core CPU under one cache: nothing to narrow, as before.
+        assert_eq!(largest_cache_mask(&[(32, 0x0fff)], 0x0fff, false), 0x0fff);
     }
 
     #[test]
