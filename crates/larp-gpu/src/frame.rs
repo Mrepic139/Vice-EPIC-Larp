@@ -8,11 +8,21 @@
 //!
 //! shortcut: event offsets are ignored (every event is at the tick); tie
 //! the clock to presentation if a title paces by them.
+//!
+//! A cap above 60 a second or no cap at all (`LARP_FRAME_RATE`, parsed by
+//! `larp_core::pacing` as the settings and the display modes parse it, else
+//! the settings' `frame_rate`) puts our interval in place of the title's
+//! 60 Hz one: no cap is a zero interval, so every wait ends at once and the
+//! run is limited by the frame's work, not by a tick. Longer intervals the
+//! title asks for (a 30 Hz sequence) are kept. Otherwise the title's own
+//! interval paces as before.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+use larp_core::pacing::Rate;
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
 
@@ -69,7 +79,7 @@ pub(crate) extern "system" fn set_interval(
         us => Duration::from_micros(u64::from(us)),
     };
     REQUESTED_US.store(u64::try_from(interval.as_micros()).unwrap_or(u64::MAX), Ordering::Relaxed);
-    let selected = selected_interval(interval);
+    let selected = selected_interval(interval, asked_rate());
     tracing::info!(?interval, ?selected, "frame interval: requested and selected");
     start_clock(selected);
     S_OK
@@ -77,27 +87,39 @@ pub(crate) extern "system" fn set_interval(
 
 /// The interval the title last asked for, in microseconds (0: none yet).
 static REQUESTED_US: AtomicU64 = AtomicU64::new(0);
+/// No frame-rate cap from the settings applied yet ([`SETTING_RATE`]).
+const NO_SETTING: u32 = u32::MAX;
 /// The frame-rate cap of the title's settings as last applied (the F10
-/// menu's or `settings.ini`'s `frame_rate`), 0 before any.
-static SETTING_RATE: AtomicU32 = AtomicU32::new(0);
+/// menu's or `settings.ini`'s `frame_rate`; 0 is no cap), [`NO_SETTING`]
+/// before any.
+static SETTING_RATE: AtomicU32 = AtomicU32::new(NO_SETTING);
 
-/// A cap above 60 frames a second, if one is asked for: `LARP_FRAME_RATE`
-/// when set (it fixes the setting), else the settings' `frame_rate`.
-fn rate_above_sixty() -> Option<u32> {
-    std::env::var("LARP_FRAME_RATE")
-        .ok()
-        .and_then(|rate| rate.trim().parse::<u32>().ok())
-        .or_else(|| Some(SETTING_RATE.load(Ordering::Relaxed)))
-        .filter(|rate| (61..=1000).contains(rate))
+/// The cap asked for: `LARP_FRAME_RATE` when set and well formed (it fixes
+/// the setting), else the settings' `frame_rate`.
+fn asked_rate() -> Option<Rate> {
+    larp_core::pacing::asked_rate().or_else(|| match SETTING_RATE.load(Ordering::Relaxed) {
+        NO_SETTING => None,
+        rate => larp_core::pacing::parse_rate(&rate.to_string()),
+    })
+}
+
+/// Our interval in place of the title's 60 Hz one, if the cap asked for
+/// needs one: a rate above 60 a second, or zero for no cap.
+fn faster_interval(asked: Option<Rate>) -> Option<Duration> {
+    match asked? {
+        Rate::Uncut => Some(Duration::ZERO),
+        Rate::Fps(fps) if fps > 60 => Some(Rate::Fps(fps).interval()),
+        Rate::Fps(_) => None,
+    }
 }
 
 /// The clock's interval for a requested one. The title still requests a
 /// 60 Hz device clock with a higher setting; requests for longer intervals,
 /// such as a 30 Hz sequence, are kept.
-fn selected_interval(interval: Duration) -> Duration {
-    rate_above_sixty()
+fn selected_interval(interval: Duration, asked: Option<Rate>) -> Duration {
+    faster_interval(asked)
         .filter(|_| interval <= SIXTIETH)
-        .map_or(interval, |rate| interval.min(Duration::from_secs(1) / rate))
+        .map_or(interval, |faster| interval.min(faster))
 }
 
 /// The clock runs at `interval` from now, after the last tick handed out.
@@ -107,9 +129,10 @@ fn start_clock(interval: Duration) {
 }
 
 /// The title's settings applied a frame-rate cap of `rate` frames a second
-/// (`frame_rate`, field 0x660). The title keeps asking for a 60 Hz device
-/// clock whatever its cap, so a cap of 120 or 240 takes effect here: the
-/// clock is set again from the interval the title asked for.
+/// (`frame_rate`, field 0x660; 0 is no cap). The title keeps asking for a
+/// 60 Hz device clock whatever its cap, so a cap of 120 or 240, or none,
+/// takes effect here: the clock is set again from the interval the title
+/// asked for.
 pub fn setting_rate(rate: u32) {
     if SETTING_RATE.swap(rate, Ordering::Relaxed) == rate {
         return;
@@ -119,7 +142,7 @@ pub fn setting_rate(rate: u32) {
         return; // set_interval has not run yet; it reads the rate then.
     }
     let interval = Duration::from_micros(requested);
-    let selected = selected_interval(interval);
+    let selected = selected_interval(interval, asked_rate());
     if clock_interval() != selected {
         tracing::info!(rate, ?interval, ?selected, "frame interval: the settings' frame-rate cap changed");
         start_clock(selected);
@@ -165,6 +188,11 @@ fn next_tick(kind: u32) -> (u64, Duration, Duration) {
         interval: SIXTIETH,
         first: 0,
     });
+    if c.interval.is_zero() {
+        // No wait: every wait ends at once, on a tick of its own.
+        let tick = last(kind).load(Ordering::Relaxed) + 1;
+        return (tick, Duration::ZERO, Duration::ZERO);
+    }
     let elapsed = c.start.elapsed().as_nanos();
     let interval = c.interval;
     let interval_ns = interval.as_nanos().max(1);
@@ -284,4 +312,40 @@ pub(crate) extern "system" fn statistics(
         unsafe { count.write(0) };
     }
     S_OK
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn faster_caps_replace_the_sixty_hertz_interval_and_keep_longer_ones() {
+        let sixtieth = Duration::from_micros(16_667);
+        let thirtieth = Duration::from_micros(33_333);
+        // Unset, 30, 40 or 60: the title's own interval.
+        for asked in [None, Some(Rate::Fps(30)), Some(Rate::Fps(40)), Some(Rate::Fps(60))] {
+            assert_eq!(selected_interval(sixtieth, asked), sixtieth, "{asked:?}");
+        }
+        // Above 60: ours in place of the title's 60 Hz one.
+        assert_eq!(selected_interval(sixtieth, Some(Rate::Fps(120))), Duration::from_nanos(8_333_333));
+        assert_eq!(selected_interval(sixtieth, Some(Rate::Fps(240))), Duration::from_nanos(4_166_666));
+        // No cap: no wait at all.
+        assert_eq!(selected_interval(sixtieth, Some(Rate::Uncut)), Duration::ZERO);
+        // A 30 Hz sequence keeps its pace whatever the cap.
+        assert_eq!(selected_interval(thirtieth, Some(Rate::Uncut)), thirtieth);
+        assert_eq!(selected_interval(thirtieth, Some(Rate::Fps(144))), thirtieth);
+    }
+
+    #[test]
+    fn a_zero_interval_never_waits() {
+        *clock() = Some(Clock {
+            start: Instant::now(),
+            interval: Duration::ZERO,
+            first: 0,
+        });
+        let (tick, wait, _) = next_tick(0);
+        assert_eq!(wait, Duration::ZERO, "a zero interval slept");
+        assert!(tick >= 1);
+        *clock() = None;
+    }
 }
