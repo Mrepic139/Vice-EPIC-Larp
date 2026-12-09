@@ -1,8 +1,45 @@
-# LarpCity (`larp`)
+# LarpCity V2 (AMD edition)
 
-[![CI](https://github.com/larpcity/larp/actions/workflows/ci.yml/badge.svg)](https://github.com/larpcity/larp/actions/workflows/ci.yml)
-[![Latest Release](https://img.shields.io/github/v/release/larpcity/larp?label=latest%20stable)](https://github.com/larpcity/larp/releases/latest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+
+**LarpCity V2** is an unofficial build of [LarpCity](https://github.com/larpcity/larp)
+that merges the RDNA 4 fixes of [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd),
+adds frame rates above 60, starts faster, and ships a launcher (`LarpCity.exe`).
+It is tuned and tested for AMD Radeon (RX 9070 / 9070 XT, Navi 48) but runs on
+every card LarpCity runs on. It is not a LarpCity release: report V2 problems
+here, not upstream.
+
+### What V2 adds
+
+| Area | Change |
+|---|---|
+| **AMD / RDNA 4** | RDNA generation detected by PCI id (Navi 48 = RX 9070), driver-age warning; ports of larp-amd's fixes: split joins kept non-uniform on AMD (amdxc64 crash `c1eee35dbc50a9ef`), tile maps fenced after copies (9070 XT page fault), released render targets unpinned (frame-rate collapse after respawn at 4K), copy barriers and atomic placement budget. |
+| **Over 60 fps** | F10 frame-rate cap `120`, `240` and `uncap`, or `LARP_FRAME_RATE` up to 1000 / `uncap`, drive larp's frame clock (a 30 Hz sequence keeps its pace) and add 120 Hz and the display's own refresh to the modes the game sees. |
+| **Faster starts** | Input held only for the pipelines the first frames draw (`LARP_PIPELINE_HOLD=drawn`), world-load pipelines kept, merged DirectStorage reads, intro skipped by default, translator cache key blind to comments, and launcher switches (controls, frame rate, window, language) no longer invalidate the warm-pipeline manifest. |
+| **Launcher** | `LarpCity.exe`: game folder, card and recommended console, graphics / frame rate / upscaler / frame generation / controls pages, one-click Play with live output and logs, zip-logs on a crash, NVIDIA shader-heap and Defender fixes, clear cache. |
+| **Fixes** | `larp setup` picks Series X from 16 GB (8–12 GB cards get Series S), 3 swap buffers only with frame generation (no extra input latency without it), stale docs and comments corrected. |
+
+### Install
+
+1. Start from a working LarpCity **AMD FULL** package (`Larp\` with `bin\`, `cache\`, `data\`).
+2. Download the `larpcity-v2-<commit>` artifact from this repository's **Actions** tab (the latest green **CI** run on `main`) and copy its contents over `Larp\`: `LarpCity.exe` to the root, `bin\larp.exe` and `bin\shader-replace\` into `bin\`. Keep `cache\` and `data\`.
+3. Run `Larp\LarpCity.exe`, browse to the folder with `game_scarlett_master.exe`, press **Use recommended settings**, then **PLAY**.
+
+The `.bat` launchers keep working; [docs/v2/README-LarpCity-V2.txt](docs/v2/README-LarpCity-V2.txt) is the readme that ships in the artifact.
+
+### Build it yourself
+
+`cargo build --release -p larp -p larpcity-launcher` on Windows with the MSVC toolchain (prerequisites under [Building from Source](#building-from-source) below). CI does the same on every push to `main` and uploads the package.
+
+### Credits
+
+LarpCity and its contributors (the base of V2), iceboerg00/larp-amd (RDNA 4 fixes), VIctory and every project LarpCity credits below. V2 stays under GPL-3.0-or-later. Not affiliated with or endorsed by the game's publisher, AMD or NVIDIA. You need your own copy of the game.
+
+---
+
+## Upstream LarpCity documentation
+
+The rest of this file is LarpCity's own README, kept for its guides; where it names releases, issues or the Fluxer channel, those are LarpCity's.
 
 **LarpCity** is a modified version of [VIctory](https://github.com/Marvisak/VIctory), a
 compatibility layer that runs an Xbox Series title natively on Windows from
