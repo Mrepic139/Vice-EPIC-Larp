@@ -315,9 +315,9 @@ pub(crate) mod counter {
     pub(crate) const UPLOAD_RELEASED_AHEAD: usize = 10;
     pub(crate) const UPLOAD_TRIMMED: usize = 11;
     /// Copies of buffer objects placed with other copies, committed, and of
-    /// the committed: those that could have been placed under the switch
-    /// (no room ahead, no thread, a placement refused), and those larger
-    /// than a placed copy.
+    /// the committed: those that could have been placed (no room ahead, the
+    /// bound of the heaps kept, a heap or placement refused), and those
+    /// larger than a placed copy.
     pub(crate) const BO_PLACED: usize = 12;
     pub(crate) const BO_COMMITTED: usize = 13;
     pub(crate) const BO_FALLBACK: usize = 14;

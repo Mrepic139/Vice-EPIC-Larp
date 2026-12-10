@@ -92,11 +92,12 @@ pub(crate) fn upload_ahead() -> bool {
     env_bool(&ON, "LARP_UPLOAD_AHEAD", "upload memory made ahead and kept")
 }
 
-/// `LARP_COPIES_PLACED` (on by default; `0` to disable): the card's copies of buffer
-/// objects (`Shadow::uploaded_copy`) are placed with other copies in heaps of
-/// `crate::ownedslab`, made ahead by `crate::ahead`'s thread, instead of each
-/// a committed buffer made resident at a title thread's bind; and no copy's
-/// heap is made on the thread that places a copy.
+/// `LARP_COPIES_PLACED` (on by default; `0` to disable): the heaps of
+/// `crate::ownedslab` that the card's copies (of buffer objects and of memory
+/// the GPU owns) are placed in are made ahead by `crate::ahead`'s thread, held
+/// against the card's budget, and no such heap is made on the thread that
+/// places a copy. Off, that thread makes the heap, with the pool's lock let
+/// go; buffer objects' copies are placed either way.
 #[inline]
 pub(crate) fn copies_placed() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

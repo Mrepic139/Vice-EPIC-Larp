@@ -2426,13 +2426,14 @@ impl Shadow {
     /// object's size on 64 KiB, made zeroed, that no CPU maps; counted
     /// apart from the copies of memory the GPU owns.
     ///
-    /// With `LARP_COPIES_PLACED` (and the thread that makes their heaps
-    /// ahead) it is placed with other copies (`crate::ownedslab`), in a range
-    /// never placed before, so zeroed as a committed buffer is, and with the
-    /// same description and state (`Host::uav_buffer_from`); else, or where
-    /// there is no room, it is packed with other small copies where the card
-    /// is short of memory (`crate::copyheaps`), or committed, as before
-    /// ([`made_in_order`]).
+    /// One of 1 MiB or less is placed with other copies in a heap of the
+    /// card's memory (`crate::ownedslab`), in a range never placed before, so
+    /// zeroed as a committed buffer is, and with the same description and
+    /// state (`Host::uav_buffer_from`): in a heap made ahead with
+    /// `LARP_COPIES_PLACED` and its thread, else in one the placing thread
+    /// makes. Else, or where there is no room, it is packed with other small
+    /// copies where the card is short of memory (`crate::copyheaps`), or
+    /// committed, as before ([`made_in_order`]).
     fn uploaded_copy(object: Arc<crate::bufobj::Object>) -> Option<Shadow> {
         use crate::ahead::counter::{BO_COMMITTED, BO_FALLBACK, BO_LARGE, BO_PLACED};
         let (start, len) = (object.start as u64, object.len as u64);
@@ -2441,11 +2442,9 @@ impl Shadow {
         let mut slab = None;
         let (buffer, by) = made_in_order(
             || {
-                if !(crate::perf_flags::copies_placed() && crate::ahead::running()) {
-                    return None;
-                }
                 let (heap, offset, place) = crate::ownedslab::place(size, crate::ownedslab::CopyKind::Uploaded)?;
                 let buffer = host.uav_buffer_from(&heap, offset, size).filter(|b| crate::poolheap::hold(b, &heap))?;
+                crate::host::note_buffer("unordered access", &buffer, size);
                 slab = Some(place);
                 Some(buffer)
             },
@@ -2459,9 +2458,9 @@ impl Shadow {
                 crate::ahead::count(BO_COMMITTED);
                 if size > 1 << 20 {
                     crate::ahead::count(BO_LARGE);
-                } else if crate::perf_flags::copies_placed() {
-                    // A copy that could have been placed: no room ahead, no thread, or a placement
-                    // the host refused.
+                } else {
+                    // A copy that could have been placed: no room ahead, the bound of the heaps
+                    // kept, or a heap or placement the host refused.
                     crate::ahead::count(BO_FALLBACK);
                 }
             }
@@ -5045,9 +5044,27 @@ fn fed_for(start: u64, len: u64, from: u64, to: u64) -> Option<Arc<Shadow>> {
 /// 256 bytes fit; shaders write some buffers, so not upload memory), and,
 /// for a big one with `cards`, a buffer in the card's memory that shaders
 /// see, the one in the PC's memory then the CPU's side ([`card_for`]).
+///
+/// The buffer in the PC's memory, of 1 MiB or less, is placed with other
+/// such copies in a heap of that memory (`crate::ownedslab::place_shared`),
+/// in a range never placed before, so zeroed as a committed buffer is, with
+/// the same description and mapping (`Host::shared_buffer_from`); else, or
+/// where there is no room, it is committed, as before.
 fn mirrored(start: u64, len: u64) -> Option<Shadow> {
     let size = len.next_multiple_of(1 << 16);
-    let (buffer, data) = host()?.shared_buffer(crate::hostmem::Pool::Copies, size)?;
+    let host = host()?;
+    let mut slab = None;
+    let placed = crate::ownedslab::place_shared(size).and_then(|(heap, offset, placed)| {
+        let (buffer, data) =
+            host.shared_buffer_from(&heap, offset, size).filter(|(buffer, _)| crate::poolheap::hold(buffer, &heap))?;
+        crate::host::note_buffer("shared", &buffer, size);
+        slab = Some(placed);
+        Some((buffer, data))
+    });
+    let (buffer, data) = match placed {
+        Some(made) => made,
+        None => host.shared_buffer(crate::hostmem::Pool::Copies, size)?,
+    };
     crate::host::name(&buffer, || format!("title buffer {start:#x}+{len:#x}"));
     let (buffer, card) = match card_for(size) {
         Some(on_card) => {
@@ -5074,6 +5091,7 @@ fn mirrored(start: u64, len: u64) -> Option<Shadow> {
         tracing::trace!(start = format_args!("{start:#x}"), len, "host copy: a buffer's made");
     }
     let mut shadow = Shadow::new(buffer, data, gpu, start, len);
+    shadow.slab = slab;
     // A small one in the PC's memory alone: counted alive until its drop.
     if card.is_none() && size < CARD_LEAST {
         SMALL[0].fetch_add(1, Ordering::Relaxed);
@@ -5323,8 +5341,8 @@ pub(crate) fn near(va: u64) -> String {
 mod tests {
     use super::*;
 
-    /// A copy is placed with other copies (`LARP_COPIES_PLACED` for a buffer object's, the owned
-    /// slab for an owned one) before it is packed (`crate::copyheaps`, a card short of memory),
+    /// A copy is placed with other copies (`crate::ownedslab`; for an owned one, while
+    /// `LARP_OWNED_SLAB` is on) before it is packed (`crate::copyheaps`, a card short of memory),
     /// and packed before it is committed; nothing after the first that gives a buffer is asked.
     #[test]
     fn a_copy_is_placed_then_packed_then_committed() {
