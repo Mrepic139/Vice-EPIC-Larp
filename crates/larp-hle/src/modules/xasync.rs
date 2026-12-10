@@ -1825,6 +1825,17 @@ mod tests {
                 let _ = term_done_tx.send(hr);
             });
 
+            // Release only once termination has begun: on a loaded machine the terminator
+            // thread can start late, and the serialized worker would then run the queued
+            // task normally instead of canceling it.
+            let began = Instant::now();
+            while !queue(q).unwrap().is_terminated() {
+                assert!(
+                    began.elapsed() < Duration::from_secs(2),
+                    "mode={mode}: terminate never began"
+                );
+                std::thread::yield_now();
+            }
             assert!(
                 term_done_rx.recv_timeout(Duration::from_millis(50)).is_err(),
                 "wait=true must wait for mode={mode} in-flight callback"
