@@ -195,11 +195,18 @@ pub(super) fn value(s: &State, key: &str) -> Option<String> {
 
 /// A value of the menu's own file set (`None`: taken out) and the file written.
 pub(super) fn set_value(s: &mut State, key: &str, to: Option<&str>) {
+    set_values(s, [(key, to)]);
+}
+
+/// Values of the menu's own file set (`None`: taken out), the file written once.
+pub(super) fn set_values<'a>(s: &mut State, pairs: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) {
     let mut v = values(s);
-    match to {
-        Some(to) => v.insert(key.to_owned(), to.to_owned()),
-        None => v.remove(key),
-    };
+    for (key, to) in pairs {
+        match to {
+            Some(to) => v.insert(key.to_owned(), to.to_owned()),
+            None => v.remove(key),
+        };
+    }
     let text: String = v.iter().map(|(k, x)| format!("{k} = {x}\n")).collect();
     s.menu.values = Some(v);
     if let Err(e) = save(&super::menu_path(&s.path), &text) {

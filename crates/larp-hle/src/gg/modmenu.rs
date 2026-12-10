@@ -29,13 +29,23 @@ use crate::settings::{self, gg_bridge};
 /// The pad's right bumper and the d-pad's down (`modules::gameinput`'s bits):
 /// held together they open and close the menu.
 const RB: u32 = 0x800;
-const DPAD_DOWN: u32 = 0x80;
+pub(super) const DPAD_DOWN: u32 = 0x80;
 /// Violet into orange: the tab pill, switches, sliders, the highlight and the
 /// lines along the panel's top and bottom.
 const ACCENT: ((u8, u8, u8), (u8, u8, u8)) = ((168, 85, 247), (249, 115, 22));
 
 static OPEN: AtomicBool = AtomicBool::new(false);
 static KEY_VK: AtomicU8 = AtomicU8::new(0x78);
+/// Whether the controller chord opens the menu (its preference), for
+/// [`chord_held`].
+static CHORD_ON: AtomicBool = AtomicBool::new(true);
+
+/// Whether `pads` hold the chord that opens this menu (RB + d-pad down),
+/// with the chord switched on: the GG Engine menu, polled first, leaves the
+/// d-pad press to it.
+pub(super) fn chord_held(pads: u32) -> bool {
+    CHORD_ON.load(Ordering::Relaxed) && pads & (RB | DPAD_DOWN) == RB | DPAD_DOWN
+}
 /// The output the overlay last drew on: width << 32 | height (0 before the first).
 static OUTPUT: AtomicU64 = AtomicU64::new(0);
 static STATE: Mutex<Option<Gm>> = Mutex::new(None);
@@ -543,6 +553,7 @@ impl Gm {
             }
         }
         KEY_VK.store(KEYS[self.pref(Pref::Key).min(KEYS.len() - 1)].1, Ordering::Relaxed);
+        CHORD_ON.store(self.pref(Pref::Chord) == 0, Ordering::Relaxed);
         self.favorites = gg_bridge::value("ggmod_favorites")
             .map(|v| {
                 v.split(',')
@@ -568,6 +579,9 @@ impl Gm {
         gg_bridge::set_value(p.key(), (to != p.default()).then_some(stored.as_str()));
         if p == Pref::Key {
             KEY_VK.store(KEYS[to.min(KEYS.len() - 1)].1, Ordering::Relaxed);
+        }
+        if p == Pref::Chord {
+            CHORD_ON.store(to == 0, Ordering::Relaxed);
         }
     }
 
@@ -599,10 +613,20 @@ impl Gm {
         self.swallow = None;
         self.repeat = None;
         self.armed = None;
+        self.rb_page = None;
         if self.pref(Pref::Remember) != 0 {
             self.tab = 0;
         }
         OPEN.store(true, Ordering::Relaxed);
+    }
+
+    /// Closes for the other GG menu, opening. Its chord shares this one's
+    /// bumper: a tab RB turned on the way to it is turned back.
+    fn give_way(&mut self, now: Instant) {
+        if let Some(tab) = self.rb_page.take() {
+            self.tab = tab;
+        }
+        self.close(now, false);
     }
 
     fn close(&mut self, now: Instant, swallow: bool) {
@@ -611,6 +635,7 @@ impl Gm {
         self.open = false;
         self.repeat = None;
         self.armed = None;
+        self.rb_page = None;
         self.swallow = swallow.then(|| Swallow {
             actions: self.held,
             pads: self.pads,
@@ -884,7 +909,7 @@ pub(super) fn close_for_other() {
     let now = Instant::now();
     let mut guard = lock();
     if let Some(g) = guard.as_mut().filter(|g| g.open) {
-        g.close(now, false);
+        g.give_way(now);
         g.version += 1;
         drop(guard);
         wake();
@@ -1272,6 +1297,29 @@ mod tests {
         off.prefs[Pref::Chord as usize] = 1;
         assert!(!off.poll(0, RB | DPAD_DOWN, &[], now));
         assert!(!off.open);
+    }
+
+    #[test]
+    fn giving_way_to_the_gg_engine_turns_back_the_page_rb_turned() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.poll(0, 0, &[F9], now);
+        g.poll(0, 0, &[], now);
+        let tab = g.tab;
+        g.poll(settings::NEXT_PAGE, RB, &[], now);
+        assert_ne!(g.tab, tab);
+        // RB + d-pad up opens the GG Engine, which closes this menu.
+        g.give_way(now);
+        assert!(!g.open);
+        assert_eq!(g.tab, tab);
+        // A page turned for good (RB let go) stays turned.
+        g.poll(0, 0, &[F9], now);
+        g.poll(0, 0, &[], now);
+        g.poll(settings::NEXT_PAGE, RB, &[], now);
+        g.poll(0, 0, &[], now);
+        g.give_way(now);
+        assert_eq!(g.tab, (tab + 1) % TABS.len());
+        OPEN.store(false, Ordering::Relaxed);
     }
 
     #[test]

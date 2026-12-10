@@ -7,6 +7,7 @@
 //! ("gg-mods"), never under a lock of ours, so a callback may call the
 //! table again.
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -147,6 +148,8 @@ enum Call {
     Float(unsafe extern "C" fn(f32, *mut c_void), usize),
     Press(unsafe extern "C" fn(*mut c_void), usize),
     None,
+    /// Not the mod's: the queued control values written ([`flush_saves`]).
+    Save,
 }
 
 pub(super) struct Control {
@@ -263,6 +266,43 @@ pub(super) fn registry() -> MutexGuard<'static, Registry> {
     REGISTRY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Control values not yet written to the menu's file, by key (the last
+/// value wins). They are written together on the "gg-mods" thread
+/// ([`flush_saves`]), not on the thread that set them. A mod's "everything
+/// off" on the title's script thread set a dozen, and each one wrote the
+/// whole file.
+static SAVES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// Queues `key = value`; true when the queue was empty (a write is to be
+/// asked for: one asked for since takes this too).
+fn queue_save(saves: &mut BTreeMap<String, String>, key: String, value: String) -> bool {
+    let first = saves.is_empty();
+    saves.insert(key, value);
+    first
+}
+
+/// Keeps control value `v` under `key`: written soon, with any others set
+/// meanwhile.
+fn save_later(key: String, v: f32) {
+    let ask = queue_save(&mut SAVES.lock().unwrap_or_else(|e| e.into_inner()), key, format!("{v}"));
+    if ask {
+        call_later(Call::Save, 0.0);
+    }
+}
+
+/// A value queued and not yet written ([`SAVES`]).
+fn queued(key: &str) -> Option<String> {
+    SAVES.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned()
+}
+
+/// Writes the queued values, the file once.
+fn flush_saves() {
+    let saves = std::mem::take(&mut *SAVES.lock().unwrap_or_else(|e| e.into_inner()));
+    if !saves.is_empty() {
+        gg_bridge::set_values(saves.iter().map(|(k, v)| (k.as_str(), Some(v.as_str()))));
+    }
+}
+
 /// Runs a mod's function on the "gg-mods" thread.
 fn call_later(call: Call, value: f32) {
     static TX: OnceLock<Mutex<Sender<(Call, f32)>>> = OnceLock::new();
@@ -280,6 +320,7 @@ fn call_later(call: Call, value: f32) {
                             Call::Float(f, user) => f(value, user as *mut c_void),
                             Call::Press(f, user) => f(user as *mut c_void),
                             Call::None => {}
+                            Call::Save => flush_saves(),
                         }
                     }
                 }
@@ -385,7 +426,7 @@ fn restore(id: usize, key: &str) {
         return;
     }
     // Read outside our lock.
-    let saved = gg_bridge::value(key).and_then(|v| v.parse::<f32>().ok());
+    let saved = queued(key).or_else(|| gg_bridge::value(key)).and_then(|v| v.parse::<f32>().ok());
     let call = {
         let mut r = registry();
         let c = &mut r.controls[id];
@@ -451,7 +492,7 @@ pub(super) fn set_from_menu(id: usize, value: f32) -> Option<String> {
     };
     CHANGES.fetch_add(1, Ordering::Relaxed);
     if let Some(key) = key {
-        gg_bridge::set_value(&key, Some(&format!("{v}")));
+        save_later(key, v);
     }
     call_later(call, v);
     Some(shown)
@@ -677,7 +718,7 @@ unsafe extern "C" fn c_set_value(control: i32, value: f32) -> i32 {
         (key, v)
     };
     CHANGES.fetch_add(1, Ordering::Relaxed);
-    gg_bridge::set_value(&key, Some(&format!("{v}")));
+    save_later(key, v);
     1
 }
 
@@ -744,6 +785,20 @@ pub fn init_mod(path: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_burst_of_set_values_asks_one_write_and_keeps_each_keys_last_value() {
+        let mut saves = BTreeMap::new();
+        // A mod's "everything off": many controls set at once, one write asked for.
+        assert!(queue_save(&mut saves, "gg_mod.x.god_mode".into(), "1".into()));
+        assert!(!queue_save(&mut saves, "gg_mod.x.invisible".into(), "0".into()));
+        assert!(!queue_save(&mut saves, "gg_mod.x.god_mode".into(), "0".into()));
+        assert_eq!(saves.len(), 2);
+        assert_eq!(saves["gg_mod.x.god_mode"], "0");
+        // Written (taken): the next value asks for a write of its own.
+        std::mem::take(&mut saves);
+        assert!(queue_save(&mut saves, "gg_mod.x.god_mode".into(), "1".into()));
+    }
 
     fn control(kind: Kind, value: f32) -> Control {
         Control {

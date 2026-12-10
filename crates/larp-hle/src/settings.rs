@@ -322,8 +322,13 @@ pub mod gg_bridge {
 
     /// A value of the menu's own file set (`None`: taken out) and the file written.
     pub fn set_value(key: &str, to: Option<&str>) {
+        set_values([(key, to)]);
+    }
+
+    /// Values of the menu's own file set, the file written once.
+    pub fn set_values<'a>(pairs: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) {
         if let Some(s) = state().as_mut() {
-            menu::set_value(s, key, to);
+            menu::set_values(s, pairs);
         }
     }
 

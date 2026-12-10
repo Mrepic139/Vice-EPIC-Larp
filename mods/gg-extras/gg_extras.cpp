@@ -417,7 +417,9 @@ float g_wpPx = 0, g_wpPy = 0, g_wpPz = 0;
 int g_blinkMeters = 25;
 int g_skyMeters = 300;
 int g_blinkKey = 0;             // index into kKeys
-volatile bool g_blinkPressed = false;
+std::atomic<bool> g_blinkPressed{false};  // set on ViceHook's keyboard thread, taken in the tick
+std::atomic<double> g_blinkAt{0.0};       // when it was pressed (now())
+double g_ggOpenSeen = -1.0;               // the last tick a GG menu (F9, F11) was open
 bool g_kbRegistered = false;
 
 bool g_aliveSeen = false;
@@ -511,7 +513,10 @@ void blink() {
 }
 
 void KEROSENE_CALL onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) {
-    if (g_blinkKey > 0 && key == kKeys[g_blinkKey] && !wasDownBefore && !isUpNow) g_blinkPressed = true;
+    if (g_blinkKey > 0 && key == kKeys[g_blinkKey] && !wasDownBefore && !isUpNow) {
+        g_blinkAt.store(now());
+        g_blinkPressed.store(true);
+    }
 }
 
 // ---- menu callbacks ---------------------------------------------------------------------------------------------
@@ -820,6 +825,21 @@ void chose(int k, int v, const Entity& p) {
         break;
     case kWeather: if (g_on[kHoldWeather]) setWeather(v); break;
     default: break;
+    }
+}
+
+// GG Extras switched off in Kerosene, or Kerosene unloading: no tick runs after this to undo the F9 switches and the
+// choices that keep changing the game, so they are undone here (Kerosene calls shutdown on its UI fiber, where natives
+// run). The F9 rows keep their values: switched on again, GG Extras takes them up from those.
+void ggUndoAll() {
+    const Entity p = me();
+    for (int f = 0; f < kFlagCount; ++f) {
+        if (g_on[f]) switched(f, false, p);
+        g_on[f] = false;
+    }
+    for (int k : {kPower, kTimeScale, kGravity}) {
+        if (g_picked[k] != kPickDefault[k]) chose(k, kPickDefault[k], p);
+        g_picked[k] = kPickDefault[k];
     }
 }
 
@@ -1142,15 +1162,26 @@ void KEROSENE_CALL onEffectsOff(void*, const KeroEventV1*) {
 // Kerosene teleported you (its own Teleport to Waypoint included): the waypoint is dealt with.
 void KEROSENE_CALL onTeleported(void*, const KeroEventV1*) { markWaypointSeen(); }
 
+// The GG menus take keys the Blink Key can share (Page Up and Page Down turn their pages, F1 can open GG Mod), and
+// ViceHook hands us the raw key either way: a press within 0.3 s of a GG menu being open is the menu's. The blink
+// waits 0.15 s to see whether the press opened one.
+void blinkTick() {
+    const double t = now();
+    if (g_gg && g_gg->menu_open()) g_ggOpenSeen = t;
+    if (!g_blinkPressed.load()) return;
+    const double at = g_blinkAt.load();
+    if (t - at < 0.15) return;
+    g_blinkPressed.store(false);
+    const bool ggMenu = g_ggOpenSeen >= 0.0 && g_ggOpenSeen >= at - 0.3;
+    if (!ggMenu && !(g_api->get_state(g_api->context) & KEROSENE_STATE_MENU_OPEN)) blink();
+}
+
 void KEROSENE_CALL onTick(void*, double) {
     deathTick();
     watchTick();
     ggTick();
     autoWaypointTick();
-    if (g_blinkPressed) {
-        g_blinkPressed = false;
-        if (!(g_api->get_state(g_api->context) & KEROSENE_STATE_MENU_OPEN)) blink();
-    }
+    blinkTick();
 }
 
 void markExp(KeroItem item) {
@@ -1244,6 +1275,7 @@ KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
         g_kbRegistered = false;
     }
     g_live.store(false);
+    ggUndoAll();
     g_autoWp = false;
     g_watch.on = false;
     g_api = nullptr;

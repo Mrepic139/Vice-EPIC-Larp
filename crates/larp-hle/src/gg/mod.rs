@@ -373,10 +373,20 @@ impl Gg {
         self.swallow = None;
         self.repeat = None;
         self.armed = None;
+        self.rb_page = None;
         if self.pref(Pref::Remember) != 0 {
             self.tab = 0;
         }
         OPEN.store(true, Ordering::Relaxed);
+    }
+
+    /// Closes for the other GG menu, opening. Its chord shares this one's
+    /// bumper: a tab RB turned on the way to it is turned back.
+    fn give_way(&mut self, now: Instant) {
+        if let Some(tab) = self.rb_page.take() {
+            self.tab = tab;
+        }
+        self.close(now, false);
     }
 
     fn close(&mut self, now: Instant, swallow: bool) {
@@ -385,6 +395,7 @@ impl Gg {
         self.open = false;
         self.repeat = None;
         self.armed = None;
+        self.rb_page = None;
         self.swallow = swallow.then(|| Swallow {
             actions: self.held,
             pads: self.pads,
@@ -454,6 +465,11 @@ impl Gg {
             // The F10 menu's key or buttons: it takes over in this same poll.
             self.close(now, false);
             return false;
+        }
+        if modmenu::chord_held(pads) {
+            // GG Mod's chord: it opens in this same poll and closes this menu,
+            // whose selection its d-pad press does not move.
+            return true;
         }
         const DIRECTIONS: u32 = settings::UP | settings::DOWN | settings::LEFT | settings::RIGHT;
         let mut act = pressed & !(settings::TOGGLE | settings::FIRST_PERSON);
@@ -859,7 +875,7 @@ fn close_for_other() {
     let now = Instant::now();
     let mut guard = lock();
     if let Some(g) = guard.as_mut().filter(|g| g.open) {
-        g.close(now, false);
+        g.give_way(now);
         g.version += 1;
         drop(guard);
         wake();
@@ -1723,6 +1739,29 @@ mod tests {
         assert!(!g.open);
         assert!(g.poll(0, 0, &[0x7A], now));
         assert!(!g.poll(0, 0, &[], now));
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn gg_mods_chord_leaves_this_menu_as_it_was() {
+        let now = Instant::now();
+        let mut g = Gg::new(now);
+        g.poll(0, RB | DPAD_UP, &[], now);
+        g.poll(0, 0, &[], now);
+        assert!(g.open);
+        let (tab, sel) = (g.tab, g.sel);
+        // RB turns the tab; d-pad down with it is GG Mod's chord, not a move
+        // here (nor the start of a held direction's repeat).
+        g.poll(settings::NEXT_PAGE, RB, &[], now);
+        assert_ne!(g.tab, tab);
+        assert!(g.poll(settings::NEXT_PAGE | settings::DOWN, RB | modmenu::DPAD_DOWN, &[], now));
+        assert_eq!(g.sel, sel);
+        assert!(g.repeat.is_none());
+        // GG Mod opens and closes this one: on the tab it was on before the bumper.
+        g.give_way(now);
+        assert!(!g.open);
+        assert_eq!(g.tab, tab);
+        assert_eq!(g.rb_page, None);
         OPEN.store(false, Ordering::Relaxed);
     }
 
