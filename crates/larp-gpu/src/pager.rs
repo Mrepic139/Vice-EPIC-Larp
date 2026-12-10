@@ -499,7 +499,25 @@ struct State {
     /// What is handed out, by the allocator's own count: blocks of chunks
     /// (their chunks' bytes rounded to 64 KiB), small pages (64 KiB each).
     counted: u64,
+    /// Pages given back but left committed ([`KEEP_PAGES`]), a bit each,
+    /// and how many.
+    kept_bits: Vec<u64>,
+    kept: u32,
 }
+
+/// Pages of the arena given back that stay committed, at most: 256 MB.
+/// Each decommit (`VirtualFree`) flushes the page's translation from every
+/// core (an interrupt on each, the render thread's included), and the next
+/// hand-out there commits fresh pages that fault in zeroed one by one on
+/// the storage thread that fills them. Streaming at speed hands out and
+/// gives back such blocks many times a second. A kept page is handed out
+/// again with the last owner's bytes, as on the console, where the pager
+/// zeroes nothing either; past the 256 MB, pages go back to the system as
+/// before. Only an access to memory already given back (a fault on the
+/// console) can tell the difference: it reads old bytes instead of
+/// faulting. From yahiake's larpicity `LARP_ARENA_KEEP` (7d669747), whose
+/// launchers set 256 MB; here that is the value, with no switch.
+const KEEP_PAGES: u32 = ((256usize << 20) / PAGE) as u32;
 
 /// Settles resting blocks in place, keeping the vector's allocation for later waits.
 fn settle_resting(
@@ -520,6 +538,45 @@ fn settle_resting(
     }
 }
 
+/// Marks the `pages` pages from `page` kept committed, if all of them fit
+/// under `most` with those kept already (`bits`, a bit a page, `kept` of
+/// them): whether they were kept. A page marked already counts once.
+fn keep(bits: &mut [u64], kept: &mut u32, most: u32, page: u32, pages: u32) -> bool {
+    if kept.saturating_add(pages) > most {
+        return false;
+    }
+    for p in page..page.saturating_add(pages) {
+        let (w, b) = ((p / 64) as usize, p % 64);
+        if let Some(word) = bits.get_mut(w)
+            && *word & 1 << b == 0
+        {
+            *word |= 1 << b;
+            *kept += 1;
+        }
+    }
+    true
+}
+
+/// The `pages` pages from `page` handed out again: those kept committed are
+/// no longer kept (their bytes stay as they were). How many were.
+fn unkeep(bits: &mut [u64], kept: &mut u32, page: u32, pages: u32) -> u32 {
+    if *kept == 0 {
+        return 0;
+    }
+    let mut taken = 0;
+    for p in page..page.saturating_add(pages) {
+        let (w, b) = ((p / 64) as usize, p % 64);
+        if let Some(word) = bits.get_mut(w)
+            && *word & 1 << b != 0
+        {
+            *word &= !(1 << b);
+            taken += 1;
+        }
+    }
+    *kept -= taken;
+    taken
+}
+
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
@@ -537,6 +594,8 @@ impl State {
             runs: std::array::from_fn(|_| std::array::from_fn(|_| BTreeSet::new())),
             resting: Vec::new(),
             counted: 0,
+            kept_bits: vec![0; (pages as usize).div_ceil(64)],
+            kept: 0,
         }
     }
 
@@ -575,9 +634,20 @@ impl State {
             self.resting.push((page, order, committed));
             add(RESTED, 1);
         } else {
-            self.decommit(page, committed);
+            self.let_go(page, committed);
             self.buddy.give(page, order);
         }
+    }
+
+    /// The `pages` committed pages from `page`, of a block or small page
+    /// going back to the free ones: left committed while [`KEEP_PAGES`]
+    /// has room, else decommitted ([`State::decommit`]).
+    fn let_go(&mut self, page: u32, pages: u32) {
+        if keep(&mut self.kept_bits, &mut self.kept, KEEP_PAGES, page, pages) {
+            add(KEPT_GIVEN, u64::from(pages));
+            return;
+        }
+        self.decommit(page, pages);
     }
 
     /// The resting blocks whose reads are done go back to the free ones.
@@ -596,7 +666,7 @@ impl State {
 
     /// Commits `pages` pages from `page`, which a hand-out takes from the
     /// free ones (none of them committed); false if the host refused.
-    fn commit(&self, page: u32, pages: u32) -> bool {
+    fn commit(&mut self, page: u32, pages: u32) -> bool {
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
         let _zone = larp_tracy::zone_fine!("streamed: arena pages committed");
         let started = std::time::Instant::now();
@@ -614,7 +684,10 @@ impl State {
             return false;
         }
         add(COMMITS, 1);
-        COMMITTED.fetch_add(len as u64, Relaxed);
+        // Pages kept committed ([`KEEP_PAGES`]) were counted already.
+        let taken = unkeep(&mut self.kept_bits, &mut self.kept, page, pages);
+        add(KEPT_TAKEN, u64::from(taken));
+        COMMITTED.fetch_add(len as u64 - u64::from(taken) * PAGE as u64, Relaxed);
         true
     }
 
@@ -1063,7 +1136,11 @@ const IN_FLIGHT_NS: usize = 26;
 /// (a refused map's estimate; a refused chunk's blocks or slots).
 const REFUSED_BUDGET_BYTES: usize = 27;
 const REFUSED_ROOM_BYTES: usize = 28;
-const COUNTS: usize = 29;
+/// Pages given back but left committed ([`KEEP_PAGES`]), and kept pages
+/// handed out again.
+const KEPT_GIVEN: usize = 29;
+const KEPT_TAKEN: usize = 30;
+const COUNTS: usize = 31;
 
 static FRAME: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 static BREACHES: AtomicU64 = AtomicU64::new(0);
@@ -1289,7 +1366,8 @@ pub(crate) fn line(frames: f64) {
          pages); refused {:.2} for the budget, {:.2} maps undone, {:.2} for room in the arena; blocks given back \
          under a read {:.2} (resting now {}); now in use {:.1} MB by its count, {:.1} MB by the title's \
          (g_mem_stream_pool_used, budget {:.1} MB), arena committed {:.1} MB ({:.1} commits and {:.1} decommits a \
-         frame, {:.3} ms in them); {:.1} asks whether a storage read writes a block, {:.3} ms in them; \
+         frame, {:.3} ms in them; {:.2} pages a frame given back kept committed, {:.2} kept pages handed out \
+         again); {:.1} asks whether a storage read writes a block, {:.3} ms in them; \
          textures placed in it now {} of \
          {:.1} MB, {:.1} MB of that on pages that hold nothing else; loaded textures' pages given up to the system \
          since the start {:.1} MB; broken invariants since the start {}",
@@ -1317,6 +1395,8 @@ pub(crate) fn line(frames: f64) {
         c[COMMITS],
         c[DECOMMITS],
         c[SYSTEM_NS] / 1e6,
+        c[KEPT_GIVEN],
+        c[KEPT_TAKEN],
         c[IN_FLIGHT_ASKS],
         c[IN_FLIGHT_NS] / 1e6,
         textures,
@@ -1330,6 +1410,29 @@ pub(crate) fn line(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pages given back stay committed up to the most, each counted once,
+    /// a block that would pass it is not kept at all, and a hand-out over
+    /// kept pages takes exactly the kept ones back.
+    #[test]
+    fn given_back_pages_are_kept_up_to_the_most_and_taken_back_by_a_hand_out() {
+        let mut bits = vec![0u64; 4];
+        let mut kept = 0;
+        assert!(keep(&mut bits, &mut kept, 8, 0, 4));
+        assert_eq!(kept, 4);
+        assert!(keep(&mut bits, &mut kept, 8, 2, 2), "pages kept already fit and count once");
+        assert_eq!(kept, 4);
+        assert!(!keep(&mut bits, &mut kept, 8, 100, 5), "past the most: decommitted instead");
+        assert_eq!(kept, 4);
+        assert!(keep(&mut bits, &mut kept, 8, 70, 4));
+        assert_eq!(kept, 8);
+        assert_eq!(unkeep(&mut bits, &mut kept, 2, 72), 6, "pages 2-3 and 70-73");
+        assert_eq!(kept, 2);
+        assert_eq!(unkeep(&mut bits, &mut kept, 0, 2), 2);
+        assert_eq!(unkeep(&mut bits, &mut kept, 0, 200), 0);
+        assert_eq!((kept, bits.iter().map(|w| w.count_ones()).sum::<u32>()), (0, 0));
+        assert_eq!(KEEP_PAGES, 4096, "256 MB of 64 KiB pages");
+    }
     use std::time::{Duration, Instant};
 
     #[test]
