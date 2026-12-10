@@ -18,10 +18,12 @@
 
 mod api;
 mod gdi;
+mod modmenu;
 mod paint;
 mod tabs;
 
 pub use api::{GgApi, gg_get_api, init_mod, loaded, table};
+pub use modmenu::{input as mod_input, is_open as mod_is_open, key_vk as mod_key_vk};
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -187,6 +189,53 @@ struct Gg {
     version: u64,
 }
 
+/// A notice added to `toasts`: the same notice again soon after replaces the
+/// last (a value stepped through quickly); at most three are kept.
+fn push_toast(toasts: &mut Vec<Toast>, text: &str, kind: ToastKind, now: Instant, life: Duration) {
+    if let Some(last) = toasts.last_mut()
+        && last.kind == kind
+        && now.saturating_duration_since(last.born) < Duration::from_millis(900)
+        && last.text.split("  ·  ").next() == text.split("  ·  ").next()
+    {
+        last.text = text.to_owned();
+        last.born = now - Duration::from_millis(220).min(now.saturating_duration_since(last.born));
+        last.life = life;
+        return;
+    }
+    toasts.push(Toast {
+        text: text.to_owned(),
+        kind,
+        born: now,
+        life,
+    });
+    if toasts.len() > 3 {
+        toasts.remove(0);
+    }
+}
+
+/// The toasts still showing at `now`, each with how far in it is (0 to 1).
+fn toast_views(toasts: &mut Vec<Toast>, now: Instant, speed: f32) -> Vec<ToastView> {
+    toasts.retain(|t| now.saturating_duration_since(t.born) < t.life);
+    toasts
+        .iter()
+        .map(|t| {
+            let age = now.saturating_duration_since(t.born).as_secs_f32();
+            let left = t.life.as_secs_f32() - age;
+            let fade = 0.22 * speed.max(0.01);
+            let shown = if speed == 0.0 {
+                1.0
+            } else {
+                (age / fade).min(left / fade).clamp(0.0, 1.0)
+            };
+            ToastView {
+                text: t.text.clone(),
+                kind: t.kind,
+                shown,
+            }
+        })
+        .collect()
+}
+
 impl Gg {
     fn new(now: Instant) -> Gg {
         let mut prefs = [0; PREFS.len()];
@@ -320,27 +369,7 @@ impl Gg {
     }
 
     fn toast_at(&mut self, text: &str, kind: ToastKind, now: Instant, life: Duration) {
-        // The same notice again replaces the last (a value stepped through quickly).
-        if let Some(last) = self.toasts.last_mut()
-            && last.kind == kind
-            && now.saturating_duration_since(last.born) < Duration::from_millis(900)
-            && last.text.split("  ·  ").next() == text.split("  ·  ").next()
-        {
-            last.text = text.to_owned();
-            last.born =
-                now - Duration::from_millis(220).min(now.saturating_duration_since(last.born));
-            last.life = life;
-            return;
-        }
-        self.toasts.push(Toast {
-            text: text.to_owned(),
-            kind,
-            born: now,
-            life,
-        });
-        if self.toasts.len() > 3 {
-            self.toasts.remove(0);
-        }
+        push_toast(&mut self.toasts, text, kind, now, life);
     }
 
     /// A notice of a change, if the preference allows.
@@ -631,58 +660,14 @@ impl Gg {
                 );
             }
             Entry::Mod(cid) => {
-                let (kind, steps, step, label) = {
-                    let r = api::registry();
-                    let Some(c) = r.controls.get(cid) else { return };
-                    (c.kind.clone(), c.steps(), c.step_of(), c.label.clone())
-                };
-                let value = match kind {
-                    api::Kind::Toggle if reset => 0.0,
-                    api::Kind::Toggle => {
-                        let on = step != 0;
-                        let want = if confirm { !on } else { right };
-                        if want == on {
-                            return;
-                        }
-                        f32::from(u8::from(want))
-                    }
-                    api::Kind::Button => {
-                        if !(confirm || right) {
-                            return;
-                        }
-                        0.0
-                    }
-                    api::Kind::Label(_) => return,
-                    api::Kind::Slider { .. } | api::Kind::Choice(_) => {
-                        let wraps = matches!(kind, api::Kind::Choice(_));
-                        let to = if reset {
-                            0
-                        } else if left {
-                            if step == 0 {
-                                if wraps { steps - 1 } else { 0 }
-                            } else {
-                                step - 1
-                            }
-                        } else if step + 1 >= steps {
-                            if wraps { 0 } else { step }
-                        } else {
-                            step + 1
-                        };
-                        if to == step {
-                            return;
-                        }
-                        let r = api::registry();
-                        r.controls.get(cid).map_or(0.0, |c| c.value_at(to))
-                    }
-                };
-                if let Some(shown) = api::set_from_menu(cid, value) {
+                if let Some((label, shown)) = mod_change(cid, act) {
                     if let Some(id) = id {
                         self.flash.insert(id, now);
                     }
                     self.notice(&format!("{label}  ·  {shown}"), ToastKind::Done, now);
                 }
             }
-            Entry::ModHeader(_) | Entry::Loaded(_) => {}
+            Entry::ModHeader(_) | Entry::Loaded(_) | Entry::InGgMod(_) => {}
         }
     }
 
@@ -730,8 +715,6 @@ impl Gg {
     /// What the painting thread needs, the toasts that ended taken away.
     fn snapshot(&mut self, now: Instant) -> Snap {
         let speed = self.speed();
-        self.toasts
-            .retain(|t| now.saturating_duration_since(t.born) < t.life);
         self.flash
             .retain(|_, at| now.saturating_duration_since(*at) < Duration::from_millis(600));
         if self
@@ -740,25 +723,7 @@ impl Gg {
         {
             self.armed = None;
         }
-        let toasts = self
-            .toasts
-            .iter()
-            .map(|t| {
-                let age = now.saturating_duration_since(t.born).as_secs_f32();
-                let left = t.life.as_secs_f32() - age;
-                let fade = 0.22 * speed.max(0.01);
-                let shown = if speed == 0.0 {
-                    1.0
-                } else {
-                    (age / fade).min(left / fade).clamp(0.0, 1.0)
-                };
-                ToastView {
-                    text: t.text.clone(),
-                    kind: t.kind,
-                    shown,
-                }
-            })
-            .collect();
+        let toasts = toast_views(&mut self.toasts, now, speed);
         Snap {
             open: self.open,
             opening: self.opening(now),
@@ -781,18 +746,101 @@ impl Gg {
     }
 }
 
+/// A press on a mod's control (`act`, the menu's actions pressed): the
+/// control's label and its value as shown after, if it changed. Shared by the
+/// GG Engine's Mods tab and the GG Mod menu.
+fn mod_change(cid: usize, act: u32) -> Option<(String, String)> {
+    let reset = act & settings::RESET != 0;
+    let right = act & settings::RIGHT != 0;
+    let left = act & settings::LEFT != 0;
+    let confirm = act & settings::CONFIRM != 0;
+    let (kind, steps, step, label) = {
+        let r = api::registry();
+        let c = r.controls.get(cid)?;
+        (c.kind.clone(), c.steps(), c.step_of(), c.label.clone())
+    };
+    let value = match kind {
+        api::Kind::Toggle if reset => 0.0,
+        api::Kind::Toggle => {
+            let on = step != 0;
+            let want = if confirm { !on } else { right };
+            if want == on {
+                return None;
+            }
+            f32::from(u8::from(want))
+        }
+        api::Kind::Button => {
+            if !(confirm || right) {
+                return None;
+            }
+            0.0
+        }
+        api::Kind::Label(_) => return None,
+        api::Kind::Slider { .. } | api::Kind::Choice(_) => {
+            let wraps = matches!(kind, api::Kind::Choice(_));
+            let to = if reset {
+                0
+            } else if left {
+                if step == 0 {
+                    if wraps { steps - 1 } else { 0 }
+                } else {
+                    step - 1
+                }
+            } else if step + 1 >= steps {
+                if wraps { 0 } else { step }
+            } else {
+                step + 1
+            };
+            if to == step {
+                return None;
+            }
+            let r = api::registry();
+            r.controls.get(cid).map_or(0.0, |c| c.value_at(to))
+        }
+    };
+    api::set_from_menu(cid, value).map(|shown| (label, shown))
+}
+
 const PERF_SIZES: [&str; 3] = ["Off", "Small", "Full"];
 
 /// A notice from a mod (or anything else): shown in the menu, or alone at the
 /// top of the screen while the menu is closed.
 fn toast(text: &str, kind: ToastKind) {
+    toast_for(text, kind, Duration::from_millis(2600));
+}
+
+/// [`toast`], shown for `life`.
+fn toast_for(text: &str, kind: ToastKind, life: Duration) {
     let now = Instant::now();
-    lock().get_or_insert_with(|| Gg::new(now)).toast_at(
-        text,
-        kind,
-        now,
-        Duration::from_millis(2600),
-    );
+    lock()
+        .get_or_insert_with(|| Gg::new(now))
+        .toast_at(text, kind, now, life);
+    wake();
+}
+
+/// Closes the menu for the GG Mod menu, which just opened (what is held is the
+/// GG Mod menu's to swallow).
+fn close_for_other() {
+    let now = Instant::now();
+    let mut guard = lock();
+    if let Some(g) = guard.as_mut().filter(|g| g.open) {
+        g.close(now, false);
+        g.version += 1;
+        drop(guard);
+        wake();
+    }
+}
+
+/// Opens the menu from the GG Mod menu's "GG Engine" row (that menu closes itself).
+fn open_from_other() {
+    let now = Instant::now();
+    let mut guard = lock();
+    let g = guard.get_or_insert_with(|| Gg::new(now));
+    if !g.open {
+        g.open_menu(now);
+        g.version += 1;
+    }
+    drop(guard);
     wake();
 }
 
@@ -806,6 +854,7 @@ pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
         return false;
     }
     let now = Instant::now();
+    let opened;
     let (block, first, busy) = {
         let mut guard = lock();
         let g = guard.get_or_insert_with(|| Gg::new(now));
@@ -821,7 +870,9 @@ pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
             g.prefs,
             g.favorites.len(),
         );
+        let was_open = g.open;
         let block = g.poll(held, pads, vks, now);
+        opened = g.open && !was_open;
         let changed =
             was != (
                 g.open,
@@ -835,6 +886,9 @@ pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
     };
     if first {
         api::restore_saved();
+    }
+    if opened {
+        modmenu::close_for_other();
     }
     if busy {
         wake();
@@ -911,7 +965,16 @@ fn listed(tab: usize, favorites: &[String]) -> Vec<(Entry, Option<gg_bridge::Row
             let mut list = Vec::new();
             for (i, m) in r.mods.iter().enumerate() {
                 list.push(Entry::ModHeader(i));
-                list.extend(m.controls.iter().map(|&c| Entry::Mod(c)));
+                // Controls on a GG Mod page show there (F9), one row here points to them.
+                list.extend(
+                    m.controls
+                        .iter()
+                        .filter(|&&c| r.controls[c].page.is_none())
+                        .map(|&c| Entry::Mod(c)),
+                );
+                if m.controls.iter().any(|&c| r.controls[c].page.is_some()) {
+                    list.push(Entry::InGgMod(i));
+                }
             }
             if !r.loaded.is_empty() {
                 list.push(Entry::ModHeader(usize::MAX));
@@ -1028,9 +1091,10 @@ fn view(e: Entry, row: Option<&gg_bridge::Row>, s: &Snap) -> RowView {
         }
         Entry::Perf => {
             let at = larp_gpu::overlay::perf::size() as usize;
-            v.label = "Performance panel (F9)".to_owned();
+            let key = larp_gpu::overlay::perf::KEY_NAME;
+            v.label = format!("Performance panel ({key})");
             v.value = PERF_SIZES[at.min(2)].to_owned();
-            v.about = "The corner panel of frame times, GPU load and memory, as F9 cycles it: off, small, full.".to_owned();
+            v.about = format!("The corner panel of frame times, GPU load and memory, as {key} cycles it: off, small, full.");
             v.control = Control::Choice {
                 n: 3,
                 at,
@@ -1038,55 +1102,19 @@ fn view(e: Entry, row: Option<&gg_bridge::Row>, s: &Snap) -> RowView {
             };
             v.fill = at as f32 / 2.0;
         }
-        Entry::ModHeader(m) => {
+        Entry::ModHeader(m) => mod_header_view(m, &mut v),
+        Entry::Mod(cid) => mod_view(cid, &mut v),
+        Entry::InGgMod(m) => {
             let r = api::registry();
-            match r.mods.get(m) {
-                Some(md) => {
-                    v.label = md.name.clone();
-                    v.value = match (md.version.is_empty(), md.author.is_empty()) {
-                        (false, false) => {
-                            format!("v{}  ·  {}", md.version.trim_start_matches('v'), md.author)
-                        }
-                        (false, true) => format!("v{}", md.version.trim_start_matches('v')),
-                        (true, false) => md.author.clone(),
-                        (true, true) => String::new(),
-                    };
-                }
-                None => {
-                    v.label = "Loaded from the mods folders".to_owned();
-                    v.value = format!("{} files", r.loaded.len());
-                }
-            }
-            v.control = Control::Header;
-        }
-        Entry::Mod(cid) => {
-            let r = api::registry();
-            if let Some(c) = r.controls.get(cid) {
-                v.label = c.label.clone();
-                v.about = if c.about.is_empty() {
-                    r.mods.get(c.m).map(|m| m.about.clone()).unwrap_or_default()
-                } else {
-                    c.about.clone()
-                };
-                v.value = c.shown();
-                v.control = match &c.kind {
-                    api::Kind::Toggle => {
-                        v.knob = f32::from(u8::from(c.value != 0.0));
-                        Control::Switch
-                    }
-                    api::Kind::Slider { .. } | api::Kind::Choice(_) => {
-                        let (n, at) = (c.steps(), c.step_of().min(c.steps().saturating_sub(1)));
-                        v.fill = at as f32 / (n - 1).max(1) as f32;
-                        Control::Choice {
-                            n,
-                            at,
-                            slider: matches!(c.kind, api::Kind::Slider { .. }),
-                        }
-                    }
-                    api::Kind::Button => Control::Button,
-                    api::Kind::Label(_) => Control::Info,
-                };
-            }
+            let n = r
+                .mods
+                .get(m)
+                .map_or(0, |md| md.controls.iter().filter(|&&c| r.controls[c].page.is_some()).count());
+            let key = modmenu::key_name();
+            v.label = format!("In GG Mod ({key})");
+            v.value = format!("{n} controls");
+            v.about = format!("This mod put these controls on the GG Mod menu's pages: press {key} (RB + D-pad Down on a controller) to use them.");
+            v.control = Control::Info;
         }
         Entry::Loaded(i) => {
             let r = api::registry();
@@ -1099,11 +1127,70 @@ fn view(e: Entry, row: Option<&gg_bridge::Row>, s: &Snap) -> RowView {
     v
 }
 
+/// A mod's name over its controls (`m`, `usize::MAX` for the DLLs that registered nothing).
+fn mod_header_view(m: usize, v: &mut RowView) {
+    let r = api::registry();
+    match r.mods.get(m) {
+        Some(md) => {
+            v.label = md.name.clone();
+            v.value = match (md.version.is_empty(), md.author.is_empty()) {
+                (false, false) => {
+                    format!("v{}  ·  {}", md.version.trim_start_matches('v'), md.author)
+                }
+                (false, true) => format!("v{}", md.version.trim_start_matches('v')),
+                (true, false) => md.author.clone(),
+                (true, true) => String::new(),
+            };
+        }
+        None => {
+            v.label = "Loaded from the mods folders".to_owned();
+            v.value = format!("{} files", r.loaded.len());
+        }
+    }
+    v.control = Control::Header;
+}
+
+/// A mod's control as a row: its label, value, help and control.
+fn mod_view(cid: usize, v: &mut RowView) {
+    let r = api::registry();
+    if let Some(c) = r.controls.get(cid) {
+        v.label = c.label.clone();
+        v.about = if c.about.is_empty() {
+            r.mods.get(c.m).map(|m| m.about.clone()).unwrap_or_default()
+        } else {
+            c.about.clone()
+        };
+        v.value = c.shown();
+        v.control = match &c.kind {
+            api::Kind::Toggle => {
+                v.knob = f32::from(u8::from(c.value != 0.0));
+                Control::Switch
+            }
+            api::Kind::Slider { .. } | api::Kind::Choice(_) => {
+                let (n, at) = (c.steps(), c.step_of().min(c.steps().saturating_sub(1)));
+                v.fill = at as f32 / (n - 1).max(1) as f32;
+                Control::Choice {
+                    n,
+                    at,
+                    slider: matches!(c.kind, api::Kind::Slider { .. }),
+                }
+            }
+            api::Kind::Button => Control::Button,
+            api::Kind::Label(_) => Control::Info,
+        };
+    }
+}
+
 /// The footer's key hints for the keyboard, an Xbox pad or a PlayStation pad.
 fn hints(s: &Snap, ps: bool) -> Vec<Hint> {
+    key_hints(s.from_pad, ps, KEYS[s.pref(Pref::Key).min(KEYS.len() - 1)].0)
+}
+
+/// The footer's key hints, by whether the pad was used last, whether its
+/// prompts are PlayStation's and the key that closes the menu.
+fn key_hints(from_pad: bool, ps: bool, close: &str) -> Vec<Hint> {
     let key = |t: &str| Cap::Key(t.to_owned());
-    let close = KEYS[s.pref(Pref::Key).min(KEYS.len() - 1)].0;
-    if !s.from_pad {
+    if !from_pad {
         return vec![
             Hint {
                 keys: vec![key("↑"), key("↓")],
@@ -1475,6 +1562,7 @@ fn worker() {
             }
         });
         let model = Model {
+            theme: paint::Theme::Engine,
             k,
             accent: snap.accent(),
             opacity: tabs::opacity(snap.pref(Pref::Opacity)),

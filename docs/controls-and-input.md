@@ -37,7 +37,9 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 | **Pause** | `Esc` or `P` | Menu |
 | **Larp Settings Menu** | **`F10`** | `View` + `Menu` (`Create` + `Options` on PlayStation), or `LB` + `RB` + `View` |
 | **First-person view** *(build 1.0.2.1)* | **`F7`** | — |
-| **Larp Performance Overlay** | **`F9`** | — |
+| **Larp Performance Overlay** | **`F2`** | — |
+| **GG Engine menu** (performance, settings, mod rows) | **`F11`** | Both sticks clicked (`L3` + `R3`) |
+| **GG Mod menu** (game mods: player, vehicle, weapons, teleport, world, fun) | **`F9`** *(or `Delete` / `F1`, set in its Settings page)* | `RB` + D-Pad Down |
 | **Borderless Window Toggle** | **`Alt + Enter`** | — |
 
 ### Controls profiles

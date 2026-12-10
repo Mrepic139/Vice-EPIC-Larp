@@ -53,7 +53,7 @@ echo Game:     %LARP_GAME_DIR%
 echo Mode:     Keyboard + Mouse (PC key prompts, direct 1:1 mouse, keyboard driving)
 echo Data:     %LARP_DATA_DIR%
 echo Cache:    %LARP_CACHE_DIR%
-echo In-game:  F10 = Settings, F9 = Overlay, F7 = 1st-Person, Alt+Enter = Fullscreen
+echo In-game:  F10 = Settings, F2 = Overlay, F9 = GG Mod, F7 = 1st-Person, Alt+Enter = Fullscreen
 echo.
 
 pushd "%LARP_ROOT%"

@@ -292,11 +292,11 @@ pub(super) fn pick(index: usize) -> Pick {
     index.checked_sub(1)
 }
 
-/// Whether a menu over the game is shown, this one or the GG Engine menu
-/// (the map's mouse, the mouse look and the touchpad stay out of the way while
-/// one is).
+/// Whether a menu over the game is shown, this one, the GG Engine menu or the
+/// GG Mod menu (the map's mouse, the mouse look and the touchpad stay out of
+/// the way while one is).
 pub fn is_open() -> bool {
-    super::menu_open() || crate::gg::is_open()
+    super::menu_open() || crate::gg::is_open() || crate::gg::mod_is_open()
 }
 
 /// Opens the menu (the GG Engine menu's "F10 settings" row). Whatever is held

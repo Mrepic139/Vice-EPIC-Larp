@@ -446,10 +446,11 @@ pub const KEROSENE_ZIP_SHA256: &str = "EAE4D5C6810EFA65087279B0241FBA6A45CDFAA9B
 
 /// The hotkeys written to a new `Kerosene\settings.ini`: Kerosene's larp
 /// defaults (F5, F8, F11) are LarpCity V2's back-on-foot, vehicle camera and
-/// GG Engine keys, so these are the free ones. Never overwrites a file.
+/// GG Engine keys, so these are the free ones (not F2, the overlay, nor F9,
+/// GG Mod, either). Never overwrites a file.
 pub const KEROSENE_SETTINGS: &str = "# Kerosene settings, first written by the LarpCity V2 launcher.\n\
-# LarpCity V2 keeps F5 (back on foot), F6 (free mouse), F7 (first person), F8 (vehicle camera), F9 (overlay),\n\
-# F10 (settings) and F11 (GG Engine), so Kerosene's hotkeys are moved to free keys here.\n\
+# LarpCity V2 keeps F2 (overlay), F5 (back on foot), F6 (free mouse), F7 (first person), F8 (vehicle camera),\n\
+# F9 (GG Mod), F10 (settings) and F11 (GG Engine), so Kerosene's hotkeys are moved to free keys here.\n\
 menu_key=F3\n\
 clean_key=Home\n\
 ghost_key=F4\n\
@@ -719,7 +720,7 @@ mod tests {
 
     #[test]
     fn kerosene_hotkeys_avoid_the_keys_larpcity_uses() {
-        let taken = ["F5", "F6", "F7", "F8", "F9", "F10", "F11"];
+        let taken = ["F2", "F5", "F6", "F7", "F8", "F9", "F10", "F11"];
         let keys: Vec<(&str, &str)> = KEROSENE_SETTINGS
             .lines()
             .filter(|l| !l.starts_with('#'))

@@ -10,13 +10,18 @@
 // spot while the collision streams in, put on the ground or the water, watched for 2.5 s in case it sinks, and taken
 // back where it started if the ground never comes. Rows are marked EXP until they have been checked in game.
 //
+// In LarpCity V2 it also fills the pages of larp's GG Mod menu (F9): Player, Vehicle, Weapons, Teleport, World, Fun and
+// Missions, through larp's GG Engine table (include/gg_engine.h, version 2). See "GG Mod (F9)" below.
+//
 // Needs Kerosene 0.10.0 or later (addon API 1.1) and ViceHook. Build with build.bat; copy GG-Extras.asi next to
 // Kerosene.asi in the mods folder.
 #define NOMINMAX
 #include "kerosene_addon.h"
 #include "gg_natives.h"
+#include "gg_engine.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <stdarg.h>
 #include <stdio.h>
@@ -29,15 +34,19 @@ namespace n = gg::n;
 
 namespace {
 const KeroseneApiV1* g_api = nullptr;
+// larp's GG Engine table, when larp.exe has one (version 2 or later). Never cleared once found: larp keeps calling the
+// F9 rows' callbacks for as long as the game runs, and they use it.
+const GgApi* g_gg = nullptr;
+bool g_sayInGg = false;  // while a row pressed in GG Mod runs: its notices go to GG Mod's own toasts
 
 void notify(const char* fmt, ...) {
-    if (!g_api) return;
     char buf[256];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    g_api->notify(g_api->context, buf);
+    if (g_sayInGg && g_gg) return g_gg->notify(buf);
+    if (g_api) g_api->notify(g_api->context, buf);
 }
 void logf(int level, const char* fmt, ...) {
     if (!g_api) return;
@@ -418,8 +427,9 @@ double g_lastAliveAt = 0;
 bool g_haveDeath = false;
 Spot g_deathSpot;
 
-const char* const kKeyNames[] = {"Off", "F1", "F2", "Page Up", "Page Down", "Num 0", "Num 5"};
-const DWORD kKeys[] = {0, VK_F1, VK_F2, VK_PRIOR, VK_NEXT, VK_NUMPAD0, VK_NUMPAD5};
+// No F2 (larp's performance panel) and no F9 (GG Mod): larp takes those keys from the game.
+const char* const kKeyNames[] = {"Off", "F1", "Num 8", "Page Up", "Page Down", "Num 0", "Num 5"};
+const DWORD kKeys[] = {0, VK_F1, VK_NUMPAD8, VK_PRIOR, VK_NEXT, VK_NUMPAD0, VK_NUMPAD5};
 constexpr uint32_t kKeyCount = sizeof(kKeys) / sizeof(kKeys[0]);
 
 bool waypoint(float* x, float* y, float* z) {
@@ -505,9 +515,12 @@ void KEROSENE_CALL onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, 
 }
 
 // ---- menu callbacks ---------------------------------------------------------------------------------------------
+void mirrorAutoToGg(bool on);
+
 void KEROSENE_CALL onAuto(void*, int32_t v) {
     g_autoWp = v != 0;
     if (g_autoWp) markWaypointSeen();  // a waypoint already on the map doesn't throw you there
+    mirrorAutoToGg(g_autoWp);
 }
 void KEROSENE_CALL onBlink(void*) { blink(); }
 void KEROSENE_CALL onBlinkMeters(void*, int32_t v) { g_blinkMeters = v; }
@@ -593,11 +606,537 @@ void KEROSENE_CALL onForceSave(void*) {
            "backups).");
 }
 
+// ---- GG Mod (F9) ----------------------------------------------------------------------------------------------
+// The rows of larp's GG Mod menu. Its callbacks run on larp's own "gg-mods" thread, where ViceHook refuses natives, so
+// they only store what was asked (atomics, one bit per button); Kerosene's script tick (ggTick) does it. A switch left
+// on is applied again: every frame for what the game resets each frame, every 0.5 s for what its scripts set back now
+// and then. The features, natives and timings follow ViceHook's sample menu (sdk/vicehook/menu, MIT).
+//
+// The .asi stays loaded for the whole run (the plugin host never unloads it), so larp may keep the callbacks. While
+// GG Extras is switched off in Kerosene the rows only say so.
+enum Flag : int {
+    kGod, kNeverWanted, kPoliceIgnore, kEveryoneIgnore, kNoRagdoll, kInvisible, kStamina, kFastRun, kSuperJump,
+    kInfAmmo, kVehGod, kAutoRepair, kSeatbelt, kFlee, kFreezeClock, kClockSync, kHoldWeather, kNoCops,
+    kAutoWaypoint, kFlagCount
+};
+enum Pick : int { kRunRate, kWanted, kLoadout, kPower, kTimeScale, kGravity, kWeather, kTraffic, kPeds, kPickCount };
+enum Cmd : int {
+    cHeal, cClearWanted, cSetWanted, cLaunch, cGiveWeapons,
+    cRepair, cFixTyres, cBoost, cStop, cFlip, cEngineOn, cNearestVehicle,
+    cWaypoint, cBlink, cSky, cDrop, cDeathSpot, cLastVehicle, cSaveSpot, cSavedSpot, cGoBack,
+    cHourUp, cHourDown, cMorning, cNoon, cEvening, cMidnight, cApplyWeather, cNormalWeather, cClearArea,
+    cSkipMission, cUnlockMissions, cForceSave, kCmdCount
+};
+static_assert(kCmdCount <= 64, "one bit per button");
+
+const float kRates[] = {1.25f, 1.5f, 2.0f, 2.5f, 3.0f};
+const char* const kRateNames[] = {"x1.25", "x1.5", "x2", "x2.5", "x3"};
+const char* const kWantedNames[] = {"0", "1", "2", "3", "4", "5"};
+const char* const kLoadouts[] = {"LOADOUT_CHEAT_BASIC_WEAPONS", "LOADOUT_CHEAT_GUNSLINGER_WEAPONS",
+                                 "LOADOUT_CHEAT_HEAVY_WEAPONS", "LOADOUT_CHEAT_STEALTH_WEAPONS"};
+const char* const kLoadoutNames[] = {"Basic", "Gunslinger", "Heavy", "Stealth"};
+const float kPowers[] = {1.f, 2.f, 5.f, 10.f, 25.f, 50.f};
+const char* const kPowerNames[] = {"Normal", "x2", "x5", "x10", "x25", "x50"};
+const float kScales[] = {1.0f, 0.75f, 0.5f, 0.25f};
+const char* const kScaleNames[] = {"Normal", "x0.75", "x0.5", "x0.25"};
+const char* const kGravityNames[] = {"Normal", "Low", "Very low", "None"};
+const char* const kWeathers[] = {"sunny", "am_clear", "highpressure", "am_mixed", "fog", "am_fog", "am_heavyrain",
+                                 "am_thunder_storm", "am_thunder_lightning_au", "am_tropical_storm", "hurricane"};
+const char* const kWeatherNames[] = {"Sunny", "Clear", "High pressure", "Mixed", "Fog", "Heavy fog", "Heavy rain",
+                                     "Thunderstorm", "Lightning", "Tropical storm", "Hurricane"};
+const float kDensity[] = {0.f, 0.25f, 0.5f, 0.75f, 1.f, 1.5f, 2.f};
+const char* const kDensityNames[] = {"None", "x0.25", "x0.5", "x0.75", "Normal", "x1.5", "x2"};
+constexpr int kDensityNormal = 4;
+template <typename T, size_t N>
+constexpr int count(const T (&)[N]) { return int(N); }
+const int kPickSize[kPickCount] = {count(kRates), count(kWantedNames), count(kLoadouts), count(kPowers),
+                                     count(kScales), count(kGravityNames), count(kWeathers), count(kDensity),
+                                     count(kDensity)};
+const int kPickDefault[kPickCount] = {2, 0, 0, 0, 0, 0, 0, kDensityNormal, kDensityNormal};
+
+std::atomic<bool> g_live{false};         // GG Extras is on in Kerosene (its tick runs)
+std::atomic<bool> g_want[kFlagCount];    // the F9 switches, as larp last called back
+std::atomic<int> g_pick[kPickCount];     // the F9 choices
+std::atomic<uint64_t> g_cmds{0};         // F9 buttons pressed, not yet run
+bool g_on[kFlagCount];                   // what the tick has applied
+int g_picked[kPickCount];
+int32_t g_mod = -1;
+int32_t g_flagCtl[kFlagCount];
+int32_t g_pickCtl[kPickCount];
+bool g_ggAuto = false;                   // the F9 Auto Teleport switch as the tick last saw it
+int g_savedWanted = -1;
+bool g_jumped = false;
+double g_lastSlow = 0;
+Entity g_godCar;                         // the vehicle Indestructible was put on
+bool g_haveSpot = false;
+Spot g_spot;
+
+void* tag(int i) { return reinterpret_cast<void*>(intptr_t(i)); }
+int untag(void* u) { return int(reinterpret_cast<intptr_t>(u)); }
+
+void offNotice() {
+    if (g_gg) g_gg->notify("GG Extras is switched off in Kerosene (F3 > Addons): switch it on to use this");
+}
+void onGgFlag(int32_t v, void* u) {
+    const int f = untag(u);
+    if (f >= 0 && f < kFlagCount) g_want[f].store(v != 0);
+    if (v && !g_live.load()) offNotice();
+}
+void onGgPick(int32_t v, void* u) {
+    const int k = untag(u);
+    if (k >= 0 && k < kPickCount) g_pick[k].store(v);
+}
+void onGgButton(void* u) {
+    const int c = untag(u);
+    if (!g_live.load()) return offNotice();
+    if (c >= 0 && c < kCmdCount) g_cmds.fetch_or(uint64_t(1) << c);
+}
+int picked(int k) {
+    const int v = g_pick[k].load();
+    return v >= 0 && v < kPickSize[k] ? v : kPickDefault[k];
+}
+
+// The F3 Auto Teleport switch changed: show it in F9 too.
+void mirrorAutoToGg(bool on) {
+    if (!g_gg || g_flagCtl[kAutoWaypoint] < 0) return;
+    g_ggAuto = on;
+    g_want[kAutoWaypoint].store(on);
+    g_gg->set_value(g_flagCtl[kAutoWaypoint], on ? 1.f : 0.f);
+}
+// The F9 one changed: act on it and show it in F3.
+void syncAutoFromGg() {
+    const bool w = g_want[kAutoWaypoint].load();
+    if (w == g_ggAuto) return;
+    g_ggAuto = w;
+    if (w == g_autoWp) return;
+    g_autoWp = w;
+    if (w) markWaypointSeen();
+    else g_wpPending = false;
+    if (g_autoItem) g_api->item_set_toggle(g_api->context, g_autoItem, w ? 1 : 0);
+}
+
+// "Turn Everything Off" in Kerosene: the F9 switches go off too (the tick then undoes them), and the choices that keep
+// changing the game go back to normal.
+void ggAllOff() {
+    if (!g_gg || g_mod < 0) return;
+    for (int f = 0; f < kFlagCount; ++f) {
+        g_want[f].store(false);
+        if (g_flagCtl[f] >= 0) g_gg->set_value(g_flagCtl[f], 0.f);
+    }
+    for (int k : {kPower, kTimeScale, kGravity, kTraffic, kPeds}) {
+        g_pick[k].store(kPickDefault[k]);
+        if (g_pickCtl[k] >= 0) g_gg->set_value(g_pickCtl[k], float(kPickDefault[k]));
+    }
+}
+
+void launch(const Entity& e, float forward, float up) {  // no velocity getter: the direction comes from the heading
+    const Vec3 f = n::GET_ENTITY_FORWARD_VECTOR(e);
+    n::SET_ENTITY_VELOCITY(e, vec(f.x * forward, f.y * forward, up));
+}
+void heal(const Entity& p) {
+    n::SET_ENTITY_HEALTH(p, n::GET_ENTITY_MAX_HEALTH(p));
+    for (int i = 0; i < 6; ++i) {  // the six per-ped vitals
+        const float max = n::VI_GET_PED_VITAL_MAX(p, i);
+        if (max > 0.f && std::isfinite(max)) n::VI_SET_PED_VITAL(p, max, i);
+    }
+}
+void repairCar(const Entity& v) {
+    n::SET_VEHICLE_FIXED(v);
+    n::SET_VEHICLE_ENGINE_HEALTH(v, 1000.f);
+    n::SET_VEHICLE_BODY_HEALTH(v, 1000.f);
+    n::SET_VEHICLE_PETROL_TANK_HEALTH(v, 1000.f);
+    n::SET_VEHICLE_DIRT_LEVEL(v, 0.f);
+}
+void carGod(const Entity& v, bool on) {
+    n::SET_ENTITY_INVINCIBLE(v, on);
+    n::SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED(v, !on);
+    n::SET_VEHICLE_TYRES_CAN_BURST(v, !on);
+}
+void carGodOff() {
+    if (exists(g_godCar)) carGod(g_godCar, false);
+    g_godCar = Entity{};
+}
+void setWeather(int i) { n::SET_WEATHER_TYPE(n::joaat(kWeathers[i])); }
+void setClock(int h, int m) {
+    n::SET_CLOCK_TIME(h, m, 0);
+    notify("GG Extras: time %02d:%02d", h, m);
+}
+// Into a free seat of v, the driver's first. False when every seat is taken.
+bool enterSeat(const Entity& p, const Entity& v) {
+    for (int seat = -1; seat < 3; ++seat) {
+        if (!n::IS_VEHICLE_SEAT_FREE(v, seat)) continue;
+        pushBack(spotOf(p));
+        n::SET_PED_INTO_VEHICLE(p, v, seat);
+        return true;
+    }
+    return false;
+}
+
+// A switch went on or off: what it starts with, and what turning it off undoes.
+void switched(int f, bool on, const Entity& p) {
+    switch (f) {
+    case kGod:
+        if (!on) {
+            n::SET_ENTITY_INVINCIBLE(p, false);
+            n::SET_ENTITY_CAN_BE_DAMAGED(p, true);
+        }
+        break;
+    case kNeverWanted:
+        if (on) {
+            g_savedWanted = n::GET_MAX_WANTED_LEVEL();
+            n::SET_MAX_WANTED_LEVEL(0);
+            n::CLEAR_PLAYER_WANTED_LEVEL(p);
+        } else {
+            n::SET_DISABLE_PLAYER_WANTED_LEVEL(p, false);
+            n::SET_MAX_WANTED_LEVEL(g_savedWanted > 0 ? g_savedWanted : 5);
+        }
+        break;
+    case kPoliceIgnore: if (!on) n::SET_POLICE_IGNORE_PLAYER(p, false); break;
+    case kEveryoneIgnore: if (!on) n::SET_EVERYONE_IGNORE_PLAYER(p, false); break;
+    case kNoRagdoll: if (!on) n::SET_PED_CAN_RAGDOLL(p, true); break;
+    case kInvisible: if (!on) n::SET_ENTITY_VISIBLE(p, true); break;
+    case kFastRun: if (!on) n::SET_PED_MOVE_RATE_OVERRIDE(p, 1.0f); break;
+    case kInfAmmo: if (!on) n::SET_PED_INFINITE_AMMO_CLIP(p, false); break;
+    case kSeatbelt: if (!on) n::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(p, 0); break;
+    case kVehGod: if (!on) carGodOff(); break;
+    case kFreezeClock: n::PAUSE_CLOCK(on); break;
+    case kHoldWeather: if (on) setWeather(picked(kWeather)); break;
+    case kNoCops: if (!on) n::SET_CREATE_RANDOM_COPS(true); break;
+    case kSuperJump: g_jumped = false; break;
+    default: break;
+    }
+}
+
+// A choice changed.
+void chose(int k, int v, const Entity& p) {
+    switch (k) {
+    case kTimeScale: if (v == 0) n::SET_TIME_SCALE(1.0f); break;
+    case kGravity: n::SET_GRAVITY_LEVEL(v); break;
+    case kPower:
+        if (v == 0) {
+            const Entity car = vehicleOf(p);
+            if (car.valid()) n::SET_VEHICLE_CHEAT_POWER_INCREASE(car, 1.0f);
+        }
+        break;
+    case kWeather: if (g_on[kHoldWeather]) setWeather(v); break;
+    default: break;
+    }
+}
+
+void everyFrame(const Entity& p) {
+    if (g_on[kFastRun]) n::SET_PED_MOVE_RATE_OVERRIDE(p, kRates[g_picked[kRunRate]]);
+    if (g_picked[kTraffic] != kDensityNormal) {
+        const float d = kDensity[g_picked[kTraffic]];
+        n::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(d);
+        n::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(d);
+        n::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(d);
+    }
+    if (g_picked[kPeds] != kDensityNormal) {
+        const float d = kDensity[g_picked[kPeds]];
+        n::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
+        n::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
+    }
+    if (g_picked[kTimeScale] != 0) n::SET_TIME_SCALE(kScales[g_picked[kTimeScale]]);
+    if (g_on[kNeverWanted]) {
+        n::CLEAR_PLAYER_WANTED_LEVEL(p);
+        n::SET_DISABLE_PLAYER_WANTED_LEVEL(p, true);
+    }
+    if (g_on[kFlee]) n::SET_ALL_RANDOM_PEDS_FLEE_THIS_FRAME(p);
+    if (g_on[kSuperJump]) {
+        const bool jumping = n::IS_PED_JUMPING(p);
+        if (jumping && !g_jumped) launch(p, 8.f, 16.f);
+        g_jumped = jumping;
+    }
+    if (g_picked[kPower] != 0) {
+        const Entity car = vehicleOf(p);
+        if (car.valid()) n::SET_VEHICLE_CHEAT_POWER_INCREASE(car, kPowers[g_picked[kPower]]);
+    }
+}
+
+void everyHalfSecond(const Entity& p) {
+    if (g_on[kGod]) {
+        n::SET_ENTITY_INVINCIBLE(p, true);
+        n::SET_ENTITY_CAN_BE_DAMAGED(p, false);
+    }
+    if (g_on[kNeverWanted]) n::SET_MAX_WANTED_LEVEL(0);
+    if (g_on[kPoliceIgnore]) n::SET_POLICE_IGNORE_PLAYER(p, true);
+    if (g_on[kEveryoneIgnore]) n::SET_EVERYONE_IGNORE_PLAYER(p, true);
+    if (g_on[kNoRagdoll]) n::SET_PED_CAN_RAGDOLL(p, false);
+    if (g_on[kInvisible]) n::SET_ENTITY_VISIBLE(p, false);
+    if (g_on[kStamina]) n::RESTORE_PED_STAMINA(p, 100.f);
+    if (g_on[kInfAmmo]) n::SET_PED_INFINITE_AMMO_CLIP(p, true);
+    if (g_on[kSeatbelt]) n::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(p, 1);
+    const Entity car = vehicleOf(p);
+    if (g_on[kVehGod]) {
+        if (car != g_godCar) carGodOff();  // left it, or changed vehicle: the old one can be hurt again
+        if (car.valid()) {
+            carGod(car, true);
+            g_godCar = car;
+        }
+    }
+    if (g_on[kAutoRepair] && car.valid()) repairCar(car);
+    if (g_on[kFreezeClock]) n::PAUSE_CLOCK(true);
+    if (g_on[kClockSync]) {
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        n::SET_CLOCK_TIME(t.wHour, t.wMinute, t.wSecond);
+    }
+    if (g_on[kHoldWeather]) setWeather(g_picked[kWeather]);
+    if (g_on[kNoCops]) n::SET_CREATE_RANDOM_COPS(false);
+}
+
+void button(int c, const Entity& p) {
+    const Entity car = vehicleOf(p);
+    const bool needsCar = c >= cRepair && c <= cEngineOn;
+    if (needsCar && !usable(car)) return notify("GG Extras: get in a vehicle first");
+    switch (c) {
+    case cHeal: heal(p); return notify("GG Extras: healed");
+    case cClearWanted: n::CLEAR_PLAYER_WANTED_LEVEL(p); return notify("GG Extras: wanted level cleared");
+    case cSetWanted: {
+        n::CLEAR_PLAYER_WANTED_LEVEL(p);
+        const int level = g_picked[kWanted];
+        if (level > 0) n::VI_RAISE_PLAYER_WANTED_LEVEL(p, level);
+        return notify("GG Extras: wanted level %d", n::GET_PLAYER_WANTED_LEVEL(p));
+    }
+    case cLaunch: return launch(mover(), 6.f, 22.f);
+    case cGiveWeapons:
+        n::GIVE_WEAPON_COLLECTION_TO_PED(p, n::joaat(kLoadouts[g_picked[kLoadout]]), n::joaat("loadout"));
+        return notify("GG Extras: gave the %s weapon set", kLoadoutNames[g_picked[kLoadout]]);
+    case cRepair: repairCar(car); return notify("GG Extras: vehicle repaired");
+    case cFixTyres:
+        for (int t = 0; t < 8; ++t) n::SET_VEHICLE_TYRE_FIXED(car, t);
+        return notify("GG Extras: tyres fixed");
+    case cBoost: return n::SET_VEHICLE_FORWARD_SPEED(car, n::GET_ENTITY_SPEED(car) + 15.f);
+    case cStop: return n::SET_VEHICLE_FORWARD_SPEED(car, 0.f);
+    case cFlip: {
+        const Vec3 r = n::GET_ENTITY_ROTATION(car, 2);
+        return n::SET_ENTITY_ROTATION(car, vec(0.f, 0.f, r.z), 2);
+    }
+    case cEngineOn: return n::SET_VEHICLE_ENGINE_ON(car, true);
+    case cNearestVehicle: {
+        if (car.valid()) return notify("GG Extras: you're already in one");
+        const Entity closest = n::GET_CLOSEST_VEHICLE(n::GET_ENTITY_COORDS(p), 50.f);
+        if (!usable(closest)) return notify("GG Extras: no vehicle within 50 m");
+        if (!enterSeat(p, closest)) return notify("GG Extras: every seat of the nearest vehicle is taken");
+        return;
+    }
+    case cWaypoint: {
+        float x, y, z;
+        if (!waypoint(&x, &y, &z)) return notify("GG Extras: put a waypoint on the map first");
+        markWaypointSeen();
+        go(request(Mode::Ground, x, y, z, "the waypoint"));
+        return;
+    }
+    case cBlink: return blink();
+    case cSky: return onSky(nullptr);
+    case cDrop: return onDrop(nullptr);
+    case cDeathSpot: return onDeathSpot(nullptr);
+    case cLastVehicle: return onLastVehicle(nullptr);
+    case cSaveSpot:
+        g_spot = spotOf(mover());
+        g_haveSpot = finite3(g_spot.x, g_spot.y, g_spot.z);
+        return notify(g_haveSpot ? "GG Extras: spot saved" : "GG Extras: can't save this spot");
+    case cSavedSpot: {
+        if (!g_haveSpot) return notify("GG Extras: save a spot first");
+        Request r = request(Mode::Exact, g_spot.x, g_spot.y, g_spot.z, "your saved spot");
+        r.hasHeading = true;
+        r.heading = g_spot.heading;
+        go(r);
+        return;
+    }
+    case cGoBack: return onGoBack(nullptr);
+    case cHourUp:
+    case cHourDown: {
+        const int h = ((n::GET_CLOCK_HOURS() + (c == cHourUp ? 1 : -1)) % 24 + 24) % 24;
+        return setClock(h, n::GET_CLOCK_MINUTES());
+    }
+    case cMorning: return setClock(7, 0);
+    case cNoon: return setClock(12, 0);
+    case cEvening: return setClock(19, 0);
+    case cMidnight: return setClock(0, 0);
+    case cApplyWeather:
+        setWeather(g_picked[kWeather]);
+        return notify("GG Extras: weather %s", kWeatherNames[g_picked[kWeather]]);
+    case cNormalWeather:
+        g_want[kHoldWeather].store(false);
+        g_on[kHoldWeather] = false;
+        if (g_flagCtl[kHoldWeather] >= 0) g_gg->set_value(g_flagCtl[kHoldWeather], 0.f);
+        n::CLEAR_WEATHER_TYPE_PERSIST();
+        return notify("GG Extras: weather back to normal");
+    case cClearArea: n::CLEAR_AREA(n::GET_ENTITY_COORDS(p), 50.f); return notify("GG Extras: cleared 50 m around you");
+    case cSkipMission: return onSkipMission(nullptr);
+    case cUnlockMissions: return onUnlockMissions(nullptr);
+    case cForceSave: return onForceSave(nullptr);
+    default: return;
+    }
+}
+
+// Script tick: act on what was asked in F9.
+void ggTick() {
+    if (!g_gg || g_mod < 0) return;
+    syncAutoFromGg();
+    const Entity p = me();
+    if (!exists(p)) return;  // loading: keep everything for when the player is back
+    for (int f = 0; f < kFlagCount; ++f) {
+        if (f == kAutoWaypoint) continue;
+        const bool w = g_want[f].load();
+        if (w == g_on[f]) continue;
+        g_on[f] = w;
+        switched(f, w, p);
+    }
+    for (int k = 0; k < kPickCount; ++k) {
+        const int v = picked(k);
+        if (v == g_picked[k]) continue;
+        g_picked[k] = v;
+        chose(k, v, p);
+    }
+    if (const uint64_t bits = g_cmds.exchange(0)) {
+        g_sayInGg = true;
+        for (int c = 0; c < kCmdCount; ++c)
+            if (bits & (uint64_t(1) << c)) button(c, p);
+        g_sayInGg = false;
+    }
+    everyFrame(p);
+    if (now() - g_lastSlow >= 0.5) {
+        g_lastSlow = now();
+        everyHalfSecond(p);
+    }
+}
+
+const GgApi* findGg() {
+    using GetApi = const GgApi* (*)();
+    const FARPROC proc = GetProcAddress(GetModuleHandleW(nullptr), "gg_get_api");
+    if (!proc) return nullptr;
+    GetApi get = nullptr;
+    std::memcpy(&get, &proc, sizeof get);
+    const GgApi* t = get();
+    if (!t || t->version < 2 || t->size < sizeof(GgApi) || !t->set_page) return nullptr;
+    return t;
+}
+
+// The rows, page by page. Adding a row larp already has (GG Extras switched back on) gives the same row with its value,
+// which is read back here so what the tick applies matches what F9 shows.
+void flagRow(int f, const char* label, const char* about) {
+    g_flagCtl[f] = g_gg->add_toggle(g_mod, label, about, 0, onGgFlag, tag(f));
+    if (g_flagCtl[f] >= 0) g_want[f].store(g_gg->get_value(g_flagCtl[f]) >= 0.5f);
+}
+void pickRow(int k, const char* label, const char* about, const char* const* names) {
+    g_pickCtl[k] = g_gg->add_choice(g_mod, label, about, names, kPickSize[k], kPickDefault[k], onGgPick, tag(k));
+    if (g_pickCtl[k] >= 0) g_pick[k].store(int(std::lround(g_gg->get_value(g_pickCtl[k]))));
+}
+void buttonRow(int c, const char* label, const char* about) { g_gg->add_button(g_mod, label, about, onGgButton, tag(c)); }
+
+void ggRegister() {
+    g_gg = g_gg ? g_gg : findGg();
+    if (!g_gg) {
+        logf(KEROSENE_LOG_INFO, "no GG Mod (F9) here (larp.exe without GG Engine version 2): Kerosene's menu only");
+        return;
+    }
+    for (int f = 0; f < kFlagCount; ++f) {
+        g_want[f].store(false);
+        g_on[f] = false;
+        g_flagCtl[f] = -1;
+    }
+    for (int k = 0; k < kPickCount; ++k) {
+        g_pick[k].store(kPickDefault[k]);
+        g_picked[k] = kPickDefault[k];
+        g_pickCtl[k] = -1;
+    }
+    g_cmds.store(0);
+    g_ggAuto = false;
+    g_godCar = Entity{};
+    g_mod = g_gg->register_mod("GG Extras", "1.1.0", "LarpCity",
+                               "Player, vehicle, weapon, teleport, world and fun rows, run through Kerosene.");
+    if (g_mod < 0) return;
+    auto page = [](const char* name) { g_gg->set_page(g_mod, name); };
+
+    page("Player");
+    flagRow(kGod, "God mode", "EXP: no damage, kept on.");
+    buttonRow(cHeal, "Heal and restore vitals", "EXP: full health and every vital.");
+    flagRow(kNeverWanted, "Never wanted", "EXP: no wanted level. Off puts the old limit back.");
+    buttonRow(cClearWanted, "Clear wanted level", "EXP: drop the stars you have now.");
+    pickRow(kWanted, "Wanted level", "The level Set wanted level gives.", kWantedNames);
+    buttonRow(cSetWanted, "Set wanted level", "EXP: the level chosen above.");
+    flagRow(kPoliceIgnore, "Police ignore you", "EXP");
+    flagRow(kEveryoneIgnore, "Everyone ignores you", "EXP");
+    flagRow(kNoRagdoll, "No ragdoll", "EXP: you don't fall over.");
+    flagRow(kInvisible, "Invisible", "EXP");
+    flagRow(kStamina, "Unlimited stamina", "EXP");
+    flagRow(kFastRun, "Fast run", "EXP: move faster on foot, at the speed below.");
+    pickRow(kRunRate, "Run speed", "How fast Fast run goes.", kRateNames);
+
+    page("Vehicle");
+    buttonRow(cRepair, "Repair and clean", "EXP: the vehicle you're in.");
+    flagRow(kVehGod, "Indestructible", "EXP: the vehicle you're in, while you're in it.");
+    flagRow(kAutoRepair, "Auto repair", "EXP: repaired every half second.");
+    pickRow(kPower, "Engine power", "EXP: kept on the vehicle you're in.", kPowerNames);
+    buttonRow(cBoost, "Speed boost", "EXP: +15 m/s forward.");
+    buttonRow(cStop, "Stop", "EXP: stands the vehicle still.");
+    buttonRow(cFlip, "Flip upright", "EXP: wheels back down.");
+    buttonRow(cFixTyres, "Fix tyres", "EXP");
+    buttonRow(cEngineOn, "Engine on", "EXP");
+    flagRow(kSeatbelt, "Seatbelt", "EXP: never thrown off a bike or out of a crash.");
+    buttonRow(cNearestVehicle, "Into the nearest vehicle", "EXP: within 50 m, driver's seat first.");
+
+    page("Weapons");
+    flagRow(kInfAmmo, "Infinite ammo", "EXP: no reloads.");
+    pickRow(kLoadout, "Weapon set", "The set Give weapon set hands you.", kLoadoutNames);
+    buttonRow(cGiveWeapons, "Give weapon set", "EXP: the set chosen above.");
+
+    page("Teleport");
+    buttonRow(cWaypoint, "Teleport to waypoint", "EXP: lands on the ground (or water) at the map waypoint.");
+    flagRow(kAutoWaypoint, "Auto teleport to waypoint", "EXP: each new waypoint takes you there. Same switch as in F3.");
+    buttonRow(cBlink, "Blink forward", "EXP: ahead by Blink Distance (F3 > Addons > GG Extras).");
+    buttonRow(cSky, "Sky drop", "EXP: straight up by Sky Drop Height (F3).");
+    buttonRow(cDrop, "Drop to ground", "EXP: onto the ground right under you.");
+    buttonRow(cDeathSpot, "Back to where I died", "EXP: where you last stood before dying.");
+    buttonRow(cLastVehicle, "Teleport to last vehicle", "EXP: into its seat, beside it if full.");
+    buttonRow(cSaveSpot, "Save this spot", "One spot, kept until the game closes.");
+    buttonRow(cSavedSpot, "Go to saved spot", "EXP");
+    buttonRow(cGoBack, "Go back", "Undo GG Extras' last move (keeps 10).");
+
+    page("World");
+    buttonRow(cHourUp, "Hour +1", "EXP");
+    buttonRow(cHourDown, "Hour -1", "EXP");
+    buttonRow(cMorning, "Morning (07:00)", "EXP");
+    buttonRow(cNoon, "Noon (12:00)", "EXP");
+    buttonRow(cEvening, "Evening (19:00)", "EXP");
+    buttonRow(cMidnight, "Midnight (00:00)", "EXP");
+    flagRow(kFreezeClock, "Freeze clock", "EXP");
+    flagRow(kClockSync, "Follow PC clock", "EXP: the game's time is your PC's.");
+    pickRow(kWeather, "Weather", "What Apply weather and Keep this weather use.", kWeatherNames);
+    buttonRow(cApplyWeather, "Apply weather", "EXP");
+    flagRow(kHoldWeather, "Keep this weather", "EXP: put back every half second.");
+    buttonRow(cNormalWeather, "Normal weather", "EXP: the game picks again.");
+    pickRow(kTraffic, "Traffic", "EXP: how many cars drive around.", kDensityNames);
+    pickRow(kPeds, "Pedestrians", "EXP: how many people walk around.", kDensityNames);
+    flagRow(kNoCops, "No random police", "EXP");
+    buttonRow(cClearArea, "Clear the area", "EXP: 50 m around you.");
+
+    page("Fun");
+    flagRow(kSuperJump, "Super jump", "EXP: every jump goes high.");
+    buttonRow(cLaunch, "Launch", "EXP: up and forward.");
+    pickRow(kGravity, "Gravity", "EXP", kGravityNames);
+    pickRow(kTimeScale, "Slow motion", "EXP", kScaleNames);
+    flagRow(kFlee, "Pedestrians flee", "EXP: everyone runs from you.");
+
+    page("Missions");
+    buttonRow(cSkipMission, "Skip mission", "N/A in 1.0.2.1: press for what to use instead.");
+    buttonRow(cUnlockMissions, "Unlock all missions", "N/A in 1.0.2.1: press for why.");
+    buttonRow(cForceSave, "Force save", "N/A in 1.0.2.1: press for what protects your progress.");
+    g_gg->set_page(g_mod, nullptr);
+
+    g_ggAuto = !g_want[kAutoWaypoint].load();  // the first tick settles F3 on F9's value (unless F3's kept one comes first)
+    g_live.store(true);
+    logf(KEROSENE_LOG_INFO, "GG Mod (F9) pages ready");
+}
+
 // "Turn Everything Off" in Kerosene: switch off what GG Extras keeps doing on its own.
 void KEROSENE_CALL onEffectsOff(void*, const KeroEventV1*) {
     g_autoWp = false;
     g_wpPending = false;
     if (g_autoItem) g_api->item_set_toggle(g_api->context, g_autoItem, 0);
+    ggAllOff();
 }
 // Kerosene teleported you (its own Teleport to Waypoint included): the waypoint is dealt with.
 void KEROSENE_CALL onTeleported(void*, const KeroEventV1*) { markWaypointSeen(); }
@@ -605,6 +1144,7 @@ void KEROSENE_CALL onTeleported(void*, const KeroEventV1*) { markWaypointSeen();
 void KEROSENE_CALL onTick(void*, double) {
     deathTick();
     watchTick();
+    ggTick();
     autoWaypointTick();
     if (g_blinkPressed) {
         g_blinkPressed = false;
@@ -629,7 +1169,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* o
     out->abi_minor = 1;
     snprintf(out->id, sizeof out->id, "io.github.larpcity.gg-extras");
     snprintf(out->name, sizeof out->name, "GG Extras");
-    snprintf(out->version, sizeof out->version, "1.0.0");
+    snprintf(out->version, sizeof out->version, "1.1.0");
     return KEROSENE_OK;
 }
 
@@ -693,6 +1233,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     api->add_header(c, story, "Save");
     markNa(api->add_action(c, story, "Force Save", "N/A in 1.0.2.1: select for what protects your progress instead.", onForceSave,
                        nullptr));
+    ggRegister();
     return KEROSENE_OK;
 }
 
@@ -701,6 +1242,7 @@ KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
         keyboardHandlerUnregister(onKey);
         g_kbRegistered = false;
     }
+    g_live.store(false);
     g_autoWp = false;
     g_watch.on = false;
     g_api = nullptr;

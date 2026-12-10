@@ -2,8 +2,8 @@
 //! that a mod DLL gets from `gg_mod_init(const GgApi*)` when larp loads it,
 //! or from `gg_get_api()` exported by larp.exe. A mod registers itself and
 //! its controls (switches, sliders, choices, buttons, read-outs); each shows
-//! as a row of the menu's Mods tab, its value kept in the menu's own file
-//! across runs. A change calls the mod back on a thread of its own
+//! as a row of the menu's Mods tab, or, after `set_page`, of a page of the
+//! GG Mod menu (F9), its value kept in the menu's own file across runs. A change calls the mod back on a thread of its own
 //! ("gg-mods"), never under a lock of ours, so a callback may call the
 //! table again.
 
@@ -14,8 +14,28 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::settings::gg_bridge;
 
-/// The table's version; a mod checks `version >= 1` and `size` before using an entry.
-pub const VERSION: u32 = 1;
+/// The table's version; a mod checks `version >= 1` and `size` before using an
+/// entry (`set_page` came with 2).
+pub const VERSION: u32 = 2;
+
+/// The GG Mod menu's pages a mod can put its controls on, as `set_page` names
+/// them (any case). A name not among them puts them on the Addons page.
+pub const PAGES: [&str; 7] = ["Player", "Vehicle", "Weapons", "Teleport", "World", "Fun", "Missions"];
+
+/// The page `name` means: none for an empty one (the F11 Mods tab), one of
+/// [`PAGES`] as it is written there, or the name as given (the Addons page).
+pub(super) fn page_of(name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(
+        PAGES
+            .iter()
+            .find(|p| p.eq_ignore_ascii_case(name))
+            .map_or_else(|| name.to_owned(), |p| (*p).to_owned()),
+    )
+}
 
 pub type OnInt = Option<unsafe extern "C" fn(value: i32, user: *mut c_void)>;
 pub type OnFloat = Option<unsafe extern "C" fn(value: f32, user: *mut c_void)>;
@@ -76,6 +96,8 @@ pub struct GgApi {
     pub menu_open: unsafe extern "C" fn() -> i32,
     pub fps: unsafe extern "C" fn() -> f32,
     pub log: unsafe extern "C" fn(text: *const c_char),
+    /// Version 2: the GG Mod page the mod's next controls go on.
+    pub set_page: unsafe extern "C" fn(m: i32, page: *const c_char) -> i32,
 }
 
 static API: GgApi = GgApi {
@@ -94,6 +116,7 @@ static API: GgApi = GgApi {
     menu_open: c_menu_open,
     fps: c_fps,
     log: c_log,
+    set_page: c_set_page,
 };
 
 /// The table, for a mod that asks larp.exe for it by name.
@@ -132,6 +155,8 @@ pub(super) struct Control {
     pub about: String,
     pub kind: Kind,
     pub value: f32,
+    /// The GG Mod page it shows on; none for the F11 Mods tab.
+    pub page: Option<String>,
     call: Call,
     /// The value kept from the last run was looked for.
     restored: bool,
@@ -214,6 +239,8 @@ pub(super) struct Mod {
     pub author: String,
     pub about: String,
     pub controls: Vec<usize>,
+    /// The page its next controls go on (`set_page`).
+    pub page: Option<String>,
 }
 
 #[derive(Default)]
@@ -296,6 +323,7 @@ pub(super) fn register_mod(name: &str, version: &str, author: &str, about: &str)
         author: author.to_owned(),
         about: about.to_owned(),
         controls: Vec::new(),
+        page: None,
     });
     CHANGES.fetch_add(1, Ordering::Relaxed);
     tracing::info!(mod_name = name, version, "gg engine: mod registered");
@@ -313,6 +341,7 @@ fn add(m: i32, label: &str, about: &str, kind: Kind, initial: f32, call: Call) -
         let Some(m) = usize::try_from(m).ok().filter(|&m| m < r.mods.len()) else {
             return -1;
         };
+        let page = r.mods[m].page.clone();
         // The same label again (the mod initialised twice) is the same control.
         if let Some(&id) = r.mods[m]
             .controls
@@ -321,6 +350,10 @@ fn add(m: i32, label: &str, about: &str, kind: Kind, initial: f32, call: Call) -
         {
             r.controls[id].call = call;
             r.controls[id].kind = kind;
+            if r.controls[id].page != page {
+                r.controls[id].page = page;
+                CHANGES.fetch_add(1, Ordering::Relaxed);
+            }
             return id as i32;
         }
         let mut c = Control {
@@ -329,6 +362,7 @@ fn add(m: i32, label: &str, about: &str, kind: Kind, initial: f32, call: Call) -
             about: about.to_owned(),
             kind,
             value: initial,
+            page,
             call,
             restored: false,
         };
@@ -421,6 +455,24 @@ pub(super) fn set_from_menu(id: usize, value: f32) -> Option<String> {
     }
     call_later(call, v);
     Some(shown)
+}
+
+/// The page mod `m`'s next controls go on (`page_of`'s meaning); whether there is such a mod.
+pub(super) fn set_page(m: i32, page: &str) -> bool {
+    let mut r = registry();
+    match usize::try_from(m).ok().and_then(|m| r.mods.get_mut(m)) {
+        Some(md) => {
+            md.page = page_of(page);
+            true
+        }
+        None => false,
+    }
+}
+
+/// A switch for mod `m` labelled `label` (tests of the menus that list controls).
+#[cfg(test)]
+pub(super) fn add_for_test(m: i32, label: &str) -> usize {
+    add(m, label, "", Kind::Toggle, 0.0, Call::None) as usize
 }
 
 /// Notes a DLL larp loaded from a mods folder (the Mods tab lists them).
@@ -637,7 +689,13 @@ unsafe extern "C" fn c_notify(text_ptr: *const c_char) {
 }
 
 unsafe extern "C" fn c_menu_open() -> i32 {
-    i32::from(super::is_open())
+    i32::from(super::is_open() || super::modmenu::is_open())
+}
+
+unsafe extern "C" fn c_set_page(m: i32, page: *const c_char) -> i32 {
+    // SAFETY: as in `c_register_mod`.
+    let page = unsafe { text(page) }.unwrap_or_default();
+    i32::from(set_page(m, &page))
 }
 
 unsafe extern "C" fn c_fps() -> f32 {
@@ -694,6 +752,7 @@ mod tests {
             about: String::new(),
             kind,
             value,
+            page: None,
             call: Call::None,
             restored: true,
         }
@@ -749,11 +808,43 @@ mod tests {
         assert_eq!(api.version, VERSION);
         assert_eq!(api.size as usize, size_of::<GgApi>());
         assert!(std::ptr::eq(gg_get_api(), api));
-        // As include/gg_engine.h lays it out: two u32, then thirteen pointers.
-        assert_eq!(size_of::<GgApi>(), 8 + 13 * size_of::<usize>());
+        // As include/gg_engine.h lays it out: two u32, then fourteen pointers.
+        assert_eq!(size_of::<GgApi>(), 8 + 14 * size_of::<usize>());
         assert_eq!(
             std::mem::offset_of!(GgApi, log),
             8 + 12 * size_of::<usize>()
         );
+        assert_eq!(
+            std::mem::offset_of!(GgApi, set_page),
+            8 + 13 * size_of::<usize>()
+        );
+    }
+
+    #[test]
+    fn pages_are_named_in_any_case_and_others_go_to_addons() {
+        assert_eq!(page_of("teleport").as_deref(), Some("Teleport"));
+        assert_eq!(page_of("  PLAYER ").as_deref(), Some("Player"));
+        assert_eq!(page_of("My Stuff").as_deref(), Some("My Stuff"));
+        assert_eq!(page_of(""), None);
+        assert_eq!(page_of("   "), None);
+    }
+
+    #[test]
+    fn controls_take_the_page_set_before_them_and_an_empty_one_puts_them_back_in_f11() {
+        let m = register_mod("page test mod", "1", "", "");
+        assert!(m >= 0);
+        assert!(set_page(m, "vehicle"));
+        let a = add(m, "Repair", "", Kind::Button, 0.0, Call::None);
+        assert!(set_page(m, ""));
+        let b = add(m, "Plain", "", Kind::Toggle, 0.0, Call::None);
+        // Added again after a new page: the same control, moved.
+        assert!(set_page(m, "Fun"));
+        let b2 = add(m, "Plain", "", Kind::Toggle, 0.0, Call::None);
+        assert_eq!(b, b2);
+        let r = registry();
+        assert_eq!(r.controls[a as usize].page.as_deref(), Some("Vehicle"));
+        assert_eq!(r.controls[b as usize].page.as_deref(), Some("Fun"));
+        drop(r);
+        assert!(!set_page(9999, "Fun"));
     }
 }

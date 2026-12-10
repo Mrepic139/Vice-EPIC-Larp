@@ -1,12 +1,39 @@
 # GG Extras
 
 A [Kerosene](https://github.com/ACDevkit/Kerosene) addon made for LarpCity V2. Kerosene is the mod menu (god mode,
-spawner, 1,400+ teleport locations, weather, wardrobe...); GG Extras adds its own pages under **Addons > GG Extras**.
+spawner, 1,400+ teleport locations, weather, wardrobe...); GG Extras adds its own pages under **Addons > GG Extras**,
+and (from 1.1.0) fills LarpCity's own **GG Mod** menu (**F9**, or **RB + D-pad Down** on a controller).
 
 Everything here is new code, and none of it has been checked in game yet. Rows marked **EXP** work in theory and use
 natives Kerosene already uses. Rows marked **N/A** explain why the game doesn't allow it yet. No button pretends.
 
 ## What it adds
+
+### In GG Mod (F9)
+
+GG Mod is LarpCity's game mod menu, separate from GG Engine (F11, the performance and settings menu). With GG Extras in
+`Larp\mods\`, its pages fill up:
+
+| Page | Rows |
+|---|---|
+| Player | God mode, Heal and restore vitals, Never wanted, Clear wanted level, Wanted level + Set wanted level, Police ignore you, Everyone ignores you, No ragdoll, Invisible, Unlimited stamina, Fast run + Run speed |
+| Vehicle | Repair and clean, Indestructible, Auto repair, Engine power, Speed boost, Stop, Flip upright, Fix tyres, Engine on, Seatbelt, Into the nearest vehicle |
+| Weapons | Infinite ammo, Weapon set + Give weapon set |
+| Teleport | Teleport to waypoint, Auto teleport to waypoint (the same switch as in F3), Blink forward, Sky drop, Drop to ground, Back to where I died, Teleport to last vehicle, Save this spot, Go to saved spot, Go back |
+| World | Hour +1 / -1, Morning, Noon, Evening, Midnight, Freeze clock, Follow PC clock, Weather + Apply / Keep / Normal, Traffic, Pedestrians, No random police, Clear the area |
+| Fun | Super jump, Launch, Gravity, Slow motion, Pedestrians flee |
+| Missions | Skip mission, Unlock all missions, Force save: **N/A** rows that say what to use instead |
+
+All of it is **EXP** (not checked in game yet). The features, natives and timings follow ViceHook's sample menu: a
+switch you leave on is applied again every frame or every half second, because the game's scripts set some of these
+back. Turning a switch off undoes it (vulnerable again, old wanted limit back, normal speed...). F9 keeps your switches
+and choices between runs, so a switch left on is on again next time. Kerosene's **Turn Everything Off** switches the F9
+ones off too.
+
+GG Mod's rows run through Kerosene: if GG Extras is switched off in Kerosene's Addon Settings, pressing a row only says
+so. Blink distance and sky drop height are set in F3 (Addons > GG Extras > Teleport+).
+
+### In Kerosene (F3)
 
 **Teleport+**
 
@@ -14,7 +41,7 @@ natives Kerosene already uses. Rows marked **N/A** explain why the game doesn't 
 |---|---|
 | Auto Teleport to Waypoint (EXP) | Each new waypoint you put on the map takes you there once you close the map (the game clock has to run 0.6 s first, so the ground can load). A waypoint that was already there when you switch it on is left alone. Saved between sessions |
 | Blink Forward (EXP) | Jumps ahead by **Blink Distance** (5 to 200 m) and lands on the ground, facing the same way. Works in a vehicle |
-| Blink Key | Optional key for Blink Forward while the menu is closed: Off (default), F1, F2, Page Up, Page Down, Num 0, Num 5. All of them are free in LarpCity V2 and in Kerosene with the keys the launcher sets |
+| Blink Key | Optional key for Blink Forward while the menu is closed: Off (default), F1, Num 8, Page Up, Page Down, Num 0, Num 5. All of them are free in LarpCity V2 and in Kerosene with the keys the launcher sets. (1.0.0 offered F2, which is now LarpCity's performance panel: a saved F2 becomes Num 8) |
 | Sky Drop (EXP) | Straight up by **Sky Drop Height** (50 to 1,500 m) |
 | Drop to Ground (EXP) | Down onto the ground or the water under you |
 | Back to Where I Died (EXP) | Your last spot before you died this session |
@@ -40,7 +67,7 @@ never loads (off the map), you go back where you were.
    `xinput1_4.dll`: LarpCity V2 loads ViceHook itself.
 2. Copy `GG-Extras.asi` into the same `Larp\mods\` folder, next to `Kerosene.asi`. The LarpCity release zip has it in
    `extras\`.
-3. Start the game (or press **Insert** in game). Open Kerosene's menu: **Addons > GG Extras**.
+3. Start the game (or press **Insert** in game). Press **F9** for GG Mod, or open Kerosene's menu: **Addons > GG Extras**.
 
 To remove it, delete `GG-Extras.asi`. Its saved values are in `Larp\mods\Kerosene\addons\io.github.larpcity.gg-extras\`.
 
@@ -52,12 +79,15 @@ not on what is in `mods\`.
 - Windows: `build.bat` (Visual Studio 2022 with "Desktop development with C++"). Output: `build\GG-Extras.asi`.
 - Linux / MSYS2 check build: `./build-mingw.sh` (MinGW-w64).
 
-The ViceHook import library is made from `third_party/ViceHook-imports.def`; no SDK download is needed.
+Both build from this folder inside the LarpCity source tree: they read LarpCity's `include/gg_engine.h` (the GG Mod
+interface). The ViceHook import library is made from `third_party/ViceHook-imports.def`; no SDK download is needed.
 
 ## Known limits
 
 - A teleport releases the freeze it put on you. If Kerosene's *Freeze Player* was on, switch it on again.
 - Back to Where I Died remembers the spot only for this session.
+- GG Mod's Indestructible covers the vehicle you're in; when you leave it, it can be damaged again.
+- Save this spot keeps one spot until the game closes.
 - Auto Teleport waits for the game clock to move. If the clock runs while the map is open, the move can happen with the
   map still open; if the ground can't load there, you're put back where you were.
 

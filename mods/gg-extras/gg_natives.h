@@ -125,6 +125,94 @@ inline bool GET_WATER_HEIGHT_NO_WAVES(Vec3 at, float* out16) {                  
 // HUD / MAP
 inline bool IS_WAYPOINT_ACTIVE() { return call<bool>(0x3954A11BDFD4E440ull); }                  // corroborated
 inline Vec3 GET_WAYPOINT_COORDS() { return call<Vec3>(0x3C0878C4D64CF2F8ull); }                 // guide (Kerosene uses it)
+
+// ---- GG Mod (F9) pages: the natives ViceHook's sample menu (sdk/vicehook/menu, MIT) calls for the same features,
+// with the same argument shapes. A native the build lacks is refused by ViceHook (logged once, zeros back), so a
+// missing one turns its row into a no-op, never a crash.
+// PLAYER (the "player" argument of these is the player's ped, as ViceHook passes it)
+inline void SET_MAX_WANTED_LEVEL(int l) { call<void>(0x11DC91E6D75B42D3ull, l); }                // verified-high
+inline int GET_MAX_WANTED_LEVEL() { return call<int>(0x1D4867B52FB3052Eull); }                    // corroborated
+inline void CLEAR_PLAYER_WANTED_LEVEL(Entity p) { call<void>(0x6D738559B1B46693ull, p); }        // corroborated
+inline int GET_PLAYER_WANTED_LEVEL(Entity p) { return call<int>(0xF6740262543ACD06ull, p); }     // corroborated
+inline void VI_RAISE_PLAYER_WANTED_LEVEL(Entity p, int l) { call<void>(0x88C97E5E37D82C5Full, p, l); }  // inferred-medium
+inline void SET_DISABLE_PLAYER_WANTED_LEVEL(Entity p, bool on) { call<void>(0xC6E004E4798B2EC7ull, p, on); }  // guide
+inline void SET_POLICE_IGNORE_PLAYER(Entity p, bool on) { call<void>(0x3CDC5451252F7504ull, p, on); }  // inferred-high
+inline void SET_EVERYONE_IGNORE_PLAYER(Entity p, bool on) { call<void>(0x76DA47ADCB9CF589ull, p, on); }  // corroborated
+inline void SET_ALL_RANDOM_PEDS_FLEE_THIS_FRAME(Entity p) { call<void>(0xD0E214F52A3E6759ull, p); }  // corroborated
+// PED
+inline void SET_PED_CAN_RAGDOLL(Entity p, bool on) { call<void>(0xA95AB1D54ED7C88Full, p, on); }  // corroborated
+inline void RESTORE_PED_STAMINA(Entity p, float v) { call<void>(0x76405DE098A97F2Full, p, v); }   // guide
+inline void SET_PED_MOVE_RATE_OVERRIDE(Entity p, float r) { call<void>(0x5AF5C62EF7A407F0ull, p, r); }  // corroborated
+inline bool IS_PED_JUMPING(Entity p) { return call<bool>(0xFF5F4068312543A6ull, p); }            // corroborated
+inline void SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(Entity p, int s) { call<void>(0xE4B883B7859ACA96ull, p, s); }  // corroborated
+inline float VI_GET_PED_VITAL_MAX(Entity p, int i) { return call<float>(0x9B2B5774602469A3ull, p, i); }  // inferred
+inline void VI_SET_PED_VITAL(Entity p, float v, int i) { call<void>(0xC3357AF4A6E5DEC9ull, p, v, i); }  // inferred
+// WEAPON
+inline void SET_PED_INFINITE_AMMO_CLIP(Entity p, bool on) { call<void>(0x494358BE0455E1F9ull, p, on); }  // corroborated
+inline void GIVE_WEAPON_COLLECTION_TO_PED(Entity p, uint32_t set, uint32_t kind) {                // guide
+    call<void>(0x338DA2FB7665FB50ull, p, set, kind);
+}
+// ENTITY
+inline void SET_ENTITY_INVINCIBLE(Entity e, bool on) { call<void>(0x3BD903475A3C78C9ull, e, on); }  // verified-medium
+inline void SET_ENTITY_CAN_BE_DAMAGED(Entity e, bool on) { call<void>(0x46F179E0F2F92ADDull, e, on); }  // corroborated
+inline void SET_ENTITY_VISIBLE(Entity e, bool on) { call<void>(0x37B27ED0E86B4B03ull, e, on); }  // corroborated
+inline int GET_ENTITY_MAX_HEALTH(Entity e) { return call<int>(0x92E8F3C3EA28A89Full, e, false); }  // corroborated
+inline void SET_ENTITY_HEALTH(Entity e, int h) {                                                  // corroborated
+    call<void>(0x742054EA53D89812ull, e, h, Entity{}, false, false);
+}
+inline float GET_ENTITY_SPEED(Entity e) { return call<float>(0x5ACC207E04945AEFull, e); }        // corroborated
+inline Vec3 GET_ENTITY_FORWARD_VECTOR(Entity e) { return call<Vec3>(0xA44F6468DBED263Full, e); }  // corroborated
+inline Vec3 GET_ENTITY_ROTATION(Entity e, int order) { return call<Vec3>(0x3CD34B701F635079ull, e, order); }  // corroborated
+inline void SET_ENTITY_ROTATION(Entity e, Vec3 r, int order) {                                     // corroborated
+    call<void>(0x0121BBE16337CEB2ull, e, r, order, true);
+}
+// VEHICLE
+inline void SET_VEHICLE_FIXED(Entity v) { call<void>(0x562E51A9867EED7Dull, v); }                // corroborated
+inline void SET_VEHICLE_ENGINE_HEALTH(Entity v, float h) { call<void>(0x74B9AB107423A466ull, v, h); }  // corroborated
+inline void SET_VEHICLE_BODY_HEALTH(Entity v, float h) { call<void>(0x0D73985FAA33551Bull, v, h); }  // corroborated
+inline void SET_VEHICLE_PETROL_TANK_HEALTH(Entity v, float h) { call<void>(0x1C4136B3954D6E71ull, v, h); }  // corroborated
+inline void SET_VEHICLE_DIRT_LEVEL(Entity v, float d) { call<void>(0x116EA2F58A73CB9Full, v, d); }  // corroborated
+inline void SET_VEHICLE_TYRES_CAN_BURST(Entity v, bool on) { call<void>(0xCAEF901A142F5B16ull, v, on); }  // corroborated
+inline void SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED(Entity v, bool on) { call<void>(0x17EEABE3B407ECE5ull, v, on); }  // corroborated
+inline void SET_VEHICLE_TYRE_FIXED(Entity v, int t) { call<void>(0xE96DF8FD94B93678ull, v, t); }  // corroborated
+inline void SET_VEHICLE_CHEAT_POWER_INCREASE(Entity v, float m) { call<void>(0xAD41E5E73182066Bull, v, m); }  // inferred-medium
+inline void SET_VEHICLE_FORWARD_SPEED(Entity v, float s) { call<void>(0x60ED09180606D50Bull, v, s, false); }  // corroborated
+inline void SET_VEHICLE_ENGINE_ON(Entity v, bool on) { call<void>(0x3465D18749B305EBull, v, on, true, false); }  // corroborated
+inline Entity GET_CLOSEST_VEHICLE(Vec3 at, float r) { return call<Entity>(0xC9BAE7E4AD0BA2FCull, at, r, 0u, 70); }  // corroborated
+inline void SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(float m) { call<void>(0x03D84ECC9F9C8B14ull, m); }  // corroborated
+inline void SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(float m) { call<void>(0x6F1E15F3E06E2BBBull, m); }  // corroborated
+inline void SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(float m) { call<void>(0xC729E2B501205689ull, m); }  // corroborated
+// PED (world)
+inline void SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(float m) { call<void>(0x20E10293D13ADD21ull, m); }  // inferred-medium
+inline void SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(float m) { call<void>(0x5E3FC76785AA9EBCull, m); }  // corroborated
+inline void SET_CREATE_RANDOM_COPS(bool on) { call<void>(0xFDB2AC92EFD1974Dull, on); }            // corroborated
+// CLOCK / MISC
+inline void SET_CLOCK_TIME(int h, int m, int s) { call<void>(0x04D21127C5AD3A60ull, h, m, s, false); }  // verified-high
+inline int GET_CLOCK_HOURS() { return call<int>(0x3D4E6E6637D30DF7ull); }                       // verified-high
+inline int GET_CLOCK_MINUTES() { return call<int>(0x47DC2440B1E9DDCEull); }                     // verified-high
+inline void PAUSE_CLOCK(bool on) { call<void>(0x6D40C881B2E5A6F3ull, on, false); }               // corroborated
+inline void SET_TIME_SCALE(float s) { call<void>(0xAF7AB7A9697D509Full, s); }                    // corroborated
+inline void SET_GRAVITY_LEVEL(int l) { call<void>(0x469B4D7149A5CD26ull, l); }                   // inferred-medium
+inline void SET_WEATHER_TYPE(uint32_t hash) {                                                     // verified-high
+    call<void>(0x01F6A4A5A6E8B0E5ull, hash, true, false, true, 0.0f, false, false);
+}
+inline void CLEAR_WEATHER_TYPE_PERSIST() { call<void>(0xECE1B51627A201A3ull); }                  // corroborated
+inline void CLEAR_AREA(Vec3 at, float r) { call<void>(0x15882A4EC477D569ull, at, r, 0); }        // corroborated
+
+// The game's lowercase one-at-a-time hash (joaat), as ViceHook computes it for weather and loadout names.
+constexpr uint32_t joaat(const char* s) {
+    uint32_t h = 0;
+    for (; *s; ++s) {
+        const char c = (*s >= 'A' && *s <= 'Z') ? char(*s - 'A' + 'a') : *s;
+        h += uint8_t(c);
+        h += h << 10;
+        h ^= h >> 6;
+    }
+    h += h << 3;
+    h ^= h >> 11;
+    h += h << 15;
+    return h;
+}
 }  // namespace n
 
 }  // namespace gg

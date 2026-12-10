@@ -145,20 +145,24 @@ impl Panel {
 /// A place a panel is drawn at, each with a panel of its own: the middle
 /// of the output (the menu's, [`show`]), its top left corner
 /// ([`show_in_corner`]), the middle of its top ([`show_at_top`]) and the
-/// side the GG Engine menu docks to ([`show_gg`]).
+/// side the GG Engine menu docks to ([`show_gg`]) and the side the GG Mod
+/// menu docks to ([`show_gg_mod`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Middle = 0,
     Corner = 1,
     Top = 2,
     Gg = 3,
+    GgMod = 4,
 }
 
-const PLACES: [Place; 4] = [Place::Middle, Place::Corner, Place::Top, Place::Gg];
+const PLACES: [Place; 5] = [Place::Middle, Place::Corner, Place::Top, Place::Gg, Place::GgMod];
 
 /// The side the GG Engine panel docks to: 0 left, 1 right, 2 the middle,
 /// 3 the middle of the top (its notices while the menu is closed).
 static GG_SIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// The side the GG Mod panel docks to, as [`GG_SIDE`] (right to start with).
+static GG_MOD_SIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 
 /// A place's panel: whether it shows, and the panel with its number (one
 /// more at each show, over all places).
@@ -179,7 +183,7 @@ enum Content {
     Painted(Painter),
 }
 
-static SLOTS: [Slot; 4] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 4];
+static SLOTS: [Slot; 5] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 5];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -274,11 +278,34 @@ pub fn hide_gg() {
     take_away(Place::Gg);
 }
 
+/// Shows, from the next present on, the GG Mod panel `painter` paints, docked
+/// to `side` as [`show_gg`] docks the GG Engine's. A place of its own: the two
+/// menus never take each other's picture away.
+pub fn show_gg_mod(painter: Painter, side: GgSide) {
+    GG_MOD_SIDE.store(side as u8, Ordering::Relaxed);
+    put_content(Place::GgMod, Content::Painted(painter));
+}
+
+/// Shows no GG Mod panel from the next present on.
+pub fn hide_gg_mod() {
+    take_away(Place::GgMod);
+}
+
 /// Where a picture `size` docks on an output `out` for the GG Engine panel.
-fn gg_at((w, h): (u32, u32), (width, height): (u32, u32)) -> (u32, u32) {
+fn gg_at(size: (u32, u32), out: (u32, u32)) -> (u32, u32) {
+    docked(size, out, GG_SIDE.load(Ordering::Relaxed))
+}
+
+/// Where a picture `size` docks on an output `out` for the GG Mod panel.
+fn gg_mod_at(size: (u32, u32), out: (u32, u32)) -> (u32, u32) {
+    docked(size, out, GG_MOD_SIDE.load(Ordering::Relaxed))
+}
+
+/// Where a picture `size` docks on an output `out` at `side` ([`GgSide`]'s values).
+fn docked((w, h): (u32, u32), (width, height): (u32, u32), side: u8) -> (u32, u32) {
     let margin = (12 * height).div_ceil(1080).min(width.saturating_sub(w) / 2);
     let y = height.saturating_sub(h) / 2;
-    match GG_SIDE.load(Ordering::Relaxed) {
+    match side {
         0 => (margin, y),
         1 => (width.saturating_sub(w + margin), y),
         3 => (width.saturating_sub(w) / 2, (40 * height).div_ceil(1080).min(height.saturating_sub(h))),
@@ -987,7 +1014,7 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
     }
 
-    static DRAWN: [Mutex<Option<Drawn>>; 4] = [const { Mutex::new(None) }; 4];
+    static DRAWN: [Mutex<Option<Drawn>>; 5] = [const { Mutex::new(None) }; 5];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
@@ -1043,7 +1070,7 @@ mod copy {
         let (fx, fy) = (sq.0 as f32 / 4096.0, sq.1 as f32 / 4096.0);
         let draw = |panel: &Panel| {
             let (picture, inset) = match place {
-                Place::Middle | Place::Gg => {
+                Place::Middle | Place::Gg | Place::GgMod => {
                     let s = scale(panel, width, height);
                     (s > 0).then_some(())?;
                     (raster(panel, Look::menu(s)), 0)
@@ -1114,6 +1141,7 @@ mod copy {
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), inset),
             Place::Top => ((width - f.Width) / 2, inset),
             Place::Gg => super::gg_at((f.Width, f.Height), (width, height)),
+            Place::GgMod => super::gg_mod_at((f.Width, f.Height), (width, height)),
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
@@ -1153,6 +1181,7 @@ mod copy {
         let at = match place {
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), (14 * height).div_ceil(941)),
             Place::Gg => super::gg_at((f.Width, f.Height), (width, height)),
+            Place::GgMod => super::gg_mod_at((f.Width, f.Height), (width, height)),
             _ => ((width - f.Width) / 2, (height - f.Height) / 2),
         };
         super::blend::draw(host, list, back, format, (width, height), buffer, f.RowPitch, at, (f.Width, f.Height))

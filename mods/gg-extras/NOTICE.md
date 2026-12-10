@@ -15,13 +15,23 @@ The teleport landing in `gg_extras.cpp` (hold heights, settle, water check, sink
 made without ViceHook's SDK. `gg_natives.h` calls them the way ViceHook's `nativecaller.h` does. No ViceHook code is
 included. ViceHook: Copyright (c) 2026 Ethan Aldrich, MIT, shipped with Kerosene's SDK (`sdk/vicehook`).
 
+The GG Mod (F9) features in `gg_extras.cpp` (which natives each one calls, with which arguments, what turning it off
+undoes, and what is re-applied every frame or every half second) follow ViceHook's sample menu
+(`sdk/vicehook/menu/menu.cpp`), under the same licence. The code is GG Extras' own.
+
 ## NativeDB (CC BY 4.0)
 
 The native ids, argument shapes and confidence notes in `gg_natives.h` come from the NativeDB of
 [ScriptHook VI](https://github.com/modpapi/scripthook-vi), licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as carried in ViceHook's `natives.h` for game build 1.0.2.1.
-Changed: 23 entries picked and written as C++ wrappers. The licence covers only the rights its contributors hold in the
+Changed: 79 entries picked and written as C++ wrappers. The licence covers only the rights its contributors hold in the
 database; it grants nothing over the game or its publisher's material or trademarks.
+
+## Menyoo
+
+LarpCity's GG Mod menu takes ideas from what Menyoo-style menus offer (pages of player, vehicle, weapon, world and fun
+switches). It contains no Menyoo code or binaries: Menyoo's core is closed and its licence forbids redistributing or
+repackaging it.
 
 ## The game
 

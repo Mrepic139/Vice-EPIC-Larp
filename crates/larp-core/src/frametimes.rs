@@ -5,7 +5,7 @@
 //! says so). This keeps every interval between the title's presents, from
 //! [`WARM`] after the first, in a fixed table of bins, and figures the run's
 //! average, median, 95th / 99th / 99.9th percentiles, 1 % and 0.1 % lows (the
-//! mean time of the slowest 1 % / 0.1 % of frames, as the F9 panel figures
+//! mean time of the slowest 1 % / 0.1 % of frames, as the F2 panel figures
 //! them) and its long frames, at any time.
 //!
 //! Counting a frame is a few relaxed atomic adds into a static table: no
@@ -33,7 +33,7 @@ pub const WARM: Duration = Duration::from_secs(10);
 pub const LOG_EVERY: Duration = Duration::from_secs(15);
 /// The start of the run's line, which the launcher looks for.
 pub const LINE_START: &str = "frame times over the whole run";
-/// Fewer counted frames give no figures (the F9 panel's floor for its lows).
+/// Fewer counted frames give no figures (the F2 panel's floor for its lows).
 pub const MIN_FRAMES: u64 = 100;
 
 const FINE_US: u32 = 10;

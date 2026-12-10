@@ -4,6 +4,16 @@ GG Engine is LarpCity V2's in-game menu and mod interface. It sits on top of
 LarpCity's settings (the F10 menu) and its mod loader: it adds nothing to the
 game's files and every row drives a setting larp already has.
 
+It has two menus, each on its own key:
+
+- **GG Engine** (**F11**): performance, visuals, the overlay and larp's own
+  settings, plus mods' rows on its Mods tab. Its look is the original one.
+- **GG Mod** (**F9**, or **RB + D-pad Down**): the game mod menu, black glass
+  lit violet to orange, with pages that mods fill (Player, Vehicle, Weapons,
+  Teleport, World, Fun, Missions, Addons). See [GG Mod](#gg-mod-f9).
+
+Opening one closes the other. The performance panel's key is **F2**.
+
 ## Opening it
 
 | | Keyboard | Controller |
@@ -31,7 +41,7 @@ a key to bind); F10 pressed in GG Engine closes it and opens F10.
 | **Performance** | Frame-rate cap, sync interval, frame generation and its generator / backend / FSR FG version / MFG unlocker, upscaler and mode, scaling mode, resolution, Reflex, Anti-Lag 2, swap buffers, pipeline wait, stream and card budgets, heap, console profile, host wave, released slots. |
 | **Camera & driving** | First person, vehicle auto-centre, mouse sensitivity, invert Y, wheel invert, keyboard driving. |
 | **Controller** | Controls (auto / keyboard and mouse / pad), prompts, DualSense lightbar, adaptive triggers and strength, haptics and gain. |
-| **Overlay** | Performance panel size (F9), the panel at start, the corner panel (shown, corner, scale, opacity, colour, detail), the advisor, the F10 menu's style, text size and transparency. |
+| **Overlay** | Performance panel size (F2), the panel at start, the corner panel (shown, corner, scale, opacity, colour, detail), the advisor, the F10 menu's style, text size and transparency. |
 | **Favorites** | Rows pinned from any tab. |
 | **Mods** | Each registered mod with its controls, then every DLL larp loaded from the mods folders. |
 | **GG settings** | Accent colour (Sunset, Violet, Ocean, Lime, Gold, Crimson, Ice), animation (Smooth, Normal, Fast, Off), dock side (left, right, middle), size, glass opacity, FPS / GPU chips, key hints, change notices, the open key, L3 + R3, reopening on the last tab, the start hint; clear favorites, reset these preferences. |
@@ -57,6 +67,35 @@ Bahnschrift, Segoe MDL2 Assets for the icons). Only a new picture is handed
 to the overlay, which blends it over the frame at the next present; while
 nothing moves, nothing is repainted (the FPS chip updates a few times a
 second). The present never waits for the painting.
+
+## GG Mod (F9)
+
+| | Keyboard | Controller |
+|---|---|---|
+| Open / close | **F9** (or Delete, F1: *Settings → Open with*) | **RB + D-pad Down** (*Settings* can turn it off) |
+| Move, change, pages, back to default, pin to Quick, close | as in GG Engine | as in GG Engine |
+| Hand over to F10 | F10 | View + Menu |
+
+GG Mod is drawn by its own thread ("gg-mod") in the same way as GG Engine,
+docked on the right by default, with a darker glass and a violet-to-orange
+glow along the bottom. Its pages:
+
+| Page | Rows |
+|---|---|
+| **Quick** | Rows pinned from any page (F / Y). |
+| **Player**, **Vehicle**, **Weapons**, **Teleport**, **World**, **Fun**, **Missions** | The rows mods put there with `set_page`. With two or more mods on a page, each mod's rows sit under its name. |
+| **Addons** | Pages a mod named itself (any other name given to `set_page`), each under the mod's name. |
+| **Settings** | Open with, the controller chord, dock side (right, left, middle), size, glass opacity, animation, FPS / GPU chips, key hints, change notices, reopening on the last page, the start hint; open GG Engine, clear Quick, reset these preferences. |
+
+A page no mod fills says how to fill it: GG Extras (the Kerosene addon in the
+release zip's `extras\`, see [`mods/gg-extras`](../mods/gg-extras/README.md))
+fills every page, and the launcher's **Get Kerosene** installs Kerosene for it.
+The menu's own preferences and Quick are kept as `ggmod_*` keys in
+`menu_style.ini`.
+
+GG Mod takes ideas from what Menyoo-style menus offer. It is LarpCity's own
+code: Menyoo's core is closed and its licence forbids repackaging it, so none
+of it is used or shipped.
 
 ## Writing a mod
 
@@ -92,11 +131,24 @@ const GgApi *gg = get ? get() : NULL;
 | Entry | |
 |---|---|
 | `register_mod(name, version, author, about)` | The mod's id (the same name again gives the same id). |
-| `add_toggle`, `add_slider`, `add_choice`, `add_button` | A row of the Mods tab and its callback. |
+| `add_toggle`, `add_slider`, `add_choice`, `add_button` | A row and its callback: on GG Engine's Mods tab, or on the GG Mod page set last. |
 | `add_label`, `set_label` | A read-out the mod keeps up to date. |
 | `get_value`, `set_value` | A control's value (set from the mod: kept and shown, no callback). |
 | `notify(text)` | A notice: in the menu, or at the top of the screen while it is closed. |
-| `menu_open()`, `fps()`, `log(text)` | Whether the menu is open, the measured frame rate, a line in larp's log. |
+| `menu_open()`, `fps()`, `log(text)` | Whether a GG menu (F11 or F9) is open, the measured frame rate, a line in larp's log. |
+| `set_page(mod, page)` *(version 2)* | The GG Mod page the mod's next rows go on: `"Player"`, `"Vehicle"`, `"Weapons"`, `"Teleport"`, `"World"`, `"Fun"`, `"Missions"` (any case); another name makes a page of the mod's own under Addons; `NULL` or `""` puts the next rows back on the Mods tab. Adding a row the mod already has moves it to the current page. |
+
+```c
+if (gg->version >= 2) {
+    gg->set_page(me, "Player");
+    gg->add_toggle(me, "God mode", "No damage.", 0, on_god, NULL);
+    gg->set_page(me, NULL);  /* back to GG Engine's Mods tab */
+}
+```
+
+A mod whose rows are all on GG Mod pages shows one row on the Mods tab, *In
+GG Mod (F9)*, with how many rows it has there. Version 1 mods keep working
+unchanged: version 2 only adds `set_page` at the end of the table.
 
 Values are kept in `menu_style.ini` as `gg_mod.<mod>.<label>`; when the
 settings are read, a control whose kept value differs from its initial one

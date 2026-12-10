@@ -54,7 +54,7 @@ every frame to `logs\frametimes.csv` for graphs.
 100 frames give no figures; an even 120 fps run reads 120.0 fps and 8.333 ms
 at every percentile; percentiles take the nearest rank (990 × 8 ms + 10 ×
 33 ms → 99th 8.005 ms, 99.9th 33 ms; one more 33 ms frame moves the 99th to
-33 ms); lows are the mean of the slowest 1 % / 0.1 % across bins (the F9
+33 ms); lows are the mean of the slowest 1 % / 0.1 % across bins (the F2
 panel's definition); frames of a second or more keep their exact time; the
 run's own table driven with 30 s of 120 fps presents counts exactly the 2,399
 past the 10 s warm-up and logs its line at 15 s. The launcher (50/50) reads

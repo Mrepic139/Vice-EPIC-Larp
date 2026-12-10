@@ -13,7 +13,10 @@
  *     GgGetApi get = (GgGetApi)GetProcAddress(GetModuleHandleW(NULL), "gg_get_api");
  *
  * Each control a mod adds is a row of the GG Engine menu's Mods tab (F11, or
- * both sticks clicked on a controller); its value is kept in larp's
+ * both sticks clicked on a controller), or, after set_page (version 2), of a
+ * page of the GG Mod menu (F9, or RB + D-pad Down): Player, Vehicle, Weapons,
+ * Teleport, World, Fun or Missions (another name makes it the Addons page's).
+ * Its value is kept in larp's
  * menu_style.ini across runs, and the mod is called back with the kept value
  * once it is read. Callbacks run on a thread of larp's own ("gg-mods"), one
  * at a time, never on the game's threads and never under a lock of larp's:
@@ -34,7 +37,7 @@
 extern "C" {
 #endif
 
-#define GG_API_VERSION 1
+#define GG_API_VERSION 2
 
 typedef void (*GgOnInt)(int32_t value, void *user);
 typedef void (*GgOnFloat)(float value, void *user);
@@ -72,12 +75,18 @@ typedef struct GgApi {
 
     /* A notice: in the menu, or at the top of the screen while it is closed. */
     void (*notify)(const char *text);
-    /* Whether the menu is open (a mod may hold its own hotkeys meanwhile). */
+    /* Whether a GG menu is open, F11's or F9's (a mod may hold its own hotkeys meanwhile). */
     int32_t (*menu_open)(void);
     /* The frame rate as last measured (0 before the first). */
     float (*fps)(void);
     /* A line in larp's log, under the target gg_mod. */
     void (*log)(const char *text);
+
+    /* Version 2. The GG Mod page (F9) the mod's next controls go on: "Player",
+     * "Vehicle", "Weapons", "Teleport", "World", "Fun", "Missions" (any case),
+     * another name for a page of its own under Addons, NULL or "" for the F11
+     * Mods tab again. 1 if set. Check version >= 2 before calling it. */
+    int32_t (*set_page)(int32_t mod, const char *page);
 } GgApi;
 
 #ifdef __cplusplus

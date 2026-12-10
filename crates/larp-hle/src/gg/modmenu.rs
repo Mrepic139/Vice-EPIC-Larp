@@ -1,0 +1,1362 @@
+//! GG Mod: the game mod menu (F9, or RB + D-pad Down on a controller), apart
+//! from the GG Engine menu (F11) and drawn in colours of its own: black glass,
+//! violet running into orange. Its pages (Player, Vehicle, Weapons, Teleport,
+//! World, Fun, Missions) hold the controls of mods that name one with the C
+//! table's `set_page` (`api`, `include/gg_engine.h`); Quick holds the rows
+//! pinned from any page, Addons the pages mods named themselves, Settings the
+//! menu's own keys and look.
+//!
+//! Its state, input and painting thread ("gg-mod") are its own. It shares the
+//! GG Engine's painter (`paint`, as [`Theme::Mod`]), the mod registry, and
+//! the notices at the top of the screen while it is closed. Only one of the
+//! two menus is open at a time: opening one closes the other.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+use larp_gpu::overlay::{self, GgSide};
+
+use super::paint::{self, Chips, Control, Model, RowView, TabView, Theme, ToastKind, ToastView};
+use super::tabs::{self, SPEEDS};
+use super::{
+    ARMED_FOR, Anim, REPEAT_AFTER, REPEAT_EVERY, SWALLOW_MAX, Swallow, Toast, api, gdi, push_toast,
+    toast_views,
+};
+use crate::settings::{self, gg_bridge};
+
+/// The pad's right bumper and the d-pad's down (`modules::gameinput`'s bits):
+/// held together they open and close the menu.
+const RB: u32 = 0x800;
+const DPAD_DOWN: u32 = 0x80;
+/// Violet into orange: the tab pill, switches, sliders, the highlight and the
+/// lines along the panel's top and bottom.
+const ACCENT: ((u8, u8, u8), (u8, u8, u8)) = ((168, 85, 247), (249, 115, 22));
+
+static OPEN: AtomicBool = AtomicBool::new(false);
+static KEY_VK: AtomicU8 = AtomicU8::new(0x78);
+/// The output the overlay last drew on: width << 32 | height (0 before the first).
+static OUTPUT: AtomicU64 = AtomicU64::new(0);
+static STATE: Mutex<Option<Gm>> = Mutex::new(None);
+static WORKER: OnceLock<std::thread::Thread> = OnceLock::new();
+
+/// Whether the menu is open.
+pub fn is_open() -> bool {
+    OPEN.load(Ordering::Relaxed)
+}
+
+/// The key that opens the menu (its virtual-key code): the title is never given
+/// it. Zero when the GG menus are off (`LARP_GG=off`), so the title keeps every key.
+pub fn key_vk() -> u8 {
+    if !super::enabled() {
+        return 0;
+    }
+    KEY_VK.load(Ordering::Relaxed)
+}
+
+/// The name of the key that opens the menu.
+pub(super) fn key_name() -> &'static str {
+    let vk = KEY_VK.load(Ordering::Relaxed);
+    KEYS.iter().find(|k| k.1 == vk).map_or("F9", |k| k.0)
+}
+
+fn lock() -> MutexGuard<'static, Option<Gm>> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Wakes the painting thread, started the first time.
+fn wake() {
+    let t = WORKER.get_or_init(|| {
+        match std::thread::Builder::new().name("gg-mod".into()).spawn(worker) {
+            Ok(h) => h.thread().clone(),
+            Err(e) => {
+                tracing::warn!("gg mod: no painting thread ({e})");
+                std::thread::current()
+            }
+        }
+    });
+    t.unpark();
+}
+
+/// The keys the menu can open on, and their virtual-key codes. None of them is
+/// one larp keeps (F2, F5 to F8, F10, F11) or one the GG Engine can open on.
+const KEYS: [(&str, u8); 3] = [("F9", 0x78), ("Delete", 0x2E), ("F1", 0x70)];
+
+const ON_OFF: &[&str] = &["On", "Off"];
+
+/// One of the menu's own preferences, kept as `ggmod_*` in the menu's file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pref {
+    Key,
+    Chord,
+    Side,
+    Scale,
+    Opacity,
+    Anim,
+    Stats,
+    Hints,
+    Toasts,
+    Remember,
+    StartHint,
+}
+
+const PREFS: [Pref; 11] = [
+    Pref::Key,
+    Pref::Chord,
+    Pref::Side,
+    Pref::Scale,
+    Pref::Opacity,
+    Pref::Anim,
+    Pref::Stats,
+    Pref::Hints,
+    Pref::Toasts,
+    Pref::Remember,
+    Pref::StartHint,
+];
+
+impl Pref {
+    fn key(self) -> &'static str {
+        match self {
+            Pref::Key => "ggmod_key",
+            Pref::Chord => "ggmod_chord",
+            Pref::Side => "ggmod_side",
+            Pref::Scale => "ggmod_scale",
+            Pref::Opacity => "ggmod_opacity",
+            Pref::Anim => "ggmod_animation",
+            Pref::Stats => "ggmod_stats",
+            Pref::Hints => "ggmod_hints",
+            Pref::Toasts => "ggmod_toasts",
+            Pref::Remember => "ggmod_remember_tab",
+            Pref::StartHint => "ggmod_start_hint",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Pref::Key => "Open with",
+            Pref::Chord => "Controller: RB + D-pad Down opens",
+            Pref::Side => "Dock to",
+            Pref::Scale => "Menu size",
+            Pref::Opacity => "Glass opacity",
+            Pref::Anim => "Animation",
+            Pref::Stats => "FPS and GPU chips",
+            Pref::Hints => "Key hints",
+            Pref::Toasts => "Change notices",
+            Pref::Remember => "Reopen on the last page",
+            Pref::StartHint => "Hint at start",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Pref::Key => "The key that opens and closes GG Mod. The game never sees it.",
+            Pref::Chord => "Holding the right bumper and pressing down on the d-pad opens and closes GG Mod on a controller.",
+            Pref::Side => "Which edge of the screen GG Mod sits at, or the middle. The GG Engine (F11) docks on its own.",
+            Pref::Scale => "GG Mod's size on top of the output's (it always fits the screen).",
+            Pref::Opacity => "How much of the game shows through GG Mod's glass.",
+            Pref::Anim => "How GG Mod moves: opening, the highlight gliding, switches and sliders. Off draws every change at once.",
+            Pref::Stats => "The live frame rate and GPU load in GG Mod's header.",
+            Pref::Hints => "The keys (or buttons) along the bottom of GG Mod.",
+            Pref::Toasts => "A short notice in GG Mod for each change and its new value.",
+            Pref::Remember => "Open on the page GG Mod was closed on, else on Quick.",
+            Pref::StartHint => "A notice at the top of the screen when the game starts, naming GG Mod's key.",
+        }
+    }
+
+    fn values(self) -> Vec<&'static str> {
+        match self {
+            Pref::Key => KEYS.iter().map(|k| k.0).collect(),
+            Pref::Side => vec!["Right", "Left", "Middle"],
+            Pref::Scale => vec!["80%", "90%", "100%", "110%", "125%", "150%"],
+            Pref::Opacity => vec!["100%", "96%", "92%", "88%", "80%", "70%"],
+            Pref::Anim => SPEEDS.iter().map(|s| s.0).collect(),
+            Pref::Chord
+            | Pref::Stats
+            | Pref::Hints
+            | Pref::Toasts
+            | Pref::Remember
+            | Pref::StartHint => ON_OFF.to_vec(),
+        }
+    }
+
+    fn default(self) -> usize {
+        match self {
+            Pref::Scale => 2,
+            Pref::Opacity => 1,
+            Pref::Anim => 1,
+            _ => 0,
+        }
+    }
+
+    /// Off-or-on preferences show as a switch (their values are On, Off).
+    fn switch(self) -> bool {
+        self.values() == ON_OFF
+    }
+
+    /// Value `i` as the file keeps it.
+    fn stored(self, i: usize) -> String {
+        self.values()
+            .get(i)
+            .map(|v| v.trim_end_matches('%').to_ascii_lowercase())
+            .unwrap_or_default()
+    }
+
+    /// The value the file's text names, if any.
+    fn parse(self, text: &str) -> Option<usize> {
+        let t = text.trim().trim_end_matches('%').to_ascii_lowercase();
+        (0..self.values().len()).find(|&i| self.stored(i) == t)
+    }
+}
+
+/// Something the menu does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    /// Opens the GG Engine menu (this one closes).
+    OpenEngine,
+    /// The preferences back to their defaults (asked twice).
+    ResetPrefs,
+    /// Unpins every row from Quick (asked twice).
+    ClearFavorites,
+}
+
+const ACTS: [Act; 3] = [Act::OpenEngine, Act::ResetPrefs, Act::ClearFavorites];
+
+impl Act {
+    fn key(self) -> &'static str {
+        match self {
+            Act::OpenEngine => "open_engine",
+            Act::ResetPrefs => "reset_prefs",
+            Act::ClearFavorites => "clear_favorites",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Act::OpenEngine => "GG Engine performance menu (F11)",
+            Act::ResetPrefs => "Reset GG Mod preferences",
+            Act::ClearFavorites => "Clear Quick",
+        }
+    }
+
+    fn button(self) -> &'static str {
+        match self {
+            Act::OpenEngine => "Open",
+            Act::ResetPrefs | Act::ClearFavorites => "Reset",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Act::OpenEngine => "The GG Engine menu: frame rate, upscaling, frame generation, visuals, the overlay and larp's own settings. GG Mod closes.",
+            Act::ResetPrefs => "GG Mod's own keys and look back to their defaults (the mods' values are left as they are). Press twice.",
+            Act::ClearFavorites => "Unpins every row from Quick. Press twice.",
+        }
+    }
+
+    /// Whether it asks for a second press first.
+    fn asks(self) -> bool {
+        !matches!(self, Act::OpenEngine)
+    }
+}
+
+/// A page of the menu.
+struct Tab {
+    /// Its icon (Segoe MDL2 Assets), and the letter for it without that font.
+    icon: char,
+    letter: char,
+    label: &'static str,
+    about: &'static str,
+    kind: TabKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabKind {
+    /// The rows pinned from any page.
+    Quick,
+    /// The controls mods put on this page (one of `api::PAGES`).
+    Page(&'static str),
+    /// The controls on pages mods named themselves.
+    Addons,
+    Settings,
+}
+
+const TABS: [Tab; 10] = [
+    Tab {
+        icon: '\u{E735}',
+        letter: 'Q',
+        label: "Quick",
+        about: "Rows pinned from any page (F, or Y on a controller), all in one place.",
+        kind: TabKind::Quick,
+    },
+    Tab {
+        icon: '\u{E77B}',
+        letter: 'P',
+        label: "Player",
+        about: "You: health, wanted level, stamina, speed and the like.",
+        kind: TabKind::Page("Player"),
+    },
+    Tab {
+        icon: '\u{E804}',
+        letter: 'V',
+        label: "Vehicle",
+        about: "The car you are in or last drove: repairs, damage, power and boosts.",
+        kind: TabKind::Page("Vehicle"),
+    },
+    Tab {
+        icon: '\u{E945}',
+        letter: 'W',
+        label: "Weapons",
+        about: "Ammunition and the weapons you carry.",
+        kind: TabKind::Page("Weapons"),
+    },
+    Tab {
+        icon: '\u{E707}',
+        letter: 'T',
+        label: "Teleport",
+        about: "Getting somewhere at once: the waypoint, the sky, the ground, your car, back again.",
+        kind: TabKind::Page("Teleport"),
+    },
+    Tab {
+        icon: '\u{E909}',
+        letter: 'O',
+        label: "World",
+        about: "The world around you: the time of day, the clock and the game's speed.",
+        kind: TabKind::Page("World"),
+    },
+    Tab {
+        icon: '\u{E76E}',
+        letter: 'F',
+        label: "Fun",
+        about: "Toys: slow motion, low gravity, boosts and other mischief.",
+        kind: TabKind::Page("Fun"),
+    },
+    Tab {
+        icon: '\u{E7C1}',
+        letter: 'M',
+        label: "Missions",
+        about: "Missions and saving, where a mod can reach them.",
+        kind: TabKind::Page("Missions"),
+    },
+    Tab {
+        icon: '\u{EA86}',
+        letter: 'A',
+        label: "Addons",
+        about: "Pages mods named themselves.",
+        kind: TabKind::Addons,
+    },
+    Tab {
+        icon: '\u{E713}',
+        letter: 'S',
+        label: "Settings",
+        about: "GG Mod's own keys and look. The game's settings are in the GG Engine (F11).",
+        kind: TabKind::Settings,
+    },
+];
+
+/// A row of the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Entry {
+    Pref(Pref),
+    Act(Act),
+    /// A mod's name over its controls on a page.
+    Header(usize),
+    /// A mod's control, by its id.
+    Mod(usize),
+}
+
+const SETTINGS: [Entry; 14] = [
+    Entry::Pref(Pref::Key),
+    Entry::Pref(Pref::Chord),
+    Entry::Pref(Pref::Side),
+    Entry::Pref(Pref::Scale),
+    Entry::Pref(Pref::Opacity),
+    Entry::Pref(Pref::Anim),
+    Entry::Pref(Pref::Stats),
+    Entry::Pref(Pref::Hints),
+    Entry::Pref(Pref::Toasts),
+    Entry::Pref(Pref::Remember),
+    Entry::Pref(Pref::StartHint),
+    Entry::Act(Act::OpenEngine),
+    Entry::Act(Act::ClearFavorites),
+    Entry::Act(Act::ResetPrefs),
+];
+
+impl Entry {
+    /// The id it is pinned to Quick under; none for a heading.
+    fn id(self) -> Option<String> {
+        Some(match self {
+            Entry::Pref(p) => format!("p:{}", p.key()),
+            Entry::Act(a) => format!("a:{}", a.key()),
+            Entry::Mod(c) => format!("m:{}", super::mod_key(c)?),
+            Entry::Header(_) => return None,
+        })
+    }
+
+    /// The entry pinned as `id`, if it is there now.
+    fn from_id(id: &str) -> Option<Entry> {
+        let (kind, key) = id.split_once(':')?;
+        match kind {
+            "p" => PREFS.iter().find(|p| p.key() == key).map(|&p| Entry::Pref(p)),
+            "a" => ACTS.iter().find(|a| a.key() == key).map(|&a| Entry::Act(a)),
+            "m" => {
+                let r = api::registry();
+                (0..r.controls.len())
+                    .find(|&c| super::pin_key(&r.mods[r.controls[c].m].name, &r.controls[c].label) == key)
+                    .map(Entry::Mod)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// A page's rows.
+fn listed(tab: usize, favorites: &[String]) -> Vec<Entry> {
+    match TABS[tab].kind {
+        TabKind::Quick => favorites.iter().filter_map(|id| Entry::from_id(id)).collect(),
+        TabKind::Settings => SETTINGS.to_vec(),
+        TabKind::Page(name) => paged(|p| p == name, false),
+        TabKind::Addons => paged(|p| !api::PAGES.contains(&p), true),
+    }
+}
+
+/// The controls on the pages `want` takes, mod by mod: each mod's name over
+/// its own when more than one mod has some here (or `headings`).
+fn paged(want: impl Fn(&str) -> bool, headings: bool) -> Vec<Entry> {
+    let r = api::registry();
+    let per_mod: Vec<(usize, Vec<usize>)> = r
+        .mods
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let here = m
+                .controls
+                .iter()
+                .copied()
+                .filter(|&c| r.controls[c].page.as_deref().is_some_and(&want))
+                .collect::<Vec<_>>();
+            (i, here)
+        })
+        .filter(|(_, here)| !here.is_empty())
+        .collect();
+    let headings = headings || per_mod.len() > 1;
+    let mut list = Vec::new();
+    for (m, here) in per_mod {
+        if headings {
+            list.push(Entry::Header(m));
+        }
+        list.extend(here.into_iter().map(Entry::Mod));
+    }
+    list
+}
+
+/// Row `at` of `list`, or the first after it that is no heading (the last row past the end).
+fn skip_headers(list: &[Entry], at: usize) -> usize {
+    let at = at.min(list.len().saturating_sub(1));
+    (at..list.len())
+        .find(|&i| !matches!(list[i], Entry::Header(_)))
+        .unwrap_or(at)
+}
+
+/// The menu's state: what it shows and how it got there (the painting thread
+/// animates towards it).
+struct Gm {
+    open: bool,
+    /// When it last opened or closed, and how far open it was then.
+    moved: Instant,
+    from: f32,
+    tab: usize,
+    sel: [usize; TABS.len()],
+    /// When the page last changed, and which way (1 to the next).
+    tab_moved: Instant,
+    tab_dir: f32,
+    held: u32,
+    pads: u32,
+    vks: Vec<u8>,
+    toggle_held: bool,
+    repeat: Option<(u32, Instant)>,
+    swallow: Option<Swallow>,
+    from_pad: bool,
+    prefs: [usize; PREFS.len()],
+    /// The preferences and Quick were read from the menu's file.
+    read: bool,
+    favorites: Vec<String>,
+    toasts: Vec<Toast>,
+    /// When a row's value last changed, by its id (it glows for a moment).
+    flash: HashMap<String, Instant>,
+    /// An action pressed once that asks for a second press.
+    armed: Option<(Act, Instant)>,
+    /// The GG Engine menu is to open (its row was pressed); done outside the lock.
+    want_engine: bool,
+    /// One more at every press the menu took (the painting thread reads the rows again).
+    version: u64,
+}
+
+impl Gm {
+    fn new(now: Instant) -> Gm {
+        let mut prefs = [0; PREFS.len()];
+        for p in PREFS {
+            prefs[p as usize] = p.default();
+        }
+        Gm {
+            open: false,
+            moved: now,
+            from: 0.0,
+            tab: 0,
+            sel: [0; TABS.len()],
+            tab_moved: now - Duration::from_secs(5),
+            tab_dir: 0.0,
+            held: 0,
+            pads: 0,
+            vks: Vec::new(),
+            toggle_held: false,
+            repeat: None,
+            swallow: None,
+            from_pad: false,
+            prefs,
+            read: false,
+            favorites: Vec::new(),
+            toasts: Vec::new(),
+            flash: HashMap::new(),
+            armed: None,
+            want_engine: false,
+            version: 0,
+        }
+    }
+
+    fn pref(&self, p: Pref) -> usize {
+        self.prefs[p as usize]
+    }
+
+    /// Reads the preferences and Quick from the menu's file; the notice that
+    /// names the menu's key, if one is to show.
+    fn read_prefs(&mut self) -> Option<String> {
+        self.read = true;
+        for p in PREFS {
+            if let Some(i) = gg_bridge::value(p.key()).and_then(|v| p.parse(&v)) {
+                self.prefs[p as usize] = i;
+            }
+        }
+        KEY_VK.store(KEYS[self.pref(Pref::Key).min(KEYS.len() - 1)].1, Ordering::Relaxed);
+        self.favorites = gg_bridge::value("ggmod_favorites")
+            .map(|v| {
+                v.split(',')
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        (self.pref(Pref::StartHint) == 0).then(|| {
+            let key = KEYS[self.pref(Pref::Key).min(KEYS.len() - 1)].0;
+            let pad = if self.pref(Pref::Chord) == 0 {
+                "  ·  RB + D-pad Down on a controller"
+            } else {
+                ""
+            };
+            format!("GG Mod ready: press {key}{pad}")
+        })
+    }
+
+    fn set_pref(&mut self, p: Pref, to: usize) {
+        self.prefs[p as usize] = to;
+        let stored = p.stored(to);
+        gg_bridge::set_value(p.key(), (to != p.default()).then_some(stored.as_str()));
+        if p == Pref::Key {
+            KEY_VK.store(KEYS[to.min(KEYS.len() - 1)].1, Ordering::Relaxed);
+        }
+    }
+
+    fn save_favorites(&self) {
+        let joined = self.favorites.join(",");
+        gg_bridge::set_value("ggmod_favorites", (!joined.is_empty()).then_some(joined.as_str()));
+    }
+
+    fn speed(&self) -> f32 {
+        SPEEDS[self.pref(Pref::Anim).min(SPEEDS.len() - 1)].1
+    }
+
+    /// How far open the menu is, 0 to 1 (linear; the picture eases it).
+    fn opening(&self, now: Instant) -> f32 {
+        let s = self.speed();
+        let t = now.saturating_duration_since(self.moved).as_secs_f32();
+        match (self.open, s == 0.0) {
+            (true, true) => 1.0,
+            (false, true) => 0.0,
+            (true, false) => (self.from + t / (0.24 * s)).min(1.0),
+            (false, false) => (self.from - t / (0.17 * s)).max(0.0),
+        }
+    }
+
+    fn open_menu(&mut self, now: Instant) {
+        self.from = self.opening(now);
+        self.moved = now;
+        self.open = true;
+        self.swallow = None;
+        self.repeat = None;
+        self.armed = None;
+        if self.pref(Pref::Remember) != 0 {
+            self.tab = 0;
+        }
+        OPEN.store(true, Ordering::Relaxed);
+    }
+
+    fn close(&mut self, now: Instant, swallow: bool) {
+        self.from = self.opening(now);
+        self.moved = now;
+        self.open = false;
+        self.repeat = None;
+        self.armed = None;
+        self.swallow = swallow.then(|| Swallow {
+            actions: self.held,
+            pads: self.pads,
+            vks: self.vks.clone(),
+            until: now + SWALLOW_MAX,
+        });
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    fn toast_at(&mut self, text: &str, kind: ToastKind, now: Instant, life: Duration) {
+        push_toast(&mut self.toasts, text, kind, now, life);
+    }
+
+    /// A notice of a change, if the preference allows.
+    fn notice(&mut self, text: &str, kind: ToastKind, now: Instant) {
+        if self.pref(Pref::Toasts) == 0 {
+            self.toast_at(text, kind, now, Duration::from_millis(1900));
+        }
+    }
+
+    /// One poll of the input: whether the title gets nothing from it.
+    fn poll(&mut self, held: u32, pads: u32, vks: &[u8], now: Instant) -> bool {
+        let key = vks.contains(&KEY_VK.load(Ordering::Relaxed));
+        let chord = self.pref(Pref::Chord) == 0 && pads & (RB | DPAD_DOWN) == RB | DPAD_DOWN;
+        let toggle = key || chord;
+        let toggled = toggle && !self.toggle_held;
+        self.toggle_held = toggle;
+        let pressed = held & !self.held;
+        self.held = held;
+        self.pads = pads;
+        self.vks.clear();
+        self.vks.extend_from_slice(vks);
+        if !vks.is_empty() {
+            self.from_pad = false;
+        } else if pads != 0 {
+            self.from_pad = true;
+        }
+        if toggled && !self.open && gg_bridge::f10_open() {
+            // The F10 menu has the keys (it may be waiting for one to bind).
+            return false;
+        }
+        if toggled {
+            self.version += 1;
+            if self.open {
+                self.close(now, true);
+            } else {
+                self.open_menu(now);
+            }
+            return true;
+        }
+        if !self.open {
+            if let Some(sw) = &self.swallow {
+                if sw.active(held, pads, vks, now) {
+                    return true;
+                }
+                self.swallow = None;
+            }
+            return false;
+        }
+        if pressed & settings::TOGGLE != 0 {
+            // The F10 menu's key or buttons: it takes over in this same poll.
+            self.close(now, false);
+            return false;
+        }
+        const DIRECTIONS: u32 = settings::UP | settings::DOWN | settings::LEFT | settings::RIGHT;
+        let mut act = pressed & !(settings::TOGGLE | settings::FIRST_PERSON);
+        match self.repeat {
+            _ if pressed & DIRECTIONS != 0 => {
+                let d = pressed & DIRECTIONS;
+                self.repeat = Some((d & d.wrapping_neg(), now + REPEAT_AFTER));
+            }
+            Some((d, _)) if held & d == 0 => self.repeat = None,
+            Some((d, at)) if now >= at => {
+                act |= d;
+                self.repeat = Some((d, now + REPEAT_EVERY));
+            }
+            _ => {}
+        }
+        if act != 0 {
+            self.act(act, now);
+            self.version += 1;
+        }
+        true
+    }
+
+    fn act(&mut self, act: u32, now: Instant) {
+        let n = TABS.len();
+        if act & settings::BACK != 0 {
+            self.close(now, true);
+            return;
+        }
+        if act & (settings::PREV_PAGE | settings::NEXT_PAGE) != 0 {
+            let next = act & settings::NEXT_PAGE != 0;
+            self.tab = if next { (self.tab + 1) % n } else { (self.tab + n - 1) % n };
+            self.tab_moved = now;
+            self.tab_dir = if next { 1.0 } else { -1.0 };
+            self.armed = None;
+            return;
+        }
+        let list = listed(self.tab, &self.favorites);
+        if list.is_empty() {
+            return;
+        }
+        let at = skip_headers(&list, self.sel[self.tab]);
+        if act & (settings::UP | settings::DOWN) != 0 {
+            let len = list.len();
+            let step = if act & settings::UP != 0 { len - 1 } else { 1 };
+            let mut i = at;
+            loop {
+                i = (i + step) % len;
+                if !matches!(list[i], Entry::Header(_)) || i == at {
+                    break;
+                }
+            }
+            self.sel[self.tab] = i;
+            self.armed = None;
+            return;
+        }
+        let e = list[at];
+        if act & settings::RESET_ALL != 0 {
+            self.pin(e, now);
+        } else if act & (settings::LEFT | settings::RIGHT | settings::CONFIRM | settings::RESET) != 0 {
+            self.change(e, act, now);
+        }
+    }
+
+    /// Pins the row to Quick, or unpins it.
+    fn pin(&mut self, e: Entry, now: Instant) {
+        let Some(id) = e.id() else {
+            self.toast_at("This row cannot be pinned", ToastKind::Info, now, Duration::from_millis(1400));
+            return;
+        };
+        if let Some(i) = self.favorites.iter().position(|f| *f == id) {
+            self.favorites.remove(i);
+            self.toast_at("Unpinned from Quick", ToastKind::Info, now, Duration::from_millis(1400));
+        } else {
+            self.favorites.push(id);
+            self.toast_at("Pinned to Quick", ToastKind::Done, now, Duration::from_millis(1400));
+        }
+        self.save_favorites();
+    }
+
+    fn change(&mut self, e: Entry, act: u32, now: Instant) {
+        let reset = act & settings::RESET != 0;
+        let right = act & settings::RIGHT != 0;
+        let left = act & settings::LEFT != 0;
+        let confirm = act & settings::CONFIRM != 0;
+        let id = e.id();
+        match e {
+            Entry::Pref(p) => {
+                let n = p.values().len();
+                let at = self.pref(p);
+                let to = if reset {
+                    p.default()
+                } else if p.switch() {
+                    // Their values are On, Off.
+                    if confirm { 1 - at } else { usize::from(left) }
+                } else if left {
+                    if at == 0 { n - 1 } else { at - 1 }
+                } else {
+                    (at + 1) % n
+                };
+                if to == at {
+                    return;
+                }
+                self.set_pref(p, to);
+                if let Some(id) = id {
+                    self.flash.insert(id, now);
+                }
+                self.notice(&format!("{}  ·  {}", p.label(), p.values()[to]), ToastKind::Done, now);
+            }
+            Entry::Act(a) => {
+                if !(confirm || right) {
+                    return;
+                }
+                if a.asks()
+                    && !self
+                        .armed
+                        .is_some_and(|(b, at)| b == a && now.saturating_duration_since(at) < ARMED_FOR)
+                {
+                    self.armed = Some((a, now));
+                    self.toast_at(
+                        &format!("Press again: {}", a.label().to_lowercase()),
+                        ToastKind::Warn,
+                        now,
+                        ARMED_FOR,
+                    );
+                    return;
+                }
+                self.armed = None;
+                self.run(a, now);
+            }
+            Entry::Mod(cid) => {
+                if let Some((label, shown)) = super::mod_change(cid, act) {
+                    if let Some(id) = id {
+                        self.flash.insert(id, now);
+                    }
+                    self.notice(&format!("{label}  ·  {shown}"), ToastKind::Done, now);
+                }
+            }
+            Entry::Header(_) => {}
+        }
+    }
+
+    fn run(&mut self, a: Act, now: Instant) {
+        match a {
+            Act::OpenEngine => {
+                self.close(now, false);
+                self.want_engine = true;
+            }
+            Act::ResetPrefs => {
+                for p in PREFS {
+                    self.set_pref(p, p.default());
+                }
+                self.toast_at("GG Mod preferences reset", ToastKind::Done, now, Duration::from_millis(1800));
+            }
+            Act::ClearFavorites => {
+                self.favorites.clear();
+                self.save_favorites();
+                self.toast_at("Quick cleared", ToastKind::Done, now, Duration::from_millis(1800));
+            }
+        }
+    }
+
+    /// What the painting thread needs, the toasts that ended taken away.
+    fn snapshot(&mut self, now: Instant) -> Snap {
+        let speed = self.speed();
+        self.flash
+            .retain(|_, at| now.saturating_duration_since(*at) < Duration::from_millis(600));
+        if self
+            .armed
+            .is_some_and(|(_, at)| now.saturating_duration_since(at) >= ARMED_FOR)
+        {
+            self.armed = None;
+        }
+        let toasts = toast_views(&mut self.toasts, now, speed);
+        Snap {
+            open: self.open,
+            opening: self.opening(now),
+            tab: self.tab,
+            sel: self.sel[self.tab],
+            tab_age: now.saturating_duration_since(self.tab_moved).as_secs_f32(),
+            tab_dir: self.tab_dir,
+            prefs: self.prefs,
+            favorites: self.favorites.clone(),
+            toasts,
+            flash: self
+                .flash
+                .iter()
+                .map(|(k, at)| (k.clone(), now.saturating_duration_since(*at).as_secs_f32()))
+                .collect(),
+            from_pad: self.from_pad,
+            armed: self.armed.map(|(a, _)| a),
+            version: self.version,
+        }
+    }
+}
+
+/// Closes the menu for the GG Engine menu, which just opened.
+pub(super) fn close_for_other() {
+    let now = Instant::now();
+    let mut guard = lock();
+    if let Some(g) = guard.as_mut().filter(|g| g.open) {
+        g.close(now, false);
+        g.version += 1;
+        drop(guard);
+        wake();
+    }
+}
+
+/// GG Mod's share of a poll, after the GG Engine's: `held`, the menu actions
+/// held (`settings::UP` and the rest), `pads` the digital pad buttons held,
+/// `vks` the keys held. Whether the title gets nothing from this poll.
+pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
+    if !super::enabled() {
+        return false;
+    }
+    let now = Instant::now();
+    let (block, busy, opened, hint, engine) = {
+        let mut guard = lock();
+        let g = guard.get_or_insert_with(|| Gm::new(now));
+        let first = !g.read && gg_bridge::ready();
+        let hint = if first { g.read_prefs() } else { None };
+        let was = (g.open, g.sel, g.tab, g.toasts.len(), g.prefs, g.favorites.len());
+        let was_open = g.open;
+        let block = g.poll(held, pads, vks, now);
+        let changed = was != (g.open, g.sel, g.tab, g.toasts.len(), g.prefs, g.favorites.len())
+            || g.flash.values().any(|t| *t == now);
+        let engine = std::mem::take(&mut g.want_engine);
+        (block, changed || g.open, g.open && !was_open, hint, engine)
+    };
+    if opened {
+        super::close_for_other();
+    }
+    if engine {
+        super::open_from_other();
+    }
+    if let Some(hint) = hint {
+        super::toast_for(&hint, ToastKind::Info, Duration::from_millis(4200));
+    }
+    if busy {
+        wake();
+    }
+    block
+}
+
+/// What the painting thread reads of the menu's state at one moment.
+struct Snap {
+    open: bool,
+    opening: f32,
+    tab: usize,
+    sel: usize,
+    tab_age: f32,
+    tab_dir: f32,
+    prefs: [usize; PREFS.len()],
+    favorites: Vec<String>,
+    toasts: Vec<ToastView>,
+    flash: HashMap<String, f32>,
+    from_pad: bool,
+    armed: Option<Act>,
+    version: u64,
+}
+
+impl Snap {
+    fn pref(&self, p: Pref) -> usize {
+        self.prefs[p as usize]
+    }
+
+    fn speed(&self) -> f32 {
+        SPEEDS[self.pref(Pref::Anim).min(SPEEDS.len() - 1)].1
+    }
+
+    /// The painter's side: 0 left, 1 right, 2 the middle.
+    fn side(&self) -> u8 {
+        match self.pref(Pref::Side) {
+            0 => 1,
+            1 => 0,
+            _ => 2,
+        }
+    }
+}
+
+/// A row as painted (its animated parts at their targets; the painting thread eases them).
+fn view(e: Entry, s: &Snap) -> RowView {
+    let id = e.id();
+    let star = id.as_ref().is_some_and(|id| s.favorites.contains(id));
+    let flash = id
+        .as_ref()
+        .and_then(|id| s.flash.get(id))
+        .map_or(0.0, |age| (1.0 - age / 0.5).max(0.0));
+    let mut v = RowView {
+        label: String::new(),
+        value: String::new(),
+        control: Control::Info,
+        dim: false,
+        pending: false,
+        live: true,
+        star,
+        knob: 0.0,
+        fill: 0.0,
+        flash,
+        about: String::new(),
+        notes: Vec::new(),
+    };
+    match e {
+        Entry::Pref(p) => {
+            let at = s.pref(p);
+            let values = p.values();
+            v.label = p.label().to_owned();
+            v.value = values[at.min(values.len() - 1)].to_owned();
+            v.about = p.about().to_owned();
+            if p.switch() {
+                v.knob = f32::from(u8::from(at == 0));
+                v.control = Control::Switch;
+            } else {
+                let n = values.len();
+                v.fill = at as f32 / (n - 1).max(1) as f32;
+                v.control = Control::Choice {
+                    n,
+                    at,
+                    slider: matches!(p, Pref::Scale | Pref::Opacity),
+                };
+            }
+        }
+        Entry::Act(a) => {
+            v.label = a.label().to_owned();
+            v.value = if s.armed == Some(a) { "Again?".to_owned() } else { a.button().to_owned() };
+            v.about = a.about().to_owned();
+            v.control = Control::Button;
+        }
+        Entry::Header(m) => super::mod_header_view(m, &mut v),
+        Entry::Mod(cid) => super::mod_view(cid, &mut v),
+    }
+    v
+}
+
+/// What a page says while it has no rows.
+fn empty_text(kind: TabKind) -> String {
+    match kind {
+        TabKind::Quick => {
+            "Nothing pinned yet. Press F (Y on a controller) on any row to keep it here.".to_owned()
+        }
+        TabKind::Page(name) => format!(
+            "No {} mods loaded yet. GG Mod's features come from mods: on the launcher's Mods page, Get Kerosene and Add GG Extras, then start the game. A mod adds rows here with set_page(\"{name}\") (docs/gg-engine.md).",
+            name.to_lowercase()
+        ),
+        TabKind::Addons => "Mods that name pages of their own show them here.".to_owned(),
+        TabKind::Settings => String::new(),
+    }
+}
+
+/// The panel's scale for the output `out` and the size preference.
+fn scale_for(out: u64, size: usize) -> f32 {
+    super::scale_for(out, size)
+}
+
+fn painter(w: u32, h: u32, px: Vec<[u8; 4]>) -> overlay::Painter {
+    let px = Arc::new(px);
+    Arc::new(move |ow: u32, oh: u32| {
+        let out = (u64::from(ow) << 32) | u64::from(oh);
+        if OUTPUT.swap(out, Ordering::Relaxed) != out
+            && let Some(t) = WORKER.get()
+        {
+            t.unpark();
+        }
+        Some((w, h, px.as_ref().clone()))
+    })
+}
+
+/// The painting thread: forever, the menu's next picture when anything moved.
+fn worker() {
+    let mut glyphs: Option<paint::Cached<gdi::Gdi>> = None;
+    let mut glyphs_failed = false;
+    let mut base = None;
+    let mut last: Option<Model> = None;
+    let mut showing = false;
+    let mut anim = Anim::default();
+    // The rows as last read (page, menu version, mods version, when), and whether the prompts are PlayStation's.
+    let mut cached: Option<((usize, u64, usize, Instant), Vec<Entry>, bool)> = None;
+    loop {
+        let began = Instant::now();
+        let snap = lock().as_mut().map(|g| g.snapshot(began));
+        let Some(snap) = snap else {
+            std::thread::park_timeout(Duration::from_millis(500));
+            continue;
+        };
+        if !snap.open && snap.opening <= 0.0 {
+            anim.last = None;
+            last = None;
+            if showing {
+                overlay::hide_gg_mod();
+                showing = false;
+            }
+            std::thread::park_timeout(Duration::from_millis(500));
+            continue;
+        }
+        if glyphs.is_none() && !glyphs_failed {
+            match gdi::Gdi::new(larp_core::i18n::language().starts_with("zh")) {
+                Some(g) => glyphs = Some(paint::Cached::new(g)),
+                None => {
+                    glyphs_failed = true;
+                    tracing::warn!("gg mod: no GDI device context; the menu cannot be drawn");
+                }
+            }
+        }
+        let Some(g) = glyphs.as_mut() else {
+            std::thread::park_timeout(Duration::from_millis(500));
+            continue;
+        };
+        let k = scale_for(OUTPUT.load(Ordering::Relaxed), snap.pref(Pref::Scale));
+        let speed = snap.speed();
+
+        // The rows: read again after a press, a change of a mod, or a quarter
+        // of a second, not at every frame.
+        let mods = api::CHANGES.load(Ordering::Relaxed);
+        let fresh = cached.as_ref().is_some_and(|((tab, version, m, at), ..)| {
+            *tab == snap.tab
+                && *version == snap.version
+                && *m == mods
+                && began.saturating_duration_since(*at) < Duration::from_millis(250)
+        });
+        if !fresh {
+            let list = listed(snap.tab, &snap.favorites);
+            let ps = gg_bridge::rows(&["+prompts"])
+                .pop()
+                .flatten()
+                .and_then(|r| r.index)
+                == Some(2);
+            cached = Some(((snap.tab, snap.version, mods, began), list, ps));
+        }
+        let Some((_, list, ps)) = cached.as_ref() else {
+            continue;
+        };
+        let ps = *ps;
+        let mut rows: Vec<RowView> = list.iter().map(|&e| view(e, &snap)).collect();
+        let ids: Vec<String> = list
+            .iter()
+            .enumerate()
+            .map(|(i, e)| e.id().unwrap_or_else(|| format!("#{i}")))
+            .collect();
+        let sel = skip_headers(list, snap.sel);
+        let shown_rows = paint::visible_rows(false) as f32;
+
+        // Ease what moves.
+        let dt = anim
+            .last
+            .map_or(0.0, |t| began.saturating_duration_since(t).as_secs_f32().min(0.1));
+        anim.last = Some(began);
+        let tau = |base: f32| base * speed;
+        let mut moving = false;
+        if anim.tab != Some(snap.tab) {
+            let first = anim.tab.is_none();
+            anim.tab = Some(snap.tab);
+            anim.sel_at = sel as f32;
+            anim.scroll = super::scroll_target(sel, rows.len(), shown_rows, anim.scroll.min(sel as f32));
+            if first {
+                anim.tab_at = snap.tab as f32;
+            }
+        }
+        moving |= Anim::ease(&mut anim.tab_at, snap.tab as f32, dt, tau(0.06), 0.002);
+        moving |= Anim::ease(&mut anim.sel_at, sel as f32, dt, tau(0.045), 0.002);
+        let scroll_to = super::scroll_target(sel, rows.len(), shown_rows, anim.scroll);
+        moving |= Anim::ease(&mut anim.scroll, scroll_to, dt, tau(0.06), 0.002);
+        for (r, id) in rows.iter_mut().zip(&ids) {
+            if r.control == Control::Switch {
+                let v = anim.knobs.entry(id.clone()).or_insert(r.knob);
+                moving |= Anim::ease(v, r.knob, dt, tau(0.04), 0.004);
+                r.knob = *v;
+            }
+            if let Control::Choice { .. } = r.control {
+                let v = anim.fills.entry(id.clone()).or_insert(r.fill);
+                moving |= Anim::ease(v, r.fill, dt, tau(0.05), 0.003);
+                r.fill = *v;
+            }
+            moving |= r.flash > 0.0;
+        }
+        let shift_for = 0.2 * speed;
+        let shift = if shift_for > 0.0 && snap.tab_age < shift_for {
+            moving = true;
+            let t = snap.tab_age / shift_for;
+            snap.tab_dir * (1.0 - t) * (1.0 - t) * (1.0 - t)
+        } else {
+            0.0
+        };
+        moving |= snap.opening > 0.0 && snap.opening < 1.0;
+        moving |= snap.toasts.iter().any(|t| t.shown < 1.0);
+
+        let tab = &TABS[snap.tab];
+        let controls = rows.iter().filter(|r| r.control != Control::Header).count();
+        let count = match tab.kind {
+            TabKind::Quick => format!("{} pinned", rows.len()),
+            TabKind::Settings => format!("{controls} settings"),
+            TabKind::Page(_) | TabKind::Addons => {
+                if controls == 1 {
+                    "1 control".to_owned()
+                } else {
+                    format!("{controls} controls")
+                }
+            }
+        };
+        let empty = rows.is_empty().then(|| empty_text(tab.kind));
+        let fps = super::fps();
+        let close = KEYS[snap.pref(Pref::Key).min(KEYS.len() - 1)].0;
+        let model = Model {
+            theme: Theme::Mod,
+            k,
+            accent: ACCENT,
+            opacity: tabs::opacity(snap.pref(Pref::Opacity)),
+            side: snap.side(),
+            open: snap.opening,
+            tabs: TABS
+                .iter()
+                .map(|t| TabView {
+                    icon: t.icon,
+                    letter: t.letter,
+                    label: t.label.to_owned(),
+                    about: t.about.to_owned(),
+                })
+                .collect(),
+            tab: snap.tab,
+            tab_at: anim.tab_at,
+            shift,
+            title: tab.label.to_owned(),
+            count,
+            rows,
+            sel,
+            sel_at: anim.sel_at,
+            scroll: anim.scroll,
+            chips: (snap.pref(Pref::Stats) == 0).then(|| Chips {
+                fps: (fps > 0.0).then(|| fps.round() as u32),
+                gpu: overlay::perf::gpu_busy().map(|b| b.round().clamp(0.0, 100.0) as u32),
+            }),
+            card: None,
+            empty,
+            hints: if snap.pref(Pref::Hints) == 0 {
+                super::key_hints(snap.from_pad, ps, close)
+            } else {
+                Vec::new()
+            },
+            toasts: snap.toasts.clone(),
+            version: format!("v{}", env!("CARGO_PKG_VERSION")),
+        };
+        if last.as_ref() != Some(&model) || !showing {
+            let (w, h, px) = paint::paint(&model, g, &mut base);
+            let side = match model.side {
+                0 => GgSide::Left,
+                1 => GgSide::Right,
+                _ => GgSide::Middle,
+            };
+            overlay::show_gg_mod(painter(w, h, px), side);
+            last = Some(model);
+            showing = true;
+        }
+        super::pause(began, moving, Duration::from_millis(250));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const F9: u8 = 0x78;
+
+    #[test]
+    fn the_menu_opens_and_closes_on_f9_and_the_title_gets_nothing_meanwhile() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        assert!(!g.poll(0, 0, &[], now), "closed: the title gets the poll");
+        assert!(g.poll(0, 0, &[F9], now), "F9 down opens");
+        assert!(g.open);
+        assert!(g.poll(0, 0, &[F9], now), "held: nothing more");
+        assert!(g.open);
+        assert!(g.poll(0, 0, &[], now), "open: the title gets nothing");
+        assert!(g.poll(0, 0, &[F9], now), "F9 again closes");
+        assert!(!g.open);
+        // The key that closed it is swallowed until it is up.
+        assert!(g.poll(0, 0, &[F9], now));
+        assert!(!g.poll(0, 0, &[], now));
+    }
+
+    #[test]
+    fn rb_and_d_pad_down_together_open_it_unless_switched_off() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        assert!(!g.poll(0, RB, &[], now), "the bumper alone is the game's");
+        assert!(g.poll(0, RB | DPAD_DOWN, &[], now));
+        assert!(g.open);
+        let mut off = Gm::new(now);
+        off.prefs[Pref::Chord as usize] = 1;
+        assert!(!off.poll(0, RB | DPAD_DOWN, &[], now));
+        assert!(!off.open);
+    }
+
+    #[test]
+    fn pages_turn_both_ways_and_wrap() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.poll(0, 0, &[F9], now);
+        g.poll(0, 0, &[], now);
+        g.poll(settings::PREV_PAGE, 0, &[], now);
+        assert_eq!(g.tab, TABS.len() - 1);
+        g.poll(0, 0, &[], now);
+        g.poll(settings::NEXT_PAGE, 0, &[], now);
+        assert_eq!(g.tab, 0);
+        g.poll(0, 0, &[], now);
+        g.poll(settings::BACK, 0, &[], now);
+        assert!(!g.open, "Escape / B closes");
+    }
+
+    #[test]
+    fn its_keys_are_none_larp_or_the_gg_engine_keeps() {
+        let taken: Vec<u8> = super::super::tabs::KEYS
+            .iter()
+            .map(|k| k.1)
+            .chain([larp_gpu::overlay::perf::KEY_VK, 0x74, 0x75, 0x76, 0x77, 0x79, 0x7A])
+            .collect();
+        for (name, vk) in KEYS {
+            assert!(!taken.contains(&vk), "{name} is taken");
+        }
+        assert_eq!(KEYS[Pref::Key.default()].0, "F9");
+    }
+
+    #[test]
+    fn preferences_store_and_read_back_their_values() {
+        for p in PREFS {
+            assert!(p.default() < p.values().len());
+            for i in 0..p.values().len() {
+                assert_eq!(p.parse(&p.stored(i)), Some(i), "{p:?} {i}");
+            }
+            assert!(p.key().starts_with("ggmod_"), "kept apart from the GG Engine's");
+        }
+        assert_eq!(Pref::Key.parse("DELETE"), Some(1));
+        assert!(Pref::Chord.switch() && !Pref::Side.switch());
+    }
+
+    #[test]
+    fn the_tabs_cover_every_page_a_mod_can_name() {
+        for p in api::PAGES {
+            assert!(
+                TABS.iter().any(|t| t.kind == TabKind::Page(p)),
+                "{p} has no tab"
+            );
+        }
+        assert!(TABS.iter().any(|t| t.kind == TabKind::Addons));
+    }
+
+    #[test]
+    fn a_mods_paged_controls_list_on_their_page_and_unknown_pages_under_addons() {
+        let m = api::register_mod("modmenu test mod", "1", "", "");
+        let m2 = api::register_mod("modmenu test mod two", "1", "", "");
+        assert!(api::set_page(m, "teleport"));
+        let tp = api::add_for_test(m, "Waypoint");
+        assert!(api::set_page(m, "Secret Stuff"));
+        let own = api::add_for_test(m, "Gadget");
+        assert!(api::set_page(m2, "Teleport"));
+        let tp2 = api::add_for_test(m2, "Sky");
+        let teleport = TABS.iter().position(|t| t.kind == TabKind::Page("Teleport")).unwrap();
+        let list = listed(teleport, &[]);
+        assert!(list.contains(&Entry::Mod(tp)));
+        assert!(list.contains(&Entry::Mod(tp2)));
+        assert!(!list.contains(&Entry::Mod(own)));
+        // Two mods share the page: each under its name.
+        let at = list.iter().position(|e| *e == Entry::Mod(tp)).unwrap();
+        assert!(list[..at].contains(&Entry::Header(m as usize)));
+        let addons = TABS.iter().position(|t| t.kind == TabKind::Addons).unwrap();
+        let list = listed(addons, &[]);
+        assert!(list.contains(&Entry::Mod(own)));
+        assert!(list.contains(&Entry::Header(m as usize)));
+        // Pinned to Quick and found again by its id.
+        let id = Entry::Mod(tp).id().unwrap();
+        assert_eq!(Entry::from_id(&id), Some(Entry::Mod(tp)));
+        assert_eq!(listed(0, &[id]), vec![Entry::Mod(tp)]);
+    }
+
+    #[test]
+    fn ids_round_trip_and_headings_are_skipped() {
+        for e in [Entry::Pref(Pref::Side), Entry::Act(Act::ResetPrefs)] {
+            assert_eq!(Entry::from_id(&e.id().unwrap()), Some(e));
+        }
+        assert_eq!(Entry::Header(0).id(), None);
+        let list = [Entry::Header(0), Entry::Mod(1), Entry::Header(2), Entry::Mod(3)];
+        assert_eq!(skip_headers(&list, 0), 1);
+        assert_eq!(skip_headers(&list, 2), 3);
+    }
+
+    #[test]
+    fn its_side_preference_docks_right_first() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        assert_eq!(g.snapshot(now).side(), 1);
+        g.prefs[Pref::Side as usize] = 1;
+        assert_eq!(g.snapshot(now).side(), 0);
+    }
+}

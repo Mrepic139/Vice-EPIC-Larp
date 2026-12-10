@@ -12,7 +12,7 @@ pub(super) enum Entry {
     Setting(&'static str),
     Pref(Pref),
     Act(Act),
-    /// The performance panel's size (F9's).
+    /// The performance panel's size (F2's).
     Perf,
     /// A mod's name over its controls.
     ModHeader(usize),
@@ -20,6 +20,8 @@ pub(super) enum Entry {
     Mod(usize),
     /// A DLL from the mods folders that registered nothing.
     Loaded(usize),
+    /// A mod's controls on the GG Mod menu's pages (F9), by the mod's index.
+    InGgMod(usize),
 }
 
 impl Entry {
@@ -31,7 +33,7 @@ impl Entry {
             Entry::Act(a) => format!("a:{}", a.key()),
             Entry::Perf => "x:perf".to_owned(),
             Entry::Mod(id) => format!("m:{}", mod_key(id)?),
-            Entry::ModHeader(_) | Entry::Loaded(_) => return None,
+            Entry::ModHeader(_) | Entry::Loaded(_) | Entry::InGgMod(_) => return None,
         })
     }
 

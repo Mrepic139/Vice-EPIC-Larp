@@ -55,6 +55,17 @@ Space / X goes back to the default, Q E / LB RB switch tabs, Esc / B closes.
 Every change is written at once and applies live, or at the next start when
 the row says so. GG settings changes its colour, side, size and key.
 
+GG Mod (F9)
+-----------
+Press F9 in game (or RB + d-pad down on a controller) for GG Mod, the game
+mod menu: black glass lit violet to orange, separate from GG Engine. Its
+pages (Player, Vehicle, Weapons, Teleport, World, Fun, Missions, Addons)
+are filled by mods: with Kerosene and GG Extras (extras\GG-Extras.asi) in
+Larp\mods\ you get god mode, never wanted, vehicle repair and power,
+weapon sets, waypoint teleports, time, weather, traffic, gravity and more.
+Quick holds the rows you pin (F / Y); Settings changes its key and look.
+The performance panel moved to F2.
+
 Mods: put a .dll or .asi in Larp\mods\ (this download has the folder, with
 a README). The launcher's Mod Manager (Play page) lists every mod across
 Larp\mods\, Larp\bin\mods\ and %LOCALAPPDATA%\larp\mods\, and turns each on
@@ -80,7 +91,7 @@ save-backups\ beside them (newest 10 kept). Tools > Save backups has
 "Back up now", "Open backups" and the switch.
 
 The old .bat launchers keep working: LarpCity.exe writes game-dir.txt too.
-In game: F11 GG Engine, F10 settings, F9 overlay, F7 first person,
+In game: F11 GG Engine, F9 GG Mod, F10 settings, F2 overlay, F7 first person,
 Alt+Enter fullscreen.
 
 Credits

@@ -484,14 +484,14 @@ fn with_keys(pad: PadState, keys: &PadState) -> PadState {
     }
 }
 
-/// The performance panel's key, F9 (`larp_gpu::overlay::perf`): each
-/// press shows the next size or hides the panel.
+/// The performance panel's key, F2 (`larp_gpu::overlay::perf::KEY_VK`; F9
+/// is the GG Mod menu's): each press shows the next size or hides the panel.
 /// The title is not given the key.
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
-    const F9: u8 = 0x78;
+    use larp_gpu::overlay::perf::KEY_VK;
     // (The panel also reads the key itself now and then, for when the title does not poll.)
-    larp_gpu::overlay::perf::key(keys.iter().any(|k| k.virtual_key == F9));
-    keys.retain(|k| k.virtual_key != F9);
+    larp_gpu::overlay::perf::key(keys.iter().any(|k| k.virtual_key == KEY_VK));
+    keys.retain(|k| k.virtual_key != KEY_VK);
     keys
 }
 
@@ -1054,20 +1054,22 @@ impl Hub {
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
         let mut keys = perf_key(keys);
-        // The GG Engine menu first (F11, both sticks; `crate::gg`), then the
-        // settings menu, which always sees the poll: it keeps track of what is
-        // held, and F10 hands over from one menu to the other.
-        let gg = {
+        // The GG Engine menu first (F11, both sticks; `crate::gg`), the GG Mod
+        // menu next (F9, RB + d-pad down; opening one closes the other), then
+        // the settings menu, which always sees the poll: it keeps track of
+        // what is held, and F10 hands over from one menu to the other.
+        let (gg, gg_mod) = {
             let (held, pad_buttons, raw_vks) = menu_poll_state(&pads, &keys);
-            crate::gg::input(held, pad_buttons, &raw_vks)
+            let gg = crate::gg::input(held, pad_buttons, &raw_vks);
+            (gg, crate::gg::mod_input(held, pad_buttons, &raw_vks))
         };
         let f10 = menu_input(&pads, &keys);
-        // The title never sees the GG Engine menu's key.
-        let gg_key = crate::gg::key_vk();
-        keys.retain(|k| k.virtual_key != gg_key);
+        // The title never sees the GG menus' keys.
+        let (gg_key, gg_mod_key) = (crate::gg::key_vk(), crate::gg::mod_key_vk());
+        keys.retain(|k| k.virtual_key != gg_key && k.virtual_key != gg_mod_key);
         // Neutralise mapped mouse buttons as well as host keys/pads while
         // a menu over the game or pipeline prewarm owns input.
-        let blocked = gg || f10 || larp_gpu::pipeline::holding_input();
+        let blocked = gg || gg_mod || f10 || larp_gpu::pipeline::holding_input();
         let events = self.state().poll(&self.devices, pads, keys, blocked);
         stats::polled();
         self.deliver(events);

@@ -22,7 +22,7 @@ where cl >nul 2>&1 || (echo cl.exe is still not available. & goto fail)
 if "%OUT%"=="" set "OUT=%~dp0build"
 if not exist "%OUT%" mkdir "%OUT%"
 lib /nologo /machine:x64 /def:third_party\ViceHook-imports.def /out:"%OUT%\ViceHook.lib" >nul || goto fail
-cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS /Ithird_party gg_extras.cpp /Fo:"%OUT%\\" /Fe:"%OUT%\GG-Extras.asi" /link /NOLOGO "%OUT%\ViceHook.lib" user32.lib
+cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS /Ithird_party /I..\..\include gg_extras.cpp /Fo:"%OUT%\\" /Fe:"%OUT%\GG-Extras.asi" /link /NOLOGO "%OUT%\ViceHook.lib" user32.lib
 if errorlevel 1 goto fail
 del "%OUT%\gg_extras.obj" "%OUT%\GG-Extras.exp" "%OUT%\GG-Extras.lib" "%OUT%\ViceHook.lib" "%OUT%\ViceHook.exp" 2>nul
 echo Built %OUT%\GG-Extras.asi

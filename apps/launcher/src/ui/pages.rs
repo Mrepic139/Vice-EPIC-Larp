@@ -953,7 +953,9 @@ impl App {
         card(ui, Icon::Keyboard, "In game", |ui| {
             for (keys, what) in [
                 (&["F10"][..], "Settings menu: graphics, controls, console, frame rate"),
-                (&["F9"][..], "Overlay: frame rate, frame times, memory"),
+                (&["F11"][..], "GG Engine: performance and settings menu"),
+                (&["F9"][..], "GG Mod: player, vehicle, weapons, teleport, world, fun"),
+                (&["F2"][..], "Overlay: frame rate, frame times, memory"),
                 (&["F7"][..], "First-person camera"),
                 (&["F5"][..], "Back on foot"),
                 (&["F6"][..], "Free the mouse cursor"),

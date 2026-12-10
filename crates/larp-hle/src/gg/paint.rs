@@ -47,6 +47,42 @@ pub(super) const WARN: Rgb = (251, 191, 36);
 pub(super) const BAD: Rgb = (248, 81, 89);
 const BG_TOP: Rgb = (19, 21, 31);
 const BG_BOTTOM: Rgb = (10, 11, 16);
+/// The GG Mod menu's glass: near black with a breath of violet.
+const MOD_TOP: Rgb = (16, 10, 24);
+const MOD_BOTTOM: Rgb = (4, 3, 7);
+
+/// Which menu a picture is of: the GG Engine's (F11) or the GG Mod menu's
+/// (F9), each with its own glass, wordmark and subtitle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Theme {
+    #[default]
+    Engine,
+    Mod,
+}
+
+impl Theme {
+    /// The glass's colour at its top and its bottom.
+    fn glass(self) -> (Rgb, Rgb) {
+        match self {
+            Theme::Engine => (BG_TOP, BG_BOTTOM),
+            Theme::Mod => (MOD_TOP, MOD_BOTTOM),
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Theme::Engine => "GG ENGINE",
+            Theme::Mod => "GG MOD",
+        }
+    }
+
+    fn subtitle(self) -> &'static str {
+        match self {
+            Theme::Engine => "modding menu",
+            Theme::Mod => "game mod menu",
+        }
+    }
+}
 
 /// A typeface the menu uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -582,6 +618,7 @@ pub(super) struct ToastView {
 /// Everything the menu shows at one moment of its animation.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Model {
+    pub theme: Theme,
     /// Reference pixels to one.
     pub k: f32,
     pub accent: (Rgb, Rgb),
@@ -626,7 +663,7 @@ impl Model {
 /// The parts of the picture that stay while the menu is open: shadow,
 /// glass and header frame, for a size, accent and opacity.
 pub(super) struct Base {
-    key: (u32, u32, [u8; 6], u32),
+    key: (u32, u32, [u8; 6], u32, Theme),
     px: Px,
 }
 
@@ -661,7 +698,7 @@ pub(super) fn paint<G: Glyphs>(
         m.accent.1.1,
         m.accent.1.2,
     ];
-    let key = (w, h, accent_key, (m.opacity * 1000.0) as u32);
+    let key = (w, h, accent_key, (m.opacity * 1000.0) as u32, m.theme);
     // The base is drawn at rest; while sliding it moves by whole pixels.
     if base.as_ref().is_none_or(|b| b.key != key) {
         *base = Some(Base {
@@ -703,6 +740,7 @@ fn draw_base<G: Glyphs>(m: &Model, w: u32, h: u32, g: &mut Cached<G>) -> Px {
     let (x1, y1) = (x0 + W * k, y0 + H * k);
     let r = 18.0 * k;
     let (a0, a1) = m.accent;
+    let (bg_top, bg_bottom) = m.theme.glass();
     px.shadow(x0, y0 + 4.0 * k, x1, y1 + 4.0 * k, r, (PAD - 5.0) * k, 0.55);
     // The glass: a dark gradient, a breath of the accent at the top.
     px.rrect(
@@ -711,7 +749,7 @@ fn draw_base<G: Glyphs>(m: &Model, w: u32, h: u32, g: &mut Cached<G>) -> Px {
         x1,
         y1,
         r,
-        Ink::Down(BG_TOP, BG_BOTTOM, y0, y1),
+        Ink::Down(bg_top, bg_bottom, y0, y1),
         m.opacity,
     );
     px.clip_to(x0, y0, x1, y0 + 140.0 * k);
@@ -721,10 +759,28 @@ fn draw_base<G: Glyphs>(m: &Model, w: u32, h: u32, g: &mut Cached<G>) -> Px {
         x1,
         y1,
         r,
-        Ink::Down(mix(a0, BG_TOP, 0.55), BG_TOP, y0, y0 + 140.0 * k),
+        Ink::Down(mix(a0, bg_top, 0.55), bg_top, y0, y0 + 140.0 * k),
         m.opacity * 0.22,
     );
     px.unclip();
+    if m.theme == Theme::Mod {
+        // The GG Mod glass: the second colour glowing up from the bottom, and
+        // a line of it along the bottom edge to answer the one at the top.
+        px.clip_to(x0, y1 - 180.0 * k, x1, y1);
+        px.rrect(
+            x0,
+            y0,
+            x1,
+            y1,
+            r,
+            Ink::Down(bg_bottom, mix(a1, bg_bottom, 0.45), y1 - 180.0 * k, y1),
+            m.opacity * 0.20,
+        );
+        px.unclip();
+        px.clip_to(x0, y1 - 3.0 * k, x1, y1);
+        px.rrect(x0, y0, x1, y1, r, Ink::Across(a1, a0, x0, x1), 0.9);
+        px.unclip();
+    }
     px.rrect_line(
         x0,
         y0,
@@ -782,12 +838,12 @@ fn draw_base<G: Glyphs>(m: &Model, w: u32, h: u32, g: &mut Cached<G>) -> Px {
         g,
         tx,
         y0 + 31.0 * k,
-        "GG ENGINE",
+        m.theme.title(),
         font(Face::Title, 23.0, k),
         Ink::Across(TEXT, mix(a1, TEXT, 0.35), tx, tx + 150.0 * k),
         1.0,
     );
-    let sub = format!("LarpCity V2  ·  modding menu  ·  {}", m.version);
+    let sub = format!("LarpCity V2  ·  {}  ·  {}", m.theme.subtitle(), m.version);
     px.text(
         g,
         tx,
@@ -806,7 +862,7 @@ fn draw_base<G: Glyphs>(m: &Model, w: u32, h: u32, g: &mut Cached<G>) -> Px {
         mid,
         ry + 1.0 * k.max(1.0),
         0.0,
-        Ink::Across(BG_TOP, (60, 66, 84), rx0, mid),
+        Ink::Across(bg_top, (60, 66, 84), rx0, mid),
         1.0,
     );
     px.rrect(
@@ -815,7 +871,7 @@ fn draw_base<G: Glyphs>(m: &Model, w: u32, h: u32, g: &mut Cached<G>) -> Px {
         rx1,
         ry + 1.0 * k.max(1.0),
         0.0,
-        Ink::Across((60, 66, 84), BG_TOP, mid, rx1),
+        Ink::Across((60, 66, 84), bg_top, mid, rx1),
         1.0,
     );
     // The description box and the footer's line.
@@ -1437,7 +1493,7 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
             list_top,
             fade_h,
             true,
-            fade_bg((list_top - y0) / k),
+            fade_bg(m.theme, (list_top - y0) / k),
             m.opacity,
         );
     }
@@ -1449,7 +1505,7 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
             list_bottom - fade_h,
             fade_h,
             false,
-            fade_bg(LIST_BOTTOM),
+            fade_bg(m.theme, LIST_BOTTOM),
             m.opacity,
         );
     }
@@ -1666,8 +1722,9 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
 }
 
 /// The glass's colour at `y` reference pixels down the panel (to fade the list's edges into).
-fn fade_bg(y: f32) -> Rgb {
-    mix(BG_TOP, BG_BOTTOM, y / H)
+fn fade_bg(theme: Theme, y: f32) -> Rgb {
+    let (top, bottom) = theme.glass();
+    mix(top, bottom, y / H)
 }
 
 /// The glass's colour over the list's edge, solid at the edge, gone `h` in.
@@ -2047,6 +2104,7 @@ mod tests {
 
     fn model() -> Model {
         Model {
+            theme: Theme::Engine,
             k: 1.0,
             accent: ((255, 46, 99), (255, 138, 0)),
             opacity: 0.94,
@@ -2154,6 +2212,28 @@ mod tests {
         m.accent = ((124, 58, 237), (236, 72, 153));
         paint(&m, &mut g, &mut base);
         assert_ne!(base.as_ref().map(|b| b.key), first);
+    }
+
+    #[test]
+    fn the_mod_theme_has_its_own_base_and_a_darker_glass_lit_at_the_bottom() {
+        let mut m = model();
+        let mut g = Cached::new(Boxes);
+        let mut base = None;
+        m.rows.clear();
+        let (w, h, engine) = paint(&m, &mut g, &mut base);
+        let first = base.as_ref().map(|b| b.key);
+        m.theme = Theme::Mod;
+        m.accent = ((168, 85, 247), (249, 115, 22));
+        let (_, _, modded) = paint(&m, &mut g, &mut base);
+        assert_ne!(base.as_ref().map(|b| b.key), first);
+        // Down the glass's middle, below the rows: the GG Mod glass is darker.
+        let at = |px: &[[u8; 4]], y: u32| px[(y * w + w / 2) as usize];
+        let y = (PAD + 400.0) as u32;
+        let lum = |p: [u8; 4]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+        assert!(lum(at(&modded, y)) < lum(at(&engine, y)), "{:?} {:?}", at(&modded, y), at(&engine, y));
+        // Its bottom edge carries a line of the accent: orange-red more than blue.
+        let edge = at(&modded, h - (PAD as u32) - 1);
+        assert!(edge[0] > edge[2], "{edge:?}");
     }
 
     #[test]
