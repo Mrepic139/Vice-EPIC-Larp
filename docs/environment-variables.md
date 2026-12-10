@@ -31,7 +31,7 @@ The bundled `series-s.cmd` and `series-x.cmd` launchers clear inherited `LARP_*`
 
 The Windows NVIDIA v1.3.0 launcher ignores both files. To override a variable on that version, set it after the cleanup block in `Larp\bin\launch.ps1` and reapply the edit after updating that script. Running `larp.exe run` directly inherits the shell environment.
 
-Folder variables (`LARP_DATA_DIR`, `LARP_CACHE_DIR`, `LARP_GAME_DIR`, `LARP_SHADER_REPLACE`, `LARP_DLSS_PATH`, `LARP_FSR_PATH`, `LARP_DITTOSR_PATH`, `LARP_STREAMLINE_DIR`, `LARP_CAPTURE`) may be quoted, as cmd keeps the quotes of `set LARP_DLSS_PATH="D:\My Games\dlss"`. The quotes and surrounding spaces are left out, and a value with nothing left counts as unset.
+Folder and file variables (`LARP_DATA_DIR`, `LARP_CACHE_DIR`, `LARP_GAME_DIR`, `LARP_SHADER_REPLACE`, `LARP_DLSS_PATH`, `LARP_FSR_PATH`, `LARP_DITTOSR_PATH`, `LARP_STREAMLINE_DIR`, `LARP_CAPTURE`, `LARP_CONTROLS_INI`, `LARP_SDL_PATH`, `LARP_MFG_UNLOCKER_DLL`) may be quoted, as cmd keeps the quotes of `set LARP_DLSS_PATH="D:\My Games\dlss"`. The quotes and surrounding spaces are left out, and a value with nothing left counts as unset.
 
 ### Input, Mouse & DualSense
 | Variable | Values | Default | Description |
