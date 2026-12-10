@@ -20,6 +20,84 @@ use crate::run;
 const COMBO_W: f32 = 270.0;
 
 impl App {
+    /// Under the game-folder row: a spinner while the drives are swept, then
+    /// a one-click list of the installs found that are not already chosen.
+    fn detect_strip(&mut self, ui: &mut egui::Ui) {
+        if self.detect_busy() {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(15.0));
+                ui.label(
+                    RichText::new("Scanning your drives for the game…")
+                        .size(12.5)
+                        .color(WEAK),
+                );
+            });
+            ui.ctx().request_repaint();
+            return;
+        }
+        let Some(found) = self.detected() else {
+            return;
+        };
+        let current = config::clean_path(&self.settings.game_dir);
+        let others: Vec<_> = found
+            .into_iter()
+            .filter(|c| current.as_deref() != Some(c.dir.to_string_lossy().as_ref()))
+            .take(4)
+            .collect();
+        if others.is_empty() {
+            return;
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new("Detected installs").size(12.0).color(WEAK));
+        for c in others {
+            ui.horizontal(|ui| {
+                if button(ui, Some(Icon::Folder), "Use", false, true).clicked() {
+                    self.settings.game_dir = c.dir.to_string_lossy().into_owned();
+                }
+                let note = if c.markers.is_empty() {
+                    String::new()
+                } else {
+                    format!("   ·   {}", c.markers.join(", "))
+                };
+                ui.label(
+                    RichText::new(format!("{}{note}", c.dir.display()))
+                        .size(12.5)
+                        .color(TEXT),
+                );
+            });
+        }
+    }
+
+    /// The Mods card on the Play page: turn the in-game GG Engine menu on or
+    /// off, and a reminder of how to open it.
+    fn mods_card(&mut self, ui: &mut egui::Ui) {
+        card(ui, Icon::Spark, "Mods", |ui| {
+            setting(
+                ui,
+                "Mod Menu (GG Engine)",
+                "The in-game menu — graphics, controls, favorites and the mods you load.",
+                |ui| {
+                    toggle(ui, &mut self.settings.mod_menu);
+                },
+            );
+            ui.add_space(4.0);
+            if self.settings.mod_menu {
+                ok_line(ui, "On — press F11 in-game to open it.");
+                ui.label(
+                    RichText::new("Put mod DLLs in the mods\\ folder next to bin\\ to load them.")
+                        .size(12.5)
+                        .color(WEAK),
+                );
+            } else {
+                ui.label(
+                    RichText::new("Off — the in-game menu and its F11 key are left out.")
+                        .size(12.5)
+                        .color(WEAK),
+                );
+            }
+        });
+    }
+
     pub(super) fn play_page(&mut self, ui: &mut egui::Ui) {
         self.hero(ui);
         ui.add_space(18.0);
@@ -34,7 +112,7 @@ impl App {
             );
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let w = ui.available_width() - 128.0;
+                let w = ui.available_width() - 250.0;
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut self.settings.game_dir)
                         .desired_width(w)
@@ -43,6 +121,13 @@ impl App {
                 );
                 if edit.lost_focus() {
                     self.settings.game_dir = self.settings.game_dir.trim().trim_matches('"').to_owned();
+                }
+                let scanning = self.detect_busy();
+                if button(ui, Some(Icon::Spark), "Auto-detect", false, !scanning)
+                    .on_hover_text("Sweep every drive for the game and pick it for you")
+                    .clicked()
+                {
+                    self.start_detect();
                 }
                 if button(ui, Some(Icon::Folder), "Browse", true, true)
                     .on_hover_text("Pick the folder in a dialog")
@@ -53,6 +138,7 @@ impl App {
                 }
             });
             ui.add_space(6.0);
+            self.detect_strip(ui);
             match self.settings.game_exe() {
                 Some(exe) if exe.is_file() => ok_line(ui, &format!("Found {}", exe.display())),
                 Some(exe) => bad_line(ui, &format!("{} is not there", exe.display())),
@@ -70,6 +156,7 @@ impl App {
         });
 
         self.ready_card(ui);
+        self.mods_card(ui);
 
         let ctx = ui.ctx().clone();
         let mut apply = false;

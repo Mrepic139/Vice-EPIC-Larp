@@ -61,8 +61,12 @@ pub fn is_open() -> bool {
     OPEN.load(Ordering::Relaxed)
 }
 
-/// The key that opens the menu (its virtual-key code): the title is never given it.
+/// The key that opens the menu (its virtual-key code): the title is never given
+/// it. Zero when the menu is off, so the title keeps every key.
 pub fn key_vk() -> u8 {
+    if !enabled() {
+        return 0;
+    }
     KEY_VK.load(Ordering::Relaxed)
 }
 
@@ -74,6 +78,39 @@ pub fn fps() -> f32 {
 
 fn lock() -> MutexGuard<'static, Option<Gg>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the GG Engine is on, from `LARP_GG` (read once, cached). The
+/// launcher's "Mod Menu off" sets `LARP_GG=off`; unset leaves it on, the
+/// default, so nothing changes for anyone who does not ask.
+fn enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| gg_enabled_value(std::env::var("LARP_GG").ok().as_deref()))
+}
+
+/// `LARP_GG`'s meaning: `off`, `0`, `false`, `no` and `disabled` (any case,
+/// trimmed) turn the menu off; anything else, and unset, leave it on.
+fn gg_enabled_value(v: Option<&str>) -> bool {
+    !matches!(
+        v.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("off" | "0" | "false" | "no" | "disabled")
+    )
+}
+
+#[cfg(test)]
+mod enable_tests {
+    use super::gg_enabled_value;
+
+    #[test]
+    fn only_explicit_off_words_disable_the_menu() {
+        for off in ["off", "OFF", " off ", "0", "false", "No", "disabled"] {
+            assert!(!gg_enabled_value(Some(off)), "{off:?} should disable");
+        }
+        for on in ["on", "1", "true", "yes", "", "f11", "anything"] {
+            assert!(gg_enabled_value(Some(on)), "{on:?} should stay on");
+        }
+        assert!(gg_enabled_value(None), "unset stays on");
+    }
 }
 
 /// Wakes the painting thread, started the first time.
@@ -764,6 +801,10 @@ fn toast(text: &str, kind: ToastKind) {
 /// pad buttons held, `vks` the keys held. Whether the title gets nothing
 /// from this poll.
 pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
+    // Menu off: the title gets the whole poll, nothing is swallowed.
+    if !enabled() {
+        return false;
+    }
     let now = Instant::now();
     let (block, first, busy) = {
         let mut guard = lock();

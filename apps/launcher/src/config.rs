@@ -146,6 +146,9 @@ pub struct Settings {
     pub vehicle_auto_center: bool,
     pub adaptive_triggers: bool,
     pub minimize_while_playing: bool,
+    /// The GG Engine in-game mod menu (F11). On by default; off sets
+    /// `LARP_GG=off` so the runtime leaves the menu and its input out.
+    pub mod_menu: bool,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -182,6 +185,7 @@ impl Default for Settings {
             vehicle_auto_center: false,
             adaptive_triggers: true,
             minimize_while_playing: true,
+            mod_menu: true,
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -274,6 +278,7 @@ impl Settings {
                 "vehicle_auto_center" => toggle(&mut s.vehicle_auto_center),
                 "adaptive_triggers" => toggle(&mut s.adaptive_triggers),
                 "minimize_while_playing" => toggle(&mut s.minimize_while_playing),
+                "mod_menu" => toggle(&mut s.mod_menu),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -314,6 +319,7 @@ impl Settings {
         put("vehicle_auto_center", flag(self.vehicle_auto_center));
         put("adaptive_triggers", flag(self.adaptive_triggers));
         put("minimize_while_playing", flag(self.minimize_while_playing));
+        put("mod_menu", flag(self.mod_menu));
         for line in self
             .extra_env
             .lines()
@@ -413,6 +419,14 @@ impl Settings {
         }
         if self.even_pacing {
             set("LARP_EVEN_PACING", "1");
+        }
+        // The in-game mod menu is on by default; the launcher only speaks up
+        // to turn it off (so "Mod Menu ON" needs no variable). Off means a
+        // plain game: the menu is left out (`LARP_GG=off`) and the `mods\`
+        // folders are not loaded (`LARP_NO_MODS`, the runtime's own switch).
+        if !self.mod_menu {
+            set("LARP_GG", "off");
+            set("LARP_NO_MODS", "1");
         }
         match self.controls.as_str() {
             "kbm" => {
@@ -742,6 +756,28 @@ mod tests {
             Some(PathBuf::from("D:\\Games\\GTA\\game_scarlett_master.exe"))
         );
         assert_eq!(s("\u{feff}  ").game_exe(), None);
+    }
+
+    #[test]
+    fn mod_menu_is_on_by_default_and_only_speaks_up_to_turn_off() {
+        // Default (on): no variables, the runtime's own defaults stand.
+        let on = Settings::default().environment(&layout());
+        assert_eq!(get(&on, "LARP_GG"), None);
+        assert_eq!(get(&on, "LARP_NO_MODS"), None);
+        // Off: the menu is left out and the mods folders are not loaded.
+        let off = Settings {
+            mod_menu: false,
+            ..Settings::default()
+        }
+        .environment(&layout());
+        assert_eq!(get(&off, "LARP_GG"), Some("off"));
+        assert_eq!(get(&off, "LARP_NO_MODS"), Some("1"));
+        // It survives the file round-trip.
+        let s = Settings {
+            mod_menu: false,
+            ..Settings::default()
+        };
+        assert!(!Settings::parse(&s.to_ini()).mod_menu);
     }
 
     #[test]

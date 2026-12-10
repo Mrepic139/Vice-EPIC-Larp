@@ -16,6 +16,7 @@ use eframe::egui::{
 };
 
 use crate::config::{self, Layout as Paths, Settings};
+use crate::detect::{self, Candidate};
 use crate::fmt;
 use crate::gpu::{self, Card};
 use crate::ready;
@@ -87,6 +88,13 @@ pub struct App {
     tool_was_busy: bool,
     window_now: Option<[f32; 4]>,
     started_at: Option<std::time::Instant>,
+    /// Auto-detect: the candidates found (None until a sweep finishes), the
+    /// sweep's busy flag, when it started, and whether its result has been
+    /// acted on (so a found folder is filled in and announced only once).
+    detected: Arc<Mutex<Option<Vec<Candidate>>>>,
+    detect_busy: Arc<AtomicBool>,
+    detect_at: f64,
+    detect_seen: bool,
 }
 
 impl App {
@@ -118,7 +126,7 @@ impl App {
         };
         #[cfg(not(feature = "preview"))]
         let page = Page::Play;
-        let app = Self {
+        let mut app = Self {
             saved: Settings {
                 game_dir: "\u{0}".into(),
                 ..settings.clone()
@@ -149,9 +157,86 @@ impl App {
             tool_was_busy: false,
             window_now: None,
             started_at: None,
+            detected: Arc::new(Mutex::new(None)),
+            detect_busy: Arc::new(AtomicBool::new(false)),
+            detect_at: f64::NEG_INFINITY,
+            detect_seen: false,
         };
         app.count_cache();
+        // Nothing picked yet? Start sweeping the drives straight away, so a
+        // suggestion is ready by the time the player looks at the Play page.
+        if config::clean_path(&app.settings.game_dir).is_none() {
+            app.start_detect();
+        }
         app
+    }
+
+    /// Sweeps every drive for the game on a thread of its own, newest result
+    /// replacing any earlier one. Cheap to call again (the button, or Play
+    /// with no folder); a sweep already running is left to finish.
+    fn start_detect(&mut self) {
+        if self.detect_busy.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        if let Ok(mut d) = self.detected.lock() {
+            *d = None;
+        }
+        self.detect_seen = false;
+        let slot = Arc::clone(&self.detected);
+        let busy = Arc::clone(&self.detect_busy);
+        let wake = self.wake.clone();
+        let _ = std::thread::Builder::new()
+            .name("game-detect".into())
+            .spawn(move || {
+                let found = detect::find_on_disk(&detect::ScanOpts::default());
+                if let Ok(mut d) = slot.lock() {
+                    *d = Some(found);
+                }
+                busy.store(false, Ordering::Relaxed);
+                wake();
+            });
+    }
+
+    fn detect_busy(&self) -> bool {
+        self.detect_busy.load(Ordering::Relaxed)
+    }
+
+    /// The candidates from the last finished sweep (None while the first is
+    /// still running).
+    fn detected(&self) -> Option<Vec<Candidate>> {
+        self.detected.lock().ok().and_then(|d| d.clone())
+    }
+
+    /// When a sweep finishes: if nothing is picked yet, fill in the best match
+    /// and announce it (once); if the sweep found nothing, say so (once).
+    fn poll_detect(&mut self, ctx: &egui::Context) {
+        if self.detect_busy() || self.detect_seen {
+            return;
+        }
+        let Some(found) = self.detected() else {
+            return;
+        };
+        self.detect_seen = true;
+        let empty = config::clean_path(&self.settings.game_dir).is_none();
+        match detect::best(found) {
+            Some(best) if empty => {
+                self.settings.game_dir = best.dir.to_string_lossy().into_owned();
+                self.toast(
+                    ctx,
+                    Icon::Spark,
+                    GOOD,
+                    format!("Found your game: {}", best.dir.display()),
+                );
+            }
+            Some(_) => {}
+            None if empty => self.toast(
+                ctx,
+                Icon::Info,
+                WEAK,
+                "No game found on your drives — pick the folder yourself.",
+            ),
+            None => {}
+        }
     }
 
     /// Counts the cache folder's files and bytes on a thread of its own.
@@ -415,6 +500,7 @@ impl eframe::App for App {
         self.cjk.poll(&ctx);
         self.follow_phase(&ctx);
         self.follow_tool(&ctx);
+        self.poll_detect(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         // The game writes to the launcher's pipes: closing the launcher under

@@ -8,6 +8,7 @@
 #![cfg_attr(not(windows), allow(dead_code, unused_mut, unused_imports))]
 
 mod config;
+mod detect;
 mod fmt;
 mod gpu;
 mod ready;
