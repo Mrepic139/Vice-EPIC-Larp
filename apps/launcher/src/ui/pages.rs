@@ -13,6 +13,7 @@ use super::{App, elevated, pick_folder, vendor_colour};
 use crate::config;
 use crate::fmt;
 use crate::gpu;
+use crate::ready::{self, Level};
 use crate::run;
 
 /// The width of a setting's drop-down.
@@ -67,6 +68,8 @@ impl App {
                 );
             }
         });
+
+        self.ready_card(ui);
 
         let ctx = ui.ctx().clone();
         let mut apply = false;
@@ -303,6 +306,98 @@ impl App {
             };
             stat(ui, w, Icon::Disk, GOOD, &value, &caption);
         });
+    }
+
+    /// What a start needs that the launcher can check first, with the
+    /// downloads that fix what is missing. Passed checks are chips; the rest
+    /// are lines saying what to do.
+    fn ready_card(&mut self, ui: &mut egui::Ui) {
+        let now = ui.input(|i| i.time);
+        self.refresh_ready(now, false);
+        let checks = self.ready.lock().ok().and_then(|r| r.as_ref().map(|(_, c)| c.clone()));
+        let (title, output) = self.tool.snapshot();
+        let fetching = self.tool.is_busy() && title.starts_with("Get ");
+        let busy = self.tool.is_busy() || self.game.phase().busy();
+        let mut fetch = None;
+        card_with(
+            ui,
+            Icon::Shield,
+            "Ready check",
+            |ui| match checks.as_deref().map(ready::worst) {
+                _ if fetching => {
+                    let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                    widgets::spinner(ui.painter(), r.center(), 7.0, now, ACCENT_2);
+                    ui.ctx().request_repaint();
+                }
+                None => {
+                    ui.label(RichText::new("Checking...").size(12.0).color(WEAK));
+                }
+                Some(Level::Ok | Level::Note) => {
+                    chip(ui, "Ready", GOOD);
+                }
+                Some(Level::Warn) => {
+                    chip(ui, "Worth a look", WARN);
+                }
+                Some(Level::Bad) => {
+                    chip(ui, "Needs a fix", BAD);
+                }
+            },
+            |ui| {
+                let Some(checks) = &checks else { return };
+                let passed: Vec<_> = checks.iter().filter(|c| c.level == Level::Ok).collect();
+                if !passed.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for c in &passed {
+                            chip(ui, c.title, GOOD).on_hover_text(c.text.as_str());
+                        }
+                    });
+                }
+                for c in checks.iter().filter(|c| c.level != Level::Ok) {
+                    ui.add_space(6.0);
+                    ui.horizontal_top(|ui| {
+                        let room = ui.available_width() - if c.fetch.is_some() { 132.0 } else { 0.0 };
+                        ui.vertical(|ui| {
+                            ui.set_width(room);
+                            let text = format!("{}: {}", c.title, c.text);
+                            match c.level {
+                                Level::Bad => bad_line(ui, &text),
+                                Level::Warn => widgets::warn_line(ui, &text),
+                                _ => widgets::icon_line(ui, Icon::Info, &text, SOFT),
+                            }
+                        });
+                        if let Some(f) = c.fetch
+                            && button(ui, Some(Icon::Spark), "Get it", c.level >= Level::Warn, !busy)
+                                .on_hover_text(match f {
+                                    ready::Fetch::Agility => {
+                                        "Microsoft's Agility SDK 1.620.2 from nuget.org, checked by SHA-256, into D3D12\\ beside larp.exe"
+                                    }
+                                    ready::Fetch::Fsr => {
+                                        "AMD's FidelityFX SDK 2.4.0 runtime from its GitHub repository, checked by SHA-256, into the FSR folder"
+                                    }
+                                })
+                                .clicked()
+                        {
+                            fetch = Some(f);
+                        }
+                    });
+                }
+                if !fetching && title.starts_with("Get ") {
+                    let last = output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
+                    if !last.is_empty() {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(last).size(12.0).color(WEAK));
+                    }
+                }
+            },
+        );
+        if let Some(f) = fetch {
+            let env = self.settings.environment(&self.paths);
+            let to = match f {
+                ready::Fetch::Agility => ready::agility_dir(&self.paths.larp_exe),
+                ready::Fetch::Fsr => ready::upscaler_dirs(&env, &self.paths.larp_exe).0,
+            };
+            self.tool.spawn(&format!("Get {}", f.label()), self.wake.clone(), move || ready::fetch(f, &to));
+        }
     }
 
     fn output_card(&mut self, ui: &mut egui::Ui) {

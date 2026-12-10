@@ -18,6 +18,7 @@ use eframe::egui::{
 use crate::config::{self, Layout as Paths, Settings};
 use crate::fmt;
 use crate::gpu::{self, Card};
+use crate::ready;
 use crate::run::{self, Game, Phase, Tool, Wake};
 use theme::*;
 use widgets::{Icon, PlayState, glide, paint_icon};
@@ -78,6 +79,11 @@ pub struct App {
     saved_at: f64,
     cache: Arc<Mutex<Option<CacheStats>>>,
     cache_busy: Arc<AtomicBool>,
+    /// The ready check's result and what it was worked out for.
+    ready: Arc<Mutex<Option<(String, Vec<ready::Check>)>>>,
+    ready_busy: Arc<AtomicBool>,
+    /// When the ready check last started (seconds of the window's clock).
+    ready_at: f64,
     tool_was_busy: bool,
     window_now: Option<[f32; 4]>,
     started_at: Option<std::time::Instant>,
@@ -137,6 +143,9 @@ impl App {
             saved_at: -10.0,
             cache: Arc::new(Mutex::new(None)),
             cache_busy: Arc::new(AtomicBool::new(false)),
+            ready: Arc::new(Mutex::new(None)),
+            ready_busy: Arc::new(AtomicBool::new(false)),
+            ready_at: f64::NEG_INFINITY,
             tool_was_busy: false,
             window_now: None,
             started_at: None,
@@ -175,6 +184,39 @@ impl App {
                 }
                 if let Ok(mut s) = slot.lock() {
                     *s = Some(stats);
+                }
+                busy.store(false, Ordering::Relaxed);
+                wake();
+            });
+    }
+
+    /// What the ready check depends on among the settings.
+    fn ready_key(&self) -> String {
+        let s = &self.settings;
+        [&s.game_dir, &s.upscaler, &s.frame_generator, &s.console, &s.extra_env].map(|v| v.as_str()).join("\u{1f}")
+    }
+
+    /// Runs the ready check on a thread of its own when the settings it
+    /// reads changed, every 20 s otherwise (a file put in place by hand),
+    /// or at once with `now_please`.
+    fn refresh_ready(&mut self, now: f64, now_please: bool) {
+        let key = self.ready_key();
+        let fresh = self.ready.lock().ok().is_some_and(|r| r.as_ref().is_some_and(|(k, _)| *k == key));
+        if (fresh && !now_please && now - self.ready_at < 20.0) || self.ready_busy.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        self.ready_at = now;
+        let (settings, layout) = (self.settings.clone(), self.paths.clone());
+        let amd = self.card.as_ref().is_some_and(|c| c.vendor == gpu::AMD);
+        let slot = Arc::clone(&self.ready);
+        let busy = Arc::clone(&self.ready_busy);
+        let wake = self.wake.clone();
+        let _ = std::thread::Builder::new()
+            .name("ready-check".into())
+            .spawn(move || {
+                let checks = ready::checks(&ready::gather(&settings, &layout, amd));
+                if let Ok(mut r) = slot.lock() {
+                    *r = Some((key, checks));
                 }
                 busy.store(false, Ordering::Relaxed);
                 wake();
@@ -305,6 +347,9 @@ impl App {
             let (title, _) = self.tool.snapshot();
             if title == "Clear cache" {
                 self.count_cache();
+            }
+            if title.starts_with("Get ") {
+                self.refresh_ready(ctx.input(|i| i.time), true);
             }
             self.toast(ctx, Icon::Check, GOOD, format!("{title}: done"));
         }

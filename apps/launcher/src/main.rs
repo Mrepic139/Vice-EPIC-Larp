@@ -10,6 +10,7 @@
 mod config;
 mod fmt;
 mod gpu;
+mod ready;
 mod run;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;

@@ -1,0 +1,589 @@
+//! The Play page's ready check: what a start needs that the launcher can see
+//! before it starts (Microsoft's Direct3D 12 runtime beside `larp.exe`, the
+//! upscaler's files when one is picked, the game's install folder, virtual
+//! memory and disk), and the two downloads it can do for the player.
+//!
+//! The checks follow the preflight of Androtim/MiniXS-Launcher, and the
+//! downloads MiniXS's `get-d3d12` and `get-fsr` (both GPL-3.0-or-later): the
+//! same pinned packages, checked against the same SHA-256 sums. Nothing is
+//! bundled: the files come from Microsoft (nuget.org) and AMD (the
+//! FidelityFX SDK's signed binaries on GitHub) when the player asks, with
+//! their licences saved beside them.
+
+use std::path::{Path, PathBuf};
+
+/// How a check came out, worst last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Ok,
+    /// Worth knowing, nothing to fix.
+    Note,
+    Warn,
+    Bad,
+}
+
+/// A download the launcher can do to fix a check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fetch {
+    /// Microsoft's Agility SDK runtime 1.620.2 into `D3D12\` beside `larp.exe`.
+    Agility,
+    /// AMD's FidelityFX SDK 2.4.0 DX12 runtime into the FSR folder.
+    Fsr,
+}
+
+impl Fetch {
+    pub fn label(self) -> &'static str {
+        match self {
+            Fetch::Agility => "Direct3D 12 runtime",
+            Fetch::Fsr => "AMD FSR files",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    pub level: Level,
+    pub title: &'static str,
+    pub text: String,
+    pub fetch: Option<Fetch>,
+}
+
+/// The Agility SDK version larp is built for (`apps/larp/src/agility.rs`).
+pub const AGILITY: u32 = 620;
+
+/// What the checks look at, gathered off the window's thread.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    /// The game's executable, when it is there.
+    pub game_exe: Option<PathBuf>,
+    /// `MicrosoftGame.config` beside it (an install folder has one).
+    pub game_config: bool,
+    /// `D3D12\D3D12Core.dll` beside `larp.exe`: `None` when missing,
+    /// `Some(None)` when it is no Agility SDK runtime, else its version.
+    pub agility: Option<Option<u32>>,
+    pub fsr_dir: PathBuf,
+    pub fsr_found: bool,
+    /// FSR picked for upscaling or frame generation.
+    pub fsr_picked: bool,
+    pub dlss_dir: PathBuf,
+    pub dlss_found: bool,
+    pub dlss_picked: bool,
+    pub amd: bool,
+    /// Commit (page file plus RAM) available and its limit, in bytes.
+    pub commit: Option<(u64, u64)>,
+    pub series_s: bool,
+    /// Free bytes on the drive of the Larp folder (the shader cache).
+    pub disk_free: Option<u64>,
+}
+
+const GB: u64 = 1 << 30;
+
+/// Commit below which a long session can run out (MiniXS-Launcher's
+/// thresholds): a Series S profile needs less than a Series X one.
+pub fn commit_needed(series_s: bool) -> u64 {
+    if series_s { 18 * GB } else { 26 * GB }
+}
+
+fn gb(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / GB as f64)
+}
+
+pub fn checks(f: &Facts) -> Vec<Check> {
+    let mut out = Vec::new();
+    let mut add = |level, title, text: String, fetch| {
+        out.push(Check {
+            level,
+            title,
+            text,
+            fetch,
+        })
+    };
+
+    if let Some(exe) = &f.game_exe
+        && !f.game_config
+    {
+        let name = exe
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        add(
+            Level::Warn,
+            "Game folder",
+            format!(
+                "No MicrosoftGame.config beside {name}: pick the game's install folder (the one the \
+                 store installed, usually ending in Content), not a copy of the executable."
+            ),
+            None,
+        );
+    }
+
+    match f.agility {
+        Some(Some(AGILITY)) => add(
+            Level::Ok,
+            "Direct3D 12 runtime",
+            format!("Agility SDK 1.{AGILITY} beside larp.exe."),
+            None,
+        ),
+        Some(Some(v)) => add(
+            Level::Warn,
+            "Direct3D 12 runtime",
+            format!(
+                "Agility SDK 1.{v} beside larp.exe: larp asks Windows for that version, but it is \
+                 built for 1.{AGILITY}."
+            ),
+            Some(Fetch::Agility),
+        ),
+        Some(None) => add(
+            Level::Bad,
+            "Direct3D 12 runtime",
+            "D3D12\\D3D12Core.dll beside larp.exe is not Microsoft's Agility SDK runtime.".into(),
+            Some(Fetch::Agility),
+        ),
+        None => add(
+            Level::Warn,
+            "Direct3D 12 runtime",
+            format!(
+                "No D3D12\\D3D12Core.dll beside larp.exe: larp falls back to Windows' own Direct3D \
+                 12, which on Windows 10 stops at Shader Model 6.5. Get Agility SDK 1.{AGILITY} \
+                 (Microsoft, about 35 MB)."
+            ),
+            Some(Fetch::Agility),
+        ),
+    }
+
+    let fsr_dir = f.fsr_dir.display();
+    match (f.fsr_found, f.fsr_picked, f.amd) {
+        (true, _, _) => add(
+            Level::Ok,
+            "AMD FSR",
+            format!("FidelityFX runtime in {fsr_dir}."),
+            None,
+        ),
+        (false, true, _) => add(
+            Level::Warn,
+            "AMD FSR",
+            format!(
+                "FSR is picked but {fsr_dir} has no amd_fidelityfx_loader_dx12.dll, so FSR is \
+                 unavailable. Get AMD's FidelityFX SDK 2.4.0 runtime (about 90 MB)."
+            ),
+            Some(Fetch::Fsr),
+        ),
+        (false, false, true) => add(
+            Level::Note,
+            "AMD FSR",
+            "Not installed. Your Radeon upscales and generates frames best with FSR.".into(),
+            Some(Fetch::Fsr),
+        ),
+        (false, false, false) => {}
+    }
+
+    if f.dlss_picked && !f.dlss_found {
+        add(
+            Level::Warn,
+            "NVIDIA DLSS",
+            format!(
+                "DLSS is picked but {} has no nvngx_dlss.dll: copy bin\\dlss\\ from a LarpCity \
+                 FULL package, or pick another upscaler.",
+                f.dlss_dir.display()
+            ),
+            None,
+        );
+    }
+
+    if let Some((free, limit)) = f.commit {
+        let need = commit_needed(f.series_s);
+        if free < need {
+            add(
+                Level::Warn,
+                "Virtual memory",
+                format!(
+                    "{} free of a {} commit limit, under the {} a long session can use: let \
+                     Windows manage the page file (System > About > Advanced system settings > \
+                     Performance > Virtual memory) to avoid out-of-memory crashes.",
+                    gb(free),
+                    gb(limit),
+                    gb(need)
+                ),
+                None,
+            );
+        } else {
+            add(
+                Level::Ok,
+                "Virtual memory",
+                format!("{} free of {}.", gb(free), gb(limit)),
+                None,
+            );
+        }
+    }
+
+    if let Some(free) = f.disk_free {
+        if free < 2 * GB {
+            add(
+                Level::Bad,
+                "Disk space",
+                format!(
+                    "Only {} free for the shader cache: it needs several GB.",
+                    gb(free)
+                ),
+                None,
+            );
+        } else if free < 8 * GB {
+            add(
+                Level::Warn,
+                "Disk space",
+                format!("{} free: the shader cache grows to several GB.", gb(free)),
+                None,
+            );
+        }
+    }
+    out
+}
+
+/// The worst level of `checks`, `Ok` for none.
+pub fn worst(checks: &[Check]) -> Level {
+    checks.iter().map(|c| c.level).max().unwrap_or(Level::Ok)
+}
+
+/// The Agility SDK version of a `D3D12Core.dll` (its file version is
+/// `1.<sdk>.<patch>.0`): from its `VS_FIXEDFILEINFO`, as larp reads it.
+pub fn agility_version(dll: &[u8]) -> Option<u32> {
+    let signature = 0xFEEF_04BD_u32.to_le_bytes();
+    let at = dll.windows(4).position(|w| w == signature)?;
+    let most = u32::from_le_bytes(dll.get(at + 8..at + 12)?.try_into().ok()?);
+    let (major, minor) = (most >> 16, most & 0xffff);
+    (major == 1 && minor >= 600).then_some(minor)
+}
+
+/// The value of `name` in `env`, the last one winning (as `larp.exe` sees it).
+fn env_value<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    env.iter()
+        .rev()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+        .filter(|v| !v.trim().is_empty())
+}
+
+/// Where `D3D12Core.dll` goes: `D3D12\` beside `larp.exe`.
+pub fn agility_dir(larp_exe: &Path) -> PathBuf {
+    larp_exe.parent().unwrap_or(Path::new(".")).join("D3D12")
+}
+
+/// The FSR and DLSS folders `larp.exe` will be given (`LARP_FSR_PATH`,
+/// `LARP_DLSS_PATH`), or the folders beside it it falls back to.
+pub fn upscaler_dirs(env: &[(String, String)], larp_exe: &Path) -> (PathBuf, PathBuf) {
+    let beside = larp_exe.parent().unwrap_or(Path::new("."));
+    let pick =
+        |name, fallback| env_value(env, name).map_or_else(|| beside.join(fallback), PathBuf::from);
+    (pick("LARP_FSR_PATH", "fsr"), pick("LARP_DLSS_PATH", "dlss"))
+}
+
+/// Gathers the facts: files, then the system's memory and disk.
+pub fn gather(
+    settings: &crate::config::Settings,
+    layout: &crate::config::Layout,
+    amd: bool,
+) -> Facts {
+    let env = settings.environment(layout);
+    let (fsr_dir, dlss_dir) = upscaler_dirs(&env, &layout.larp_exe);
+    let game_exe = settings.game_exe().filter(|p| p.is_file());
+    let game_config = game_exe
+        .as_ref()
+        .and_then(|p| p.parent())
+        .is_some_and(|d| d.join("MicrosoftGame.config").is_file());
+    let core = agility_dir(&layout.larp_exe).join("D3D12Core.dll");
+    let agility = std::fs::read(core)
+        .ok()
+        .map(|bytes| agility_version(&bytes));
+    let picked = |name: &str| settings.upscaler == name || settings.frame_generator == name;
+    Facts {
+        game_exe,
+        game_config,
+        agility,
+        fsr_found: fsr_dir.join("amd_fidelityfx_loader_dx12.dll").is_file(),
+        fsr_dir,
+        fsr_picked: picked("fsr"),
+        dlss_found: dlss_dir.join("nvngx_dlss.dll").is_file(),
+        dlss_dir,
+        dlss_picked: picked("dlss"),
+        amd,
+        commit: commit(),
+        series_s: settings.console == "series-s",
+        disk_free: disk_free(&layout.root),
+    }
+}
+
+#[cfg(windows)]
+fn commit() -> Option<(u64, u64)> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a sized MEMORYSTATUSEX the call fills in.
+    unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
+    (status.ullTotalPageFile > 0).then_some((status.ullAvailPageFile, status.ullTotalPageFile))
+}
+
+#[cfg(not(windows))]
+fn commit() -> Option<(u64, u64)> {
+    None
+}
+
+#[cfg(windows)]
+fn disk_free(dir: &Path) -> Option<u64> {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::core::HSTRING;
+    let mut free = 0u64;
+    // SAFETY: a terminated path and one out value to fill in.
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir.as_os_str()), Some(&mut free), None, None) }
+        .ok()?;
+    Some(free)
+}
+
+#[cfg(not(windows))]
+fn disk_free(_: &Path) -> Option<u64> {
+    None
+}
+
+/// Downloads Agility SDK 1.620.2 from nuget.org into `-To`, checking the
+/// package and both files against their SHA-256 sums (MiniXS's `get-d3d12`).
+const AGILITY_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$To)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$version = '1.620.2'
+$packageHash = '70489669C2BBEAF318B62D72B0AC3E753D521387BFC848C9763791C4E920BFCC'
+$files = [ordered]@{
+    'D3D12Core.dll'      = '70A6D47D335B4A15180544C01A35B84474522A369DC582D85FE057313A3AEAA0'
+    'd3d12SDKLayers.dll' = '3140822F550003D322B0A0681E0C40AF7364C561296A1D7EEB96B3258C9CD32D'
+}
+$url = "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.D3D12/$version"
+$have = $true
+foreach ($name in $files.Keys) {
+    $p = Join-Path $To $name
+    if (-not (Test-Path $p) -or (Get-FileHash $p -Algorithm SHA256).Hash -ne $files[$name]) { $have = $false }
+}
+if ($have) { Write-Output "Agility SDK $version is already in $To (checked)."; exit 0 }
+Write-Output "Downloading Microsoft's Agility SDK $version from nuget.org (about 35 MB)..."
+New-Item -ItemType Directory -Force $To | Out-Null
+$part = Join-Path $To "agility-$version.nupkg.part"
+try {
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe --location --fail --silent --show-error --output $part $url
+        if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
+    } else {
+        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
+    }
+    $hash = (Get-FileHash $part -Algorithm SHA256).Hash
+    if ($hash -ne $packageHash) { throw "Package SHA-256 $hash, expected $packageHash" }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($part)
+    try {
+        $lic = $zip.Entries | Where-Object FullName -eq 'LICENSE.txt' | Select-Object -First 1
+        if ($lic) { [IO.Compression.ZipFileExtensions]::ExtractToFile($lic, (Join-Path $To 'microsoft-d3d12-license.txt'), $true) }
+        foreach ($name in $files.Keys) {
+            $entry = $zip.Entries | Where-Object FullName -eq "build/native/bin/x64/$name" | Select-Object -First 1
+            if (-not $entry) { throw "The package has no build/native/bin/x64/$name" }
+            $dest = Join-Path $To $name
+            $tmp = "$dest.part"
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
+            $h = (Get-FileHash $tmp -Algorithm SHA256).Hash
+            if ($h -ne $files[$name]) { Remove-Item $tmp -Force; throw "$name SHA-256 $h, expected $($files[$name])" }
+            Move-Item $tmp $dest -Force
+            Write-Output ("  {0}  {1:N1} MB (checked)" -f $name, ((Get-Item $dest).Length / 1MB))
+        }
+    } finally { $zip.Dispose() }
+} finally { Remove-Item $part -Force -ErrorAction SilentlyContinue }
+Write-Output "Installed Agility SDK $version in $To. Its licence is microsoft-d3d12-license.txt there."
+"#;
+
+/// Downloads AMD's FidelityFX SDK 2.4.0 DX12 runtime into `-To`, each file
+/// checked against its SHA-256 sum (MiniXS's `get-fsr`).
+const FSR_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$To)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$base = 'https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX'
+$files = [ordered]@{
+    'amd_fidelityfx_loader_dx12.dll'          = 'E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB'
+    'amd_fidelityfx_upscaler_dx12.dll'        = 'AAD4FCCCCB29084A655F9A4F9F613BD22C8C03FB4A0F8840148CC6543B4CCACE'
+    'amd_fidelityfx_framegeneration_dx12.dll' = 'E6843252F58B0341A0D80F6A20BC0D840643EE95BC48C22CAC08745344577BB6'
+}
+function Get-To([string]$Url, [string]$Out) {
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe --location --fail --silent --show-error --output $Out $Url
+        if ($LASTEXITCODE -ne 0) { Remove-Item $Out -ErrorAction SilentlyContinue; throw "Download failed: $Url" }
+    } else {
+        Invoke-WebRequest -Uri $Url -OutFile $Out -UseBasicParsing
+    }
+}
+Write-Output "Downloading AMD's FidelityFX SDK 2.4.0 runtime into $To..."
+New-Item -ItemType Directory -Force $To | Out-Null
+foreach ($name in $files.Keys) {
+    $dest = Join-Path $To $name
+    if ((Test-Path $dest) -and (Get-FileHash $dest -Algorithm SHA256).Hash -eq $files[$name]) {
+        Write-Output "  $name already there (checked)"; continue
+    }
+    $part = "$dest.part"
+    Get-To "$base/signedbin/$name" $part
+    $h = (Get-FileHash $part -Algorithm SHA256).Hash
+    if ($h -ne $files[$name]) { Remove-Item $part -Force; throw "$name SHA-256 $h, expected $($files[$name])" }
+    Move-Item $part $dest -Force
+    Write-Output ("  {0}  {1:N1} MB (checked)" -f $name, ((Get-Item $dest).Length / 1MB))
+}
+try { Get-To "$base/docs/license.md" (Join-Path $To 'amd-fidelityfx-license.md') } catch { Write-Output "  (licence file not fetched: $($_.Exception.Message))" }
+Write-Output "Installed AMD FidelityFX SDK 2.4.0 in $To."
+"#;
+
+/// Runs the download for `fetch` into `to` through Windows PowerShell and
+/// returns what it printed.
+pub fn fetch(fetch: Fetch, to: &Path) -> String {
+    let (tag, script) = match fetch {
+        Fetch::Agility => ("agility", AGILITY_PS1),
+        Fetch::Fsr => ("fsr", FSR_PS1),
+    };
+    let file = std::env::temp_dir().join(format!("larpcity-get-{tag}-{}.ps1", std::process::id()));
+    if let Err(e) = std::fs::write(&file, script) {
+        return format!("could not write {}: {e}", file.display());
+    }
+    let args: Vec<std::ffi::OsString> = vec![
+        "-NoProfile".into(),
+        "-NonInteractive".into(),
+        "-ExecutionPolicy".into(),
+        "Bypass".into(),
+        "-File".into(),
+        file.clone().into(),
+        "-To".into(),
+        to.into(),
+    ];
+    let dir = std::env::temp_dir();
+    let (code, text) = crate::run::capture(Path::new("powershell.exe"), &args, &[], &dir);
+    let _ = std::fs::remove_file(&file);
+    match code {
+        Some(0) => text,
+        Some(c) => {
+            format!("{text}\nThe download stopped (exit code {c}); nothing unchecked was kept.")
+        }
+        None => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts() -> Facts {
+        Facts {
+            game_exe: Some(PathBuf::from(r"D:\Game\Content\game.exe")),
+            game_config: true,
+            agility: Some(Some(AGILITY)),
+            fsr_dir: PathBuf::from(r"C:\Larp\bin\fsr"),
+            fsr_found: true,
+            dlss_dir: PathBuf::from(r"C:\Larp\bin\dlss"),
+            commit: Some((40 * GB, 64 * GB)),
+            disk_free: Some(200 * GB),
+            ..Facts::default()
+        }
+    }
+
+    #[test]
+    fn a_complete_install_is_all_ok() {
+        let c = checks(&facts());
+        assert_eq!(worst(&c), Level::Ok, "{c:?}");
+        assert!(c.iter().all(|c| c.fetch.is_none()));
+    }
+
+    #[test]
+    fn a_missing_or_foreign_runtime_offers_the_download() {
+        let mut f = facts();
+        f.agility = None;
+        let c = checks(&f);
+        assert_eq!(worst(&c), Level::Warn);
+        assert!(c.iter().any(|c| c.fetch == Some(Fetch::Agility)));
+        f.agility = Some(None);
+        assert_eq!(worst(&checks(&f)), Level::Bad);
+        f.agility = Some(Some(618));
+        let c = checks(&f);
+        assert!(
+            c.iter()
+                .any(|c| c.level == Level::Warn && c.text.contains("1.618")),
+            "{c:?}"
+        );
+    }
+
+    #[test]
+    fn fsr_is_asked_for_only_when_picked_or_on_a_radeon() {
+        let mut f = facts();
+        f.fsr_found = false;
+        assert!(checks(&f).iter().all(|c| c.title != "AMD FSR"));
+        f.amd = true;
+        let note = checks(&f)
+            .into_iter()
+            .find(|c| c.title == "AMD FSR")
+            .unwrap();
+        assert_eq!((note.level, note.fetch), (Level::Note, Some(Fetch::Fsr)));
+        f.fsr_picked = true;
+        let warn = checks(&f)
+            .into_iter()
+            .find(|c| c.title == "AMD FSR")
+            .unwrap();
+        assert_eq!((warn.level, warn.fetch), (Level::Warn, Some(Fetch::Fsr)));
+    }
+
+    #[test]
+    fn low_commit_and_disk_warn_by_profile() {
+        let mut f = facts();
+        f.commit = Some((20 * GB, 32 * GB));
+        assert_eq!(worst(&checks(&f)), Level::Warn);
+        f.series_s = true;
+        assert_eq!(worst(&checks(&f)), Level::Ok);
+        f.disk_free = Some(GB);
+        assert_eq!(worst(&checks(&f)), Level::Bad);
+    }
+
+    #[test]
+    fn a_copied_executable_without_its_config_is_flagged() {
+        let mut f = facts();
+        f.game_config = false;
+        let c = checks(&f);
+        assert!(
+            c.iter()
+                .any(|c| c.title == "Game folder" && c.text.contains("game.exe")),
+            "{c:?}"
+        );
+    }
+
+    #[test]
+    fn dlss_picked_without_its_model_warns() {
+        let mut f = facts();
+        f.dlss_picked = true;
+        assert!(checks(&f).iter().any(|c| c.title == "NVIDIA DLSS"));
+        f.dlss_found = true;
+        assert!(checks(&f).iter().all(|c| c.title != "NVIDIA DLSS"));
+    }
+
+    #[test]
+    fn reads_the_agility_version_from_the_file_version() {
+        let mut dll = vec![0u8; 64];
+        dll.extend_from_slice(&0xFEEF_04BD_u32.to_le_bytes());
+        dll.extend_from_slice(&0x0001_0000_u32.to_le_bytes()); // struct version
+        dll.extend_from_slice(&((1u32 << 16) | 620).to_le_bytes()); // 1.620
+        dll.extend_from_slice(&[0; 8]);
+        assert_eq!(agility_version(&dll), Some(620));
+        assert_eq!(agility_version(&dll[..60]), None);
+    }
+
+    #[test]
+    fn upscaler_folders_follow_the_environment_last_value() {
+        let bin = Path::new("Larp").join("bin");
+        let exe = bin.join("larp.exe");
+        let env = vec![
+            ("LARP_FSR_PATH".to_owned(), "first".to_owned()),
+            ("larp_fsr_path".to_owned(), "ffx".to_owned()),
+            ("LARP_DLSS_PATH".to_owned(), "  ".to_owned()),
+        ];
+        let (fsr, dlss) = upscaler_dirs(&env, &exe);
+        assert_eq!(fsr, PathBuf::from("ffx"));
+        assert_eq!(dlss, bin.join("dlss"), "a blank value falls back");
+        assert_eq!(agility_dir(&exe), bin.join("D3D12"));
+    }
+}
