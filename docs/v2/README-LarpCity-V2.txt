@@ -63,6 +63,22 @@ its own switches, sliders and buttons in the Mods tab -- see the gg-sdk\
 folder (gg_engine.h, gg-engine.md, example_mod.c). The master Mod Menu
 switch arms the GG Engine and the mod loader together; off loads neither.
 
+Mod menu: the Mods card has "Get Kerosene". One click downloads Kerosene's
+larp release from its GitHub page, checks it by SHA-256 (the release
+LarpCity read before pinning it) and puts only ViceHook.dll, Kerosene.asi
+and the Kerosene folder in Larp\mods\. A new Kerosene\settings.ini moves its
+keys off LarpCity's: F3 opens the menu, Home clean mode, F4 ghost, End
+noclip, F12 first person. Your own settings.ini is never replaced.
+GG Extras (extras\GG-Extras.asi, "Add GG Extras" on the same card) adds
+Addons > GG Extras to Kerosene: auto teleport to waypoint, blink forward,
+sky drop, drop to ground, back to where you died, last vehicle, go back.
+Rows marked EXP aren't checked in game yet; mission skip, mission unlock
+and force save are marked N/A because the game has no native for them.
+
+Saves: before every start the launcher copies the game's saves into
+save-backups\ beside them (newest 10 kept). Tools > Save backups has
+"Back up now", "Open backups" and the switch.
+
 The old .bat launchers keep working: LarpCity.exe writes game-dir.txt too.
 In game: F11 GG Engine, F10 settings, F9 overlay, F7 first person,
 Alt+Enter fullscreen.
@@ -70,6 +86,8 @@ Alt+Enter fullscreen.
 Credits
 -------
 LarpCity and its contributors; iceboerg00/larp-amd; Androtim/MiniXS
-(github.com/Androtim/MiniXS, GPL-3.0-or-later); VIctory and the projects
+(github.com/Androtim/MiniXS, GPL-3.0-or-later); Kerosene by ACDevkit and
+contributors (github.com/ACDevkit/Kerosene, MIT), its addon API by NaVAWU;
+ViceHook (MIT); the NativeDB of ScriptHook VI (CC BY 4.0); VIctory and the projects
 LarpCity credits. Not affiliated with or endorsed by the game's publisher,
 AMD or NVIDIA.

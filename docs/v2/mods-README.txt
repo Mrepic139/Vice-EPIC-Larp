@@ -21,6 +21,14 @@ Open LarpCity.exe -> Play page -> the "Mod Manager" card:
   - The master "Mod Menu" switch at the top arms the GG Engine (F11) and
     the mod loader together. Off means neither loads.
 
+Kerosene and GG Extras
+----------------------
+"Get Kerosene" on the Mods card installs the Kerosene mod menu here
+(ViceHook.dll, Kerosene.asi, Kerosene\), checked by SHA-256. In game, F3
+opens it. "Add GG Extras" copies extras\GG-Extras.asi here: Kerosene's
+Addons > GG Extras page. Kerosene's xinput1_4.dll loader isn't needed:
+LarpCity loads ViceHook.dll from this folder itself.
+
 Writing a GG Engine mod
 -----------------------
 A mod that exports gg_mod_init gets its own switches, sliders, choices,

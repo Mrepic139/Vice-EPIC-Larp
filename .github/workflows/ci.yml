@@ -168,6 +168,13 @@ jobs:
           LARP_BUILD: 2.0.0-amd
         run: cargo build --release -p larp -p larpcity-launcher
 
+      # GG Extras, LarpCity's Kerosene addon: built with MSVC like Kerosene
+      # itself; shipped in extras\ (not mods\), so it loads only once added.
+      - name: Build GG Extras (Kerosene addon)
+        if: steps.filter.outputs.code_changed == 'true'
+        shell: cmd
+        run: call mods\gg-extras\build.bat
+
       # The game looks for the compiled replacement shaders in bin\shader-replace
       # beside larp.exe, so the artifact is a bin\ folder to drop over a Larp\
       # package, with the launcher (LarpCity.exe) for the package's root.
@@ -187,6 +194,11 @@ jobs:
           # GG Engine's mod kit: the header, its guide and an example mod.
           mkdir -p dist/gg-sdk
           cp include/gg_engine.h docs/gg-engine.md examples/gg_mod/example_mod.c dist/gg-sdk/
+          # GG Extras: the addon, its guide and its credits.
+          mkdir -p dist/extras
+          cp mods/gg-extras/build/GG-Extras.asi dist/extras/
+          cp mods/gg-extras/README.md dist/extras/GG-Extras-README.md
+          cp mods/gg-extras/NOTICE.md dist/extras/GG-Extras-NOTICE.md
 
       - name: Upload LarpCity V2 build
         if: steps.filter.outputs.code_changed == 'true' && github.event_name != 'pull_request'

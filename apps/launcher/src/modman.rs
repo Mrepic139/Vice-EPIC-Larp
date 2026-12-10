@@ -108,6 +108,32 @@ pub fn scan(root: &Path) -> Vec<ModEntry> {
     collect(&folders)
 }
 
+/// The Kerosene mod menu and GG Extras, LarpCity's addon for it, as the
+/// Mods card looks for them.
+pub const KEROSENE: &str = "Kerosene.asi";
+pub const GG_EXTRAS: &str = "GG-Extras.asi";
+
+/// The entry with this enabled name, if the mods folders have it.
+pub fn find<'a>(mods: &'a [ModEntry], name: &str) -> Option<&'a ModEntry> {
+    mods.iter().find(|m| m.display.eq_ignore_ascii_case(name))
+}
+
+/// Copy a mod file (e.g. `extras\GG-Extras.asi`) into `mods_dir`, switched
+/// on: a `.off` copy of the same name is removed so it can't shadow it.
+pub fn add_copy(src: &Path, mods_dir: &Path) -> std::io::Result<PathBuf> {
+    let name = src
+        .file_name()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no file name"))?;
+    std::fs::create_dir_all(mods_dir)?;
+    let dest = mods_dir.join(name);
+    std::fs::copy(src, &dest)?;
+    let off = mods_dir.join(disabled_name(&name.to_string_lossy()));
+    if off.exists() {
+        std::fs::remove_file(&off)?;
+    }
+    Ok(dest)
+}
+
 /// Turn a mod on or off by renaming it (`…​.off` when off). Returns the file's
 /// new path. A no-op rename (already in the wanted state) still succeeds.
 pub fn set_enabled(entry: &ModEntry, enable: bool) -> std::io::Result<PathBuf> {
@@ -187,5 +213,46 @@ mod tests {
         };
         // Wants enabled, already enabled: returns the same path, touches nothing.
         assert_eq!(set_enabled(&e, true).unwrap(), e.path);
+    }
+
+    #[test]
+    fn find_matches_the_enabled_name_case_insensitively() {
+        let mods = collect(&[(
+            PathBuf::from("C:/Larp/mods"),
+            vec!["kerosene.ASI.off".to_owned(), "ViceHook.dll".to_owned()],
+        )]);
+        let k = find(&mods, KEROSENE).expect("found");
+        assert!(!k.enabled);
+        assert!(find(&mods, GG_EXTRAS).is_none());
+    }
+
+    #[test]
+    fn add_copy_puts_the_file_in_switched_on() {
+        let base = std::env::temp_dir().join(format!("larpcity-modman-{}", std::process::id()));
+        let extras = base.join("extras");
+        let mods = base.join("mods");
+        std::fs::create_dir_all(&extras).unwrap();
+        std::fs::create_dir_all(&mods).unwrap();
+        let src = extras.join(GG_EXTRAS);
+        std::fs::write(&src, b"new").unwrap();
+        std::fs::write(mods.join(disabled_name(GG_EXTRAS)), b"old").unwrap();
+
+        let dest = add_copy(&src, &mods).unwrap();
+        assert_eq!(dest, mods.join(GG_EXTRAS));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
+        assert!(!mods.join(disabled_name(GG_EXTRAS)).exists(), "the .off copy is gone");
+        let got = scan_dir(&mods);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].enabled);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn scan_dir(dir: &Path) -> Vec<ModEntry> {
+        let names = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        collect(&[(dir.to_owned(), names)])
     }
 }

@@ -168,7 +168,7 @@ fn quiet(program: &Path) -> Command {
     cmd
 }
 
-fn now_stamp() -> String {
+pub fn now_stamp() -> String {
     stamp(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -221,6 +221,14 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     game.push(format!("[launcher] game: {}", exe.display()));
     for (k, v) in &env {
         game.push(format!("[launcher] {k}={v}"));
+    }
+    if settings.backup_saves {
+        let data = crate::saves::data_dir(&env, layout);
+        match crate::saves::backup(&data, &now_stamp(), crate::saves::KEEP) {
+            Ok(done) => game.push(format!("[launcher] {}", done.describe())),
+            // A backup that fails never stops the start; it says why.
+            Err(e) => game.push(format!("[launcher] save backup skipped: {e}")),
+        }
     }
 
     if settings.console.is_empty() {

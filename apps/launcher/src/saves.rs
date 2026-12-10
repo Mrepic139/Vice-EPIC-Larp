@@ -1,0 +1,289 @@
+//! Save backups: a copy of the game's saves before every start (the newest
+//! [`KEEP`] kept), and on demand from Tools.
+//!
+//! No script native can make the game save on command yet, so a copy taken
+//! before each start is what keeps progress safe from a mod that misbehaves, a
+//! crash mid-save or a change that can't be undone in game.
+//!
+//! The runtime keeps each title's saves in `<data>\<TITLEID>\saves` (eight hex
+//! digits; `apps/larp/src/main.rs`). A backup goes beside them, in
+//! `<data>\<TITLEID>\save-backups\<yyyymmdd-hhmmss>\`. Only folders named like
+//! that are ever pruned, so nothing else in `save-backups` is touched.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::config::Layout;
+
+/// Backups kept per title; the oldest go first.
+pub const KEEP: usize = 10;
+
+/// The data folder `larp.exe` will use: the last `LARP_DATA_DIR` in its
+/// environment (a value under Tools → Advanced wins), else `Larp\data`.
+pub fn data_dir(env: &[(String, String)], layout: &Layout) -> PathBuf {
+    env.iter()
+        .rev()
+        .find(|(k, v)| k.eq_ignore_ascii_case("LARP_DATA_DIR") && !v.trim().is_empty())
+        .map_or_else(|| layout.data(), |(_, v)| PathBuf::from(v.trim()))
+}
+
+/// A title's folder name: eight hex digits.
+pub fn is_title_dir(name: &str) -> bool {
+    name.len() == 8 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A backup folder's name, as [`crate::config::stamp`] writes it
+/// (`yyyymmdd-hhmmss`), with an optional `-N` when two land in one second.
+pub fn is_backup_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    let stamp = b.len() >= 15
+        && b[..8].iter().all(u8::is_ascii_digit)
+        && b[8] == b'-'
+        && b[9..15].iter().all(u8::is_ascii_digit);
+    stamp
+        && (b.len() == 15
+            || (b.len() > 16 && b[15] == b'-' && b[16..].iter().all(u8::is_ascii_digit)))
+}
+
+/// Each title in `data` that has saves: `(title id, its saves folder)`.
+pub fn titles_with_saves(data: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(data) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let saves = e.path().join("saves");
+            (is_title_dir(&name) && has_files(&saves)).then_some((name, saves))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn has_files(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|rd| {
+        rd.flatten().any(|e| {
+            e.file_type()
+                .is_ok_and(|t| t.is_file() || (t.is_dir() && has_files(&e.path())))
+        })
+    })
+}
+
+/// What a backup did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Done {
+    pub titles: usize,
+    pub files: u64,
+    pub bytes: u64,
+    pub pruned: usize,
+    /// Each new backup folder.
+    pub folders: Vec<PathBuf>,
+}
+
+impl Done {
+    pub fn describe(&self) -> String {
+        if self.titles == 0 {
+            return "No saves yet: nothing to back up.".into();
+        }
+        let mut s = format!(
+            "Backed up {} save file{} ({}) to {}",
+            self.files,
+            if self.files == 1 { "" } else { "s" },
+            crate::fmt::bytes(self.bytes),
+            self.folders
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        if self.pruned > 0 {
+            s.push_str(&format!(
+                " ({} older backup{} removed, newest {KEEP} kept)",
+                self.pruned,
+                if self.pruned == 1 { "" } else { "s" }
+            ));
+        }
+        s
+    }
+}
+
+/// Copy every title's saves into `save-backups\<stamp>` beside them, then keep
+/// only the newest `keep` backups of each.
+pub fn backup(data: &Path, stamp: &str, keep: usize) -> io::Result<Done> {
+    let mut done = Done::default();
+    for (_, saves) in titles_with_saves(data) {
+        let parent = saves.parent().unwrap_or(data);
+        let root = parent.join("save-backups");
+        let mut dest = root.join(stamp);
+        let mut n = 2;
+        while dest.exists() {
+            dest = root.join(format!("{stamp}-{n}"));
+            n += 1;
+        }
+        let tmp = root.join(format!(".partial-{stamp}"));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let copied = copy_dir(&saves, &tmp).and_then(|n| std::fs::rename(&tmp, &dest).map(|()| n));
+        let (files, bytes) = match copied {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&tmp);
+                return Err(e);
+            }
+        };
+        done.titles += 1;
+        done.files += files;
+        done.bytes += bytes;
+        done.pruned += prune(&root, keep)?;
+        done.folders.push(dest);
+    }
+    Ok(done)
+}
+
+/// Copy `src` into a new `dst`, recursively: `(files, bytes)`.
+fn copy_dir(src: &Path, dst: &Path) -> io::Result<(u64, u64)> {
+    std::fs::create_dir_all(dst)?;
+    let (mut files, mut bytes) = (0, 0);
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        let t = e.file_type()?;
+        let to = dst.join(e.file_name());
+        if t.is_dir() {
+            let (f, b) = copy_dir(&e.path(), &to)?;
+            files += f;
+            bytes += b;
+        } else if t.is_file() {
+            bytes += std::fs::copy(e.path(), &to)?;
+            files += 1;
+        }
+    }
+    Ok((files, bytes))
+}
+
+/// Remove the oldest backup folders in `root` beyond `keep`; returns how many
+/// went. Only names [`is_backup_name`] accepts are counted or removed.
+pub fn prune(root: &Path, keep: usize) -> io::Result<usize> {
+    let mut names: Vec<String> = std::fs::read_dir(root)?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| is_backup_name(n))
+        .collect();
+    names.sort_by(|a, b| backup_order(a).cmp(&backup_order(b)));
+    let extra = names.len().saturating_sub(keep);
+    for n in &names[..extra] {
+        std::fs::remove_dir_all(root.join(n))?;
+    }
+    Ok(extra)
+}
+
+/// Sort key: the stamp, then the `-N` suffix as a number (`…-10` after `…-9`).
+fn backup_order(name: &str) -> (&str, u32) {
+    let n = name.get(16..).and_then(|s| s.parse().ok()).unwrap_or(1);
+    (&name[..15], n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new(tag: &str) -> Self {
+            let p = std::env::temp_dir().join(format!("larpcity-saves-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn names_are_recognised() {
+        assert!(is_title_dir("5E1A2B3C"));
+        assert!(is_title_dir("abcdef01"));
+        assert!(!is_title_dir("5E1A2B3"));
+        assert!(!is_title_dir("5E1A2B3G"));
+        assert!(is_backup_name("20261210-141500"));
+        assert!(is_backup_name("20261210-141500-2"));
+        assert!(is_backup_name("20261210-141500-12"));
+        assert!(!is_backup_name("20261210-141500-"));
+        assert!(!is_backup_name("20261210_141500"));
+        assert!(!is_backup_name("my saves"));
+        assert!(!is_backup_name(".partial-20261210-141500"));
+    }
+
+    #[test]
+    fn the_data_folder_follows_the_last_environment_value() {
+        let layout = Layout {
+            root: PathBuf::from("L"),
+            larp_exe: PathBuf::from("L").join("bin").join("larp.exe"),
+        };
+        assert_eq!(data_dir(&[], &layout), PathBuf::from("L").join("data"));
+        let env = vec![
+            ("LARP_DATA_DIR".to_owned(), "first".to_owned()),
+            ("larp_data_dir".to_owned(), " D:\\Saves ".to_owned()),
+            ("LARP_DATA_DIR".to_owned(), "  ".to_owned()),
+        ];
+        assert_eq!(data_dir(&env, &layout), PathBuf::from("D:\\Saves"));
+    }
+
+    #[test]
+    fn a_backup_copies_each_titles_saves_and_keeps_the_newest() {
+        let t = Temp::new("backup");
+        let data = &t.0;
+        let saves = data.join("1A2B3C4D").join("saves");
+        std::fs::create_dir_all(saves.join("slot1")).unwrap();
+        std::fs::write(saves.join("profile.bin"), b"12345").unwrap();
+        std::fs::write(saves.join("slot1").join("data.sav"), b"abc").unwrap();
+        // A title with no saves and a folder that isn't a title are skipped.
+        std::fs::create_dir_all(data.join("00000001").join("saves")).unwrap();
+        std::fs::create_dir_all(data.join("notatitle").join("saves")).unwrap();
+        std::fs::write(data.join("notatitle").join("saves").join("x"), b"x").unwrap();
+
+        let done = backup(data, "20261210-100000", 2).unwrap();
+        assert_eq!(done.titles, 1);
+        assert_eq!((done.files, done.bytes), (2, 8));
+        let first = data.join("1A2B3C4D").join("save-backups").join("20261210-100000");
+        assert_eq!(done.folders, vec![first.clone()]);
+        assert_eq!(std::fs::read(first.join("slot1").join("data.sav")).unwrap(), b"abc");
+
+        // Same second again: a -2 folder, not an overwrite.
+        let again = backup(data, "20261210-100000", 2).unwrap();
+        assert_eq!(again.folders[0].file_name().unwrap(), "20261210-100000-2");
+
+        // A third backup prunes the oldest; a folder of the player's own stays.
+        let mine = data.join("1A2B3C4D").join("save-backups").join("before boss");
+        std::fs::create_dir_all(&mine).unwrap();
+        let third = backup(data, "20261211-090000", 2).unwrap();
+        assert_eq!(third.pruned, 1);
+        assert!(!first.exists(), "the oldest went");
+        assert!(mine.exists(), "not a backup name: left alone");
+        let root = data.join("1A2B3C4D").join("save-backups");
+        assert!(root.join("20261210-100000-2").exists());
+        assert!(root.join("20261211-090000").exists());
+        assert!(third.describe().contains("1 older backup removed"));
+    }
+
+    #[test]
+    fn no_saves_means_nothing_to_do() {
+        let t = Temp::new("empty");
+        let done = backup(&t.0, "20261210-100000", KEEP).unwrap();
+        assert_eq!(done, Done::default());
+        assert_eq!(done.describe(), "No saves yet: nothing to back up.");
+        assert!(backup(&t.0.join("missing"), "20261210-100000", KEEP).unwrap().folders.is_empty());
+    }
+
+    #[test]
+    fn suffixes_sort_as_numbers() {
+        let mut v = vec!["20261210-100000-10", "20261210-100000-9", "20261210-100000", "20261209-235959"];
+        v.sort_by(|a, b| backup_order(a).cmp(&backup_order(b)));
+        assert_eq!(v, ["20261209-235959", "20261210-100000", "20261210-100000-9", "20261210-100000-10"]);
+    }
+}

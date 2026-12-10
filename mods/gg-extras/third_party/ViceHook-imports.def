@@ -1,0 +1,11 @@
+; The ViceHook.dll exports GG Extras calls (ViceHook 0.3.2 and later). build.bat turns this into ViceHook.lib with
+; MSVC's lib.exe; build-mingw.sh uses dlltool. Names only: no ViceHook code is part of this folder.
+LIBRARY ViceHook.dll
+EXPORTS
+    scriptWait
+    nativeInit
+    nativePush64
+    nativeCall
+    nativeExists
+    keyboardHandlerRegister
+    keyboardHandlerUnregister

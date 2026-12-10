@@ -479,6 +479,9 @@ impl App {
             if title.starts_with("Get ") {
                 self.refresh_ready(ctx.input(|i| i.time), true);
             }
+            if title == "Get Kerosene" || title == "Back up saves" {
+                self.refresh_mods();
+            }
             self.toast(ctx, Icon::Check, GOOD, format!("{title}: done"));
         }
         self.tool_was_busy = busy;

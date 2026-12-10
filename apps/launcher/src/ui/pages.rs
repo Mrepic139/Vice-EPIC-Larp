@@ -13,6 +13,7 @@ use super::{App, elevated, pick_folder, vendor_colour};
 use crate::config;
 use crate::fmt;
 use crate::gpu;
+use crate::modman;
 use crate::ready::{self, Level};
 use crate::run;
 
@@ -82,6 +83,13 @@ impl App {
         let mut toggle_mod: Option<(usize, bool)> = None;
         let mut rescan = false;
         let mut open = false;
+        let (tool_title, tool_output) = self.tool.snapshot();
+        let tool_busy = self.tool.is_busy() || self.game.phase().busy();
+        let getting = self.tool.is_busy() && tool_title == "Get Kerosene";
+        let extras_src = self.paths.root.join("extras").join(modman::GG_EXTRAS);
+        let have_extras = extras_src.is_file();
+        let mut get_kerosene = false;
+        let mut add_gg = false;
 
         card(ui, Icon::Spark, "Mods", |ui| {
             setting(
@@ -104,6 +112,86 @@ impl App {
                 return;
             }
             ok_line(ui, "On — press F11 in-game to open the menu.");
+            divider(ui);
+
+            // Kerosene, the full mod menu, and GG Extras, LarpCity's addon for it.
+            let kerosene = modman::find(&mods, modman::KEROSENE);
+            let gg = modman::find(&mods, modman::GG_EXTRAS);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Mod menu — Kerosene").size(13.0).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = if kerosene.is_some() { "Reinstall" } else { "Get Kerosene" };
+                    if button(ui, Some(Icon::Spark), label, kerosene.is_none(), !tool_busy)
+                        .on_hover_text(format!(
+                            "Kerosene {} (by ACDevkit) from its GitHub release, checked by SHA-256, into mods\\. \
+                             Only ViceHook, Kerosene and its data folder; your Kerosene settings are kept.",
+                            ready::KEROSENE_VERSION
+                        ))
+                        .clicked()
+                    {
+                        get_kerosene = true;
+                    }
+                });
+            });
+            match kerosene {
+                Some(k) if k.enabled => ok_line(
+                    ui,
+                    "Installed — F3 opens it in game (its keys are moved off LarpCity's F5–F11).",
+                ),
+                Some(_) => widgets::warn_line(ui, "Installed, but switched off in the list below."),
+                None => {
+                    ui.label(
+                        RichText::new(
+                            "God mode, vehicle and ped spawner, 1,400+ teleports, weather, wardrobe and more. \
+                             One click installs the release LarpCity checked, verified by SHA-256.",
+                        )
+                        .size(12.0)
+                        .color(WEAK),
+                    );
+                }
+            }
+            if getting {
+                ui.label(RichText::new("Installing Kerosene: downloading and checking...").size(12.0).color(SOFT));
+            } else if tool_title == "Get Kerosene" {
+                let last = tool_output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
+                if !last.is_empty() {
+                    ui.label(RichText::new(last).size(12.0).color(WEAK));
+                }
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("GG Extras — LarpCity's addon for Kerosene").size(13.0).strong());
+                if gg.is_none() && have_extras {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if button(ui, Some(Icon::Spark), "Add GG Extras", false, !tool_busy)
+                            .on_hover_text("Copies extras\\GG-Extras.asi into mods\\")
+                            .clicked()
+                        {
+                            add_gg = true;
+                        }
+                    });
+                }
+            });
+            match (gg, have_extras) {
+                (Some(_), _) => ok_line(ui, "Added — in Kerosene's menu: Addons > GG Extras."),
+                (None, true) => {
+                    ui.label(
+                        RichText::new(
+                            "Auto teleport to waypoint, blink, sky drop, back to where you died, last vehicle, go back. \
+                             Needs Kerosene.",
+                        )
+                        .size(12.0)
+                        .color(WEAK),
+                    );
+                }
+                (None, false) => {
+                    ui.label(
+                        RichText::new("In the release zip's extras\\ folder: copy GG-Extras.asi into mods\\.")
+                            .size(12.0)
+                            .color(WEAK),
+                    );
+                }
+            }
             divider(ui);
 
             let on = mods.iter().filter(|m| m.enabled).count();
@@ -172,6 +260,20 @@ impl App {
         if open {
             let dir = self.mods_folder();
             Self::open_folder(&dir);
+        }
+        if get_kerosene {
+            let to = self.mods_folder();
+            self.tool.spawn("Get Kerosene", self.wake.clone(), move || {
+                ready::fetch(ready::Fetch::Kerosene, &to)
+            });
+        }
+        if add_gg {
+            let ctx = ui.ctx().clone();
+            match modman::add_copy(&extras_src, &self.mods_folder()) {
+                Ok(_) => self.toast(&ctx, Icon::Check, GOOD, "GG Extras added to mods\\"),
+                Err(e) => self.toast(&ctx, Icon::Info, BAD, format!("Couldn't add GG Extras: {e}")),
+            }
+            self.refresh_mods();
         }
     }
 
@@ -543,6 +645,9 @@ impl App {
                                     ready::Fetch::Fsr => {
                                         "AMD's FidelityFX SDK 2.4.0 runtime from its GitHub repository, checked by SHA-256, into the FSR folder"
                                     }
+                                    ready::Fetch::Kerosene => {
+                                        "Kerosene's larp release from its GitHub page, checked by SHA-256, into mods\\"
+                                    }
                                 })
                                 .clicked()
                         {
@@ -564,6 +669,7 @@ impl App {
             let to = match f {
                 ready::Fetch::Agility => ready::agility_dir(&self.paths.larp_exe),
                 ready::Fetch::Fsr => ready::upscaler_dirs(&env, &self.paths.larp_exe).0,
+                ready::Fetch::Kerosene => self.mods_folder(),
             };
             self.tool.spawn(&format!("Get {}", f.label()), self.wake.clone(), move || ready::fetch(f, &to));
         }
@@ -995,6 +1101,55 @@ impl App {
             }
         });
 
+        let data = crate::saves::data_dir(&env, &paths);
+        card(ui, Icon::Disk, "Save backups", |ui| {
+            setting(
+                ui,
+                "Back up saves before every start",
+                &format!(
+                    "Copies the game's saves into save-backups\\ beside them, newest {} kept. The game can't be told \
+                     to save from outside yet, so this is what protects your progress from a mod or a crash.",
+                    crate::saves::KEEP
+                ),
+                |ui| {
+                    toggle(ui, &mut self.settings.backup_saves);
+                },
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if button(ui, Some(Icon::Disk), "Back up now", false, !busy)
+                    .on_hover_text("Best with the game closed, so the copy is a finished save")
+                    .clicked()
+                {
+                    let data = data.clone();
+                    self.tool.spawn("Back up saves", wake.clone(), move || {
+                        match crate::saves::backup(&data, &run::now_stamp(), crate::saves::KEEP) {
+                            Ok(done) => done.describe(),
+                            Err(e) => format!("The backup stopped: {e}"),
+                        }
+                    });
+                }
+                let titles = crate::saves::titles_with_saves(&data);
+                let folder = titles
+                    .first()
+                    .map_or_else(|| data.clone(), |(_, s)| s.with_file_name("save-backups"));
+                if button(ui, Some(Icon::Folder), "Open backups", false, true)
+                    .on_hover_text(folder.display().to_string())
+                    .clicked()
+                {
+                    let _ = std::fs::create_dir_all(&folder);
+                    run::open(&folder);
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "To restore one: close the game, then copy a backup's files back into the saves folder beside it.",
+                )
+                .size(12.0)
+                .color(WEAK),
+            );
+        });
+
         let nvidia = self.card.as_ref().is_some_and(|c| c.vendor == gpu::NVIDIA);
         card(ui, Icon::Shield, "Fixes (need Administrator)", |ui| {
             if nvidia {
@@ -1179,6 +1334,16 @@ impl App {
                     "MiniXS",
                     "rendering and AMD fixes, and the Ready check and its downloads (MiniXS-Launcher)",
                     "https://github.com/Androtim/MiniXS",
+                ),
+                (
+                    "Kerosene",
+                    "the mod menu Get Kerosene installs (ACDevkit and contributors, MIT); GG Extras uses its addon API (by NaVAWU) and follows its teleport landing",
+                    "https://github.com/ACDevkit/Kerosene",
+                ),
+                (
+                    "ViceHook and NativeDB",
+                    "the plugin host GG Extras runs in (MIT), and the native ids from ScriptHook VI's NativeDB (CC BY 4.0)",
+                    "https://github.com/modpapi/scripthook-vi",
                 ),
                 (
                     "Mod-manager ideas",

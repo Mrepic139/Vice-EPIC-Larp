@@ -152,6 +152,9 @@ pub struct Settings {
     /// Every frame's time in `logs\frametimes.csv` (`LARP_FRAMETIMES=1`).
     /// Off by default; the run's 99th percentile is logged either way.
     pub frametimes_csv: bool,
+    /// Copy the game's saves into `save-backups` before every start (the
+    /// newest ten kept). On by default.
+    pub backup_saves: bool,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -193,6 +196,7 @@ impl Default for Settings {
             minimize_while_playing: true,
             mod_menu: true,
             frametimes_csv: false,
+            backup_saves: true,
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -288,6 +292,7 @@ impl Settings {
                 "minimize_while_playing" => toggle(&mut s.minimize_while_playing),
                 "mod_menu" => toggle(&mut s.mod_menu),
                 "frametimes_csv" => toggle(&mut s.frametimes_csv),
+                "backup_saves" => toggle(&mut s.backup_saves),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -331,6 +336,7 @@ impl Settings {
         put("minimize_while_playing", flag(self.minimize_while_playing));
         put("mod_menu", flag(self.mod_menu));
         put("frametimes_csv", flag(self.frametimes_csv));
+        put("backup_saves", flag(self.backup_saves));
         for line in self
             .extra_env
             .lines()
@@ -814,6 +820,17 @@ mod tests {
         assert_eq!(back.last_report, s.last_report);
         // No report yet: no line for it.
         assert!(!Settings::default().to_ini().contains("last_report"));
+    }
+
+    #[test]
+    fn save_backups_are_on_by_default_and_round_trip() {
+        assert!(Settings::default().backup_saves);
+        let s = Settings {
+            backup_saves: false,
+            ..Settings::default()
+        };
+        assert!(!Settings::parse(&s.to_ini()).backup_saves);
+        assert!(Settings::parse(&Settings::default().to_ini()).backup_saves);
     }
 
     #[test]

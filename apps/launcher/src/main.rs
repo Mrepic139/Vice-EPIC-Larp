@@ -14,6 +14,7 @@ mod modman;
 mod gpu;
 mod ready;
 mod run;
+mod saves;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
 

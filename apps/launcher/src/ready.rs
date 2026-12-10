@@ -29,6 +29,9 @@ pub enum Fetch {
     Agility,
     /// AMD's FidelityFX SDK 2.4.0 DX12 runtime into the FSR folder.
     Fsr,
+    /// The Kerosene mod menu (0.10.1-alpha, larp zip) into `mods\`: ViceHook,
+    /// Kerosene and its data folder only (Mod Manager, not a ready check).
+    Kerosene,
 }
 
 impl Fetch {
@@ -36,6 +39,7 @@ impl Fetch {
         match self {
             Fetch::Agility => "Direct3D 12 runtime",
             Fetch::Fsr => "AMD FSR files",
+            Fetch::Kerosene => "Kerosene",
         }
     }
 }
@@ -434,12 +438,116 @@ try { Get-To "$base/docs/license.md" (Join-Path $To 'amd-fidelityfx-license.md')
 Write-Output "Installed AMD FidelityFX SDK 2.4.0 in $To."
 "#;
 
+/// The Kerosene release LarpCity installs: its larp zip, pinned by SHA-256
+/// (read and checked before it was pinned: no network code, no loaders beyond
+/// ViceHook). The two binaries are pinned too.
+pub const KEROSENE_VERSION: &str = "0.10.1-alpha";
+pub const KEROSENE_ZIP_SHA256: &str = "EAE4D5C6810EFA65087279B0241FBA6A45CDFAA9B43CEE0549D60D37D0FEF537";
+
+/// The hotkeys written to a new `Kerosene\settings.ini`: Kerosene's larp
+/// defaults (F5, F8, F11) are LarpCity V2's back-on-foot, vehicle camera and
+/// GG Engine keys, so these are the free ones. Never overwrites a file.
+pub const KEROSENE_SETTINGS: &str = "# Kerosene settings, first written by the LarpCity V2 launcher.\n\
+# LarpCity V2 keeps F5 (back on foot), F6 (free mouse), F7 (first person), F8 (vehicle camera), F9 (overlay),\n\
+# F10 (settings) and F11 (GG Engine), so Kerosene's hotkeys are moved to free keys here.\n\
+menu_key=F3\n\
+clean_key=Home\n\
+ghost_key=F4\n\
+noclip_key=End\n\
+first_person_key=F12\n";
+
+/// Downloads Kerosene's larp zip from its GitHub release into a temporary
+/// file, checks it, and extracts only `mods\` (ViceHook.dll, Kerosene.asi,
+/// Kerosene\) and the licences into `-To`, the Larp `mods` folder. Never the
+/// zip's `bin\xinput1_4.dll`: LarpCity V2 loads ViceHook itself.
+const KEROSENE_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$To)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$version = '@VERSION@'
+$zipHash = '@ZIPHASH@'
+$files = @{
+    'ViceHook.dll' = 'BECFED30AB81B0C15228C0E2239DA8719F4DDD421BAACF4A21E88857A420DD36'
+    'Kerosene.asi' = 'F04C2167785F5DB2A87C5D74ABF32A1324BBD65EC05A0CA7735394CDB024FBDD'
+}
+$url = "https://github.com/ACDevkit/Kerosene/releases/download/v$version/Kerosene-$version-larp.zip"
+$Settings = @'
+@SETTINGS@
+'@
+New-Item -ItemType Directory -Force $To | Out-Null
+$root = [IO.Path]::GetFullPath($To).TrimEnd('\') + '\'
+Write-Output "Downloading Kerosene $version (larp) from its GitHub release (about 3 MB)..."
+$part = Join-Path ([IO.Path]::GetTempPath()) "larpcity-kerosene-$PID.zip.part"
+try {
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe --location --fail --silent --show-error --output $part $url
+        if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
+    } else {
+        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
+    }
+    $hash = (Get-FileHash $part -Algorithm SHA256).Hash
+    if ($hash -ne $zipHash) { throw "Zip SHA-256 $hash, expected $zipHash (the release changed: nothing installed)" }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($part)
+    $count = 0
+    try {
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName.Replace('\', '/')
+            if ($name.EndsWith('/')) { continue }
+            if ($name.StartsWith('mods/')) { $rel = $name.Substring(5) }
+            elseif ($name.StartsWith('licenses/')) { $rel = 'Kerosene/licenses/' + $name.Substring(9) }
+            else { continue }
+            $dest = [IO.Path]::GetFullPath((Join-Path $root $rel.Replace('/', '\')))
+            if (-not $dest.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw "Unsafe path in the zip: $name" }
+            New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+            $tmp = "$dest.part"
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
+            $leaf = Split-Path $dest -Leaf
+            if ($rel -eq $leaf -and $files.ContainsKey($leaf)) {
+                $h = (Get-FileHash $tmp -Algorithm SHA256).Hash
+                if ($h -ne $files[$leaf]) { Remove-Item $tmp -Force; throw "$leaf SHA-256 $h, expected $($files[$leaf])" }
+                Write-Output "  $leaf (checked)"
+                # A copy the Mod Manager switched off would shadow the new one.
+                Remove-Item "$dest.off" -Force -ErrorAction SilentlyContinue
+            }
+            Move-Item $tmp $dest -Force
+            $count++
+        }
+    } finally { $zip.Dispose() }
+} finally { Remove-Item $part -Force -ErrorAction SilentlyContinue }
+foreach ($leaf in $files.Keys) { if (-not (Test-Path (Join-Path $root $leaf))) { throw "The zip had no mods/$leaf" } }
+Write-Output "  $count files into $root"
+$ini = Join-Path $root 'Kerosene\settings.ini'
+if (Test-Path $ini) {
+    Write-Output "  Kept your Kerosene\settings.ini (menu key as you set it)."
+} else {
+    [IO.File]::WriteAllText($ini, ($Settings.TrimEnd() -replace "`r?`n", "`r`n") + "`r`n")
+    Write-Output "  Wrote Kerosene\settings.ini: menu F3, clean mode Home, ghost F4, noclip End, first person F12."
+}
+$loader = Join-Path (Split-Path $root.TrimEnd('\')) 'bin\xinput1_4.dll'
+if (Test-Path $loader) { Write-Output "  Note: bin\xinput1_4.dll is there. LarpCity V2 loads ViceHook itself; if that file came from a Kerosene zip, you can delete it." }
+Write-Output "Installed Kerosene $version. In game: F3 opens the menu (Addons > GG Extras if you added it)."
+"#;
+
+/// The Kerosene script with its pinned version and zip hash filled in.
+pub fn kerosene_script() -> String {
+    KEROSENE_PS1
+        .replace("@VERSION@", KEROSENE_VERSION)
+        .replace("@ZIPHASH@", KEROSENE_ZIP_SHA256)
+        .replace("@SETTINGS@", KEROSENE_SETTINGS.trim_end())
+}
+
 /// Runs the download for `fetch` into `to` through Windows PowerShell and
 /// returns what it printed.
 pub fn fetch(fetch: Fetch, to: &Path) -> String {
+    let kerosene;
     let (tag, script) = match fetch {
         Fetch::Agility => ("agility", AGILITY_PS1),
         Fetch::Fsr => ("fsr", FSR_PS1),
+        Fetch::Kerosene => {
+            kerosene = kerosene_script();
+            ("kerosene", kerosene.as_str())
+        }
     };
     let file = std::env::temp_dir().join(format!("larpcity-get-{tag}-{}.ps1", std::process::id()));
     if let Err(e) = std::fs::write(&file, script) {
@@ -585,5 +693,46 @@ mod tests {
         assert_eq!(fsr, PathBuf::from("ffx"));
         assert_eq!(dlss, bin.join("dlss"), "a blank value falls back");
         assert_eq!(agility_dir(&exe), bin.join("D3D12"));
+    }
+
+    #[test]
+    fn the_kerosene_script_is_pinned_and_takes_only_mods_and_licences() {
+        let s = kerosene_script();
+        for p in ["@VERSION@", "@ZIPHASH@", "@SETTINGS@"] {
+            assert!(!s.contains(p), "{p} left in the script");
+        }
+        assert!(s.contains(KEROSENE_ZIP_SHA256));
+        assert_eq!(KEROSENE_ZIP_SHA256.len(), 64);
+        assert!(s.contains("Kerosene-$version-larp.zip"));
+        assert!(s.contains(&format!("$version = '{KEROSENE_VERSION}'")));
+        // Only mods/ and licenses/ are taken from the zip: never bin\xinput1_4.dll.
+        assert!(s.contains("$name.StartsWith('mods/')"));
+        assert!(s.contains("else { continue }"));
+        assert!(!s.contains("bin/xinput1_4.dll"));
+        // Both binaries are pinned, and a hash mismatch throws before anything is moved in.
+        assert!(s.contains("'ViceHook.dll' = '") && s.contains("'Kerosene.asi' = '"));
+        assert!(s.contains("Remove-Item $tmp -Force; throw"));
+        // The settings text sits inside a here-string whose closing line is intact.
+        assert!(s.contains("menu_key=F3\nclean_key=Home"));
+        assert!(s.contains("first_person_key=F12\n'@\n"));
+    }
+
+    #[test]
+    fn kerosene_hotkeys_avoid_the_keys_larpcity_uses() {
+        let taken = ["F5", "F6", "F7", "F8", "F9", "F10", "F11"];
+        let keys: Vec<(&str, &str)> = KEROSENE_SETTINGS
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_once('='))
+            .collect();
+        let names: Vec<&str> = keys.iter().map(|(k, _)| *k).collect();
+        assert_eq!(names, ["menu_key", "clean_key", "ghost_key", "noclip_key", "first_person_key"]);
+        for (k, v) in &keys {
+            assert!(!taken.contains(v), "{k}={v} is one of LarpCity's keys");
+        }
+        let mut vals: Vec<&str> = keys.iter().map(|(_, v)| *v).collect();
+        vals.sort_unstable();
+        vals.dedup();
+        assert_eq!(vals.len(), keys.len(), "no two hotkeys share a key");
     }
 }
