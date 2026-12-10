@@ -54,6 +54,11 @@
 //   v7 (0x1c10). The committed pointer is v14. This walk writes registers the first
 //   one writes, among them v15; the lanes that hit at the first site skip this one
 //   and read the first site's v15 after it.
+//
+// One departure from that translation: t min (_1148, a hundredth of h, 0 where h is 0) is
+// clamped to +0 where it is negative, before the ordering test and the three traces, as the
+// translator's own queries do (emit/rayquery.rs): D3D12 leaves a negative TMin undefined. A
+// NaN t min stays NaN, fails the test and is not traced, as before.
 
 #include "view_heap_layout.hlsli"
 
@@ -400,7 +405,7 @@ void comp_main()
                 uint _1135 = min(_1134, NULL_SLOT);
                 uint _1144 = asuint(asfloat(view_shifts.Load<uint>((min((min(_1134, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
                 precise float _1145 = 0.00999999977648258209228515625f * _883;
-                float _1148 = (_883 == 0.0f) ? 0.0f : _1145;
+                float _1148 = (_883 == 0.0f) ? 0.0f : ((_1145 < 0.0f) ? 0.0f : _1145);   // t min, a negative one clamped to +0 (header)
                 float _1149 = float(_117.x);
                 uint _1150 = 272u + _1144;
                 uint _1159 = 276u + _1144;

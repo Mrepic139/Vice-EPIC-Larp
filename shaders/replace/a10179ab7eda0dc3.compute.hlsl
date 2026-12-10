@@ -112,7 +112,7 @@
 // - The slices' loops: lo is not bounded below by the listing (68 * A+0x180 [0x250] * log2(1 + x * [0x254]), x in
 //   [0, 1], made an integer). With the title's values the loop makes top - lo + 1 passes, as on the console. The
 //   host's float-to-integer conversion of an out-of-range value or a NaN is the driver's (v_cvt_i32_f32 saturates
-//   and gives 0 for a NaN).
+//   and gives 0 for a NaN). Here the loop starts at max(lo, 0) (below).
 // - The gobo and projection cubes (0x3bd0-0x3e24) are sampled here as cubes with the console's direction; the
 //   console picks the face with v_cubeid and samples the face with its own coordinates. Where two components tie
 //   in magnitude the face may differ.
@@ -120,6 +120,22 @@
 //   0's sum plus the others' (the translation's order).
 // - The LDS words where thread (0, 0) is not a lane of a copy: by_hash's values (above), not what the unpatched
 //   console code reads.
+//
+// Values that are not finite: departures from the console, none of which changes a finite result (after
+// Androtim/MiniXS, from larpcity/larp #637; that change's clamps of finite values, its light-word bounds and its
+// LDS keys are not taken).
+// - group_sums leaves out of its sums and its count a lane whose S or T is not finite, so one such sample does
+//   not make the group's averages NaN. store_slices stores nothing for a count of 0 (every lane left out), and an
+//   average that is still not finite as S = 0, T = 1.
+// - store_slices starts at slice max(lo, 0): a store below slice 0 is past the volume and dropped either way,
+//   and the loop no longer passes through those slices (some 2^31 of them for a lo of -inf made an integer).
+// - setup takes log2 of max(fogt, 0): a negative or NaN fogt (the console's NaN) gives -inf, and the sun
+//   colour's coordinate exp2(fogt / 4) is then 0. slice_of takes log2 of max(x, 1e-30): an x of 0 or below
+//   gives a slice below 0, not stored (above), where -inf or NaN gave the driver's integer.
+// - light_one adds a light to the lane's in-scatter only where both sums stay finite: a light whose in-scatter
+//   is not finite (a zero length or distance under rsqrt or rcp) is left out of that sample.
+// - The outputs: an in-scatter (B+0x260, B+0x220) that is not finite is stored as 0, a transmittance (B+0x240)
+//   that is not finite as 1, a NaN distance (B+0x1c0) as the near distance, or 0 if that is NaN too.
 
 #include "view_heap_layout.hlsli"
 
@@ -398,13 +414,14 @@ uint2 group_min_max(bool act, uint lo, uint hi)
 struct Sums { float3 s, t; float n; };
 Sums group_sums(bool act, float3 s, float3 t)
 {
-    meet_put(0u, asuint(WaveActiveSum(act ? s.x : 0.0f)));
-    meet_put(1u, asuint(WaveActiveSum(act ? s.y : 0.0f)));
-    meet_put(2u, asuint(WaveActiveSum(act ? s.z : 0.0f)));
-    meet_put(3u, asuint(WaveActiveSum(act ? t.x : 0.0f)));
-    meet_put(4u, asuint(WaveActiveSum(act ? t.y : 0.0f)));
-    meet_put(5u, asuint(WaveActiveSum(act ? t.z : 0.0f)));
-    meet_put(6u, WaveActiveCountBits(act));
+    bool ok = act && all(isfinite(s)) && all(isfinite(t));        // a sample not finite is left out (header)
+    meet_put(0u, asuint(WaveActiveSum(ok ? s.x : 0.0f)));
+    meet_put(1u, asuint(WaveActiveSum(ok ? s.y : 0.0f)));
+    meet_put(2u, asuint(WaveActiveSum(ok ? s.z : 0.0f)));
+    meet_put(3u, asuint(WaveActiveSum(ok ? t.x : 0.0f)));
+    meet_put(4u, asuint(WaveActiveSum(ok ? t.y : 0.0f)));
+    meet_put(5u, asuint(WaveActiveSum(ok ? t.z : 0.0f)));
+    meet_put(6u, WaveActiveCountBits(ok));
     GroupMemoryBarrierWithGroupSync();
     P float3 rs = float3(asfloat(meet_get(0u, 0u)), asfloat(meet_get(0u, 1u)), asfloat(meet_get(0u, 2u)));
     P float3 rt = float3(asfloat(meet_get(0u, 3u)), asfloat(meet_get(0u, 4u)), asfloat(meet_get(0u, 5u)));
@@ -599,7 +616,7 @@ Setup setup(uint lx, uint ly, uint3 gid)
     float s55 = cbv_f(b2c0, 0xe8u);
     P float vy = lmul(vl, ny);                                    // 0x8a0 v34
     P float fogt = lmul(asfloat(0xb903126fu), c0.z);              // 0x8b4
-    fogt = log2(fogt);                                            // 0x8c0
+    fogt = log2(max(fogt, 0.0f));                                 // 0x8c0; max: header
     uint s53 = cbv_u(a980, 0x73cu);
     float3 c730 = float3(cbv_f(a980, 0x730u), cbv_f(a980, 0x734u), cbv_f(a980, 0x738u));   // s72..s74
     float3 c740 = float3(cbv_f(a980, 0x740u), cbv_f(a980, 0x744u), cbv_f(a980, 0x748u));   // s60..s62
@@ -1943,12 +1960,9 @@ void light_one(uint L)
         og = lmul(og, q);
         P float ia = lmul(asfloat(0x3da2f983u), att);             // 0x47d4
         og = lmul(asfloat(0x3da2f983u), og);
-        accI.x = mad(ia, fx, accI.x);                             // 0x47e4
-        accI.y = mad(ia, fy, accI.y);
-        accI.z = mad(ia, fz, accI.z);
-        accP.x = mad(hx, og, accP.x);                             // 0x47f0
-        accP.y = mad(hy, og, accP.y);
-        accP.z = mad(hz, og, accP.z);
+        float3 nI = float3(mad(ia, fx, accI.x), mad(ia, fy, accI.y), mad(ia, fz, accI.z));   // 0x47e4
+        float3 nP = float3(mad(hx, og, accP.x), mad(hy, og, accP.y), mad(hz, og, accP.z));   // 0x47f0
+        if (all(isfinite(nI)) && all(isfinite(nP))) { accI = nI; accP = nP; }              // header
     }
 }
 
@@ -1961,7 +1975,7 @@ int slice_of(float t)
     P float k = lmul(asfloat(0x42880000u), d250);
     P float x = sat(lmul(t, r));
     x = mad(x, d254, 1.0f);
-    x = log2(x);
+    x = log2(max(x, 1e-30f));                                     // max: header
     x = lmul(k, x);
     return int(x);
 }
@@ -1970,13 +1984,15 @@ int slice_of(float t)
 // 0x4d18-0x4d6c, 0x5158-0x51b4, 0x55f8-0x5654): the loop stops at z == top, z >= top.
 void store_slices(int lo, int top, float3 sumS, float3 sumT, float count, uint fx, uint fy)
 {
-    if (lo > top) return;
+    int z = max(lo, 0);                                           // header: values that are not finite
+    if (z > top || !(count > 0.0f)) return;
     P float r = rcp_c(count);
     P float3 aS = float3(lmul(sumS.x, r), lmul(sumS.y, r), lmul(sumS.z, r));
     P float3 aT = float3(lmul(sumT.x, r), lmul(sumT.y, r), lmul(sumT.z, r));
+    aS = select(isfinite(aS), aS, 0.0f);
+    aT = select(isfinite(aT), aT, 1.0f);
     RWTexture3D<float4> v1e0 = ResourceDescriptorHeap[sB_1e0];
     RWTexture3D<float4> v200 = ResourceDescriptorHeap[sB_200];
-    int z = lo;
     for (;;) {
         v1e0[uint3(fx, fy, uint(z))] = float4(aS, 0.0f);
         v200[uint3(fx, fy, uint(z))] = float4(aT, 0.0f);
@@ -2588,10 +2604,15 @@ void run_copy(bool inc, uint lx, uint ly)
         RWTexture2D<float4> o1c0 = ResourceDescriptorHeap[sB_1c0];
         RWTexture2D<float4> o220 = ResourceDescriptorHeap[sB_220];
         bool none = 0.0f == fmax_c(K.o19, K.o20);                 // 0x567c, 0x5684
-        o260[uint2(K.px, K.py)] = float4(lmul(a120_4, S.x), lmul(a120_4, S.y), lmul(a120_4, S.z), 0.0f);   // 0x56a8
-        o240[uint2(K.px, K.py)] = float4(none ? 0.0f : T.x, none ? 0.0f : T.y, none ? 0.0f : T.z, 1.0f);   // 0x56c4
-        o1c0[uint2(K.px, K.py)] = float4(D, 0.0f, 0.0f, 0.0f);    // 0x56e8
-        o220[uint2(K.px, K.py)] = float4(lmul(a120_4, F.x), lmul(a120_4, F.y), lmul(a120_4, F.z), 0.0f);   // 0x5708
+        // Values that are not finite as the header says; the rest as the console stores them.
+        float3 so = float3(lmul(a120_4, S.x), lmul(a120_4, S.y), lmul(a120_4, S.z));
+        float3 to = select(isfinite(T), T, 1.0f);
+        float3 fo = float3(lmul(a120_4, F.x), lmul(a120_4, F.y), lmul(a120_4, F.z));
+        float dout = !isnan(D) ? D : (!isnan(K.z21) ? K.z21 : 0.0f);
+        o260[uint2(K.px, K.py)] = float4(select(isfinite(so), so, 0.0f), 0.0f);   // 0x56a8
+        o240[uint2(K.px, K.py)] = float4(none ? 0.0f : to.x, none ? 0.0f : to.y, none ? 0.0f : to.z, 1.0f);   // 0x56c4
+        o1c0[uint2(K.px, K.py)] = float4(dout, 0.0f, 0.0f, 0.0f); // 0x56e8
+        o220[uint2(K.px, K.py)] = float4(select(isfinite(fo), fo, 0.0f), 0.0f);   // 0x5708
     }
 }
 
