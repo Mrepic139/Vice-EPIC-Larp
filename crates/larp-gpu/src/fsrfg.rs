@@ -15,7 +15,10 @@
 //! A frame of the title's is given to it by three calls, in the order FSR 4
 //! requires (`frame-interpolation-ml.md`, "Call order"), all recorded at the
 //! title's present on [`crate::dlssfg`]'s list, on the graphics queue
-//! (no asynchronous work): the configuration; the preparation, with the
+//! (or, with `LARP_FG_ASYNC`, on a compute list of its own queue, behind
+//! the graphics queue's copies of the inputs: `crate::dlssfg::fg_async`;
+//! under AMD's swap chain that switch is the swap chain's own asynchronous
+//! workloads instead, [`ASYNC_WORKLOADS`]): the configuration; the preparation, with the
 //! frame's depth, motion vectors, jitter and camera, as the title gives
 //! them to its own FidelityFX upscaler; and the generation, with the
 //! title's picture in and the frame before it out. The three name one
@@ -75,6 +78,12 @@ const HIGH_DYNAMIC_RANGE: u32 = 1 << 5;
 
 /// `FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY`.
 const NO_SWAP_CHAIN: u32 = 1 << 3;
+
+/// `FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT` (ffx_framegeneration.h):
+/// a context made with it may generate on a compute queue of AMD's swap
+/// chain's own, where its configuration allows it (`allowAsyncWorkloads`,
+/// [`Frame::allow_async`]; `crate::dlssfg::fg_async`).
+pub(crate) const ASYNC_WORKLOADS: u32 = 1 << 0;
 
 /// `FFX_FRAMEGENERATION_VERSION`: the headers these descriptions are from
 /// (4.0.2).

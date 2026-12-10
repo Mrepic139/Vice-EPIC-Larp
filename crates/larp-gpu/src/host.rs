@@ -10588,6 +10588,9 @@ impl Host {
             crate::cardzones::sending(self, queue);
             // SAFETY: closed lists and our queue.
             self.with_queue(queue, |q| unsafe { q.ExecuteCommandLists(lists) });
+            if queue == crate::queues::GRAPHICS {
+                crate::dlssfg::title_lists(lists.len());
+            }
         }
         #[cfg(feature = "diagnostics")]
         {
@@ -10623,6 +10626,9 @@ impl Host {
             crate::cardzones::sending(self, queue);
             // SAFETY: closed lists and our queue.
             self.with_queue(queue, |q| unsafe { q.ExecuteCommandLists(&lists[start..end]) });
+            if queue == crate::queues::GRAPHICS {
+                crate::dlssfg::title_lists(end - start);
+            }
             marks.push(self.signal(submitted, queue)?);
             crate::queues::marked(queue);
             start = end;
@@ -11035,6 +11041,23 @@ impl Host {
         })?;
         self.card_sent(crate::queues::GRAPHICS);
         Ok(())
+    }
+
+    /// The graphics queue waits for `fence`, of frame generation's own
+    /// compute queue (`LARP_FG_ASYNC`, `crate::dlssfg`), to reach `value`
+    /// before it runs what is sent to it from here on. (From sanzaru-js's
+    /// BedLarp.)
+    pub(crate) fn wait_own(&self, fence: &ID3D12Fence, value: u64) {
+        // SAFETY: a plain query.
+        if unsafe { fence.GetCompletedValue() } >= value {
+            return;
+        }
+        // SAFETY: our queue and the caller's fence, at a value a queue of
+        // the caller's signals.
+        let waited = self.with_queue(crate::queues::GRAPHICS, |queue| unsafe { queue.Wait(fence, value) });
+        if let Err(e) = waited {
+            tracing::warn!(error = %e, "frame generation: the graphics queue could not be told to wait for its compute queue");
+        }
     }
 
     /// Sends `list`, a closed list of ours (the present's copy), as a
