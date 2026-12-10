@@ -72,6 +72,16 @@ Discord busy in the background no longer slows the game's streaming. With
 frame generation, only V2's pacer presents: the game never waits on a
 generated picture's present, and pictures are timed to a fraction of a
 millisecond (Windows' millisecond timers left 1-2 ms of jitter at 120 fps).
+Compressed textures unpack about 1.6x faster on CPUs with AVX2 (every Ryzen
+and every Intel Core since 2013), with byte-identical output, so your saved
+texture store stays valid and nothing is unpacked again.
+
+Farther detail: F10 -> Textures tab -> Object detail distance (1.5 or 2) now
+sticks. Before, the game put it back to 1.0 at every start, so far
+buildings kept the default detail whatever the menu said. Higher values
+draw more of the city in full detail, at some GPU cost: try 1.5 first
+and watch the fps panel.
+
 Two optional switches in F10: Problems -> Pipeline wait (4 or 8 ms) stops
 the hitch when a never-seen effect first appears, at the cost of that one
 object missing for a frame; Frames -> Motion blur off (or a shorter blur
