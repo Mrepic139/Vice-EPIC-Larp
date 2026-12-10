@@ -65,6 +65,19 @@ settings would cost quality for nothing. A run that compiled many shaders
 (the first after an update, or a new driver) says so: its stutters are the
 compiles, which the next run finds cached.
 
+Smooth at speed (driving or flying fast): streamed textures are now
+unpacked on a thread of V2's own instead of the game's, and the process
+runs above normal priority (Windows' power throttling off), so a browser or
+Discord busy in the background no longer slows the game's streaming. With
+frame generation, only V2's pacer presents: the game never waits on a
+generated picture's present, and pictures are timed to a fraction of a
+millisecond (Windows' millisecond timers left 1-2 ms of jitter at 120 fps).
+Two optional switches in F10: Problems -> Pipeline wait (4 or 8 ms) stops
+the hitch when a never-seen effect first appears, at the cost of that one
+object missing for a frame; Frames -> Motion blur off (or a shorter blur
+limit) keeps fast driving sharp, at no fps cost. None of this recompiles
+shaders.
+
 Ray tracing
 -----------
 V2 ray traces on cards with DXR tier 1.1 (RX 6000 and newer, RTX 20 and
