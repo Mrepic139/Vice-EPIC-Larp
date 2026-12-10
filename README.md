@@ -30,7 +30,7 @@ here, not upstream.
 2. Download the `larpcity-v2-<commit>` artifact from this repository's **Actions** tab (the latest green **CI** run on `main`) and copy its contents over `Larp\`: `LarpCity.exe` to the root, `bin\larp.exe` and `bin\shader-replace\` into `bin\`. Keep `cache\` and `data\`.
 3. Run `Larp\LarpCity.exe`, browse to the folder with `game_scarlett_master.exe`, press **Use recommended settings**, then **PLAY**.
 
-The `.bat` launchers keep working; [docs/v2/README-LarpCity-V2.txt](docs/v2/README-LarpCity-V2.txt) is the readme that ships in the artifact.
+The `.bat` launchers keep working; [docs/v2/README-LarpCity-V2.txt](docs/v2/README-LarpCity-V2.txt) is the readme that ships in the artifact. What is proven in code and CI versus what you measure on your own card (the over-60-fps frame-clock tests, the AMD fixes) is recorded in [docs/v2/verification.md](docs/v2/verification.md).
 
 ### Build it yourself
 
