@@ -954,6 +954,14 @@ fn unused(s: &State, opt: &super::Opt) -> bool {
 /// The render size of a value of the render scale or of the upscaler's mode,
 /// after its name: "2/3 · 1280 × 720".
 fn with_size(s: &State, opt: &super::Opt, pick: Option<usize>, text: String) -> String {
+    if opt.def.key == "frame_generation" {
+        let asked = pick.and_then(|i| opt.def.choices.get(i)).map_or(0, |c| c.value as u32);
+        let offered = larp_gpu::dlssfg::offered().ok().map(|(g, most)| (g.name(), most));
+        return match fg_runs_note(asked, offered) {
+            Some(note) => format!("{text} · {note}"),
+            None => text,
+        };
+    }
     let (w, h) = output_size(s);
     let size = match opt.def.key {
         "scaling_mode" => {
@@ -981,6 +989,15 @@ fn with_size(s: &State, opt: &super::Opt, pick: Option<usize>, text: String) -> 
         Some((a, b)) => format!("{text} · {a} × {b}"),
         None => text,
     }
+}
+
+/// The note after a frame-generation value its generator cannot make in
+/// full: "FSR runs 2x" for 4x asked of FSR, which makes one picture to each
+/// of the title's (`offered`: the generator's name and most, as
+/// `larp_gpu::dlssfg::offered` says them). None for a value it makes.
+fn fg_runs_note(asked: u32, offered: Option<(&str, u32)>) -> Option<String> {
+    let (name, most) = offered?;
+    (most > 0 && asked > most).then(|| larp_core::i18n::format("status.fg_runs", &[&name, &(most + 1)]))
 }
 
 /// Shows the menu as it stands in the new look, from the next present on.
@@ -1762,6 +1779,21 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_generation_value_above_the_generators_most_says_what_runs() {
+        // FSR makes one picture to each (most 1): 3x to 6x run as 2x.
+        for asked in 2..=5 {
+            let note = fg_runs_note(asked, Some(("FSR", 1))).expect("capped values are noted");
+            assert!(note.contains("FSR") && note.contains("2x"), "{note}");
+        }
+        // Values it makes, off, or no frame generation offered: nothing added.
+        assert_eq!(fg_runs_note(1, Some(("FSR", 1))), None);
+        assert_eq!(fg_runs_note(0, Some(("FSR", 1))), None);
+        assert_eq!(fg_runs_note(5, Some(("MVFG", 5))), None);
+        assert_eq!(fg_runs_note(4, None), None);
+        assert_eq!(fg_runs_note(3, Some(("DLSS", 0))), None);
+    }
 
     #[test]
     fn untested_tabs() {

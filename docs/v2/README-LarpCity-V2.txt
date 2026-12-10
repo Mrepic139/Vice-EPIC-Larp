@@ -35,7 +35,11 @@ Over 60 fps
 Graphics page -> Frame-rate cap: 90 to 240, or Uncapped. V2's frame clock
 follows the cap and the game is offered 120 Hz and your display's refresh.
 The game was made for 30/60: if physics or animation act up, go back to 60.
-FSR frame generation (2x) on top gives smooth 120+ on an RX 9070.
+Frame generation on top puts generated pictures between the game's own.
+AMD's FSR makes one to each (2x): 3x to 6x asked of FSR run as 2x, and
+the menu row says so ("4x · FSR runs 2x"). For 3x to 6x on an AMD card,
+set Frame generator to MVFG, V2's own generator (any card). Generated
+pictures smooth motion; they do not lower input lag.
 
 Your real numbers: every run's frame times are measured. When the game
 closes, the launcher shows "Last run" on the Play page: average fps, the

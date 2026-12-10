@@ -799,7 +799,7 @@ impl App {
                     ui,
                     Icon::Warn,
                     WARN,
-                    "Above 60 is past what the game was made for. V2's frame clock and display modes follow the cap; if physics or animation act up, go back to 60. Pair it with frame generation for smooth 120+.",
+                    "Above 60 is past what the game was made for. V2's frame clock and display modes follow the cap; if physics or animation act up, go back to 60. Frame generation on top smooths motion further (FSR makes 2x; MVFG up to 6x).",
                 );
             }
             divider(ui);

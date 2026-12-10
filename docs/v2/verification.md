@@ -41,7 +41,7 @@ none is claimed. The pipeline is proven to admit and apply >60 / uncapped
 intervals; the frames themselves are yours to clock on the card.
 
 To capture it: set the Graphics-page cap to 120, 240 or Uncapped (and FSR
-frame-gen 2x for the smooth 120+ path), play, close the game. The launcher's
+frame-gen 2x on top if wanted), play, close the game. The launcher's
 Play page then shows **Last run**: average fps, 99th-percentile frame time and
 1 % low (and about how many frames reached the screen with frame
 generation). `logs\play.log` has the full `frame times over the whole run`

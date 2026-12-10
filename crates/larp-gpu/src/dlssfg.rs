@@ -300,7 +300,25 @@ pub fn offered() -> Result<(Generator, u32), String> {
 /// generated: `count` within what [`offered`] says, 0 where it offers none.
 pub fn ask(count: u32) -> u32 {
     ASKED.store(count.min(MOST_GENERATED), Relaxed);
-    wanted().1
+    let (generator, runs) = wanted();
+    // Said once a change: a count above what the generator makes runs as
+    // its most (FSR's 4x is 2x), which the menu's row and status line say.
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let asked = asked();
+    if runs > 0 && asked > runs {
+        let key = (generator.index() as u32 + 1) << 16 | asked << 8 | runs;
+        if SAID.swap(key, Relaxed) != key {
+            tracing::info!(
+                generator = generator.name(),
+                asked = format_args!("{}x", asked + 1),
+                runs = format_args!("{}x", runs + 1),
+                "frame generation: asked for more pictures than the generator makes; it makes its most"
+            );
+        }
+    } else {
+        SAID.store(0, Relaxed);
+    }
+    runs
 }
 
 /// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 DittoSR; `None`: the
@@ -349,6 +367,10 @@ pub fn status() -> String {
     if asked > most {
         said.push(' ');
         said.push_str(&larp_core::i18n::format("status.fg_most", &[&(most + 1)]));
+        if points_to_mvfg(generator, most, offered_by(Generator::Mvfg).ok()) {
+            said.push(' ');
+            said.push_str(larp_core::i18n::text("status.fg_more_mvfg"));
+        }
     }
     if generator == Generator::Dlss
         && let Some(note) = crate::mfg::status_note()
@@ -357,6 +379,30 @@ pub fn status() -> String {
         said.push_str(&note);
     }
     said
+}
+
+/// Whether a count asked above what `generator` makes (`most`) is better
+/// asked of MVFG: FSR and DittoSR make one picture to each of the title's
+/// (3x to 6x run as 2x), MVFG up to five where it is offered (`mvfg_most`).
+fn points_to_mvfg(generator: Generator, most: u32, mvfg_most: Option<u32>) -> bool {
+    matches!(generator, Generator::Fsr | Generator::Ditto) && mvfg_most.is_some_and(|m| m > most)
+}
+
+#[cfg(test)]
+mod mvfg_hint_tests {
+    use super::*;
+
+    #[test]
+    fn fsr_and_dittosr_asked_above_two_point_to_mvfg_only_where_it_makes_more() {
+        assert!(points_to_mvfg(Generator::Fsr, FSR_MOST, Some(5)));
+        assert!(points_to_mvfg(Generator::Ditto, FSR_MOST, Some(5)));
+        // MVFG not offered in this run (or no more than FSR): nothing to point to.
+        assert!(!points_to_mvfg(Generator::Fsr, FSR_MOST, None));
+        assert!(!points_to_mvfg(Generator::Fsr, FSR_MOST, Some(1)));
+        // DLSS's own most depends on the card; it is not pointed elsewhere.
+        assert!(!points_to_mvfg(Generator::Dlss, 1, Some(5)));
+        assert!(!points_to_mvfg(Generator::Mvfg, 5, Some(5)));
+    }
 }
 
 /// The version of FSR frame generation that runs: the one AMD's runtime
