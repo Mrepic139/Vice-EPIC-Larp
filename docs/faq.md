@@ -84,9 +84,7 @@ If you'd rather not run a prebuilt `.exe`, [build it from source](../README.md#b
 ---
 
 ### 10. Can I disable lens flares or the vignette effect?
-No setting is confirmed to turn either off. The **Untested** option **Lens flare resolution shift** (`lens_flares_screen_res_div_exponent`, `0`–`4`) only lowers the resolution of lens flares, and it is not a verified fix for HDR or frame-generation artifacts.
-
-To report such an artifact, include your Larp build, GPU and driver, HDR state and frame-generation mode, and say whether it goes away with HDR or frame generation off.
+Yes, on game build 1.0.2.1. The `F10` menu has a **Vignette** row (`vignette` in `settings.ini`, `LARP_VIGNETTE=0`) that leaves out the darkened corners and edges, and experimental **Lens flares** (`lens_flares`, `LARP_LENS_FLARES=0`) and **Film grain** (`film_grain`, `LARP_FILM_GRAIN=0`) rows; the last two are not yet confirmed in game. Each is on by default (the title's own look) and changes while playing. **Motion blur** has its own rows (`motion_blur`, `motion_blur_limit`, `motion_blur_scale`). There is no switch yet for depth of field or chromatic aberration. The **Untested** option **Lens flare resolution shift** (`lens_flares_screen_res_div_exponent`, values `0`–`4`) is a resolution control, not an on/off switch. For a useful bug report, include the Larp build, GPU/driver, HDR state, frame-generation mode, and a comparison with the row at its default.
 
 ---
 
