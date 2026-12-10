@@ -6,9 +6,78 @@ applied, and ships the result as `mods\Kerosene.asi`. ViceHook.dll and the `Kero
 Kerosene's release (launcher: Get Kerosene). The menu, its pages and its look are Kerosene's, unchanged: GG Mod stays
 on F9.
 
-In game, Menu Settings shows the version as `v0.10.1-alpha+LarpCity.1`.
+In game, Menu Settings shows the version as `v0.10.1-alpha+LarpCity.2`.
 
-## What is fixed
+## New in LarpCity.2
+
+### Every weapon (Weapons page)
+
+- **Give Every Weapon** (Weapons > Give Weapons, first row; press it twice within 3 s). Gives every weapon in the
+  lists to your character, one at a time, with full ammo. That includes the hidden and odd ones: Easter Egg,
+  Wheee Disc, Coil, the sports balls, golf clubs and tools. Each category page has its own **Give All <category>**.
+  - The list is Kerosene's own: 289 weapon hashes generated from the game's English weapon text table, plus any lines
+    you add to `Kerosene\weapons.txt`. Only hashes the running game says are weapons (`IS_WEAPON_VALID`) are listed or
+    given, whatever their category. Nothing is guessed.
+  - The weapons go into the inventory with the game's "store" landing, so nothing is equipped, thrown or dropped.
+    Your body still carries only 2 long guns, 2 handguns, a melee weapon and a throwable, and the weapon wheel shows
+    only those. Put the others in your hands from Loadouts or a weapon's own row.
+  - What you already have is skipped. Whatever the game refuses is counted, named in the log and reported at the
+    end. Five refusals in a row stop it.
+  - This gives weapons; it does not **unlock** them. The game has no native that sets its shop unlock flags (the
+    unlock natives only read them), so the shops still show what the story has unlocked.
+- **Search Weapons** (Weapons > Give Weapons): finds any weapon by part of its name (English or the selected
+  language) or by its hash.
+- **`Kerosene\weapons.txt` is read.** The file always said "Add lines to add weapons", but Kerosene never read it.
+  - Lines of the form `0xHASH|Name` now add a weapon or rename one; a line that isn't a hash is skipped.
+  - Menu Settings > Reload Data Files reads the file again.
+- **Weapon Tint** (Weapons, EXP: not checked in game yet). Puts the tint you pick on the weapon in your hands, and
+  again whenever you draw another.
+  - It is visual only. The game has no weapon tint setter, so Kerosene uses the general object tint
+    (`SET_OBJECT_TINT_INDEX`) on the weapon's object. The weapon's own record and the shops keep their tint.
+  - How many tints a weapon has isn't known; a tint it doesn't have changes nothing. **Tint Now** shows the tint the
+    game reports, and the log says whether a tint took.
+  - Off puts the weapon's own tint back.
+- **Attachments are not possible**, and the Weapons page says so (N/A row).
+  - The game's attachments are items of its catalog's `weapon_mod` class, but no native in this build attaches one.
+  - Kerosene has no list of their ids, and LarpCity doesn't invent ids, so it can't give them as items either.
+
+### Clothing (Wardrobe)
+
+- **Search All Clothing / Search Hair & Body**, at the top of Wardrobe > Clothing and Hair & Body.
+  - It searches every category at once: part of a name, a colour, or an item id. Results are capped at 300 rows.
+  - It works for Jason and Lucia, for a model you became in Peds, and for an NPC (NPC Inspector > Clothing).
+- **Random Look** (Character Looks): one of the model's own looks, never the one Kerosene put on last.
+- What "everything wearable" means, honestly:
+  - Kerosene's Wardrobe already lists the game's whole clothing catalog: 6,311 items in 43 categories, Outfits &
+    Uniforms included, taken from the game's own catalog. Wardrobe Items Only is off by default, and Both Genders
+    lists the other body's pieces too.
+  - For Jason and Lucia, selecting a piece they don't own adds it to their wardrobe. When the game refuses to add
+    it, the piece is put on the live character only, and a later wardrobe change can take it off.
+  - Shop ownership flags aren't changed.
+
+### Bugs fixed
+
+- **The gun modes hit your own vehicle.** Shooting from a vehicle, the aim line from the camera ran through your
+  own car. The Force Gun pushed it, the Teleport Gun put you on its roof, and explosive rounds hit it. Now the
+  line leaves the vehicle you're in out, and the gun modes never act on it.
+- **Turn Everything Off and Unload Kerosene left a lot on.** They didn't touch:
+  - the weapon options (Infinite Ammo, No Reload, Impact Effect, One-Hit Kills);
+  - the vehicle options (Indestructible, Auto Repair, Infinite Fuel, Engine Power, Top Speed Boost);
+  - Stay Undressed.
+
+  After Unload, the game also kept the bottomless magazine that No Reload had set. Both now switch all of these off.
+- **Indestructible stayed on cars you had left.** Turning it off only made the car you were in damageable again.
+  Now it is undone on every car it was on that still exists.
+- **Top Speed Boost stayed on cars you had left.** Setting it back to 0 left the boost on them, and getting back into
+  one didn't remove it. Now it comes off all of them.
+- **Untranslated category names.** Give Weapons' category rows weren't translated (the category pages' titles were).
+- **Stale tests.** Kerosene's simulator tests still expected F5 as the larp menu key. They now check F3, that F2 and
+  F5 to F10 can't be hotkeys, that F5 doesn't open the menu, and that Page Down is the waypoint key.
+
+All the hotkeys stay as they were: F3 menu, Home clean recording mode, F4 ghost, End noclip, F12 first person,
+Page Down waypoint. LarpCity.2 adds no hotkey and no settings.ini key.
+
+## What is fixed (LarpCity.1)
 
 - **Ammo that sticks.** Infinite Ammo and Refill All Ammo gave nothing to a weapon whose ammo type read 0, asked for
   9999 rounds when the game's maximum didn't read (more than some weapons hold, which the game can refuse), and never
@@ -30,8 +99,10 @@ In game, Menu Settings shows the version as `v0.10.1-alpha+LarpCity.1`.
 - **Model Changer** (issue #41): after you become another ped, Kerosene says that the phone, shops and missions need
   your own character (Peds > Restore Original Character), before one of them breaks.
 
-None of this could be play-tested where it was written: it is built from source and checked by a compiler. Kerosene
-writes through ViceHook's log (`ViceHook.log`, lines starting `[Kerosene]`), which says what each fix did in your game.
+None of this could be play-tested where it was written. It is built from source, checked by a compiler, and run
+against Kerosene's own simulator (a fake game on Linux that checks every native call against the native list).
+Kerosene writes through ViceHook's log (`ViceHook.log`, lines starting `[Kerosene]`), which says what each fix did in
+your game.
 
 ## Build it yourself
 

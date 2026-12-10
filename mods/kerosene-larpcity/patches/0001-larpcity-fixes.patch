@@ -37,10 +37,18 @@ index 9b0df68..1d74f8c 100644
  int autoHotkey(Hotkey h);                   // the automatic key on this emulator
  const char* hotkeyLabel(Hotkey h);          // "Open / Close Menu"
 diff --git a/src/kerosene.h b/src/kerosene.h
-index 169a4e6..90c1973 100644
+index 169a4e6..0003233 100644
 --- a/src/kerosene.h
 +++ b/src/kerosene.h
-@@ -324,6 +324,7 @@ void load();
+@@ -242,6 +242,7 @@ int buildOptions();
+ void tick(double now);
+ std::string placementProbe(const std::string& model);  // lab vplace: model dimensions, the nearest road node, the spot a spawn would take
+ float baseHeight(const Entity& v);  // its origin's height above its wheels' base (the model's own size; 1 m when unknown)
++void reset();  // Turn Everything Off / Unload: Indestructible, Auto Repair, Infinite Fuel, Engine Power, Top Speed Boost off (LarpCity)
+ }  // namespace vehicles
+ namespace peds {
+ int buildMenu();
+@@ -324,6 +325,7 @@ void load();
  void rememberSpot();  // call right before a teleport of the player: Undo Last Teleport comes back here
  void undo();          // Undo Last Teleport
  void forgetLastSpot();  // the teleport didn't happen after all (you were put back): drop its undo entry
@@ -48,6 +56,31 @@ index 169a4e6..90c1973 100644
  }  // namespace bookmarks
  // Teleports that land you safely (teleport.cpp): you're held still while the spot's collision streams in, put on the
  // ground (or the water surface), and watched for a moment in case you sink through. Everything that crosses the map
+@@ -370,6 +372,8 @@ void testImpact(int mode);
+ std::string giveWithFit(uint32_t weapon, int mode);  // lab wfit: one give with an explicit landing mode (0 keep, 1 swap, 2 store)
+ std::string loadoutState();                         // lab loadout: what you carry, by kind and carry class
+ std::string carryState(const std::string& arg);     // lab carry [on|off]
++void reset();       // Turn Everything Off / Unload: infinite ammo, no reload (the magazine back to normal), gun modes, tint off
++void reloadData();  // Reload Data Files: Kerosene\weapons.txt is read again
+ }
+ // Weapon carry limits and classes (carry.cpp): the game's 2 long guns / 2 handguns / 1 melee. Raising the limits is lab research only.
+ namespace carry {
+@@ -390,6 +394,7 @@ bool load(const Ped& p, Contents* out, std::string* why, int who = -1); // what
+ int equip(int inv, const uint64_t guid[2], bool on, uint32_t reason = 0);                  // put on / take off an owned item
+ int buildMenu();
+ void tick(double now);
++void effectsOff();           // Turn Everything Off / Unload Kerosene: Stay Undressed off for you and every NPC (LarpCity)
+ void testWear(uint32_t id);  // lab: the menu's wear path
+ void testRemove(uint32_t id);  // the menu's take-off path (simulator)
+ // Clothing for any ped (0.10.0, GitHub issue #1): the Ped Clothing page, and whose clothes it changes.
+@@ -408,6 +413,7 @@ void testPedWearOutfit(const Ped& p, int slot);
+ void testDressLikeMe(const Ped& p);
+ int testPedState(const Ped& p, int what);  // 0 saved pieces (-1 none), 1 pieces Kerosene put on, 2 peds with state
+ void testPedLook(const Ped& p, int index);  // Character Looks: look `index` of its model on the ped (posts the job)
++void testPedRandomLook(const Ped& p);       // Random Look on the ped (LarpCity; posts the job)
+ // Saved NPCs (Peds, 0.10.1): people saved with their model and exact outfit, the Outfits way, in Kerosene\saved_npcs.ini.
+ constexpr int kSavedNpcs = 20;
+ bool saveNpc(const Ped& p, int slot, std::string* what);  // worker fiber (waits); slot 1..20; what: who and what was saved, or why not
 diff --git a/src/main.cpp b/src/main.cpp
 index 22d0dac..db5d0ca 100644
 --- a/src/main.cpp
@@ -76,7 +109,7 @@ index 738e3d9..64d58f2 100644
  
  void become(uint64_t key, const std::string& label) {
 diff --git a/src/settings.cpp b/src/settings.cpp
-index 1d633da..6557972 100644
+index 1d633da..1e0487c 100644
 --- a/src/settings.cpp
 +++ b/src/settings.cpp
 @@ -109,10 +109,10 @@ void save() {
@@ -94,7 +127,45 @@ index 1d633da..6557972 100644
  }
  
  int buildMenu() {
-@@ -246,19 +246,20 @@ int buildMenu() {
+@@ -152,14 +152,15 @@ int buildMenu() {
+                 "For OBS: while the menu is closed, Kerosene draws nothing (no marker, freecam bar or notifications). Hotkey: see Hotkeys.")
+         .link("Hotkeys", keysM, "The keys that open the menu, toggle clean recording, Ghost Observer, Noclip and First Person. Press one, then the new key.")
+         .link("Diagnostics", diag, "What this game build supports, checked live.")
+-        .action("Reload Data Files", "Re-read vehicles.txt, peds.txt, bookmarks.txt and locations.txt from the Kerosene folder.", [] {
++        .action("Reload Data Files", "Re-read vehicles.txt, peds.txt, weapons.txt, bookmarks.txt and locations.txt from the Kerosene folder.", [] {
+             models::load();
+             bookmarks::load();
+             locations::load();
++            weapons::reloadData();  // LarpCity: weapons.txt is read now (the next Weapons page checks the list again)
+             util::notify("Data files reloaded");
+             addons::event(KEROSENE_EVENT_DATA_RELOADED);
+         })
+-        .action("Turn Everything Off", "Switch off every Kerosene effect: player, world, visuals, NPC, freecam, noclip.", [] {
++        .action("Turn Everything Off", "Switch off every Kerosene effect: player, weapons, vehicle, world, visuals, NPC, Stay Undressed, freecam, noclip.", [] {
+             freecam::ghost(false);
+             freecam::setActive(false);
+             noclip::off();
+@@ -168,6 +169,9 @@ int buildMenu() {
+             world::reset();
+             visuals::reset();
+             npc::reset();
++            weapons::reset();     // LarpCity: weapon and vehicle options and Stay Undressed were left on
++            vehicles::reset();
++            wardrobe::effectsOff();
+             util::notify("All Kerosene effects off");
+             addons::event(KEROSENE_EVENT_EFFECTS_OFF);
+         })
+@@ -188,6 +192,9 @@ int buildMenu() {
+             world::reset();
+             visuals::reset();
+             npc::reset();
++            weapons::reset();     // LarpCity: No Reload's bottomless magazine stayed on after Unload
++            vehicles::reset();
++            wardrobe::effectsOff();
+             bodyshape::off();
+             addons::shutdown();
+             ui::close();
+@@ -246,19 +253,20 @@ int buildMenu() {
                  });
          }
          m.action("Reset Hotkeys", "Back to automatic: F7 / F8 / F9 / F11 / F5 under VIctory, F6 / F10 / F9 / F11 / F5 under darner (it uses F7 and F8), "
@@ -198,8 +269,141 @@ index 2b516af..f91b5b4 100644
          return true;
      }
      return false;
+diff --git a/src/vehicles.cpp b/src/vehicles.cpp
+index a9f2f86..5b1e4df 100644
+--- a/src/vehicles.cpp
++++ b/src/vehicles.cpp
+@@ -54,6 +54,59 @@ const float kPower[] = {1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 10.0f, 25.0f, 50.0f};
+ const char* const kPowerNames[] = {"x1 (stock)", "x1.5", "x2", "x3", "x5", "x10", "x25", "x50"};
+ int g_rgb[6] = {255, 62, 165, 46, 230, 255};  // primary R G B, secondary R G B (kept for when a setter exists)
+ 
++// LarpCity: the vehicles Indestructible and Top Speed Boost changed. Switching Indestructible off made only the vehicle
++// you were in damageable again (every car you'd left stayed invincible), and a car you'd left kept its boost after the
++// slider went back to 0 (getting back in didn't take it off: it was applied once per vehicle, never undone). Now each
++// change is remembered, and undone on every one of them that still exists. At most kTouchedMax (the oldest goes).
++struct Touched { Vehicle v; bool god = false; int top = 0; };
++std::vector<Touched> g_touched;
++constexpr size_t kTouchedMax = 64;
++Touched* findTouched(const Vehicle& v) {
++    for (Touched& t : g_touched) if (t.v == v) return &t;
++    return nullptr;
++}
++Touched& touch(const Vehicle& v) {
++    if (Touched* t = findTouched(v)) return *t;
++    if (g_touched.size() >= kTouchedMax) g_touched.erase(g_touched.begin());
++    g_touched.push_back(Touched{v});
++    return g_touched.back();
++}
++void applyGod(const Vehicle& v, bool on) {
++    ENTITY::SET_ENTITY_INVINCIBLE(v, on ? TRUE : FALSE);
++    VEHICLE::SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED(v, on ? FALSE : TRUE);
++    VEHICLE::SET_VEHICLE_TYRES_CAN_BURST(v, on ? FALSE : TRUE);
++}
++void setGod(const Vehicle& v, bool on) { applyGod(v, on); touch(v).god = on; }
++void setTop(const Vehicle& v, int percent) { VEHICLE::MODIFY_VEHICLE_TOP_SPEED(v, float(percent)); touch(v).top = percent; }
++void forgetUntouched() {
++    g_touched.erase(std::remove_if(g_touched.begin(), g_touched.end(), [](const Touched& t) { return (!t.god && !t.top) || !game::exists(t.v); }),
++                    g_touched.end());
++}
++// Indestructible off: the vehicle you're in (as before) and every other one it made invincible.
++void godOff() {
++    const Vehicle cur = game::vehicle();
++    if (cur.valid()) setGod(cur, false);
++    int n = 0;
++    for (Touched& t : g_touched)
++        if (t.god && t.v != cur) {
++            if (game::exists(t.v)) applyGod(t.v, false), ++n;
++            t.god = false;
++        }
++    forgetUntouched();
++    if (n) util::log("vehicles: indestructible off on %d more vehicle%s you'd left", n, n == 1 ? "" : "s");
++}
++// Top Speed Boost back to 0: the boost off every vehicle that has one.
++void topOff() {
++    int n = 0;
++    for (Touched& t : g_touched)
++        if (t.top) {
++            if (game::exists(t.v)) VEHICLE::MODIFY_VEHICLE_TOP_SPEED(t.v, 0.f), ++n;
++            t.top = 0;
++        }
++    forgetUntouched();
++    if (n) util::log("vehicles: top speed boost off on %d vehicle%s", n, n == 1 ? "" : "s");
++}
++
+ bool shown(const models::Model& m) { return m.state >= 0 || g_showRejected; }
+ 
+ std::string modelDesc(const models::Model& m) {
+@@ -764,13 +817,9 @@ int buildOptions() {
+         })
+         .toggle("Infinite Fuel", &vfuel::infinite(), "The vehicle you're in never runs out of fuel: its tank is kept full "
+                 "(any vehicle you get into while this is on). Off: it burns fuel again from where it is.")
+-        .toggle("Indestructible", &g_god, "Your vehicle can't be damaged and its tyres can't burst.", [] {
+-            Vehicle v = game::vehicle();
+-            if (!g_god && v.valid()) {
+-                ENTITY::SET_ENTITY_INVINCIBLE(v, FALSE);
+-                VEHICLE::SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED(v, TRUE);
+-                VEHICLE::SET_VEHICLE_TYRES_CAN_BURST(v, TRUE);
+-            }
++        .toggle("Indestructible", &g_god, "Your vehicle can't be damaged and its tyres can't burst. Off: every vehicle it was on "
++                "(the ones you got out of too) can be damaged again.", [] {
++            if (!g_god) godOff();
+         })
+         .list("Engine Power", &g_power, powers, "Engine power multiplier, held every frame while you drive.", [] {
+             Vehicle v = game::vehicle();
+@@ -780,7 +829,8 @@ int buildOptions() {
+                  "Raises the top speed by this percentage, in every vehicle you get into (checked in game with the "
+                  "Speedometer's peak speed).", [] {
+             Vehicle v = game::vehicle();
+-            if (v.valid()) VEHICLE::MODIFY_VEHICLE_TOP_SPEED(v, float(g_topSpeed));
++            if (v.valid()) setTop(v, g_topSpeed);
++            if (g_topSpeed == 0) topOff();  // the boost comes off the cars you left too
+         })
+         .action("Max Performance", "Engine x5, +40% top speed, indestructible, repaired.", [] {
+             Vehicle v = needVehicle();
+@@ -789,7 +839,7 @@ int buildOptions() {
+             g_topSpeed = 40;
+             g_god = true;
+             repair(v);
+-            VEHICLE::MODIFY_VEHICLE_TOP_SPEED(v, 40.f);
++            setTop(v, 40);
+             util::notify("Max performance");
+         })
+         .action("Speed Boost", "Adds 15 m/s in the direction you're facing.", [] {
+@@ -860,17 +910,22 @@ void tick(double now) {
+     if (g_power > 0) VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE(v, kPower[g_power]);
+     if (now < g_nextSlow) return;
+     g_nextSlow = now + 0.5;
+-    if (g_god) {
+-        ENTITY::SET_ENTITY_INVINCIBLE(v, TRUE);
+-        VEHICLE::SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED(v, FALSE);
+-        VEHICLE::SET_VEHICLE_TYRES_CAN_BURST(v, FALSE);
+-    }
++    if (g_god) setGod(v, true);
+     if (g_autoRepair) repair(v);
+-    static Vehicle s_topApplied;
+-    if (g_topSpeed > 0 && s_topApplied != v) {
+-        VEHICLE::MODIFY_VEHICLE_TOP_SPEED(v, float(g_topSpeed));  // once per vehicle you get into
+-        s_topApplied = v;
+-    }
++    const Touched* t = findTouched(v);
++    if ((t ? t->top : 0) != g_topSpeed) setTop(v, g_topSpeed);  // once per vehicle you get into, and again when the boost changed
++    if (!g_touched.empty()) forgetUntouched();
++}
++
++// Turn Everything Off / Unload Kerosene (LarpCity): the vehicle options off, each undone the way its own row undoes it.
++void reset() {
++    const Vehicle v = game::vehicle();
++    if (g_god) g_god = false, godOff();
++    if (g_topSpeed) g_topSpeed = 0, topOff();
++    if (g_power && v.valid()) VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE(v, 1.0f);
++    g_power = 0;
++    g_autoRepair = false;
++    vfuel::infinite() = false;  // its own tick lets the tank burn fuel again
+ }
+ 
+ }  // namespace vehicles
 diff --git a/src/version.h b/src/version.h
-index 7ea5380..bce56e5 100644
+index 7ea5380..3238905 100644
 --- a/src/version.h
 +++ b/src/version.h
 @@ -6,7 +6,7 @@
@@ -207,23 +411,359 @@ index 7ea5380..bce56e5 100644
  #define KEROSENE_VERSION_PATCH  1
  #define KEROSENE_VERSION_TAG    "alpha"          // "alpha", "beta", "rc1", "" for a release
 -#define KEROSENE_VERSION_STRING "0.10.1-alpha"
-+#define KEROSENE_VERSION_STRING "0.10.1-alpha+LarpCity.1"  // LarpCity: Kerosene with LarpCity's fixes (mods/kerosene-larpcity)
++#define KEROSENE_VERSION_STRING "0.10.1-alpha+LarpCity.2"  // LarpCity: Kerosene with LarpCity's fixes (mods/kerosene-larpcity)
  
  // The one game build every address-free native id in this plugin was checked against.
  #define KEROSENE_GAME_BUILD     1794606036u      // Xbox Series 1.0.2.1 (game_scarlett_master.exe PE timestamp)
+diff --git a/src/wardrobe.cpp b/src/wardrobe.cpp
+index e54d736..84e5c11 100644
+--- a/src/wardrobe.cpp
++++ b/src/wardrobe.cpp
+@@ -782,6 +782,18 @@ void search(int menuId) {
+     });
+ }
+ 
++// Search All Clothing (LarpCity): every category of one group (0 clothing, 1 hair & body) searched at once, on the
++// story pages and on the live pages. A piece matches by its shown name, its English name, or its item id (4+ hex digits,
++// 0x optional). At most kSearchMax rows: a page is rebuilt whole on every refresh.
++int g_storySearch = -1, g_liveSearch = -1;
++int g_searchGroup = 0;
++constexpr int kSearchMax = 300;
++void searchLink(ui::Menu& m, int group, int page) {
++    if (page < 0) return;
++    m.link(group ? "Search Hair & Body" : "Search All Clothing", page, "Find any piece in every category by part of its name or colour, or by its item id.",
++           [group] { g_searchGroup = group; });
++}
++
+ void header(ui::Menu& m) {
+     if (!g_cOk) {
+         m.info("Wardrobe", g_cWhy.empty() ? "Not read yet." : g_cWhy, [] { return std::string("unavailable"); });
+@@ -789,6 +801,7 @@ void header(ui::Menu& m) {
+ }
+ 
+ void addCategories(ui::Menu& m, int group) {
++    searchLink(m, group, g_storySearch);
+     std::vector<int> count(size_t(kCatCount), 0), have(size_t(kCatCount), 0);  // one pass over the catalog
+     for (int i = 0; i < kItemCount; ++i) {
+         const CatItem& it = kItems[i];
+@@ -1719,6 +1732,7 @@ std::string modelName(const Ped& p) {
+ 
+ void addLiveCategories(ui::Menu& m, int group, const Body& body) {
+     const std::vector<int>& count = liveCounts(body);
++    searchLink(m, group, g_liveSearch);
+     for (int c = 0; c < kCatCount; ++c) {
+         if (kCats[c].group != group || !count[size_t(c)]) continue;
+         bool dup = false;
+@@ -1842,6 +1856,45 @@ void liveRows(ui::Menu& m) {
+            [] { return std::string("EXP"); });
+ }
+ 
++bool itemMatches(const CatItem& c, const std::string& shown, const std::string& f) {
++    if (util::lower(shown).find(f) != std::string::npos || util::lower(kStr[c.name]).find(f) != std::string::npos) return true;
++    const std::string h = f.rfind("0x", 0) == 0 ? f.substr(2) : f;
++    return h.size() >= 4 && h.find_first_not_of("0123456789abcdef") == std::string::npos && util::fmt("%08x", c.id).find(h) != std::string::npos;
++}
++void searchHead(ui::Menu& m, int menuId) {
++    m.title = g_searchGroup ? "Search Hair & Body" : "Search All Clothing";  // translated where it is drawn
++    m.action("Search...", "Type part of a name or colour (\"denim\", \"red\", \"boots\") or an item id: every category is searched.",
++             [menuId] { search(menuId); })
++        .val([menuId] { const std::string f = ui::get(menuId).filter; return f.empty() ? i18n::tr("(type)") : "\"" + f + "\""; });
++}
++void searchTail(ui::Menu& m, int shown, int more) {
++    if (!shown) m.info("No matches", "Nothing in the catalog for this body has that in its name or colour (Both Genders lists the rest).");
++    else if (more) m.info("More Matches", util::fmt("Only the first %d are listed: type more of the name.", kSearchMax), [more] { return util::fmt("+%d", more); });
++}
++// One catalog piece as a row of the live pages (a category, or Search All with its category named first).
++void liveRow(ui::Menu& m, const CatItem& c, const std::string& l, const std::vector<uint32_t>& on, bool withCat) {
++    const uint32_t idv = c.id;
++    const bool wearing = std::find(on.begin(), on.end(), idv) != on.end();
++    std::string d = util::fmt(i18n::tr(wearing ? "Wearing it now: select to take it off. Item 0x%08X.%s" : "Select to put it on. Item 0x%08X.%s").c_str(), idv,
++                              c.gender == 1 ? i18n::tr(" Men's.").c_str() : c.gender == 2 ? i18n::tr(" Women's.").c_str() : "");
++    if (withCat) d = i18n::name("category", kCats[c.cat].name, kCats[c.cat].name) + ". " + d;
++    m.action(l, d, [idv, l, wearing] { if (wearing) liveOff(idv, 0, l); else livePut(idv, l); })
++        .val([wearing] { return i18n::tr(wearing ? "Wearing" : "Put On"); });
++}
++// Random Look (LarpCity): one of the model's own looks, not the one Kerosene put on last.
++void liveRandomLook() {
++    const Ped p = liveTarget();
++    if (!alive(p)) return liveLook(0);  // says there's no ped
++    std::string why;
++    const int n = looks::count(p, &why);
++    if (n < 0) return util::notify(i18n::tr("Character Looks: %s").c_str(), i18n::tr(why).c_str());
++    if (n == 0) return util::notify(i18n::tr("%s has no looks of its own").c_str(), pedLabel(p).c_str());
++    const int last = lastLook(p);
++    if (n == 1 || last < 0 || last >= n) return liveLook(rand() % n);
++    const int i = rand() % (n - 1);
++    liveLook(i >= last ? i + 1 : i);
++}
++
+ void buildLiveMenus() {
+     g_liveMenu = wardrobe::pedClothingMenu();
+     g_liveWearing = ui::create("Wearing Now", "wardrobe_live_wearing");
+@@ -1852,6 +1905,7 @@ void buildLiveMenus() {
+     g_liveLooks = ui::create("Character Looks", "wardrobe_live_looks");
+     g_outfitSave = ui::create("Save Current As", "wardrobe_outfit_save");
+     g_outfitDelete = ui::create("Delete an Outfit", "wardrobe_outfit_delete");
++    g_liveSearch = ui::create("Search All Clothing", "wardrobe_live_search");
+     ui::get(g_liveMenu).rebuild = [](ui::Menu& m) {
+         g_liveMode = Live::Npc;
+         liveRows(m);
+@@ -1875,14 +1929,30 @@ void buildLiveMenus() {
+             if (kCats[c.cat].group != group || catName != kCats[c.cat].name || !fitsBody(i, body) || isBody(c.id)) continue;
+             const std::string l = label(c);
+             if (!f.empty() && util::lower(l).find(f) == std::string::npos) continue;
+-            const uint32_t idv = c.id;
+-            const bool wearing = std::find(on.begin(), on.end(), idv) != on.end();
+-            m.action(l, util::fmt(i18n::tr(wearing ? "Wearing it now: select to take it off. Item 0x%08X.%s" : "Select to put it on. Item 0x%08X.%s").c_str(), idv,
+-                                  c.gender == 1 ? i18n::tr(" Men's.").c_str() : c.gender == 2 ? i18n::tr(" Women's.").c_str() : ""),
+-                     [idv, l, wearing] { if (wearing) liveOff(idv, 0, l); else livePut(idv, l); })
+-                .val([wearing] { return i18n::tr(wearing ? "Wearing" : "Put On"); });
++            liveRow(m, c, l, on, false);
+         }
+     };
++    ui::get(g_liveSearch).rebuild = [](ui::Menu& m) {
++        searchHead(m, g_liveSearch);
++        const std::string f = util::lower(util::trim(m.filter));
++        if (f.empty()) return;
++        const Body body = liveBody();
++        const Ped p = liveTarget();
++        std::vector<uint32_t> on;  // read once for the page
++        if (alive(p))
++            for (const Piece& q : piecesOn(p)) on.push_back(q.item);
++        int shown = 0, more = 0;
++        for (int i = 0; i < kItemCount; ++i) {
++            const CatItem& c = kItems[i];
++            if (c.cat >= kCatCount || kCats[c.cat].group != g_searchGroup || !fitsBody(i, body) || isBody(c.id)) continue;
++            const std::string l = label(c);
++            if (!itemMatches(c, l, f)) continue;
++            if (shown >= kSearchMax) { ++more; continue; }
++            liveRow(m, c, l, on, true);
++            ++shown;
++        }
++        searchTail(m, shown, more);
++    };
+     ui::get(g_liveWearing).rebuild = [](ui::Menu& m) {
+         const Ped p = liveTarget();
+         std::string why;
+@@ -1923,6 +1993,9 @@ void buildLiveMenus() {
+                 return last < 0 ? util::fmt("%d looks", n) : util::fmt("%d of %d", last, n - 1);
+             })
+             .exp();
++        if (n > 1)
++            m.action("Random Look", util::fmt("Put on one of this model's %d looks at random (never the one Kerosene put on last).", n), [] { liveRandomLook(); })
++                .exp();
+         const uint64_t modelKey = game::modelOf(p);
+         for (int i = 0; i < n; ++i) {
+             m.action(util::fmt("Look %d", i),
+@@ -2045,6 +2118,32 @@ void storyLiveOff(uint32_t item, uint32_t cat, std::string name) {
+     const std::string who = whoLabel();
+     jobs::post((i18n::tr("Undressing") + " " + who).c_str(), [p, who, item, cat, name] { takeOffPed(p, who, item, cat, name); });
+ }
++// One catalog piece as a row of the story pages (a category, or Search All with its category named first): on the live
++// look by Kerosene, in the wardrobe, or to be added. False when Wardrobe Items Only leaves it out.
++bool storyRow(ui::Menu& m, const CatItem& c, const std::string& l, const std::vector<std::pair<uint32_t, uint32_t>>& live, bool withCat) {
++    const std::string where = withCat ? i18n::name("category", kCats[c.cat].name, kCats[c.cat].name) + ". " : std::string();
++    const uint32_t idv = c.id;
++    uint32_t liveCat = 0;
++    bool onLive = false;
++    for (const auto& [it, ct] : live) if (it == idv) onLive = true, liveCat = ct;
++    if (onLive) {
++        m.action(l, where + util::fmt(i18n::tr("Put on by Kerosene, not in the wardrobe (the game wouldn't add it). Select to take it off. Item 0x%08X.").c_str(), idv),
++                 [idv, liveCat, l] { storyLiveOff(idv, liveCat, l); })
++            .val([] { return i18n::tr("Wearing"); });
++        return true;
++    }
++    const Owned* o = owned(idv);
++    if (g_ownedOnly && !o) return false;
++    const bool worn = o && o->worn;
++    const bool has = o != nullptr;
++    m.action(l,
++             where + util::fmt("%s. Item 0x%08X.%s", worn ? "Wearing it now (select to take it off)" : has ? "Select to put it on"
++                                                                                                    : "Not in the wardrobe yet: select to add it and put it on",
++                               idv, c.gender == 1 ? " Men's." : c.gender == 2 ? " Women's." : ""),
++             [idv, l, worn] { setPiece(idv, l, !worn); })
++        .val([worn, has] { return i18n::tr(worn ? "Wearing" : has ? "Owned" : "Add"); });
++    return true;
++}
+ 
+ // Stay Undressed for NPCs, and dropping the state of peds that are gone: UI fiber, a few reads every half second.
+ void liveTick(double now) {
+@@ -2091,6 +2190,7 @@ int buildMenu() {
+     g_wearingMenu = ui::create("Wearing Now", "wardrobe_wearing");
+     g_outfitsMenu = ui::create("Outfits", "wardrobe_outfits");
+     g_storySave = ui::create("Save Current As", "wardrobe_outfits_save");
++    g_storySearch = ui::create("Search All Clothing", "wardrobe_search");
+     buildLiveMenus();
+     const int shape = bodyshape::buildMenu();  // 0.10.0: Jason's and Lucia's body, face, fit and bounce
+ 
+@@ -2159,33 +2259,29 @@ int buildMenu() {
+             const CatItem& c = kItems[i];
+             if (std::string(kCats[c.cat].name) != catName || kCats[c.cat].group != kCats[g_cat].group) continue;
+             if (!fits(c) || isBody(c.id)) continue;
+-            uint32_t liveCat = 0;
+-            bool onLive = false;
+-            for (const auto& [it, ct] : live) if (it == c.id) onLive = true, liveCat = ct;
+-            if (onLive) {
+-                const std::string l = label(c);
+-                if (!f.empty() && util::lower(l).find(f) == std::string::npos) continue;
+-                const uint32_t idv = c.id;
+-                m.action(l, util::fmt(i18n::tr("Put on by Kerosene, not in the wardrobe (the game wouldn't add it). Select to take it off. Item 0x%08X.").c_str(), idv),
+-                         [idv, liveCat, l] { storyLiveOff(idv, liveCat, l); })
+-                    .val([] { return i18n::tr("Wearing"); });
+-                continue;
+-            }
+-            const Owned* o = owned(c.id);
+-            if (g_ownedOnly && !o) continue;
+-            std::string l = label(c);
++            const std::string l = label(c);
+             if (!f.empty() && util::lower(l).find(f) == std::string::npos) continue;
+-            const uint32_t idv = c.id;
+-            const bool worn = o && o->worn;
+-            const bool has = o != nullptr;
+-            m.action(l,
+-                     util::fmt("%s. Item 0x%08X.%s", worn ? "Wearing it now (select to take it off)" : has ? "Select to put it on"
+-                                                                                                          : "Not in the wardrobe yet: select to add it and put it on",
+-                               idv, c.gender == 1 ? " Men's." : c.gender == 2 ? " Women's." : ""),
+-                     [idv, l, worn] { setPiece(idv, l, !worn); })
+-                .val([worn, has] { return i18n::tr(worn ? "Wearing" : has ? "Owned" : "Add"); });
++            storyRow(m, c, l, live, false);
+         }
+     };
++    ui::get(g_storySearch).rebuild = [](ui::Menu& m) {
++        reload();
++        header(m);
++        searchHead(m, g_storySearch);
++        const std::string f = util::lower(util::trim(m.filter));
++        if (f.empty()) return;
++        const std::vector<std::pair<uint32_t, uint32_t>> live = storyLivePieces();
++        int shown = 0, more = 0;
++        for (int i = 0; i < kItemCount; ++i) {
++            const CatItem& c = kItems[i];
++            if (c.cat >= kCatCount || kCats[c.cat].group != g_searchGroup || !fits(c) || isBody(c.id)) continue;
++            const std::string l = label(c);
++            if (!itemMatches(c, l, f)) continue;
++            if (shown >= kSearchMax) { more += !g_ownedOnly || owned(c.id) ? 1 : 0; continue; }
++            shown += storyRow(m, c, l, live, true) ? 1 : 0;
++        }
++        searchTail(m, shown, more);
++    };
+ 
+     ui::get(g_wearingMenu).rebuild = [](ui::Menu& m) {
+         reload();
+@@ -2299,6 +2395,15 @@ void tick(double now) {
+               ok ? "" : ": ", ok ? "" : why.c_str());
+ }
+ 
++// Turn Everything Off / Unload Kerosene (LarpCity): Stay Undressed off for you and for every NPC, quietly (the caller
++// says what it did). Nothing is taken off or put back: what the characters wear now stays.
++void effectsOff() {
++    int npcs = 0;
++    for (auto& kv : g_peds) npcs += kv.second.keep ? 1 : 0, kv.second.keep = false;
++    if (g_keep || npcs) util::log("wardrobe: stay undressed off (everything off): you %s, %d NPC%s", g_keep ? "on" : "off", npcs, npcs == 1 ? "" : "s");
++    g_keep = g_liveKeep = false;
++}
++
+ int pedClothingMenu() {
+     static int id = -1;  // made on first use: Peds and the NPC Inspector link here, and Peds is built before the Wardrobe
+     if (id < 0) id = ui::create("Clothing", "wardrobe_ped");
+@@ -2340,6 +2445,7 @@ void testPedLook(const Ped& p, int index) {
+     stateOf(p).keep = g_liveKeep = false;
+     jobs::post("Dressing", [p, who, index] { lookOnPed(p, who, index); });
+ }
++void testPedRandomLook(const Ped& p) { pedClothingFor(p, ""); liveRandomLook(); }
+ int testPedLastLook(const Ped& p) { return lastLook(p); }
+ std::string testStoryOutfit() { reload(); return wornList(); }
+ void testApplyStoryList(const std::string& list) { applyList(list, "the test outfit"); }
 diff --git a/src/weapons.cpp b/src/weapons.cpp
-index d63f1fd..fd069b4 100644
+index d63f1fd..8593343 100644
 --- a/src/weapons.cpp
 +++ b/src/weapons.cpp
-@@ -26,6 +26,7 @@
+@@ -15,8 +15,9 @@
+ //  * What you carry: 2 long guns, 2 handguns, 1 melee and a throwable, on fixed places on the body; the wheel shows
+ //    only those. Raising the game's carry-limit numbers (carry.cpp, lab only) adds no places (tested 2026-12-05). A give
+ //    that equips into a full place plays "take the new one, throw the old one", and many in a row queue those up (the
+-//    melee loop of 0.8.x's Give All). So there is no Give All: Loadouts (below) choose what goes in those places and
+-//    swap by removing first, so nothing is thrown or dropped.
++//    melee loop of 0.8.x's Give All). So 0.9.0 dropped Give All: Loadouts (below) choose what goes in those places and
++//    swap by removing first, so nothing is thrown or dropped. (LarpCity brings it back as Give Every Weapon, with the
++//    landing that equips nothing: below.)
+ //  * Ammo: GET_PED_AMMO_TYPE_FROM_WEAPON / GET_MAX_AMMO / SET_PED_AMMO_BY_TYPE; no reload with
+ //    SET_PED_INFINITE_AMMO_CLIP.
+ //  * Impact effects: IS_PED_SHOOTING, then a synchronous line probe from the camera along its aim
+@@ -25,7 +26,12 @@
+ //
  // Translations (0.10.0): weapon and category names in the selected language, by xuanwoa (github.com/xuanwoa, pull
  // request #15).
++//
++// LarpCity additions (each below, where it is done): Kerosene\weapons.txt read at last, Give Every Weapon (all of them
++// into the inventory with the store landing, none equipped), Search Weapons, Weapon Tint (EXP), impact effects that
++// leave your own vehicle alone, and the weapon options switched off by Turn Everything Off and Unload Kerosene.
  #include "kerosene.h"
 +#include <set>
  
  #include "weapons_default.inc"
  
-@@ -110,21 +111,42 @@ const Weapon* find(uint32_t h) {
+@@ -76,18 +82,53 @@ std::string groupName(uint32_t g) {
+     return "Tools & Other";
+ }
+ 
++// Kerosene\weapons.txt (LarpCity): its header always said "Add lines to add weapons", but up to 0.10.1 nothing read it,
++// so only the built-in table was ever listed. Now its "0xHASH|Name" lines join the table: a hash the table lacks is
++// added, and one it has takes the file's name (English comes from the data files, as the translation notes say). A
++// missing file leaves the built-in table; a line that isn't a hash is skipped. No natives here (validate() checks them).
++std::vector<std::pair<uint32_t, std::string>> candidates(int* fromFile) {
++    std::vector<std::pair<uint32_t, std::string>> out;
++    for (const auto& w : kWeaponTable) out.emplace_back(w.hash, w.name);
++    int added = 0;
++    for (const std::string& raw : util::readLines(util::dataDir() + L"weapons.txt")) {
++        const std::string line = util::trim(raw);
++        if (line.empty() || line[0] == '#') continue;
++        const size_t bar = line.find('|');
++        const std::string hex = util::trim(line.substr(0, bar));
++        char* end = nullptr;
++        const unsigned long long v = strtoull(hex.c_str(), &end, 16);
++        if (hex.empty() || !end || *end || v == 0 || v > 0xFFFFFFFFull) continue;
++        const uint32_t h = uint32_t(v);
++        const std::string name = bar == std::string::npos ? std::string() : util::trim(line.substr(bar + 1));
++        bool known = false;
++        for (auto& c : out)
++            if (c.first == h) {
++                known = true;
++                if (!name.empty()) c.second = name;
++            }
++        if (!known) {
++            out.emplace_back(h, name.empty() ? util::fmt("Weapon %08X", h) : name);
++            ++added;
++        }
++    }
++    if (fromFile) *fromFile = added;
++    return out;
++}
++
+ void validate() {
+     if (g_validated) return;
+     g_validated = true;
+     g_all.clear();
+     std::vector<uint32_t> seen;
+-    for (const auto& w : kWeaponTable) {
+-        if (std::find(seen.begin(), seen.end(), w.hash) != seen.end()) continue;
+-        seen.push_back(w.hash);
+-        if (w.hash == kUnarmed) continue;
+-        if (!WEAPON::IS_WEAPON_VALID(w.hash)) continue;
+-        g_all.push_back({w.hash, w.name, WEAPON::GET_WEAPONTYPE_GROUP(w.hash)});
++    int fromFile = 0;
++    for (const auto& w : candidates(&fromFile)) {
++        if (std::find(seen.begin(), seen.end(), w.first) != seen.end()) continue;
++        seen.push_back(w.first);
++        if (w.first == kUnarmed) continue;
++        if (!WEAPON::IS_WEAPON_VALID(w.first)) continue;
++        g_all.push_back({w.first, w.second, WEAPON::GET_WEAPONTYPE_GROUP(w.first)});
+     }
++    if (fromFile) util::log("weapons: weapons.txt adds %d hash%s the built-in table doesn't have", fromFile, fromFile == 1 ? "" : "es");
+     // Same display name twice (Golf Club x5, Wrench x3...): number them so each stays reachable.
+     std::vector<std::string> base;
+     for (const Weapon& w : g_all) base.push_back(w.name);
+@@ -110,21 +151,42 @@ const Weapon* find(uint32_t h) {
      return nullptr;
  }
  
@@ -275,7 +815,7 @@ index d63f1fd..fd069b4 100644
  // On your body, what the wheel shows. IS_PED_CARRYING_WEAPON looks the weapon up in the carried set (RVA 0x1AEEA60,
  // the same lookup SET_CURRENT_PED_WEAPON uses).
  bool carried(const Ped& p, uint32_t w) { return WEAPON::IS_PED_CARRYING_WEAPON(p, w) != FALSE; }
-@@ -615,10 +637,14 @@ void buildLoadoutMenus() {
+@@ -615,18 +677,176 @@ void buildLoadoutMenus() {
      };
  }
  
@@ -290,10 +830,294 @@ index d63f1fd..fd069b4 100644
 +        if (fillAmmo(p, w.hash) && has(p, w.hash)) ++filled;
 +    if (WEAPON::_REFILL_AMMO_IN_CURRENT_PED_WEAPON(p) && !filled) filled = 1;
 +    return filled;
++}
++
++// ---- Give Every Weapon (LarpCity) --------------------------------------------------------------------------------
++// Every weapon into your character's inventory, none equipped. The body has 2 long-gun, 2 handgun, 1 melee and 1
++// throwable place (Loadouts, above), and a give into a full place swaps or throws: that was 0.8.x's Give All melee loop.
++// Kerosene's own in-game test of giving everything with landing 2, "store" (research\weapons\NOTES.md, "Second try",
++// 2026-12-05), stopped that loop: nothing was equipped and nothing thrown. Give All was dropped then only because the
++// wheel shows the body's places and nothing else. That landing is used here: one weapon at a time (each give waits for
++// the game's answer, so the work spreads over frames on the worker fiber), skipping what you already have, then every
++// ammo type filled. What you carry doesn't change; Loadouts and Give Weapons put any of them on your body. A story
++// character's inventory is kept in the save. What the game refuses is counted and logged; five refusals in a row (a
++// game build where the give doesn't work) stop it.
++bool g_givingAll = false;
++double g_giveAllArmed = 0;
++std::vector<uint32_t> hashesOf(const std::string& cat) {  // "" = every weapon
++    std::vector<uint32_t> out;
++    for (const Weapon& w : g_all)
++        if (cat.empty() || groupName(w.group) == cat) out.push_back(w.hash);
++    return out;
++}
++void giveAll(const std::vector<uint32_t>& list, const std::string& what) {
++    if (g_givingAll || g_applying || jobs::busy()) return util::notify("Still working on the last request");
++    if (list.empty()) return util::notify("No weapons to give");
++    if (!game::exists(game::me())) return util::notify("No player character right now");
++    g_givingAll = true;
++    util::notify("Giving %s: %zu weapons, one at a time", what.c_str(), list.size());
++    const bool posted = jobs::post("Giving weapons", [list, what] {
++        const Ped p = game::me();
++        int added = 0, had = 0, failed = 0, inRow = 0;
++        std::string why1;
++        for (uint32_t h : list) {
++            if (!game::exists(p) || game::me() != p) break;  // you became someone else meanwhile: stop there
++            if (has(p, h)) { ++had; continue; }
++            std::string why;
++            if (giveOne(p, h, Fit::Store, &why)) { ++added; inRow = 0; continue; }
++            ++failed;
++            util::log("weapons: give all: %s not added (%s)", nameOf(h).c_str(), why.empty() ? "not in the inventory" : why.c_str());
++            if (why1.empty()) why1 = why.empty() ? "not in the inventory" : why;
++            if (++inRow >= 5) break;
++        }
++        if (game::exists(p))
++            for (uint32_t h : list) fillAmmo(p, h);
++        g_givingAll = false;
++        g_bodyAt = -1;
++        const int skipped = int(list.size()) - added - had - failed;
++        util::log("weapons: give all (%s): %d added, %d already yours, %d refused, %d not tried", what.c_str(), added, had, failed, skipped);
++        if (added == 0 && had == 0) util::notify("The game took none of them (%s): Kerosene's log says more", why1.empty() ? "stopped" : why1.c_str());
++        else if (failed || skipped) util::notify("%d weapons added, %d you had already, %d the game didn't take: full ammo", added, had, failed + skipped);
++        else util::notify("%d weapons added, %d you had already, all with full ammo. Carry them with Loadouts", added, had);
++    });
++    if (!posted) g_givingAll = false;
++}
++// The row for Give Every Weapon / Give All <category>: a second press within 3 s confirms (the inventory is in the save).
++void giveAllRow(ui::Menu& m, const std::string& cat) {
++    const size_t n = hashesOf(cat).size();
++    const std::string label = cat.empty() ? std::string("Give Every Weapon") : "Give All " + i18n::name("category", cat, cat);
++    m.action(label, util::fmt("Every weapon %s (%zu) into your character's inventory, with full ammo for each. Nothing is equipped, "
++                              "thrown or dropped, and what you carry stays: the body holds 2 long guns, 2 handguns, a melee weapon "
++                              "and a throwable, and the wheel shows only those, so carry the others with Loadouts or by picking "
++                              "them here. What you have already is skipped. They stay in the inventory (and your save). "
++                              "Press twice to confirm.", cat.empty() ? "in these lists" : "in this category", n),
++             [cat, label] {
++                 const double t = util::now();
++                 if (t > g_giveAllArmed) { g_giveAllArmed = t + 3.0; return util::notify("Press %s again to confirm", label.c_str()); }
++                 g_giveAllArmed = 0;
++                 giveAll(hashesOf(cat), cat.empty() ? std::string("every weapon") : i18n::name("category", cat, cat));
++             })
++        .val([] { return g_givingAll ? i18n::tr("working") : std::string(); });
++}
++
++// One weapon's row (a category page, Search Weapons): into your hands with full ammo.
++void giveRow(ui::Menu& m, const Weapon& w) {
++    const uint32_t h = w.hash;
++    const std::string nm = i18n::nameHash("weapon", h, w.name);
++    m.action(nm, util::fmt("Put the %s (0x%08X) in your hands, with full ammo. If that kind is full (2 long guns, 2 handguns, 1 melee), it replaces one of them; nothing is dropped.", nm.c_str(), h), [h, nm] {
++        jobs::post(("Giving " + nm).c_str(), [h, nm] {
++            if (give(game::me(), h, true)) { g_bodyAt = -1; util::notify("%s", nm.c_str()); }
++            else util::notify("The game didn't take the %s (the log says why)", nm.c_str());
++        });
++    });
++}
++
++// ---- Search Weapons (LarpCity): every weapon by part of its name (English or the selected language) or its hash. ----
++int g_searchMenu = -1;
++bool matches(const Weapon& w, const std::string& f) {
++    if (f.empty()) return false;
++    const std::string shown = util::lower(i18n::nameHash("weapon", w.hash, w.name));
++    if (shown.find(f) != std::string::npos || util::lower(w.name).find(f) != std::string::npos) return true;
++    const std::string hex = util::lower(util::fmt("%08x", w.hash));
++    const std::string g = f.rfind("0x", 0) == 0 ? f.substr(2) : f;
++    return g.size() >= 4 && hex.find(g) != std::string::npos;
++}
++
++// ---- Weapon Tint (LarpCity, EXP) -----------------------------------------------------------------------------------
++// The game keeps a tint index on a weapon's object (GET_WEAPON_OBJECT_TINT_INDEX reads it) and its natives have no
++// weapon tint setter, but SET_OBJECT_TINT_INDEX sets an object's tint, and the weapon in your hands is an object
++// (GET_WEAPON_OBJECT_FROM_PED). So the tint picked here goes on that object: again whenever it changes (another weapon,
++// drawn again) and every 2 s in case the game puts its own back. Visual only: the weapon's own record, the shops and the
++// wheel keep its tint. How many tints a weapon has isn't known; one it lacks changes nothing. Once per weapon and tint
++// the log says what the game reported before and after, so ViceHook.log tells whether it took.
++int g_tint = 0;  // 0 off (the weapon's own), else tint index g_tint - 1
++constexpr int kTints = 32;
++Entity g_tintObj;                 // the object the tint was last put on
++Entity g_ownObj;                  // the object whose own tint is known (put back when the tint goes Off)
++int g_own = -1;
++double g_tintNext = 0, g_tintHold = 0;
++std::set<uint64_t> g_tintLogged;  // weapon << 8 | tint
++std::vector<std::string> tintNames() {
++    std::vector<std::string> v{"Off (its own)"};
++    for (int i = 0; i < kTints; ++i) v.push_back(util::fmt("Tint %d", i));
++    return v;
++}
++void tintTick(const Ped& p, double now) {
++    if (!g_tint || now < g_tintNext) return;
++    g_tintNext = now + 0.25;
++    const Entity obj = WEAPON::GET_WEAPON_OBJECT_FROM_PED(p);
++    if (!obj.valid() || !game::exists(obj)) { g_tintObj = Entity{}; return; }
++    const bool fresh = obj != g_tintObj;
++    if (!fresh && now < g_tintHold) return;
++    g_tintHold = now + 2.0;
++    g_tintObj = obj;
++    const int want = g_tint - 1;
++    const int before = fresh ? WEAPON::GET_WEAPON_OBJECT_TINT_INDEX(obj) : 0;
++    if (fresh && obj != g_ownObj) { g_ownObj = obj; g_own = before; }
++    OBJECT::SET_OBJECT_TINT_INDEX(obj, want);
++    if (!fresh) return;
++    const uint32_t w = currentWeapon(p);
++    if (g_tintLogged.insert((uint64_t(w) << 8) | uint64_t(want)).second)
++        util::log("weapons: tint %d on %s: the game reported %d before, %d after", want, nameOf(w).c_str(), before,
++                  WEAPON::GET_WEAPON_OBJECT_TINT_INDEX(obj));
++}
++// A new pick goes on at once; Off puts the weapon's own tint back on the object it was changed on, while it's there.
++void tintChanged() {
++    g_tintObj = Entity{};
++    g_tintNext = 0;
++    if (g_tint) return;
++    if (g_ownObj.valid() && game::exists(g_ownObj) && g_own >= 0 && g_own < 256) OBJECT::SET_OBJECT_TINT_INDEX(g_ownObj, g_own);
++    g_ownObj = Entity{};
++    g_own = -1;
++}
++std::string tintNow() {  // the tint the game reports for the weapon in your hands, at most twice a second
++    static double s_next = 0;
++    static std::string s_text;
++    const double t = util::now();
++    if (t < s_next) return s_text;
++    s_next = t + 0.5;
++    const Ped p = game::me();
++    const Entity obj = game::exists(p) ? WEAPON::GET_WEAPON_OBJECT_FROM_PED(p) : Entity{};
++    if (!obj.valid() || !game::exists(obj)) return s_text = i18n::tr("no weapon in hand");
++    return s_text = util::fmt("%d", WEAPON::GET_WEAPON_OBJECT_TINT_INDEX(obj));
  }
  
  // Camera ray: where the player's shot lands (the gameplay camera's line, as the crosshair is).
-@@ -785,10 +811,19 @@ int buildMenu() {
++// LarpCity: shooting from a vehicle, the line from the camera behind it ran through your own car, so the Force Gun
++// pushed it, the Teleport Gun hopped you onto its roof and explosive rounds hit it; the probe now leaves out the vehicle
++// you're in (on foot, you, as before), and the gun modes never act on it.
+ bool aimHit(Vector3* at, Entity* hitEnt) {
+     Vector3 from = CAM::GET_GAMEPLAY_CAM_COORD();
+     Vector3 d = game::rotToDir(CAM::GET_GAMEPLAY_CAM_ROT(2));
+     Vector3 to = game::vec(from.x + d.x * 1000.f, from.y + d.y * 1000.f, from.z + d.z * 1000.f);
+-    int h = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, -1, game::me(), 7);
++    const Vehicle mine = game::vehicle();
++    int h = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, -1, mine.valid() ? Entity(mine) : game::me(), 7);
+     alignas(16) uint64_t hit[2] = {}, end[2] = {}, normal[2] = {}, ent[2] = {};
+     uint32_t st = vh::invoke<uint32_t>(0xAEF704E212175383ull, h, hit, end, normal, ent, FALSE);
+     if (st != 2 || !(hit[0] & 0xFF)) return false;
+@@ -663,7 +883,7 @@ void onShotImpl() {
+         }
+         break;
+     case 5:
+-        if (e.valid() && e != me) {
++        if (e.valid() && e != me && e != game::vehicle()) {
+             Vector3 from = CAM::GET_GAMEPLAY_CAM_COORD();
+             float dx = at.x - from.x, dy = at.y - from.y, dz = at.z - from.z, l = std::sqrt(dx * dx + dy * dy + dz * dz);
+             if (l > 0.01f) {
+@@ -679,6 +899,28 @@ void onShotImpl() {
+ 
+ }  // namespace
+ 
++// Turn Everything Off / Unload Kerosene (LarpCity): up to 0.10.1 neither touched the weapon options, so explosive rounds
++// and the other gun modes stayed on, and after Unload the game kept the bottomless magazine No Reload had set on the ped.
++void reset() {
++    const bool hadNoReload = g_noReload;
++    g_infAmmo = g_noReload = g_oneHit = false;
++    g_impact = 0;
++    if (g_tint) { g_tint = 0; tintChanged(); }
++    if (!hadNoReload) return;
++    const Ped me = game::me();
++    if (game::exists(me)) WEAPON::SET_PED_INFINITE_AMMO_CLIP(me, FALSE);
++    const Ped base = game::basePed();
++    if (base.valid() && base != me && game::exists(base)) WEAPON::SET_PED_INFINITE_AMMO_CLIP(base, FALSE);
++}
++// Menu Settings > Reload Data Files: weapons.txt is read again the next time the lists are built (not under a loadout or
++// Give Every Weapon that is still running: they index the lists).
++void reloadData() {
++    if (g_applying || g_givingAll) return util::log("weapons: lists not reloaded: a weapon job is running");
++    g_validated = false;
++    g_kindsReady = false;
++    g_bodyAt = -1;
++}
++
+ void testImpact(int mode) {
+     int keep = g_impact;
+     g_impact = mode;
+@@ -736,12 +978,14 @@ int buildMenu() {
+     g_catMenu = ui::create("Category", "weapon_category");
+     int ammo = ui::create("Ammo", "ammo");
+     int gun = ui::create("Bullets & Gun Modes", "gun_modes");
++    g_searchMenu = ui::create("Search Weapons", "weapon_search");
+ 
+     ui::get(id)
+         .link("Loadouts", g_loadoutsMenu,
+               "What you carry: 2 long guns, 2 handguns, a melee weapon and a throwable. Presets, your own loadouts, and a builder. "
+               "Swaps without dropping anything.")
+-        .link("Give Weapons", giveM, "Every weapon in the game by category, with its real name.")
++        .link("Give Weapons", giveM, "Every weapon in the game by category, with its real name. Give Every Weapon puts all of them "
++              "in your inventory with full ammo; Search Weapons finds one by name.")
+         .link("Ammo", ammo, "Refill, infinite ammo, no reload.")
+         .link("Bullets & Gun Modes", gun, "Explosive and incendiary rounds, teleport / delete / force guns, one-hit kills.")
+         .action("Drop Current Weapon", "Drops the weapon in your hands.", [] {
+@@ -752,17 +996,32 @@ int buildMenu() {
+             validate();
+             const Weapon* k = find(w);
+             return k ? k->name : (w == kUnarmed ? std::string("Unarmed") : util::fmt("0x%08X", w));
+-        });
++        })
++        .list("Weapon Tint", &g_tint, tintNames(),
++              "Tints the weapon in your hands with the game's own tint index, put on its object again whenever you draw "
++              "another and held there. Visual only: the weapon's own record and the shops keep their tint. How many tints a "
++              "weapon has isn't known: one it doesn't have changes nothing (Tint Now says what the game reports). Off puts "
++              "the weapon's own tint back.", [] { tintChanged(); })
++        .exp()
++        .info("Tint Now", "The tint index the game reports for the weapon in your hands.", [] { return tintNow(); })
++        .action("Attachments", "Not possible yet: the game's attachments are items of its catalog's weapon_mod class, and no "
++                "known native in this game build attaches one to a weapon. Kerosene has no list of them either, so it can't "
++                "give them as items. Weapon Tint above is what can be changed.", {})
++        .na();
+ 
+     ui::get(giveM).rebuild = [](ui::Menu& m) {
+         validate();
++        giveAllRow(m, "");
++        m.link("Search Weapons", g_searchMenu, "Find any weapon by part of its name (or its hash).");
+         for (size_t c = 0; c < g_catNames.size(); ++c) {
+             int n = 0;
+             for (const Weapon& w : g_all) n += groupName(w.group) == g_catNames[c];
+             int ci = int(c);
+-            m.link(g_catNames[c], g_catMenu, util::fmt("%d weapons.", n), [ci] { g_cat = ci; }).val([n] { return util::fmt("%d", n); });
++            m.link(i18n::name("category", g_catNames[c], g_catNames[c]), g_catMenu, util::fmt("%d weapons.", n), [ci] { g_cat = ci; })
++                .val([n] { return util::fmt("%d", n); });
+         }
+-        m.info("Weapons Found", "Names from the game's own text table; only hashes the game accepts as weapons are listed.",
++        m.info("Weapons Found", "Names from the game's own weapon text table (and any you add to Kerosene\\weapons.txt); only "
++               "hashes the game accepts as weapons are listed, whatever their category: tools, sports gear and the rest too.",
+                [] { return util::fmt("%zu", g_all.size()); });
+     };
+     ui::get(g_catMenu).rebuild = [](ui::Menu& m) {
+@@ -771,24 +1030,40 @@ int buildMenu() {
+         const int catIndex = g_cat;
+         const std::string cat = g_catNames[size_t(catIndex)];
+         m.title = i18n::name("category", cat, cat);
+-        for (const Weapon& w : g_all) {
+-            if (groupName(w.group) != cat) continue;
+-            const uint32_t h = w.hash;
+-            const std::string nm = i18n::nameHash("weapon", h, w.name);
+-            m.action(nm, util::fmt("Put the %s (0x%08X) in your hands, with full ammo. If that kind is full (2 long guns, 2 handguns, 1 melee), it replaces one of them; nothing is dropped.", nm.c_str(), h), [h, nm] {
+-                jobs::post(("Giving " + nm).c_str(), [h, nm] {
+-                    if (give(game::me(), h, true)) { g_bodyAt = -1; util::notify("%s", nm.c_str()); }
+-                    else util::notify("The game didn't take the %s (the log says why)", nm.c_str());
+-                });
++        giveAllRow(m, cat);
++        for (const Weapon& w : g_all)
++            if (groupName(w.group) == cat) giveRow(m, w);
++    };
++    ui::get(g_searchMenu).rebuild = [](ui::Menu& m) {
++        validate();
++        m.action("Search...", "Type part of a weapon's name, e.g. \"knife\", \"klose\", or its hash.", [] {
++            ui::textInput("Weapon name or hash:", ui::get(g_searchMenu).filter, [](const std::string& s) {
++                ui::get(g_searchMenu).filter = util::trim(s);
++                ui::refresh();
+             });
+-        }
++        }).val([] { return ui::get(g_searchMenu).filter.empty() ? i18n::tr("(type)") : "\"" + ui::get(g_searchMenu).filter + "\""; });
++        const std::string f = util::lower(util::trim(m.filter));
++        if (f.empty()) return;
++        int n = 0;
++        for (const Weapon& w : g_all)
++            if (matches(w, f)) { giveRow(m, w); ++n; }
++        if (!n) m.info("No matches", "No weapon's name or hash has that in it.");
      };
  
      ui::get(ammo)
@@ -315,7 +1139,7 @@ index d63f1fd..fd069b4 100644
          })
          .action("Remove All Ammo", "Empties every weapon.", [] { WEAPON::_REMOVE_ALL_PED_AMMO(game::me()); });
  
-@@ -810,6 +845,7 @@ void tick(double now) {
+@@ -810,11 +1085,13 @@ void tick(double now) {
          g_nextAmmo = now + 0.25;
          uint32_t w = currentWeapon(p);
          if (w && w != kUnarmed) fillAmmo(p, w);
@@ -323,6 +1147,12 @@ index d63f1fd..fd069b4 100644
      }
      if ((g_impact || g_oneHit) && now >= g_nextImpact && PED::IS_PED_SHOOTING(p)) {
          g_nextImpact = now + 0.08;
+         onShot();
+     }
++    tintTick(p, now);  // nothing unless a tint is picked; then a few calls four times a second
+ }
+ 
+ }  // namespace weapons
 diff --git a/src/world.cpp b/src/world.cpp
 index 6e61772..0941571 100644
 --- a/src/world.cpp
@@ -436,3 +1266,228 @@ index 6e61772..0941571 100644
      if (g_keepClear && now >= g_nextKeepClear) {
          g_nextKeepClear = now + 1.5;
          clearArea(kClearR[g_clearR], g_clearWhat, std::max(2, hopsFor(kClearR[g_clearR]) / 2));  // lighter: it repeats
+diff --git a/tests/sim/sim.cpp b/tests/sim/sim.cpp
+index c66c90d..51e8582 100644
+--- a/tests/sim/sim.cpp
++++ b/tests/sim/sim.cpp
+@@ -60,6 +60,7 @@ static std::map<uint64_t, Ent> W;
+ static uint64_t g_nextId = 0x3000;
+ static const uint64_t PLAYER = 0x1000, PLAYER_KEY = 0x6B13B6B43F959856ull;
+ static std::set<uint64_t> g_vehKeys, g_pedOk, g_boats;
++static std::map<uint32_t, std::string> g_weaponGroup;     // LarpCity: hashes the fake game calls weapons, and their group
+ static uint64_t newEnt(int kind, uint64_t model, float x, float y, float z, float h) { uint64_t id = g_nextId++; Ent e; e.kind = kind; e.model = model; e.x = x; e.y = y; e.z = z; e.h = h; W[id] = e; return id; }
+ static bool alive(uint64_t a) { auto it = W.find(a); return it != W.end() && !it->second.deleted; }
+ static uint64_t g_playerVeh = 0;
+@@ -113,7 +114,7 @@ std::vector<Model>& list(Kind k);
+ namespace wardrobe { void testWear(uint32_t id); void testRemove(uint32_t id); void testPedWear(const Ped& p, uint32_t id); void testPedTakeOff(const Ped& p, uint32_t id);
+                      void testPedStrip(const Ped& p); void testPedRestore(const Ped& p); void testPedKeep(const Ped& p, bool on); bool testPedSaveOutfit(const Ped& p, int slot);
+                      void testPedWearOutfit(const Ped& p, int slot); void testDressLikeMe(const Ped& p); int testPedState(const Ped& p, int what);
+-                     void testPedLook(const Ped& p, int index); int testPedLastLook(const Ped& p);
++                     void testPedLook(const Ped& p, int index); int testPedLastLook(const Ped& p); void testPedRandomLook(const Ped& p);
+                      std::string testPedOutfitValue(const Ped& p, int slot); void testSelfWearOutfit(int slot); std::string testStoryOutfit(); void testApplyStoryList(const std::string& list); }
+ namespace looks {  // looks.cpp, simulator build only (Character Looks, pull request #26)
+ extern bool simOn; extern std::map<uint64_t, int> simLooks; extern double simLoadSeconds; extern int simRefuseAsks, simRefusals;
+@@ -467,6 +468,9 @@ uint64_t* nativeCall() {
+     else if (n == "_INVENTORY_GET_INVENTORY_ITEM_CHILD") { auto f = g_inv.find(((uint64_t*)E(1))[0]); size_t i = size_t(E(2));
+         if (f != g_inv.end() && i < f->second.kids.size()) { invWrite(g_inv[f->second.kids[i]], E(3)); g_ret[0] = 1; } }
+     else if (n == "_INVENTORY_EQUIP_ITEM_WITH_GUID") { auto f = g_inv.find(((uint64_t*)E(1))[0]); if (f != g_inv.end()) { f->second.worn = E(2) != 0; g_ret[0] = 1; } }
++    // weapons (LarpCity): only the hashes a section lists are weapons, in the group it names (none before that section)
++    else if (n == "IS_WEAPON_VALID") g_ret[0] = g_weaponGroup.count(uint32_t(E(0)));
++    else if (n == "GET_WEAPONTYPE_GROUP") { auto f = g_weaponGroup.find(uint32_t(E(0))); g_ret[0] = f == g_weaponGroup.end() || f->second.empty() ? 0 : joaat(f->second.c_str()); }
+     // vehicle presets (0.9.2): applying one puts it on the car; the car's presets and parts are the game's managed arrays
+     else if (n == "_0x6641A3E95C5A9BCF") { g_applied[E(0)] = uint32_t(E(2));
+         if (vtrackers::presetHasTracker(uint32_t(E(2)))) g_tracker[E(0)] = kIntegratedTracker; else g_tracker.erase(E(0)); }
+@@ -531,6 +535,9 @@ static bool open(const std::string& label) { if (!selectRow(label)) return false
+ 
+ // Under larp (KEROSENE_SIM_LAYER=larp, or larp-migrate with an old settings.ini): the automatic keys stay off larp's
+ // own (F6 mouse, F7 first person, F9 panel, F10 settings), and a saved key that is one of larp's goes back to automatic.
++// LarpCity: larp's F5 (force on-foot) and F8 (vehicle camera) too, and GIMZZY's F2, so the menu is F3, First Person F12
++// and Teleport to Waypoint Page Down.
++namespace ui { enum class Hotkey : uint8_t; int hotkey(Hotkey h); bool reservedKey(int vk, std::string* who); }  // core.h
+ static int larpRun(const std::string& mode) {
+     Ent pl; pl.model = PLAYER_KEY; pl.x = 100; pl.y = 200; pl.z = 30; W[PLAYER] = pl;
+     if (mode == "larp-migrate") {  // what the issue's reporter and diefallen had: the menu on F7, First Person moved to F5
+@@ -542,22 +549,26 @@ static int larpRun(const std::string& mode) {
+     DllMain((HMODULE)0x5000, DLL_PROCESS_ATTACH, nullptr);
+     frames(10);
+     const bool migrate = mode == "larp-migrate";
+-    const int menuVk = migrate ? VK_F4 : VK_F5;
+     std::string ready; for (auto& l : g_logs) if (l.find(" ready (game ") != std::string::npos) ready = l;
+-    CHECK(ready.find("larp (CNF)") != std::string::npos && ready.find(migrate ? "F4 opens the menu" : "F5 opens the menu") != std::string::npos,
++    CHECK(ready.find("larp (CNF)") != std::string::npos && ready.find("F3 opens the menu") != std::string::npos,
+           "the start line: %s", ready.c_str());
+     if (migrate) {
+-        bool logged = false; for (auto& l : g_logs) logged = logged || l.find("menu_key = F7 is larp's first-person view; using F4 instead") != std::string::npos;
+-        bool told = false; for (auto& n : g_notes) told = told || n.find("F7 is larp's first-person view, so it's F4 now") != std::string::npos;
+-        CHECK(logged && told, "a saved F7 menu key goes back to automatic, said in the log and a notification (F5 is your First Person, so F4)");
++        bool logged = false; for (auto& l : g_logs) logged = logged || l.find("menu_key = F7 is larp's first-person view; using F3 instead") != std::string::npos;
++        bool told = false; for (auto& n : g_notes) told = told || n.find("F7 is larp's first-person view, so it's F3 now") != std::string::npos;
++        CHECK(logged && told, "a saved F7 menu key goes back to automatic (F3), said in the log and a notification");
++        bool fpLogged = false; for (auto& l : g_logs) fpLogged = fpLogged || l.find("first_person_key = F5 is larp's force on-foot toggle; using F12 instead") != std::string::npos;
++        CHECK(fpLogged, "a saved F5 First Person key goes back to automatic too (F12): F5 is larp's force on-foot toggle");
+     }
++    bool reserved = true; std::string who, bad;
++    for (int vk : {VK_F2, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10}) if (!ui::reservedKey(vk, &who)) reserved = false, bad += " " + std::to_string(vk - VK_F1 + 1);
++    CHECK(reserved, "F2 and F5-F10 can't be hotkeys under larp%s%s", bad.empty() ? "" : ": free:", bad.c_str());
++    CHECK(ui::hotkey(ui::Hotkey(5)) == VK_NEXT, "Teleport to Waypoint is Page Down (key %d)", ui::hotkey(ui::Hotkey(5)));
+     tap(VK_F7); frames(5);
+     CHECK(!(g_block & VH_BLOCK_KEYBOARD), "F7 (larp's first-person view) doesn't open the menu");
+-    tap(menuVk); frames(5);
+-    CHECK(g_block & VH_BLOCK_KEYBOARD, "%s opens it", migrate ? "F4" : "F5");
+-    FILE* f = fopen((g_root + "mods/Kerosene/settings.ini").c_str(), "r"); char line[256]; std::string menuLine;
+-    if (f) { while (fgets(line, sizeof line, f)) if (strncmp(line, "menu_key=", 9) == 0) menuLine = line; fclose(f); }
+-    (void)menuLine;
++    tap(VK_F5); frames(5);
++    CHECK(!(g_block & VH_BLOCK_KEYBOARD), "F5 (larp's force on-foot toggle) doesn't open the menu");
++    tap(VK_F3); frames(5);
++    CHECK(g_block & VH_BLOCK_KEYBOARD, "F3 opens it");
+     printf("\n%d passed, %d failed\n", g_pass, g_fail);
+     return g_fail ? 1 : 0;
+ }
+@@ -1480,6 +1491,20 @@ int main() {
+         wardrobe::testPedRestore(q); frames(600);
+         CHECK(onPed(ownTop) == 1 && onPed(ownPants) == 1 && !onPed(0x7E000002u) && wardrobe::testPedLastLook(q) == -1 && notedSince("back in its own clothes", n),
+               "Put Clothes Back undoes a look: its own top and pants again (%s)", metaped::list(metaped::simLook).c_str());
++        // LarpCity: Random Look puts on another of the model's looks each time, never the one Kerosene put on last
++        {
++            wardrobe::testPedLook(q, 1); frames(400);
++            int prev = wardrobe::testPedLastLook(q), now = prev;
++            bool ok = prev == 1;
++            for (int k = 0; k < 4 && ok; ++k) {
++                wardrobe::testPedRandomLook(q); frames(400);
++                now = wardrobe::testPedLastLook(q);
++                ok = now >= 0 && now < 3 && now != prev;
++                prev = now;
++            }
++            CHECK(ok, "Random Look: another of its 3 looks each time, never the one it has on (last %d)", now);
++            wardrobe::testPedRestore(q); frames(600);
++        }
+         // a look it doesn't have, a model with none, a ped gone while the look loads
+         int before = looks::simDresses;
+         n = g_notes.size();
+@@ -1760,6 +1785,17 @@ int main() {
+           fclose(f);
+           for (auto& [y, t] : texts) if (std::fabs(y - rowY) < 0.008f && (t == "ON" || t == "OFF")) state = t; }
+         CHECK(state == "OFF", "it's off when the game starts: every category lists the whole catalog, owned or not (%s)", state.c_str());
++        // LarpCity: Search All Clothing, every category at once, by name or by item id (Both Genders on: every body's pieces)
++        CHECK(selectRow("Both Genders", 20), "Wardrobe > Both Genders"); tap(VK_RETURN); frames(2);
++        CHECK(open("Clothing") && open("Search All Clothing") && selectRow("Search...", 10), "Wardrobe > Clothing > Search All Clothing");
++        tap(VK_RETURN); type("chuggernaut"); tap(VK_RETURN); frames(3);
++        CHECK(selectRow("247 Chuggernaut T-Shirt", 20) && selectRow("247 Chuggernaut Tank", 20), "search \"chuggernaut\" lists the T-shirts and the tanks");
++        CHECK(selectRow("Search...", 20), "the search row"); tap(VK_RETURN);
++        for (int i = 0; i < 11; ++i) tap(VK_BACK);
++        type("1a2fc3f7"); tap(VK_RETURN); frames(3);  // a piece's item id, from the catalog
++        CHECK(selectRow("247 Chuggernaut Tank (Vibrant Red)", 20) && !selectRow("247 Chuggernaut T-Shirt", 20), "search by item id finds that piece only");
++        tap(VK_BACK); tap(VK_BACK); frames(3);
++        CHECK(selectRow("Both Genders", 80), "back on the Wardrobe"); tap(VK_RETURN); frames(2);
+         for (int i = 0; i < 4; ++i) tap(VK_BACK);
+         frames(3);
+         // become a model in Peds: the Wardrobe is that model's page; back to your character: the story wardrobe again
+@@ -1772,6 +1808,12 @@ int main() {
+         if (!selectRow("Player", 30)) { tap(VK_F7); frames(10); }
+         CHECK(open("Wardrobe") && selectRow("Outfits", 60) && selectRow("Put Clothes Back", 60) && !selectRow("Restore Story Outfit", 40),
+               "the Wardrobe works on the model you became: its own look, Put Clothes Back, Outfits (no story outfit)");
++        CHECK(selectRow("Both Genders", 60), "the model's Wardrobe has Both Genders"); tap(VK_RETURN); frames(2);
++        CHECK(open("Clothing") && open("Search All Clothing"), "and its Clothing a Search All Clothing too (LarpCity)");
++        tap(VK_RETURN); type("chuggernaut tank"); tap(VK_RETURN); frames(3);
++        CHECK(selectRow("247 Chuggernaut Tank", 20) && !selectRow("247 Chuggernaut T-Shirt", 20), "search \"chuggernaut tank\" on the model's page: the tanks only");
++        tap(VK_BACK); tap(VK_BACK); frames(3);
++        CHECK(selectRow("Both Genders", 60), "back on the model's Wardrobe"); tap(VK_RETURN); frames(2);
+         for (int i = 0; i < 4; ++i) tap(VK_BACK);
+         frames(3);
+         bool back = false;
+@@ -2026,6 +2068,94 @@ int main() {
+         tap(VK_BACK); frames(3);
+     }
+ 
++    printf("== LarpCity: weapons.txt, Give Every Weapon, Search Weapons, everything off\n");
++    {
++        g_playerVeh = 0; g_playerPed = PLAYER;
++        // Three hashes from the built-in table (the hidden ones: Easter Egg, Wheee Disc, Coil) and one only weapons.txt has
++        // (a sim-only hash: the fake game accepts it).
++        g_weaponGroup = {{0xB77A8708u, "GROUP_THROWN"}, {0x48281305u, "GROUP_THROWN"}, {0x0EF7F5B4u, "GROUP_PISTOL"}, {0x00C0FFEEu, ""}};
++        FILE* wf = fopen((g_root + "mods/Kerosene/weapons.txt").c_str(), "a");
++        if (wf) { fprintf(wf, "0x00C0FFEE|Sim Test Weapon\nnot a hash|skipped\n0xB77A8708|\n"); fclose(wf); }
++        for (int i = 0; i < 4; ++i) tap(VK_BACK);
++        frames(3);
++        if (!selectRow("Player", 30)) { tap(VK_F7); frames(10); }
++        CHECK(open("Menu Settings") && selectRow("Reload Data Files", 60), "Menu Settings > Reload Data Files");
++        size_t n0 = g_notes.size(); double t0 = g_simTime;
++        tap(VK_RETURN); frames(3);
++        CHECK(notedSince("Data files reloaded", n0), "data files reloaded (weapons.txt with them)");
++        tap(VK_BACK); frames(3);
++        CHECK(open("Weapons") && open("Give Weapons"), "Weapons > Give Weapons");
++        CHECK(loggedSince("weapons: weapons.txt adds 1 hash the built-in table doesn't have", t0) == 1 && loggedSince("weapons: 4 of ", t0) == 1,
++              "weapons.txt is read: its new hash joins the table, the game's answer decides (4 weapons)");
++        CHECK(selectRow("Give Every Weapon", 10) && selectRow("Search Weapons", 10), "Give Every Weapon and Search Weapons head the page");
++        CHECK(selectRow("Throwables", 20) && selectRow("Pistols", 20) && selectRow("Tools & Other", 20), "the categories the weapons are in");
++        CHECK(open("Tools & Other") && selectRow("Sim Test Weapon", 10), "the weapons.txt weapon is listed by its name");
++        CHECK(selectRow("Give All Tools & Other", 10), "a category has its own Give All row");
++        tap(VK_BACK); frames(3);
++        CHECK(open("Throwables") && selectRow("Easter Egg", 10) && selectRow("Wheee Disc", 10), "the hidden weapons are listed (Easter Egg, Wheee Disc)");
++        tap(VK_BACK); frames(3);
++        // Give Every Weapon: one press asks for a second; then a job gives them one at a time. The fake game has no script
++        // program for the inventory give, so it takes none, and says so once (it stops after five refusals in a row).
++        CHECK(selectRow("Give Every Weapon", 20), "Give Every Weapon");
++        n0 = g_notes.size(); t0 = g_simTime;
++        tap(VK_RETURN); frames(2);
++        CHECK(notedSince("Press Give Every Weapon again to confirm", n0) && !notedSince("Giving", n0), "the first press only asks for a second");
++        tap(VK_RETURN); frames(120);
++        CHECK(notedSince("Giving every weapon: 4 weapons, one at a time", n0) && notedSince("The game took none of them", n0),
++              "the second press gives all four, one at a time, and says the game took none");
++        CHECK(loggedSince("weapons: give all (every weapon): 0 added, 0 already yours, 4 refused, 0 not tried", t0) == 1, "and logs what happened to each");
++        n0 = g_notes.size();
++        tap(VK_RETURN); frames(2); tap(VK_RETURN); frames(120);
++        CHECK(notedSince("Giving every weapon", n0), "it can run again once the first has finished");
++        // Search Weapons: by name (either case) and by hash.
++        CHECK(open("Search Weapons"), "opened Search Weapons");
++        tap(VK_RETURN); type("egg"); tap(VK_RETURN); frames(3);
++        CHECK(selectRow("Easter Egg", 10) && !selectRow("Coil", 10), "search \"egg\" finds the Easter Egg and nothing else");
++        CHECK(selectRow("Search...", 10), "back on the search row"); tap(VK_RETURN);
++        for (int i = 0; i < 3; ++i) tap(VK_BACK);
++        type("c0ffee"); tap(VK_RETURN); frames(3);
++        CHECK(selectRow("Sim Test Weapon", 10), "search by hash (c0ffee) finds the weapons.txt weapon");
++        tap(VK_BACK); tap(VK_BACK); frames(3);
++        auto drawn = [](const char* text) {  // anywhere on the page, in any colour (a locked or N/A row is drawn dim)
++            const std::string tmp = g_root + "_probe.txt"; g_drawOut = fopen(tmp.c_str(), "w"); frame(); fclose(g_drawOut); g_drawOut = nullptr;
++            FILE* f = fopen(tmp.c_str(), "r"); char line[2048]; bool found = false;
++            while (f && fgets(line, sizeof line, f)) found = found || strstr(line, text) != nullptr;
++            if (f) fclose(f);
++            return found; };
++        CHECK(drawn("Weapon Tint") && drawn("Attachments"), "Weapons has Weapon Tint (EXP) and the Attachments row that says why not");
++        // No Reload on, then Turn Everything Off: the magazine goes back to normal, nothing holds it after.
++        CHECK(open("Ammo") && selectRow("No Reload", 10), "Weapons > Ammo > No Reload");
++        tap(VK_RETURN); frames(10);
++        const Call* clip = lastCall("SET_PED_INFINITE_AMMO_CLIP");
++        CHECK(clip && clip->cells.back() == 1, "No Reload on: a bottomless magazine");
++        // and Indestructible on in two cars, one after the other
++        const uint64_t carA = newEnt(1, mkey("banshee"), 103.f, 200.f, 30.f, 0.f), carB = newEnt(1, mkey("banshee"), 106.f, 200.f, 30.f, 0.f);
++        tap(VK_BACK); tap(VK_BACK); frames(3);
++        CHECK(open("Vehicle Options") && selectRow("Indestructible", 80), "Vehicle Options > Indestructible");
++        auto inv = [](uint64_t v, double t, int flag) { int k = 0; for (auto& c : g_calls) if (c.t >= t && c.name == "SET_ENTITY_INVINCIBLE" && !c.cells.empty() && c.cells[0] == v && int(c.cells.back()) == flag) ++k; return k; };
++        t0 = g_simTime;
++        g_playerVeh = carA; tap(VK_RETURN); frames(40);
++        g_playerVeh = carB; frames(40);
++        CHECK(inv(carA, t0, 1) > 0 && inv(carB, t0, 1) > 0, "Indestructible on: both cars made invincible while you were in them");
++        t0 = g_simTime;
++        tap(VK_RETURN); frames(3);
++        CHECK(inv(carA, t0, 0) == 1 && inv(carB, t0, 0) == 1, "Indestructible off: the car you're in and the one you left can be damaged again");
++        t0 = g_simTime; tap(VK_RETURN); frames(40);  // on again for Turn Everything Off
++        g_playerVeh = 0;
++        tap(VK_BACK); frames(3);
++        CHECK(open("Menu Settings") && selectRow("Turn Everything Off", 60), "Menu Settings > Turn Everything Off");
++        t0 = g_simTime;
++        tap(VK_RETURN); frames(30);
++        int clipOff = 0, clipOn = 0;  // the "on" ones after the "off" (the frame of the key press may hold it once more)
++        for (auto& c : g_calls) if (c.t >= t0 && c.name == "SET_PED_INFINITE_AMMO_CLIP" && !c.cells.empty() && c.cells[0] == PLAYER) {
++            if (!c.cells.back()) ++clipOff;
++            else if (clipOff) ++clipOn; }
++        CHECK(clipOff == 1 && clipOn == 0, "Turn Everything Off: No Reload off, the magazine back to normal (%d off, %d on after)", clipOff, clipOn);
++        CHECK(inv(carB, t0, 0) == 1 && inv(carB, t0 + 0.1, 1) == 0, "and Indestructible off on the car you got out of");
++        g_weaponGroup.clear();
++        tap(VK_BACK); frames(3);
++    }
++
+     printf("== issue #9: nothing said twice\n");
+     { auto twice = [](const std::vector<std::string>& v, const std::vector<double>& t, std::string* what) {
+           int n = 0;
