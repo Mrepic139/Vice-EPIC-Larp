@@ -191,7 +191,12 @@ pub fn style(ctx: &egui::Context) {
     w.open.weak_bg_fill = Color32::from_rgb(36, 41, 56);
     w.open.bg_stroke = Stroke::new(1.0, ACCENT.gamma_multiply(0.75));
     w.open.corner_radius = radius;
-    ctx.set_visuals(v);
+    // Dark pinned, and both slots in the launcher's colours: `set_visuals`
+    // fills only the system's theme, so Windows in light mode drew egui's
+    // stock light combo boxes and text fields under the launcher's light text.
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_visuals_of(egui::Theme::Light, v.clone());
+    ctx.set_visuals_of(egui::Theme::Dark, v);
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = Vec2::new(10.0, 8.0);
         s.spacing.button_padding = Vec2::new(14.0, 7.0);

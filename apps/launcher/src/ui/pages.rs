@@ -947,6 +947,11 @@ impl App {
                     "The larp-amd fixes for amdxc64 shader crashes, page faults after tile copies and the frame-rate collapse after respawn at 4K.",
                 ),
                 (
+                    Icon::Display,
+                    "Rendering fixes",
+                    "No black textures after a texture is placed again, no NaN blotches in water, wave32 ballots counted whole on AMD's 64-lane waves, and more from the forks below.",
+                ),
+                (
                     Icon::Gauge,
                     "Over 60 fps",
                     "Caps of 90 to 240 and Uncapped drive larp's frame clock and offer high-refresh display modes.",
@@ -988,6 +993,11 @@ impl App {
                     "https://github.com/larpcity/larp",
                 ),
                 ("larp-amd", "the RDNA 4 fixes", "https://github.com/iceboerg00/larp-amd"),
+                (
+                    "MiniXS",
+                    "rendering and AMD fixes, and the Ready check and its downloads (MiniXS-Launcher)",
+                    "https://github.com/Androtim/MiniXS",
+                ),
             ] {
                 ui.horizontal_wrapped(|ui| {
                     ui.hyperlink_to(RichText::new(who).font(semibold(14.0)), url);
