@@ -149,6 +149,13 @@ pub use host::{
     on_failure, on_frame_thread, on_presenter_message, on_report, set_borderless,
 };
 pub use output_mode::{set_default_present_cap, set_present_size};
+
+/// Whether the layer's host ray tracing is on, with the device's DXR tier
+/// ("1.1"), for the menus; `None` until it is set up at the title's first
+/// structure build.
+pub fn ray_tracing() -> Option<(bool, String)> {
+    rt::shown_state()
+}
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;
 /// For the runtime's changes of mapping (`larp-hle` xmem): `f`, a call

@@ -54,6 +54,13 @@ fn chord_held(choice: usize, pads: u32) -> bool {
     };
     pads & all == all
 }
+
+/// The Home card's ray-tracing value: on with the card's DXR tier, or off
+/// (the layer needs tier 1.1 for the title's inline ray queries).
+fn ray_tracing_line((on, tier): (bool, String)) -> String {
+    if on { format!("On  ·  DXR {tier}") } else { format!("Off  ·  tier {tier}, needs 1.1") }
+}
+
 /// A held direction repeats after this, then this often (as the F10 menu's).
 const REPEAT_AFTER: Duration = Duration::from_millis(330);
 const REPEAT_EVERY: Duration = Duration::from_millis(75);
@@ -1583,6 +1590,9 @@ fn worker() {
             if let Some(f) = find("frame_generation") {
                 lines.push(("Frame gen".to_owned(), f));
             }
+            if let Some(rt) = larp_gpu::ray_tracing() {
+                lines.push(("Ray tracing".to_owned(), ray_tracing_line(rt)));
+            }
             Card {
                 fps: meter.fps,
                 history: meter.history.iter().copied().collect(),
@@ -1714,6 +1724,12 @@ mod tests {
         assert!(g.poll(0, 0, &[0x7A], now));
         assert!(!g.poll(0, 0, &[], now));
         OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_home_cards_ray_tracing_line_names_the_tier() {
+        assert_eq!(ray_tracing_line((true, "1.1".to_owned())), "On  ·  DXR 1.1");
+        assert_eq!(ray_tracing_line((false, "1.0".to_owned())), "Off  ·  tier 1.0, needs 1.1");
     }
 
     #[test]

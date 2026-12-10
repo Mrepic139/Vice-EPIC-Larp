@@ -1968,13 +1968,15 @@ fn draw_card<G: Glyphs>(
     // The lines at the right.
     let lf = font(Face::Body, 11.0, k);
     let vf = font(Face::Semi, 11.0, k);
-    let mut y = y0 + 20.0 * k;
-    for (l, v) in card.lines.iter().take(3) {
+    // Four lines (with ray tracing) sit closer to fit the card's height.
+    let (first, step) = if card.lines.len() > 3 { (13.0, 18.0) } else { (20.0, 22.0) };
+    let mut y = y0 + first * k;
+    for (l, v) in card.lines.iter().take(4) {
         px.text(g, x0 + 306.0 * k, y, l, lf, Ink::Solid(WEAK), a);
         let lw = g.width(l, lf);
         let v = fitted(g, v, vf, x1 - x0 - 306.0 * k - 18.0 * k - lw - 8.0 * k);
         px.text_right(g, x1 - 16.0 * k, y, &v, vf, Ink::Solid(TEXT), a);
-        y += 22.0 * k;
+        y += step * k;
     }
 }
 

@@ -215,6 +215,14 @@ fn ready() -> Option<&'static Ready> {
         .as_ref()
 }
 
+/// For the menus: whether host ray tracing is on, with the device's tier
+/// ("1.1"); `None` while it is not set up (the title has built no structure
+/// since the start, or the builder is not hooked).
+pub(crate) fn shown_state() -> Option<(bool, String)> {
+    let on = READY.get()?.is_some();
+    Some((on, crate::host::tier_text(TIER.load(Ordering::Relaxed) as i32)))
+}
+
 /// [`Ready`] if it is made, without making it.
 fn made() -> Option<&'static Ready> {
     READY.get().and_then(Option::as_ref)
