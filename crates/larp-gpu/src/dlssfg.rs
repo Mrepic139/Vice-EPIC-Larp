@@ -34,10 +34,12 @@
 //! that list is submitted ([`submitted`], on the thread that also presents).
 //!
 //! At a present the frames between the last picture and this one are
-//! generated on a list of ours and the first is shown at once; the others
-//! and the title's own picture, kept in a texture of ours, are shown at
-//! even steps of the title's frame time by a thread of ours ([`pacer`]).
-//! The title's present call never waits for any of it.
+//! generated on a list of ours; the first is shown as soon as the card has
+//! made it, the others and the title's own picture, kept in a texture of
+//! ours, at even steps of the title's frame time, all by a thread of ours
+//! ([`pacer`]), the only one that presents pictures of ours. The title's
+//! present call never waits for any of it (only, when it presents a frame
+//! itself, for a Present of ours under way: [`SHOWING`]).
 //!
 //! Where the title presents more planes than its picture (`crate::planes`:
 //! its interface, of another size), frames are generated from the picture
@@ -1379,6 +1381,20 @@ unsafe impl Sync for NgxFeature {}
 
 static PRESENTING: Mutex<Option<Presenting>> = Mutex::new(None);
 
+/// Held by whoever puts a picture into the swap chain's current buffer and
+/// presents it, from the recording to the end of its Present: the pacer,
+/// which alone presents our pictures, and (for a moment) the title's present
+/// before the caller presents a frame itself, so that no picture of ours is
+/// between that frame's recording and its Present. Taken before
+/// [`PRESENTING`], whose lock is never held across a Present: a Present can
+/// block while the swap chain's queue is full, and the title's present takes
+/// that lock, so the frame it ends would wait with it. (From missionaryj's
+/// pull request 384 on iceboerg00/larp-amd.)
+static SHOWING: Mutex<()> = Mutex::new(());
+
+/// Whether the pacer was started (and may still be showing a picture).
+static PACING: AtomicBool = AtomicBool::new(false);
+
 /// Told when [`Presenting::waiting`] gains a picture.
 static WAITING: Condvar = Condvar::new();
 
@@ -1501,10 +1517,12 @@ impl Presenting {
         self.retiring.push((self.sent, thing));
     }
 
-    /// Shows one of our pictures: put into the swap chain's buffer on a
-    /// list of ours, with the planes over it, then presented.
-    fn show(&mut self, host: &Host, shown: Shown) {
-        let Some(pictures) = self.pictures.clone() else { return };
+    /// Puts one of our pictures into the swap chain's buffer on a list of
+    /// ours, with the planes over it; the swap chain to present it on, if the
+    /// list ran ([`present_on`]). Under [`SHOWING`], held until that Present
+    /// has returned.
+    fn show(&mut self, host: &Host, shown: Shown) -> Option<IDXGISwapChain3> {
+        let pictures = self.pictures.clone()?;
         let source = match shown {
             Shown::Kept => &pictures.kept,
             Shown::Generated(i) => &pictures.generated[i],
@@ -1514,7 +1532,7 @@ impl Presenting {
             let index = self.swap_chain.GetCurrentBackBufferIndex();
             self.swap_chain.GetBuffer::<ID3D12Resource>(index)
         };
-        let Ok(back) = back else { return };
+        let Ok(back) = back else { return None };
         let (size, format) = self.window;
         // Copied where it has the window's size, drawn stretched where not.
         let whole = [pictures.made_for.0, pictures.made_for.1] == size
@@ -1559,41 +1577,35 @@ impl Presenting {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
         }
-        if ran {
-            self.present(host);
-            // The first generated picture is counted when the card has made it
-            // (`ShownMeter::anchored`), where the pacer waits for that.
-            if !(shown == Shown::Generated(0) && pace_from_made()) {
-                self.meter.shown(shown, 0, Instant::now());
-            }
-        }
+        ran.then(|| self.swap_chain.clone())
     }
 
-    fn present(&self, host: &Host) {
-        let _zone = larp_tracy::zone!("frame generation: swap chain Present");
-        // Serialize Present against concurrent GRAPHICS queue submissions
-        // (`Host::graphics_queue_lock`) to avoid driver-internal queue races
-        // (`nvwgf2umx.dll` crash #4785 / #2568).
-        crate::host::presented(host.present_swap_chain(&self.swap_chain));
-        PRESENTED.fetch_add(1, Relaxed);
-    }
-
-    /// The title's next frame is here: of what still waits, the generated
-    /// pictures are let go and the title's own picture is shown now.
-    fn catch_up(&mut self, host: &Host) {
+    /// The title's next frame is here: what still waits is let go. The
+    /// title's own picture among it is late (counted): shown now, it would
+    /// be on screen only until the next frame's first picture right behind
+    /// it, and the title's present no longer presents (only the pacer does);
+    /// queued for the pacer, it would be shown after this frame's list has
+    /// copied the new frame into the picture it is shown from.
+    fn catch_up(&mut self) {
         self.anchor = None;
-        let waiting = std::mem::take(&mut self.waiting);
-        for (_, shown) in waiting {
+        for (_, shown) in std::mem::take(&mut self.waiting) {
             match shown {
                 Shown::Generated(_) => {
                     DROPPED.fetch_add(1, Relaxed);
                 }
                 Shown::Kept => {
                     LATE.fetch_add(1, Relaxed);
-                    self.show(host, Shown::Kept);
+                    self.meter.skipped += 1;
                 }
             }
         }
+    }
+
+    /// Lets go of everything that waits to be shown.
+    fn drop_waiting(&mut self) {
+        DROPPED.fetch_add(self.waiting.len() as u64, Relaxed);
+        self.waiting.clear();
+        self.anchor = None;
     }
 
     /// Waits until every list of ours has run (bounded: a removed device
@@ -2122,9 +2134,10 @@ fn switch(
     }
     if wanted == 0 {
         if let Some(mut p) = presenting.take() {
-            // The last frame's own picture before the caller presents this
-            // one; then nothing of ours runs when all of it is released.
-            p.catch_up(host);
+            // The caller presents this frame; nothing of ours runs when all
+            // of it is released (and [`present`] waits for a Present of ours
+            // still under way).
+            p.drop_waiting();
             p.wait();
             p.land();
         }
@@ -2150,6 +2163,7 @@ fn switch(
             *presenting = Some(made);
             static PACER: Once = Once::new();
             PACER.call_once(|| {
+                PACING.store(true, Relaxed);
                 let _ = std::thread::Builder::new().name("larp-frame-pacer".into()).spawn(pacer);
             });
         }
@@ -2171,7 +2185,35 @@ fn switch(
 /// after the frames generated before it. False: the caller presents it as
 /// it always did (`plain`: it has to, the frame is read back at once), and
 /// nothing of ours waits to be shown.
+///
+/// Pictures of ours are only queued here, for the pacer to show: the title's
+/// present never waits for a Present of ours, except where it returns false
+/// and a Present of ours is still under way.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn present(
+    host: &Host,
+    swap_chain: &IDXGISwapChain3,
+    shown: &crate::resource::HostTexture,
+    over: &[Over],
+    size: [u32; 2],
+    window: [u32; 2],
+    format: DXGI_FORMAT,
+    plain: bool,
+) -> bool {
+    if queue_shown(host, swap_chain, shown, over, size, window, format, plain) {
+        return true;
+    }
+    // The caller presents this frame: nothing of ours waits to be shown, so
+    // once a Present of ours under way has returned, none comes before the
+    // caller's.
+    if PACING.load(Relaxed) {
+        drop(held(&SHOWING));
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
+fn queue_shown(
     host: &Host,
     swap_chain: &IDXGISwapChain3,
     shown: &crate::resource::HostTexture,
@@ -2205,8 +2247,8 @@ pub(crate) fn present(
     }
     // (A frame that steps aside below records no list of ours.)
     p.land();
-    // What still waits is shown in the window as it was when it was made.
-    p.catch_up(host);
+    // What still waits of the last frame is let go ([`Presenting::catch_up`]).
+    p.catch_up();
     p.window = (window, format);
     TITLE_FRAMES.fetch_add(1, Relaxed);
     let now = Instant::now();
@@ -2485,10 +2527,13 @@ pub(crate) fn present(
                 );
             }
         }
-        // The title's picture is in ours: shown from there, once.
+        // The title's picture is in ours: shown from there, once, by the
+        // pacer, at once.
         p.anew = true;
         p.earlier = None;
-        p.show(host, Shown::Kept);
+        p.waiting.push_back((Instant::now(), Shown::Kept));
+        drop(presenting);
+        WAITING.notify_one();
         return true;
     }
     p.failures = 0;
@@ -2497,9 +2542,10 @@ pub(crate) fn present(
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     crate::host::frames_generated();
-    // The first generated frame now; the others and the title's own at
-    // even steps of its frame time.
-    p.show(host, Shown::Generated(0));
+    // The first generated frame now (the pacer shows it, once the card has
+    // made it where the steps start from that); the others and the title's
+    // own at even steps of its frame time.
+    p.waiting.push_back((now, Shown::Generated(0)));
     // The steps start when the card has made that picture (`pacer`).
     p.anchor = pace_from_made().then_some((p.sent, now));
     let step = p.interval / (each + 1);
@@ -2515,11 +2561,10 @@ pub(crate) fn present(
 /// The swap chain's buffers are about to be made again: nothing of ours
 /// waits to be shown, and no list of ours that names a buffer still runs.
 pub(crate) fn before_resize() {
+    let _showing = held(&SHOWING);
     let mut presenting = held(&PRESENTING);
     let Some(p) = presenting.as_mut() else { return };
-    DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
-    p.waiting.clear();
-    p.anchor = None;
+    p.drop_waiting();
     p.anew = true;
     p.earlier = None;
     p.wait();
@@ -2718,9 +2763,89 @@ fn shown_meter_tells_uneven_pacing_from_even() {
     assert_eq!(percentile(&mut v, 1.0), 5.0);
 }
 
-/// The thread that shows the pictures that wait, each at its time.
+/// Presents a picture of ours on `swap_chain`, under [`SHOWING`] and not
+/// under [`PRESENTING`].
+fn present_on(host: &Host, swap_chain: &IDXGISwapChain3) {
+    let _zone = larp_tracy::zone!("frame generation: swap chain Present");
+    // Serialize Present against concurrent GRAPHICS queue submissions
+    // (`Host::graphics_queue_lock`) to avoid driver-internal queue races
+    // (`nvwgf2umx.dll` crash #4785 / #2568).
+    crate::host::presented(host.present_swap_chain(swap_chain));
+    PRESENTED.fetch_add(1, Relaxed);
+}
+
+/// Before a picture's time, the pacer waits on [`WAITING`] up to this much
+/// short of it, and the rest without the lock ([`sleep_until`]): Windows
+/// rounds a condition variable's time-out up to whole milliseconds, and a
+/// step between pictures shown 120 a second is 8.3 ms.
+const COARSE: Duration = Duration::from_millis(2);
+
+/// The last stretch [`sleep_until`] spins instead of sleeping: about what a
+/// high-resolution timer's sleep can overshoot by.
+const SPIN: Duration = Duration::from_micros(500);
+
+/// How often the pacer looks whether the card has made the first generated
+/// picture ([`Presenting::anchor`]).
+const ANCHOR_POLL: Duration = Duration::from_micros(250);
+
+/// Sleeps until `at`: a high-resolution sleep (Rust's on Windows waits on a
+/// high-resolution waitable timer) to [`SPIN`] short of it, then yields until
+/// it has passed.
+fn sleep_until(at: Instant) {
+    let left = at.saturating_duration_since(Instant::now());
+    if left > SPIN {
+        std::thread::sleep(left - SPIN);
+    }
+    while Instant::now() < at {
+        std::hint::spin_loop();
+        std::thread::yield_now();
+    }
+}
+
+/// What the pacer does before the picture due at `at`, `now`: wait on
+/// [`WAITING`] for this long (it may be told sooner), or sleep the last
+/// stretch without the lock ([`sleep_until`]).
+#[derive(Debug, PartialEq)]
+enum Before {
+    Wait(Duration),
+    SleepUntil,
+}
+
+fn before(at: Instant, now: Instant) -> Before {
+    let left = at.saturating_duration_since(now);
+    if left > COARSE { Before::Wait(left - COARSE) } else { Before::SleepUntil }
+}
+
+#[cfg(test)]
+#[test]
+fn the_pacer_waits_coarsely_then_sleeps_the_last_stretch_without_the_lock() {
+    let t = Instant::now();
+    let ms = |n: u64| Duration::from_millis(n);
+    assert_eq!(before(t + ms(8), t), Before::Wait(ms(6)));
+    assert_eq!(before(t + ms(2), t), Before::SleepUntil);
+    assert_eq!(before(t + Duration::from_micros(300), t), Before::SleepUntil);
+    // A time already passed sleeps nothing.
+    let started = Instant::now();
+    sleep_until(t);
+    assert!(started.elapsed() < ms(50));
+    // And a near one is not left early.
+    let at = Instant::now() + ms(3);
+    sleep_until(at);
+    assert!(Instant::now() >= at);
+}
+
+/// The thread that shows the pictures that wait, each at its time; the only
+/// one that presents pictures of ours.
 fn pacer() {
     crate::host::frame_thread();
+    // It sleeps nearly all the time; when a picture is due it must run at
+    // once (AMD's frame-generation presenter runs at the highest priority).
+    #[cfg(windows)]
+    // SAFETY: the calling thread's own pseudo-handle.
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    }
     let Some(host) = crate::host::host() else { return };
     let mut presenting = held(&PRESENTING);
     loop {
@@ -2729,11 +2854,12 @@ fn pacer() {
         }
         // The first generated picture not yet made: once the card has made
         // it, the pictures that wait move by the time that took, so that
-        // each follows the one before by a whole step. Looked at every half
-        // millisecond; waited for and shifted by at most `anchor_wait_cap`
-        // (`interval / (each + 1) - margin`), so the title's own picture
-        // (`Kept`, queued at `interval * each / (each + 1)`) always stays
-        // strictly ahead of its next present across 2x, 3x, and 4x.
+        // each follows the one before by a whole step. Looked at every
+        // quarter millisecond; waited for and shifted by at most
+        // `anchor_wait_cap` (`interval / (each + 1) - margin`), so the
+        // title's own picture (`Kept`, queued at `interval * each / (each +
+        // 1)`) always stays strictly ahead of its next present across 2x,
+        // 3x, and 4x.
         if let Some(p) = presenting.as_mut()
             && let Some((value, since)) = p.anchor
         {
@@ -2750,31 +2876,55 @@ fn pacer() {
                     *at += shift;
                 }
             } else {
-                presenting = WAITING
-                    .wait_timeout(presenting, Duration::from_micros(500))
-                    .unwrap_or_else(|e| e.into_inner())
-                    .0;
+                // Without the lock: the title's present may come meanwhile.
+                drop(presenting);
+                std::thread::sleep(ANCHOR_POLL);
+                presenting = held(&PRESENTING);
                 continue;
             }
         }
         let due = presenting.as_ref().and_then(|p| p.waiting.front().map(|(at, _)| *at));
         presenting = match due {
             None => WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner()),
-            Some(at) => {
-                let now = Instant::now();
-                if at > now {
-                    WAITING.wait_timeout(presenting, at - now).unwrap_or_else(|e| e.into_inner()).0
-                } else {
-                    if let Some(p) = presenting.as_mut()
-                        && let Some((shown, skipped)) = take_due(&mut p.waiting, now)
-                    {
-                        if skipped != 0 { DROPPED.fetch_add(skipped, Relaxed); }
-                        let _zone = larp_tracy::zone!("frame generation: show a waiting picture");
-                        p.meter.skipped += skipped;
-                        p.show(host, shown);
-                    }
-                    presenting
+            Some(at) if at > Instant::now() => match before(at, Instant::now()) {
+                Before::Wait(wait) => WAITING.wait_timeout(presenting, wait).unwrap_or_else(|e| e.into_inner()).0,
+                Before::SleepUntil => {
+                    drop(presenting);
+                    sleep_until(at);
+                    held(&PRESENTING)
                 }
+            },
+            Some(_) => {
+                // [`SHOWING`] first; what waits may have been let go meanwhile.
+                drop(presenting);
+                let showing = held(&SHOWING);
+                let mut presenting = held(&PRESENTING);
+                let mut to_present = None;
+                if let Some(p) = presenting.as_mut()
+                    && let Some((shown, skipped)) = take_due(&mut p.waiting, Instant::now())
+                {
+                    if skipped != 0 {
+                        DROPPED.fetch_add(skipped, Relaxed);
+                    }
+                    let _zone = larp_tracy::zone!("frame generation: show a waiting picture");
+                    p.meter.skipped += skipped;
+                    to_present = p.show(host, shown).map(|chain| (chain, shown));
+                }
+                if let Some((chain, shown)) = to_present {
+                    drop(presenting);
+                    present_on(host, &chain);
+                    presenting = held(&PRESENTING);
+                    // The first generated picture is counted when the card
+                    // has made it (`ShownMeter::anchored`), where the pacer
+                    // waits for that.
+                    if let Some(p) = presenting.as_mut()
+                        && !(shown == Shown::Generated(0) && pace_from_made())
+                    {
+                        p.meter.shown(shown, 0, Instant::now());
+                    }
+                }
+                drop(showing);
+                presenting
             }
         };
     }
@@ -2806,7 +2956,7 @@ pub(crate) fn report(frames: f64) {
         "  frame generation {}: per second {:.1} frames generated by DLSS and {:.1} by FSR, {:.1} presented by \
          it, {:.1} of the title's frames; per frame of the title {:.2} input copies, {:.2} presented as they are \
          for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} failed with DLSS and \
-         {:.2} with FSR (generation, feature or list), {:.2} resets, {:.2} of its own pictures shown late (the \
+         {:.2} with FSR (generation, feature or list), {:.2} resets, {:.2} of its own pictures let go late (the \
          next frame was there), {:.2} generated pictures let go; {} inputs of lists never submitted; since the \
          start {} DLSS features and {} FSR contexts made, {} input copy pairs",
         match (running(), generated_each()) {
