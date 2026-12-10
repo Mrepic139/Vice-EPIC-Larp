@@ -1213,7 +1213,8 @@ fn scale_for(out: u64, size: usize) -> f32 {
         .min(h * 0.96 / (paint::H + 2.0 * paint::PAD))
         .min(w * 0.9 / (paint::W + 2.0 * paint::PAD))
         .max(0.4);
-    (k * 64.0).round() / 64.0
+    // Down to a 64th, so neither cap above is ever passed by the rounding.
+    (k * 64.0).floor() / 64.0
 }
 
 fn painter(w: u32, h: u32, px: Vec<[u8; 4]>) -> overlay::Painter {
@@ -1609,7 +1610,9 @@ mod tests {
         assert_eq!(scale_for(0, 2), 1.0);
         let k1440 = scale_for((2560u64 << 32) | 1440, 2);
         assert!((k1440 - 1.333).abs() < 0.02, "{k1440}");
-        assert_eq!(scale_for((3840u64 << 32) | 2160, 2), 1.6);
+        // 2x capped at 1.6, then down to a 64th: 102/64.
+        assert_eq!(scale_for((3840u64 << 32) | 2160, 2), 102.0 / 64.0);
+        assert!(scale_for((3840u64 << 32) | 2160, 5) <= 1.6);
         // A small window still fits the panel.
         let small = scale_for((800u64 << 32) | 600, 5);
         assert!(small * (paint::H + 2.0 * paint::PAD) <= 600.0 * 0.97);
