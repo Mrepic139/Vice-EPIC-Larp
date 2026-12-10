@@ -74,7 +74,12 @@ generated picture's present, and pictures are timed to a fraction of a
 millisecond (Windows' millisecond timers left 1-2 ms of jitter at 120 fps).
 Compressed textures unpack about 1.6x faster on CPUs with AVX2 (every Ryzen
 and every Intel Core since 2013), with byte-identical output, so your saved
-texture store stays valid and nothing is unpacked again.
+texture store stays valid and nothing is unpacked again. The rest of the
+streamed data (zlib) decompresses 1.2-1.7x faster too (libdeflate, same
+bytes out), upload memory is prepared ahead on its own thread instead of
+in the middle of a frame, and streaming memory the game gives back is kept
+ready (up to 256 MB) instead of being returned to Windows and zeroed again
+a moment later.
 
 Farther detail: F10 -> Textures tab -> Object detail distance (1.5 or 2) now
 sticks. Before, the game put it back to 1.0 at every start, so far
