@@ -100,6 +100,29 @@ generated one no longer land in the same screen refresh when the card is
 the limit (upstream's hitch every half second). None of this changes
 shaders: no recompile.
 
+Fewer long freezes when new things appear (driving into a new area):
+small copies of the game's buffers (1 MB or less) are now placed in big
+memory blocks made ahead instead of each being created on its own, a call
+into Windows' kernel on the game's thread every time. Upstream measured
+the longest frame falling from 433 ms to 61 ms and the frames over 100 ms
+from 25 to 0, with fps a little up (27.6 -> 28.9; an NVIDIA RTX 5070 Ti at
+4K; not yet measured on AMD), for about 100 MB more video memory and
+115 MB more RAM, nothing on a 16 GB card. Streaming changes are also kept
+through a burst (the heap pass no longer falls back to redoing every slot
+when the city streams in fast), and texture levels not yet on the card
+are read from upload memory with AVX2 streaming loads. No recompile.
+
+New optional switch: F10 -> Problems -> Smoothness -> Submit ahead (off
+until you turn it on; takes effect at the next start). The game's draw
+lists are sent to the card from a thread of their own, so the game's
+thread starts its next frame sooner. Upstream measured about 2% more fps
+and a quarter fewer frames over 35 ms where the CPU is the limit, and the
+worst frame 94 -> 58 ms where the card is (NVIDIA, frame generation off;
+not yet tried with frame generation or on AMD). Try a run with it on and
+one off, and compare Last run in the launcher. Turning it, or either AMD
+frame generation switch, on or off no longer makes the next start
+re-check every pipeline. No recompile.
+
 Faster shaders on AMD (one recompile): on Radeon cards under Windows, the
 shader translator now drops buffer checks it can prove change nothing,
 simplifies selects where only one side counts, and uses RDNA's own
