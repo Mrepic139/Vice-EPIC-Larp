@@ -10,6 +10,7 @@
 mod config;
 mod detect;
 mod fmt;
+mod modman;
 mod gpu;
 mod ready;
 mod run;

@@ -18,6 +18,7 @@ use eframe::egui::{
 use crate::config::{self, Layout as Paths, Settings};
 use crate::detect::{self, Candidate};
 use crate::fmt;
+use crate::modman::{self, ModEntry};
 use crate::gpu::{self, Card};
 use crate::ready;
 use crate::run::{self, Game, Phase, Tool, Wake};
@@ -97,6 +98,9 @@ pub struct App {
     detect_seen: bool,
     /// Directories read so far by the running sweep, for a live count.
     detect_progress: Arc<std::sync::atomic::AtomicUsize>,
+    /// The mods found in the mods folders, and whether they have been read yet.
+    mods: Vec<ModEntry>,
+    mods_scanned: bool,
 }
 
 impl App {
@@ -164,6 +168,8 @@ impl App {
             detect_at: f64::NEG_INFINITY,
             detect_seen: false,
             detect_progress: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            mods: Vec::new(),
+            mods_scanned: false,
         };
         app.count_cache();
         // Nothing picked yet? Start sweeping the drives straight away, so a
@@ -210,6 +216,28 @@ impl App {
     fn detect_scanned(&self) -> usize {
         self.detect_progress.load(Ordering::Relaxed)
     }
+
+    /// Re-read the mods folders into `self.mods`.
+    fn refresh_mods(&mut self) {
+        self.mods = modman::scan(&self.paths.root);
+        self.mods_scanned = true;
+    }
+
+    /// The primary mods folder (`<root>\mods`), made if it is missing, so
+    /// "Open folder" always lands somewhere and the loader has a place to look.
+    fn mods_folder(&self) -> std::path::PathBuf {
+        let dir = self.paths.root.join("mods");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    /// Open a folder in the system file browser (Windows Explorer).
+    #[cfg(windows)]
+    fn open_folder(path: &std::path::Path) {
+        let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+    }
+    #[cfg(not(windows))]
+    fn open_folder(_path: &std::path::Path) {}
 
     /// The candidates from the last finished sweep (None while the first is
     /// still running).

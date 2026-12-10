@@ -70,34 +70,109 @@ impl App {
         }
     }
 
-    /// The Mods card on the Play page: turn the in-game GG Engine menu on or
-    /// off, and a reminder of how to open it.
+    /// The Mods card on the Play page: the master Mod Menu switch, then a
+    /// manager that lists the mods the runtime would load and turns each on or
+    /// off. Mod-manager ideas adapted from VISE, Kerosene, Ignition,
+    /// AmericasLauncher and VI-Launcher (see About → Credits).
     fn mods_card(&mut self, ui: &mut egui::Ui) {
+        if self.settings.mod_menu && !self.mods_scanned {
+            self.refresh_mods();
+        }
+        let mods = self.mods.clone();
+        let mut toggle_mod: Option<(usize, bool)> = None;
+        let mut rescan = false;
+        let mut open = false;
+
         card(ui, Icon::Spark, "Mods", |ui| {
             setting(
                 ui,
                 "Mod Menu (GG Engine)",
-                "The in-game menu — graphics, controls, favorites and the mods you load.",
+                "The in-game menu (F11) — and the master switch for loading mods.",
                 |ui| {
                     toggle(ui, &mut self.settings.mod_menu);
                 },
             );
             ui.add_space(4.0);
-            if self.settings.mod_menu {
-                ok_line(ui, "On — press F11 in-game to open it.");
+            if !self.settings.mod_menu {
                 ui.label(
-                    RichText::new("Put mod DLLs in the mods\\ folder next to bin\\ to load them.")
-                        .size(12.5)
-                        .color(WEAK),
+                    RichText::new(
+                        "Off — a plain game: the in-game menu, its F11 key, and every mod are left out.",
+                    )
+                    .size(12.5)
+                    .color(WEAK),
+                );
+                return;
+            }
+            ok_line(ui, "On — press F11 in-game to open the menu.");
+            divider(ui);
+
+            let on = mods.iter().filter(|m| m.enabled).count();
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("Installed mods — {on} on / {} total", mods.len()))
+                        .size(13.0)
+                        .strong(),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, Some(Icon::Folder), "Open folder", false, true)
+                        .on_hover_text("Open the mods\\ folder in Explorer")
+                        .clicked()
+                    {
+                        open = true;
+                    }
+                    if button(ui, None, "Rescan", false, true).clicked() {
+                        rescan = true;
+                    }
+                });
+            });
+            ui.label(
+                RichText::new("Mods are native code (.dll / .asi). Add only ones you trust.")
+                    .size(12.0)
+                    .color(WEAK),
+            );
+            ui.add_space(6.0);
+
+            if mods.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "No mods yet — drop .dll or .asi files in the mods\\ folder, then Rescan.",
+                    )
+                    .size(12.5)
+                    .color(WEAK),
                 );
             } else {
-                ui.label(
-                    RichText::new("Off — the in-game menu and its F11 key are left out.")
-                        .size(12.5)
-                        .color(WEAK),
-                );
+                for (i, m) in mods.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let mut en = m.enabled;
+                        if toggle(ui, &mut en).changed() {
+                            toggle_mod = Some((i, en));
+                        }
+                        let colour = if m.enabled { TEXT } else { WEAK };
+                        let suffix = if m.enabled { "" } else { "   (off)" };
+                        ui.label(
+                            RichText::new(format!("{}{suffix}", m.display))
+                                .size(13.0)
+                                .color(colour),
+                        );
+                    });
+                }
             }
         });
+
+        // Apply the chosen action outside the card's borrow of `self`.
+        if let Some((i, en)) = toggle_mod {
+            if let Some(m) = self.mods.get(i) {
+                let _ = crate::modman::set_enabled(m, en);
+            }
+            self.refresh_mods();
+        }
+        if rescan {
+            self.refresh_mods();
+        }
+        if open {
+            let dir = self.mods_folder();
+            Self::open_folder(&dir);
+        }
     }
 
     pub(super) fn play_page(&mut self, ui: &mut egui::Ui) {
@@ -1090,6 +1165,11 @@ impl App {
                     "MiniXS",
                     "rendering and AMD fixes, and the Ready check and its downloads (MiniXS-Launcher)",
                     "https://github.com/Androtim/MiniXS",
+                ),
+                (
+                    "Mod-manager ideas",
+                    "enable/disable, rescan, open-folder and trust notes adapted from VI-Launcher (MPL-2.0), AmericasLauncher (GPL-3.0), Ignition, VISE and Kerosene (MIT)",
+                    "https://github.com/letilav0/VISE",
                 ),
             ] {
                 ui.horizontal_wrapped(|ui| {
