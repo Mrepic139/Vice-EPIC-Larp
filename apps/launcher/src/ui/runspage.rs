@@ -1,7 +1,8 @@
-//! The Runs page: the latest run beside another kept one (the figures, the
-//! switches that differ, whether the two compare at all), the card's time a
-//! timing run logged as bars, the runs kept, and "Copy report". Also the
-//! Play page's strip under its figures: the last run against the one before.
+//! The Runs page: what to try next from the latest run's own figures, the
+//! latest run beside another kept one (the figures, the switches that
+//! differ, whether the two compare at all), the card's time a timing run
+//! logged as bars, the runs kept, and "Copy report". Also the Play page's
+//! strip under its figures: the last run against the one before.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -14,9 +15,13 @@ use eframe::egui::{
 
 use super::pages::header;
 use super::theme::*;
-use super::widgets::{self, Icon, button, callout, card_with, divider, icon_line, ok_line, stat};
+use super::widgets::{
+    self, Icon, button, callout, card_with, divider, icon_line, ok_line, paint_icon, stat,
+};
 use super::{App, Page};
+use crate::advice::{self, Advice, Apply, Tone};
 use crate::cardtimes::{self, Entry, Found, Kind};
+use crate::config::Settings;
 use crate::fmt;
 use crate::run;
 use crate::runs::{self, Run, Verdict};
@@ -190,6 +195,7 @@ impl App {
         let kept = self.settings.runs.clone();
         let found = self.found_card_times();
         let now = fmt::now();
+        self.advice_card(ui, &kept, found.as_ref());
         self.compare_card(ui, &kept, found.as_ref(), now);
         self.card_times_card(ui, found.as_ref(), now);
         self.kept_card(ui, &kept, now);
@@ -249,6 +255,52 @@ impl App {
         if open {
             let ctx = ui.ctx().clone();
             self.go(Page::Runs, &ctx);
+        }
+    }
+
+    /// What to try next, from the latest run's own figures (and the run it
+    /// is compared with, and the card's time a timing run logged): first on
+    /// the page, so it opens on what to do. A line's button sets its one
+    /// setting as the Graphics page does.
+    fn advice_card(&mut self, ui: &mut egui::Ui, kept: &[Run], found: Option<&Found>) {
+        let (latest, other) = runs::pair(kept, self.compare_with);
+        let Some(latest) = latest else {
+            return;
+        };
+        let items = advice::advise(latest, other.map(|(_, r)| r), found.map(|f| &f.times));
+        let settings = &self.settings;
+        let mut picked = None;
+        card_with(
+            ui,
+            Icon::Spark,
+            "What to try next",
+            |ui| {
+                ui.label(
+                    RichText::new(format!("From {}", short_name(latest)))
+                        .size(12.0)
+                        .color(WEAK),
+                )
+                .on_hover_text(
+                    "From the latest run's own figures, the smallest cost to the picture first, \
+                     one step at a time",
+                );
+            },
+            |ui| {
+                let mut first_button = true;
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        divider(ui);
+                    }
+                    if let Some(apply) = advice_row(ui, item, settings, &mut first_button) {
+                        picked = Some(apply);
+                    }
+                }
+            },
+        );
+        if let Some(apply) = picked {
+            apply.set(&mut self.settings);
+            let ctx = ui.ctx().clone();
+            self.toast(&ctx, Icon::Check, GOOD, apply.done());
         }
     }
 
@@ -463,6 +515,106 @@ impl App {
             self.compare_with = Some(i);
         }
     }
+}
+
+fn tone_look(tone: Tone) -> (Icon, Color32) {
+    match tone {
+        Tone::Try => (Icon::Bolt, ACCENT_2),
+        Tone::Note => (Icon::Info, SOFT),
+        Tone::Caution => (Icon::Warn, WARN),
+        Tone::Better => (Icon::Gauge, GOOD),
+        Tone::Worse => (Icon::Gauge, BAD),
+        Tone::Calm => (Icon::Check, GOOD),
+    }
+}
+
+/// One line of "What to try next": its badge, its title and why, and the
+/// button for its setting at the right while the next start would not
+/// already take it (the first such button in the brand's colour). Gives the
+/// setting when its button was clicked.
+fn advice_row(
+    ui: &mut egui::Ui,
+    item: &Advice,
+    settings: &Settings,
+    first_button: &mut bool,
+) -> Option<Apply> {
+    let (icon, colour) = tone_look(item.tone);
+    let offered = item
+        .apply
+        .filter(|a| !a.is_set(settings) && !a.overridden(settings));
+    let label = offered.map(Apply::label);
+    let button_w = label.as_ref().map_or(0.0, |l| {
+        ui.painter()
+            .layout_no_wrap(l.clone(), semibold(13.5), TEXT)
+            .size()
+            .x
+            + 52.0
+            + 16.0
+    });
+    let mut clicked = None;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(r, 9.0, colour.gamma_multiply(0.14));
+        paint_icon(p, icon, r.center(), 14.0, colour);
+        let room = (ui.available_width() - button_w).max(200.0);
+        ui.vertical(|ui| {
+            ui.set_width(room);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.add(
+                Label::new(
+                    RichText::new(&item.title)
+                        .font(semibold(14.5))
+                        .color(TEXT),
+                )
+                .wrap(),
+            );
+            ui.add(Label::new(RichText::new(&item.why).size(12.5).color(WEAK)).wrap());
+            if let Some(apply) = item.apply {
+                if apply.overridden(settings) {
+                    ui.add_space(2.0);
+                    note_line(
+                        ui,
+                        Icon::Warn,
+                        WARN,
+                        &format!(
+                            "An extra line on the Tools page sets {}, which wins over the launcher's own \
+                             setting.",
+                            apply.var()
+                        ),
+                    );
+                } else if apply.is_set(settings) {
+                    ui.add_space(2.0);
+                    note_line(ui, Icon::Check, GOOD, &apply.when_set());
+                }
+            }
+        });
+        if let (Some(apply), Some(label)) = (offered, &label) {
+            let primary = std::mem::take(first_button);
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                if button(ui, Some(Icon::Check), label, primary, true)
+                    .on_hover_text(
+                        "Sets this one setting as the Graphics page does; the next start takes it",
+                    )
+                    .clicked()
+                {
+                    clicked = Some(apply);
+                }
+            });
+        }
+    });
+    clicked
+}
+
+/// A line under a line of advice, at the size of its why.
+fn note_line(ui: &mut egui::Ui, icon: Icon, colour: Color32, text: &str) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(14.0, 17.0), Sense::hover());
+        paint_icon(ui.painter(), icon, rect.center(), 10.0, colour);
+        ui.add(Label::new(RichText::new(text).size(12.5).color(colour)).wrap());
+    });
 }
 
 /// The latest run against `old` (at `at` among `kept`): the picker, the

@@ -7,6 +7,7 @@
 // Off Windows only the settings and launch logic build, for their tests.
 #![cfg_attr(not(windows), allow(dead_code, unused_mut, unused_imports))]
 
+mod advice;
 mod cardtimes;
 mod config;
 mod detect;

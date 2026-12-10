@@ -128,6 +128,20 @@ minutes, after a first run has cached the shaders. Copy report puts the two
 runs, the switches that differ and where the frame time goes on the
 clipboard as plain text, to paste in a message when you ask for help.
 
+What to try next: the first card on the Runs page reads the newest run's
+own figures and says what to change, the smallest cost to the picture
+first and one step at a time. After a compile run it only says to play
+once more. When the card was at its limit it offers one step faster
+render size (Balanced -> Performance, never Ultra performance) or frame
+generation 2x, and names ray tracing as the costliest picture setting;
+when the card had room it says the cap or the CPU side set the pace, so
+picture settings would cost quality for nothing. Long frames (a 1% low
+under half the average) get what the card was doing in the last timing
+run, or a button to time one, and it says whether the change since the
+run compared was faster, slower or within noise. A line that maps to a
+launcher setting has a button that sets just that setting for the next
+start.
+
 Smooth at speed (driving or flying fast): streamed textures are now
 unpacked on a thread of V2's own instead of the game's, and the process
 runs above normal priority (Windows' power throttling off), so a browser or
