@@ -389,7 +389,7 @@ try {
             $h = (Get-FileHash $tmp -Algorithm SHA256).Hash
             if ($h -ne $files[$name]) { Remove-Item $tmp -Force; throw "$name SHA-256 $h, expected $($files[$name])" }
             Move-Item $tmp $dest -Force
-            Write-Output ("  {0}  {1:N1} MB (checked)" -f $name, ((Get-Item $dest).Length / 1MB))
+            $len = (Get-Item $dest).Length; $size = if ($len -lt 1MB) { "{0:N0} KB" -f ($len / 1KB) } else { "{0:N1} MB" -f ($len / 1MB) }; Write-Output ("  {0}  {1} (checked)" -f $name, $size)
         }
     } finally { $zip.Dispose() }
 } finally { Remove-Item $part -Force -ErrorAction SilentlyContinue }
@@ -428,7 +428,7 @@ foreach ($name in $files.Keys) {
     $h = (Get-FileHash $part -Algorithm SHA256).Hash
     if ($h -ne $files[$name]) { Remove-Item $part -Force; throw "$name SHA-256 $h, expected $($files[$name])" }
     Move-Item $part $dest -Force
-    Write-Output ("  {0}  {1:N1} MB (checked)" -f $name, ((Get-Item $dest).Length / 1MB))
+    $len = (Get-Item $dest).Length; $size = if ($len -lt 1MB) { "{0:N0} KB" -f ($len / 1KB) } else { "{0:N1} MB" -f ($len / 1MB) }; Write-Output ("  {0}  {1} (checked)" -f $name, $size)
 }
 try { Get-To "$base/docs/license.md" (Join-Path $To 'amd-fidelityfx-license.md') } catch { Write-Output "  (licence file not fetched: $($_.Exception.Message))" }
 Write-Output "Installed AMD FidelityFX SDK 2.4.0 in $To."
