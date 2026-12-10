@@ -33,8 +33,23 @@ follows the cap and the game is offered 120 Hz and your display's refresh.
 The game was made for 30/60: if physics or animation act up, go back to 60.
 FSR frame generation (2x) on top gives smooth 120+ on an RX 9070.
 
+GG Engine (F11)
+---------------
+Press F11 in game (or click both sticks on a controller) for the GG Engine
+menu: tabs of the settings that matter while playing (Home with a live FPS
+graph, Visuals, Performance, Camera & driving, Controller, Overlay), pinned
+Favorites (F / Y), and the Mods tab. Arrows or the d-pad move and change,
+Space / X goes back to the default, Q E / LB RB switch tabs, Esc / B closes.
+Every change is written at once and applies live, or at the next start when
+the row says so. GG settings changes its colour, side, size and key.
+
+Mods: put a DLL that exports gg_mod_init in Larp\mods\ and its switches,
+sliders and buttons appear in the Mods tab (include\gg_engine.h and
+docs\gg-engine.md in the source).
+
 The old .bat launchers keep working: LarpCity.exe writes game-dir.txt too.
-In game: F10 settings, F9 overlay, F7 first person, Alt+Enter fullscreen.
+In game: F11 GG Engine, F10 settings, F9 overlay, F7 first person,
+Alt+Enter fullscreen.
 
 Credits
 -------

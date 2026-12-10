@@ -1053,10 +1053,21 @@ impl Hub {
         };
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
-        let keys = perf_key(keys);
+        let mut keys = perf_key(keys);
+        // The GG Engine menu first (F11, both sticks; `crate::gg`), then the
+        // settings menu, which always sees the poll: it keeps track of what is
+        // held, and F10 hands over from one menu to the other.
+        let gg = {
+            let (held, pad_buttons, raw_vks) = menu_poll_state(&pads, &keys);
+            crate::gg::input(held, pad_buttons, &raw_vks)
+        };
+        let f10 = menu_input(&pads, &keys);
+        // The title never sees the GG Engine menu's key.
+        let gg_key = crate::gg::key_vk();
+        keys.retain(|k| k.virtual_key != gg_key);
         // Neutralise mapped mouse buttons as well as host keys/pads while
-        // the settings overlay or pipeline prewarm owns input.
-        let blocked = menu_input(&pads, &keys) || larp_gpu::pipeline::holding_input();
+        // a menu over the game or pipeline prewarm owns input.
+        let blocked = gg || f10 || larp_gpu::pipeline::holding_input();
         let events = self.state().poll(&self.devices, pads, keys, blocked);
         stats::polled();
         self.deliver(events);

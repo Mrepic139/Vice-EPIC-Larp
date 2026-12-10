@@ -357,110 +357,125 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     {
         s.menu.look.choosing = Some(now);
     } else if act & (LEFT | RIGHT | CONFIRM | RESET) != 0 {
-        let back = act & LEFT != 0;
-        match list.get(at) {
-            Some(Item::Export) => {
-                if act & CONFIRM != 0 {
-                    s.menu.note = Some(super::share::export(s));
-                }
-            }
-            Some(Item::Import) => {
-                if act & CONFIRM != 0 {
-                    s.menu.note = Some(super::share::start_import(s));
-                }
-            }
-            Some(Item::Restart) => {
-                if act & CONFIRM != 0 {
-                    if !armed {
-                        s.menu.note = Some(t("look.restart.again").to_owned());
-                    } else if !super::extra::restart() {
-                        s.menu.note = Some(t("look.restart.failed").to_owned());
-                    }
-                }
-            }
-            Some(Item::Style) => {
-                if act & RESET == 0 || menu::classic(s) {
-                    menu::switch_style(s);
-                }
-            }
-            Some(Item::Text) => {
-                let now = TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(0);
-                let n = TEXTS.len();
-                let to = if act & RESET != 0 { 0 } else if back { (now + n - 1) % n } else { (now + 1) % n };
-                menu::set_value(s, "text", (to != 0).then_some(TEXTS[to].0));
-            }
-            Some(Item::Heap) => {
-                if act & RESET == 0 {
-                    let now = super::extra::asked().or(super::extra::heap().flatten());
-                    let to = match now {
-                        Some(1024) if !back => 2048,
-                        Some(2048) if back => 1024,
-                        Some(mb @ (1024 | 2048)) => mb,
-                        _ => if back { 2048 } else { 1024 },
-                    };
-                    if Some(to) != now && !super::extra::set_heap(to) {
-                        s.menu.note = Some(t("look.heap.refused").to_owned());
-                    }
-                }
-            }
-            Some(&Item::Start(i)) if super::extra::STARTS[i].key == "graphics_preset" => {
-                if act & CONFIRM != 0 {
-                    super::extra::toggle_performance_preset(s);
-                } else if act & RIGHT != 0 {
-                    super::extra::apply_performance_preset(s);
-                } else if act & (RESET | LEFT) != 0 {
-                    super::extra::restore_performance_preset(s);
-                }
-            }
-            Some(&Item::Start(i)) if super::extra::fixed(i) => {
-                s.menu.note = Some(t("look.start.fixed").to_owned());
-            }
-            Some(&Item::Start(i)) => {
-                let n = super::extra::STARTS[i].values.len();
-                let now = super::extra::current(s, i);
-                let to = if act & RESET != 0 { 0 } else if back { (now + n - 1) % n } else { (now + 1) % n };
-                super::extra::set(s, i, to);
-            }
-            Some(Item::See) => {
-                let now = menu::SEES.iter().position(|&v| v == menu::see(s)).unwrap_or(2);
-                let count = menu::SEES.len();
-                let to = if act & RESET != 0 {
-                    menu::SEE_DEFAULT
-                } else {
-                    menu::SEES[if back { (now + count - 1) % count } else { (now + 1) % count }]
-                };
-                menu::set_see(s, to);
-            }
-            Some(Item::Console) if menu::console_fixed() => {
-                s.menu.note = Some(t("look.console.cli").to_owned());
-            }
-            Some(Item::Console) => {
-                if act & RESET == 0 || menu::series_s(s) {
-                    menu::switch_console(s);
-                }
-            }
-            Some(Item::KeyboardDriving) => {
-                let now = usize::from(mouse::keyboard_driving_wanted());
-                let to = if act & RESET != 0 { 0 } else { 1 - now };
-                if to != now {
-                    menu::set_keyboard_driving(s, to != 0);
-                }
-            }
-            Some(&Item::Opt(o)) => match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
-                Some(var) => s.menu.note = Some(larp_core::i18n::format("menu.note.fixed_by_env", &[&var])),
-                None if act & RESET != 0 => menu::change(s, o, None),
-                None => {
-                    let count = s.opts[o].def.choices.len() + 1;
-                    let now = menu::index(s.opts[o].wanted);
-                    let next = if back { (now + count - 1) % count } else { (now + 1) % count };
-                    menu::change(s, o, menu::pick(next));
-                }
-            },
-            None => {}
-        }
+        act_item(s, list.get(at), act, armed);
     } else if act & BACK != 0 {
         menu::close(s);
     }
+}
+
+/// A press on a row (`item`) as the new look takes it: `act`, the actions
+/// pressed or repeating (left steps back, Space goes to the default);
+/// `armed`, Enter was pressed once on the restart row already.
+fn act_item(s: &mut State, item: Option<&Item>, act: u32, armed: bool) {
+    let back = act & LEFT != 0;
+    match item {
+        Some(Item::Export) => {
+            if act & CONFIRM != 0 {
+                s.menu.note = Some(super::share::export(s));
+            }
+        }
+        Some(Item::Import) => {
+            if act & CONFIRM != 0 {
+                s.menu.note = Some(super::share::start_import(s));
+            }
+        }
+        Some(Item::Restart) => {
+            if act & CONFIRM != 0 {
+                if !armed {
+                    s.menu.note = Some(t("look.restart.again").to_owned());
+                } else if !super::extra::restart() {
+                    s.menu.note = Some(t("look.restart.failed").to_owned());
+                }
+            }
+        }
+        Some(Item::Style) => {
+            if act & RESET == 0 || menu::classic(s) {
+                menu::switch_style(s);
+            }
+        }
+        Some(Item::Text) => {
+            let now = TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(0);
+            let n = TEXTS.len();
+            let to = if act & RESET != 0 { 0 } else if back { (now + n - 1) % n } else { (now + 1) % n };
+            menu::set_value(s, "text", (to != 0).then_some(TEXTS[to].0));
+        }
+        Some(Item::Heap) => {
+            if act & RESET == 0 {
+                let now = super::extra::asked().or(super::extra::heap().flatten());
+                let to = match now {
+                    Some(1024) if !back => 2048,
+                    Some(2048) if back => 1024,
+                    Some(mb @ (1024 | 2048)) => mb,
+                    _ => if back { 2048 } else { 1024 },
+                };
+                if Some(to) != now && !super::extra::set_heap(to) {
+                    s.menu.note = Some(t("look.heap.refused").to_owned());
+                }
+            }
+        }
+        Some(&Item::Start(i)) if super::extra::STARTS[i].key == "graphics_preset" => {
+            if act & CONFIRM != 0 {
+                super::extra::toggle_performance_preset(s);
+            } else if act & RIGHT != 0 {
+                super::extra::apply_performance_preset(s);
+            } else if act & (RESET | LEFT) != 0 {
+                super::extra::restore_performance_preset(s);
+            }
+        }
+        Some(&Item::Start(i)) if super::extra::fixed(i) => {
+            s.menu.note = Some(t("look.start.fixed").to_owned());
+        }
+        Some(&Item::Start(i)) => {
+            let n = super::extra::STARTS[i].values.len();
+            let now = super::extra::current(s, i);
+            let to = if act & RESET != 0 { 0 } else if back { (now + n - 1) % n } else { (now + 1) % n };
+            super::extra::set(s, i, to);
+        }
+        Some(Item::See) => {
+            let now = menu::SEES.iter().position(|&v| v == menu::see(s)).unwrap_or(2);
+            let count = menu::SEES.len();
+            let to = if act & RESET != 0 {
+                menu::SEE_DEFAULT
+            } else {
+                menu::SEES[if back { (now + count - 1) % count } else { (now + 1) % count }]
+            };
+            menu::set_see(s, to);
+        }
+        Some(Item::Console) if menu::console_fixed() => {
+            s.menu.note = Some(t("look.console.cli").to_owned());
+        }
+        Some(Item::Console) => {
+            if act & RESET == 0 || menu::series_s(s) {
+                menu::switch_console(s);
+            }
+        }
+        Some(Item::KeyboardDriving) => {
+            let now = usize::from(mouse::keyboard_driving_wanted());
+            let to = if act & RESET != 0 { 0 } else { 1 - now };
+            if to != now {
+                menu::set_keyboard_driving(s, to != 0);
+            }
+        }
+        Some(&Item::Opt(o)) => match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
+            Some(var) => s.menu.note = Some(larp_core::i18n::format("menu.note.fixed_by_env", &[&var])),
+            None if act & RESET != 0 => menu::change(s, o, None),
+            None => {
+                let count = s.opts[o].def.choices.len() + 1;
+                let now = menu::index(s.opts[o].wanted);
+                let next = if back { (now + count - 1) % count } else { (now + 1) % count };
+                menu::change(s, o, menu::pick(next));
+            }
+        },
+        None => {}
+    }
+}
+
+/// A press on the GG Engine menu's row `item`, taken as the F10 menu takes it
+/// (the same steps and special cases); what the menu would note, if anything.
+pub(super) fn gg_press(s: &mut State, item: Item, act: u32) -> Option<String> {
+    s.menu.note = None;
+    act_item(s, Some(&item), act, false);
+    s.menu.note.take()
 }
 
 /// A row's control at the right of the list.
@@ -555,8 +570,6 @@ fn view(s: &State) -> View {
     let tab = s.menu.look.tab.min(tabs.len() - 1);
     let list = rows(&tabs[tab]);
     let at = s.menu.look.row.get(tab).copied().unwrap_or(0).min(list.len().saturating_sub(1));
-    let style_words = [t("look.menu_style.new").to_owned(), t("look.menu_style.classic").to_owned()];
-    let console_words = [console_name(false).to_owned(), console_name(true).to_owned()];
     let mut lines = Vec::new();
     let mut picked = 0;
     let mut n = 0;
@@ -568,144 +581,200 @@ fn view(s: &State) -> View {
                 picked = lines.len();
             }
             n += 1;
-            lines.push(match *item {
-                Item::Style => Line::Row {
-                    label: t("look.menu_style.label").to_owned(),
-                    value: style_words[usize::from(menu::classic(s))].clone(),
-                    values: style_words.to_vec(),
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Export => Line::Row {
-                    label: t("look.share.export.label").to_owned(),
-                    value: t("look.share.export.value").to_owned(),
-                    values: vec![t("look.share.export.value").to_owned()],
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Import => Line::Row {
-                    label: t("look.share.import.label").to_owned(),
-                    value: t("look.share.import.value").to_owned(),
-                    values: vec![t("look.share.import.value").to_owned()],
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Restart => Line::Row {
-                    label: t("look.restart.label").to_owned(),
-                    value: t("look.restart.value").to_owned(),
-                    values: vec![t("look.restart.value").to_owned()],
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::KeyboardDriving => {
-                    let on = mouse::keyboard_driving_wanted();
-                    let pending = on != crate::vehicle::keyboard_driving();
-                    pending_any |= pending;
-                    Line::Row {
-                        label: t("controls.keyboard_driving.label").to_owned(),
-                        value: t(if on { "menu.choice.on" } else { "menu.choice.off" }).to_owned(),
-                        values: vec![t("menu.choice.off").to_owned(), t("menu.choice.on").to_owned()],
-                        control: Control::Switch(on),
-                        dim: false,
-                        pending,
-                    }
-                }
-                Item::Text => Line::Row {
-                    label: t("look.text.label").to_owned(),
-                    value: t(text_size(s).1).to_owned(),
-                    values: TEXTS.iter().map(|x| t(x.1).to_owned()).collect(),
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Heap => {
-                    let read = super::extra::heap();
-                    let pending = super::extra::asked().is_some_and(|a| Some(Some(a)) != read);
-                    pending_any |= pending;
-                    let shown = super::extra::asked().map(Some).or(read);
-                    Line::Row {
-                        label: t("look.heap.label").to_owned(),
-                        value: shown.map_or_else(|| t("look.heap.unknown").to_owned(), heap_name),
-                        values: super::extra::HEAPS.iter().map(|&mb| heap_name(Some(mb))).collect(),
-                        control: Control::Choice,
-                        dim: read.is_none(),
-                        pending,
-                    }
-                }
-                Item::Start(i) => {
-                    let o = &super::extra::STARTS[i];
-                    let at = super::extra::current(s, i);
-                    let fixed = super::extra::fixed(i);
-                    let values: Vec<String> = o.values.iter().map(|v| super::extra::name(v.1).to_owned()).collect();
-                    let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
-                    Line::Row {
-                        label: t(&format!("look.start.{}.label", o.key)).to_owned(),
-                        value: values[at].clone(),
-                        control: if off_on { Control::Switch(o.values[at].0 == "1") } else { Control::Choice },
-                        values,
-                        dim: fixed,
-                        pending: false,
-                    }
-                }
-                Item::See => Line::Row {
-                    label: t("look.see.label").to_owned(),
-                    value: format!("{} %", menu::see(s)),
-                    values: menu::SEES.iter().map(|v| format!("{v} %")).collect(),
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Console => {
-                    let chosen = menu::series_s(s);
-                    let running = crate::console::current() == crate::console::Console::SeriesS;
-                    let pending = !menu::console_fixed() && chosen != running;
-                    pending_any |= pending;
-                    Line::Row {
-                        label: t("look.console.label").to_owned(),
-                        value: console_words[usize::from(chosen)].clone(),
-                        values: console_words.to_vec(),
-                        control: Control::Choice,
-                        dim: menu::console_fixed(),
-                        pending,
-                    }
-                }
-                Item::Opt(o) => {
-                    let opt = &s.opts[o];
-                    let label = menu::setting_label(opt.def).to_owned();
-                    match &opt.env {
-                        Some((text, _)) => Line::Row {
-                            label,
-                            value: text.clone(),
-                            values: vec![text.clone()],
-                            control: Control::Choice,
-                            dim: true,
-                            pending: false,
-                        },
-                        None => {
-                            let values: Vec<String> = std::iter::once(opt.display_text(None))
-                                .chain((0..opt.def.choices.len()).map(|i| opt.display_text(Some(i))))
-                                .collect();
-                            let texts: Vec<&str> = opt.def.choices.iter().map(|c| c.text).collect();
-                            let control = match opt.wanted {
-                                Some(i) if texts == ["off", "on"] => Control::Switch(i == 1),
-                                _ => Control::Choice,
-                            };
-                            let pending = opt.wanted != opt.running && matches!(opt.when(s.live), When::Start(_));
-                            pending_any |= pending;
-                            let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
-                            let value = with_size(s, opt, opt.wanted, opt.display_text(opt.wanted));
-                            Line::Row { label, value, values, control, dim: unused(s, opt), pending }
-                        }
-                    }
-                }
-            });
+            lines.push(item_line(s, *item, &mut pending_any));
         }
     }
-    let (help_title, help_text, options, mut notes) = match list.get(at) {
+    let (help_title, help_text, options, mut notes) = item_help(s, list.get(at));
+    if tabs[tab].sections.iter().any(|s| s.title == "look.section.untested") {
+        notes.push(format!("\t{}", t("menu.page_about.untested")));
+    }
+    let foot_note = match &s.menu.note {
+        Some(note) => Some(note.clone()),
+        None if pending_any => Some(t("look.pending_restart").to_owned()),
+        None => None,
+    };
+    View {
+        chinese,
+        title: t("look.title").to_owned(),
+        tabs: tabs.iter().map(|t_| upper(t(t_.name), chinese)).collect(),
+        tab,
+        lines,
+        picked,
+        help_title: upper(&help_title, chinese),
+        help_text,
+        options,
+        choosing: s.menu.look.choosing,
+        notes,
+        foot_note,
+        pad: s.menu.look.pad,
+        ask_reset: s.menu.look.ask_reset,
+        see: menu::see(s),
+        text: text_size(s).2,
+        words: Words {
+            options: t("look.options").to_owned(),
+            buttons: [
+                (upper(t("look.foot.reset_all"), chinese), 'Y'),
+                (upper(t("look.foot.reset_default"), chinese), 'X'),
+                (upper(t("look.foot.switch_tab"), chinese), 'T'),
+                (upper(t("look.foot.select"), chinese), 'A'),
+                (upper(t("look.foot.back"), chinese), 'B'),
+            ],
+            reset_title: upper(t("look.reset.title"), chinese),
+            reset_text: t("look.reset.text").to_owned(),
+            yes: upper(t("look.reset.yes"), chinese),
+            no: upper(t("look.reset.no"), chinese),
+        },
+    }
+}
+
+/// A row of the look for `item`: its label, value and control (`pending_any` set when a
+/// change waits for the next start). The GG Engine menu draws the same rows (`super::gg_bridge`).
+fn item_line(s: &State, item: Item, pending_any: &mut bool) -> Line {
+    let style_words = [t("look.menu_style.new").to_owned(), t("look.menu_style.classic").to_owned()];
+    let console_words = [console_name(false).to_owned(), console_name(true).to_owned()];
+    match item {
+        Item::Style => Line::Row {
+            label: t("look.menu_style.label").to_owned(),
+            value: style_words[usize::from(menu::classic(s))].clone(),
+            values: style_words.to_vec(),
+            control: Control::Choice,
+            dim: false,
+            pending: false,
+        },
+        Item::Export => Line::Row {
+            label: t("look.share.export.label").to_owned(),
+            value: t("look.share.export.value").to_owned(),
+            values: vec![t("look.share.export.value").to_owned()],
+            control: Control::Choice,
+            dim: false,
+            pending: false,
+        },
+        Item::Import => Line::Row {
+            label: t("look.share.import.label").to_owned(),
+            value: t("look.share.import.value").to_owned(),
+            values: vec![t("look.share.import.value").to_owned()],
+            control: Control::Choice,
+            dim: false,
+            pending: false,
+        },
+        Item::Restart => Line::Row {
+            label: t("look.restart.label").to_owned(),
+            value: t("look.restart.value").to_owned(),
+            values: vec![t("look.restart.value").to_owned()],
+            control: Control::Choice,
+            dim: false,
+            pending: false,
+        },
+        Item::KeyboardDriving => {
+            let on = mouse::keyboard_driving_wanted();
+            let pending = on != crate::vehicle::keyboard_driving();
+            *pending_any |= pending;
+            Line::Row {
+                label: t("controls.keyboard_driving.label").to_owned(),
+                value: t(if on { "menu.choice.on" } else { "menu.choice.off" }).to_owned(),
+                values: vec![t("menu.choice.off").to_owned(), t("menu.choice.on").to_owned()],
+                control: Control::Switch(on),
+                dim: false,
+                pending,
+            }
+        }
+        Item::Text => Line::Row {
+            label: t("look.text.label").to_owned(),
+            value: t(text_size(s).1).to_owned(),
+            values: TEXTS.iter().map(|x| t(x.1).to_owned()).collect(),
+            control: Control::Choice,
+            dim: false,
+            pending: false,
+        },
+        Item::Heap => {
+            let read = super::extra::heap();
+            let pending = super::extra::asked().is_some_and(|a| Some(Some(a)) != read);
+            *pending_any |= pending;
+            let shown = super::extra::asked().map(Some).or(read);
+            Line::Row {
+                label: t("look.heap.label").to_owned(),
+                value: shown.map_or_else(|| t("look.heap.unknown").to_owned(), heap_name),
+                values: super::extra::HEAPS.iter().map(|&mb| heap_name(Some(mb))).collect(),
+                control: Control::Choice,
+                dim: read.is_none(),
+                pending,
+            }
+        }
+        Item::Start(i) => {
+            let o = &super::extra::STARTS[i];
+            let at = super::extra::current(s, i);
+            let fixed = super::extra::fixed(i);
+            let values: Vec<String> = o.values.iter().map(|v| super::extra::name(v.1).to_owned()).collect();
+            let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
+            Line::Row {
+                label: t(&format!("look.start.{}.label", o.key)).to_owned(),
+                value: values[at].clone(),
+                control: if off_on { Control::Switch(o.values[at].0 == "1") } else { Control::Choice },
+                values,
+                dim: fixed,
+                pending: false,
+            }
+        }
+        Item::See => Line::Row {
+            label: t("look.see.label").to_owned(),
+            value: format!("{} %", menu::see(s)),
+            values: menu::SEES.iter().map(|v| format!("{v} %")).collect(),
+            control: Control::Choice,
+            dim: false,
+            pending: false,
+        },
+        Item::Console => {
+            let chosen = menu::series_s(s);
+            let running = crate::console::current() == crate::console::Console::SeriesS;
+            let pending = !menu::console_fixed() && chosen != running;
+            *pending_any |= pending;
+            Line::Row {
+                label: t("look.console.label").to_owned(),
+                value: console_words[usize::from(chosen)].clone(),
+                values: console_words.to_vec(),
+                control: Control::Choice,
+                dim: menu::console_fixed(),
+                pending,
+            }
+        }
+        Item::Opt(o) => {
+            let opt = &s.opts[o];
+            let label = menu::setting_label(opt.def).to_owned();
+            match &opt.env {
+                Some((text, _)) => Line::Row {
+                    label,
+                    value: text.clone(),
+                    values: vec![text.clone()],
+                    control: Control::Choice,
+                    dim: true,
+                    pending: false,
+                },
+                None => {
+                    let values: Vec<String> = std::iter::once(opt.display_text(None))
+                        .chain((0..opt.def.choices.len()).map(|i| opt.display_text(Some(i))))
+                        .collect();
+                    let texts: Vec<&str> = opt.def.choices.iter().map(|c| c.text).collect();
+                    let control = match opt.wanted {
+                        Some(i) if texts == ["off", "on"] => Control::Switch(i == 1),
+                        _ => Control::Choice,
+                    };
+                    let pending = opt.wanted != opt.running && matches!(opt.when(s.live), When::Start(_));
+                    *pending_any |= pending;
+                    let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
+                    let value = with_size(s, opt, opt.wanted, opt.display_text(opt.wanted));
+                    Line::Row { label, value, values, control, dim: unused(s, opt), pending }
+                }
+            }
+        }
+    }
+}
+
+/// What the help beside the rows says of `item`: its title, its text, its values (the one it
+/// has marked) and notes (when a change takes effect).
+fn item_help(s: &State, item: Option<&Item>) -> (String, String, Vec<(String, bool)>, Vec<String>) {
+    let style_words = [t("look.menu_style.new").to_owned(), t("look.menu_style.classic").to_owned()];
+    let console_words = [console_name(false).to_owned(), console_name(true).to_owned()];
+    match item {
         Some(Item::Style) => (
             t("look.menu_style.label").to_owned(),
             t("look.menu_style.about").to_owned(),
@@ -764,20 +833,7 @@ fn view(s: &State) -> View {
         Some(&Item::Start(i)) => {
             let o = &super::extra::STARTS[i];
             let at = super::extra::current(s, i);
-            let mut notes = if matches!(
-                o.key,
-                "display_mode"
-                    | "graphics_preset"
-                    | "ds_trigger_strength"
-                    | "ds_lightbar"
-                    | "haptics_gain"
-            ) || o.key.starts_with("panel_")
-                || (o.key == "ds_haptics" && crate::modules::gameinput::dualsense_haptics_live())
-            {
-                Vec::new()
-            } else {
-                vec![t("look.console.next").to_owned()]
-            };
+            let mut notes = if start_live(o.key) { Vec::new() } else { vec![t("look.console.next").to_owned()] };
             if super::extra::fixed(i) {
                 notes.push(larp_core::i18n::format("look.start.fixed_by", &[&o.first.unwrap_or("")]));
             }
@@ -857,46 +913,6 @@ fn view(s: &State) -> View {
             (menu::setting_label(opt.def).to_owned(), menu::setting_about(opt.def).to_owned(), options, notes)
         }
         None => (String::new(), String::new(), Vec::new(), Vec::new()),
-    };
-    if tabs[tab].sections.iter().any(|s| s.title == "look.section.untested") {
-        notes.push(format!("\t{}", t("menu.page_about.untested")));
-    }
-    let foot_note = match &s.menu.note {
-        Some(note) => Some(note.clone()),
-        None if pending_any => Some(t("look.pending_restart").to_owned()),
-        None => None,
-    };
-    View {
-        chinese,
-        title: t("look.title").to_owned(),
-        tabs: tabs.iter().map(|t_| upper(t(t_.name), chinese)).collect(),
-        tab,
-        lines,
-        picked,
-        help_title: upper(&help_title, chinese),
-        help_text,
-        options,
-        choosing: s.menu.look.choosing,
-        notes,
-        foot_note,
-        pad: s.menu.look.pad,
-        ask_reset: s.menu.look.ask_reset,
-        see: menu::see(s),
-        text: text_size(s).2,
-        words: Words {
-            options: t("look.options").to_owned(),
-            buttons: [
-                (upper(t("look.foot.reset_all"), chinese), 'Y'),
-                (upper(t("look.foot.reset_default"), chinese), 'X'),
-                (upper(t("look.foot.switch_tab"), chinese), 'T'),
-                (upper(t("look.foot.select"), chinese), 'A'),
-                (upper(t("look.foot.back"), chinese), 'B'),
-            ],
-            reset_title: upper(t("look.reset.title"), chinese),
-            reset_text: t("look.reset.text").to_owned(),
-            yes: upper(t("look.reset.yes"), chinese),
-            no: upper(t("look.reset.no"), chinese),
-        },
     }
 }
 
@@ -1844,4 +1860,92 @@ mod tests {
         }
         std::fs::write(path, ppm).unwrap();
     }
+}
+
+/// Whether a change of the start option `key` takes effect while the title runs (else at the
+/// next start).
+fn start_live(key: &str) -> bool {
+    matches!(key, "display_mode" | "graphics_preset" | "ds_trigger_strength" | "ds_lightbar" | "haptics_gain")
+        || key.starts_with("panel_")
+        || (key == "ds_haptics" && crate::modules::gameinput::dualsense_haptics_live())
+}
+
+/// The row of the look a GG Engine key names, as [`LAYOUT`] names them: an option of the
+/// tested page by its key, `+key` a start option (`super::extra`), `*name` one of the menu's
+/// own rows. None for a key there is no row for.
+pub(super) fn gg_item(s: &State, key: &str) -> Option<Item> {
+    Some(match key {
+        "*style" => Item::Style,
+        "*see" => Item::See,
+        "*text" => Item::Text,
+        "*heap" => Item::Heap,
+        "*restart" => Item::Restart,
+        "*keyboard_driving" => Item::KeyboardDriving,
+        "*console" => Item::Console,
+        _ => {
+            if let Some(k) = key.strip_prefix('+') {
+                return super::extra::start(k).filter(|&i| super::extra::shown(i)).map(Item::Start);
+            }
+            let o = s.opts.iter().position(|o| o.def.key == key && o.def.page == Page::Picture)?;
+            Item::Opt(o)
+        }
+    })
+}
+
+/// A row of the look as the GG Engine menu draws it.
+pub(super) struct GgRow {
+    pub label: String,
+    pub value: String,
+    pub values: Vec<String>,
+    /// The value it has, an index into `values`, if it is chosen from them.
+    pub index: Option<usize>,
+    /// Off or on, drawn as a switch.
+    pub switch: Option<bool>,
+    /// The value that turns the switch the other way (an index into `values`).
+    pub flip: Option<usize>,
+    /// Not used as things stand (greyed), or fixed by the environment.
+    pub dim: bool,
+    /// A change waits for the next start.
+    pub pending: bool,
+    /// A change takes effect while the title runs.
+    pub live: bool,
+    pub about: String,
+    pub notes: Vec<String>,
+}
+
+pub(super) fn gg_row(s: &State, item: Item) -> Option<GgRow> {
+    let mut pending_any = false;
+    let Line::Row { label, value, values, control, dim, pending } = item_line(s, item, &mut pending_any) else {
+        return None;
+    };
+    let (_, about, _, notes) = item_help(s, Some(&item));
+    let live = match item {
+        Item::Opt(o) => s.opts[o].env.is_none() && matches!(s.opts[o].when(s.live), When::Now | When::Reset),
+        Item::Start(i) => start_live(super::extra::STARTS[i].key),
+        Item::Style | Item::See | Item::Text => true,
+        _ => false,
+    };
+    let index = values_of(s, &item).map(|(_, at)| at);
+    let switch = match control {
+        Control::Switch(on) => Some(on),
+        Control::Choice => None,
+    };
+    let flip = switch.and_then(|on| match item {
+        // An option's values: its own first, then its choices (off, on).
+        Item::Opt(_) => Some(if on { 1 } else { 2 }),
+        Item::Start(i) => super::extra::STARTS[i].values.iter().position(|v| v.0 == if on { "0" } else { "1" }),
+        _ => Some(usize::from(!on)),
+    });
+    let notes = notes.into_iter().map(|n| n.replace('\t', " ").trim().to_owned()).filter(|n| !n.is_empty()).collect();
+    Some(GgRow { label, value, values, index, switch, flip, dim, pending, live, about, notes })
+}
+
+/// How many values the row has and the one it has; none for a row not chosen by value.
+pub(super) fn gg_values(s: &State, item: Item) -> Option<(usize, usize)> {
+    values_of(s, &item)
+}
+
+/// The row given its value `to` (an index as [`gg_values`] counts).
+pub(super) fn gg_set(s: &mut State, item: Item, to: usize) {
+    set_to(s, item, to);
 }

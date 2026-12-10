@@ -162,6 +162,16 @@ pub(crate) fn presented() {
     PRESENTS.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Swap chain presents so far (the GG Engine menu's frame rate counts them).
+pub fn presents() -> u64 {
+    PRESENTS.load(Ordering::Relaxed)
+}
+
+/// The card's busy share of the last second counted, in percent, if known.
+pub fn gpu_busy() -> Option<f32> {
+    Some(f32::from_bits(BUSY.load(Ordering::Relaxed))).filter(|b| b.is_finite())
+}
+
 /// The frame line's figures of its last second, as f32 bits (NaN before
 /// the first): the card's busy share in percent (NaN too while it is not
 /// known), and the megabytes of title memory a frame copied.

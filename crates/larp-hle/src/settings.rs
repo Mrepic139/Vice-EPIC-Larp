@@ -193,6 +193,142 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The settings as the GG Engine menu (`crate::gg`) reads and changes them:
+/// the F10 look's rows by the keys its layout names (an option of the tested
+/// page by its key, `+key` a start option, `*name` one of the menu's own),
+/// changed as the F10 menu changes them (written at once, given to the title
+/// at once or at the next start), and the menu file's own values, where the
+/// GG menu keeps its `gg_*` keys.
+pub mod gg_bridge {
+    use super::{look, menu, state};
+
+    /// A row as the GG menu draws it.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Row {
+        pub label: String,
+        pub value: String,
+        pub values: Vec<String>,
+        /// The value it has, an index into `values`, if chosen from them.
+        pub index: Option<usize>,
+        /// Off or on, drawn as a switch.
+        pub switch: Option<bool>,
+        /// The value that turns the switch the other way.
+        pub flip: Option<usize>,
+        /// Greyed: not used as things stand, or fixed by the environment.
+        pub dim: bool,
+        /// A change waits for the next start.
+        pub pending: bool,
+        /// A change takes effect while the game runs.
+        pub live: bool,
+        pub about: String,
+        pub notes: Vec<String>,
+    }
+
+    /// Whether the settings were read (the rows exist).
+    pub fn ready() -> bool {
+        state().is_some()
+    }
+
+    /// The row of each key, none for a key there is no row for.
+    pub fn rows(keys: &[&str]) -> Vec<Option<Row>> {
+        let guard = state();
+        let Some(s) = guard.as_ref() else {
+            return vec![None; keys.len()];
+        };
+        keys.iter()
+            .map(|k| {
+                let item = look::gg_item(s, k)?;
+                let r = look::gg_row(s, item)?;
+                Some(Row {
+                    label: r.label,
+                    value: r.value,
+                    values: r.values,
+                    index: r.index,
+                    switch: r.switch,
+                    flip: r.flip,
+                    dim: r.dim,
+                    pending: r.pending,
+                    live: r.live,
+                    about: r.about,
+                    notes: r.notes,
+                })
+            })
+            .collect()
+    }
+
+    /// How many values `key`'s row has and the one it has.
+    pub fn values(key: &str) -> Option<(usize, usize)> {
+        let guard = state();
+        let s = guard.as_ref()?;
+        look::gg_values(s, look::gg_item(s, key)?)
+    }
+
+    /// `key`'s row given its value `to` (an index as [`values`] counts); false
+    /// if there is no such row or value.
+    pub fn set(key: &str, to: usize) -> bool {
+        let mut guard = state();
+        let Some(s) = guard.as_mut() else { return false };
+        let Some(item) = look::gg_item(s, key) else { return false };
+        match look::gg_values(s, item) {
+            Some((count, _)) if to < count => {
+                look::gg_set(s, item, to);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A press on `key`'s row as the F10 menu takes it (`act`: [`super::LEFT`],
+    /// [`super::RIGHT`], [`super::CONFIRM`] or [`super::RESET`]): what the
+    /// menu would note, if anything; none also when there is no such row.
+    pub fn press(key: &str, act: u32) -> Option<String> {
+        let mut guard = state();
+        let s = guard.as_mut()?;
+        let item = look::gg_item(s, key)?;
+        look::gg_press(s, item, act)
+    }
+
+    /// Whether the F10 menu is open.
+    pub fn f10_open() -> bool {
+        super::menu_open()
+    }
+
+    /// Closes the F10 menu (the GG Engine menu takes over).
+    pub fn close_f10() {
+        if super::menu_open()
+            && let Some(s) = state().as_mut()
+        {
+            menu::close(s);
+        }
+    }
+
+    /// Starts the game again with the same command line (as the F10 menu's
+    /// restart row does); false if it could not be started.
+    pub fn restart() -> bool {
+        super::extra::restart()
+    }
+
+    /// A value of the menu's own file (`menu_style.ini`).
+    pub fn value(key: &str) -> Option<String> {
+        let guard = state();
+        guard.as_ref().and_then(|s| menu::value(s, key))
+    }
+
+    /// A value of the menu's own file set (`None`: taken out) and the file written.
+    pub fn set_value(key: &str, to: Option<&str>) {
+        if let Some(s) = state().as_mut() {
+            menu::set_value(s, key, to);
+        }
+    }
+
+    /// Opens the F10 menu.
+    pub fn open_f10() {
+        if let Some(s) = state().as_mut() {
+            menu::open_from_gg(s);
+        }
+    }
+}
+
 fn output_size_alias(text: &str) -> &str {
     let t = text.trim();
     if t.eq_ignore_ascii_case("4k") || t.eq_ignore_ascii_case("2160p") {

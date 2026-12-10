@@ -180,6 +180,9 @@ jobs:
           cp -r target/shader-replace dist/bin/shader-replace
           cp target/release/larpcity.exe dist/LarpCity.exe
           cp docs/v2/README-LarpCity-V2.txt dist/
+          # GG Engine's mod kit: the header, its guide and an example mod.
+          mkdir -p dist/gg-sdk
+          cp include/gg_engine.h docs/gg-engine.md examples/gg_mod/example_mod.c dist/gg-sdk/
 
       - name: Upload LarpCity V2 build
         if: steps.filter.outputs.code_changed == 'true' && github.event_name != 'pull_request'

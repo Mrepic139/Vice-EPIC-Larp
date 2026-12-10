@@ -398,6 +398,10 @@ pub fn load_mods() {
             let name = file_stem(&dll);
             tracing::info!(mod_name = %name, path = %dll.display(), "mod loaded");
             eprintln!("Mod {name} loaded ({}).", dll.display());
+            // A mod written for GG Engine gets the menu's interface now.
+            if larp_hle::gg::init_mod(&dll) {
+                eprintln!("Mod {name} registered with GG Engine.");
+            }
         }
         ModEvent::Failed(dll, code) => {
             let name = file_stem(&dll);
