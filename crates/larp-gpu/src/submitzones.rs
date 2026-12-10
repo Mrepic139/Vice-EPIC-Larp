@@ -233,8 +233,8 @@ pub(crate) static MIPS_CARD_COPIES: std::sync::atomic::AtomicU64 = std::sync::at
 /// Of them, the copies the recorder had recorded ahead of the submission
 /// (`crate::host`'s `larp-mip-recorder`).
 pub(crate) static MIPS_AHEAD_COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// The host textures the mip handles' list made, not made before it (on the
-/// recorder's thread too).
+/// The host textures the mip handles' list made at the submission, not made
+/// before it (`crate::host` `make_ahead`).
 pub(crate) static MIPS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The texture events' drain: the host textures it made, not made before it,
 /// and its copies.

@@ -803,9 +803,6 @@ impl MipBatch {
         if let Some(i) = self.seen.iter().position(|s| std::sync::Arc::ptr_eq(&s.hosted, hosted)) {
             return Some(i);
         }
-        if hosted.made().is_none() {
-            crate::submitzones::MIPS_MADE.fetch_add(1, Ordering::Relaxed);
-        }
         let texture = hosted.texture(crate::texevents::Maker::Drain)?.clone();
         let found_ready = hosted.ready();
         let state = if found_ready { hosted.rest() } else { D3D12_RESOURCE_STATE_COPY_DEST };
@@ -1107,6 +1104,75 @@ unsafe fn record_mip_runs(lists: &[Small], commands: &[MipCommand], runs: &[std:
 /// starts cost more than they saved: 6 us a copy).
 fn mip_list_shares(copies: usize, cores: usize) -> usize {
     (copies / MIP_COPIES_A_LIST).clamp(1, 4).min((cores / 2).max(1))
+}
+
+/// The host textures `ops` name that are not made yet, made several at
+/// once ahead of their recording at the submission ([`MipBatch::find`],
+/// which made them one by one on the submission's thread: 0.15-0.3 ms each,
+/// 5-13 a frame while the title streamed, measured upstream). A texture's
+/// making is once whoever asks (`crate::texevents::Hosted::texture`), so
+/// one the maker thread or the recorder is making meanwhile is waited for,
+/// not made twice. A share whose thread cannot be started is made here,
+/// after the others are handed out.
+fn make_ahead(ops: &[crate::mips::Op]) {
+    use crate::mips::Op;
+    let mut unmade: Vec<&std::sync::Arc<crate::texevents::Hosted>> = Vec::new();
+    for op in ops {
+        let named: [Option<&std::sync::Arc<crate::texevents::Hosted>>; 2] = match op {
+            Op::Upload { into, .. } => [Some(into), None],
+            Op::Copy { from, into, .. } => [Some(from), Some(into)],
+            Op::Shows { .. } => [None, None],
+        };
+        for hosted in named.into_iter().flatten() {
+            if hosted.made().is_none() && !unmade.iter().any(|u| std::sync::Arc::ptr_eq(u, hosted)) {
+                unmade.push(hosted);
+            }
+        }
+    }
+    crate::submitzones::MIPS_MADE.fetch_add(unmade.len() as u64, Ordering::Relaxed);
+    let threads = make_ahead_threads(unmade.len(), std::thread::available_parallelism().map_or(1, |n| n.get()));
+    if threads <= 1 {
+        return;
+    }
+    let make = |share: &[&std::sync::Arc<crate::texevents::Hosted>]| {
+        for hosted in share {
+            let _ = hosted.texture(crate::texevents::Maker::Drain);
+        }
+    };
+    let per = unmade.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let mut shares = unmade.chunks(per);
+        let first = shares.next();
+        for share in shares {
+            if std::thread::Builder::new().spawn_scoped(scope, move || make(share)).is_err() {
+                make(share);
+            }
+        }
+        if let Some(share) = first {
+            make(share);
+        }
+    });
+}
+
+/// The threads [`make_ahead`] makes `unmade` textures on, this one among
+/// them: one (this thread, in [`MipBatch::find`]) for fewer than two, else
+/// one a texture up to four and half the cores.
+fn make_ahead_threads(unmade: usize, cores: usize) -> usize {
+    if unmade < 2 {
+        return 1;
+    }
+    unmade.min(4).min((cores / 2).max(1))
+}
+
+#[cfg(test)]
+#[test]
+fn textures_are_made_ahead_on_threads_only_when_there_are_several() {
+    assert_eq!(make_ahead_threads(0, 16), 1);
+    assert_eq!(make_ahead_threads(1, 16), 1);
+    assert_eq!(make_ahead_threads(2, 16), 2);
+    assert_eq!(make_ahead_threads(13, 16), 4);
+    assert_eq!(make_ahead_threads(13, 4), 2);
+    assert_eq!(make_ahead_threads(13, 1), 1);
 }
 
 /// [`mip_list_shares`]'s copies to a list.
@@ -9674,6 +9740,7 @@ impl Host {
             None => MipBatch::open(self, true).unwrap_or_else(|| fail(format_args!("no host list for the mip handles' copies"))),
         };
         crate::submitzones::MIPS_AHEAD_COPIES.fetch_add(batch.copies as u64, Ordering::Relaxed);
+        make_ahead(&rest);
         batch.record(rest);
         // Textures drained since the recorder found them (by another
         // list): moved to where its commands take them from, ahead of them.
