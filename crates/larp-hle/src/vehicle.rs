@@ -717,6 +717,24 @@ mod tests {
         buf[off..off + 4].copy_from_slice(&val.to_ne_bytes());
     }
 
+    /// Keyboard driving follows the menu at once, and only on the supported build.
+    #[test]
+    fn keyboard_driving_follows_the_setting_live() {
+        let was = (
+            BUILD_OK.load(Ordering::Relaxed),
+            KEYBOARD_DRIVING.load(Ordering::Relaxed),
+        );
+        BUILD_OK.store(false, Ordering::Release);
+        set_keyboard_driving(true);
+        assert!(!keyboard_driving());
+        BUILD_OK.store(true, Ordering::Release);
+        assert!(keyboard_driving());
+        set_keyboard_driving(false);
+        assert!(!keyboard_driving());
+        BUILD_OK.store(was.0, Ordering::Release);
+        KEYBOARD_DRIVING.store(was.1, Ordering::Relaxed);
+    }
+
     #[test]
     fn helicopter_model_uses_aircraft_controls() {
         // is_aircraft clears the vehicle pointer's low four flag bits.
