@@ -63,6 +63,56 @@ pub fn titles_with_saves(data: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
+/// Saves found outside the data folder in use, for when it has none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Elsewhere {
+    /// larp.exe's own data folder (`%LOCALAPPDATA%\larp\data`), which it uses
+    /// when it is started without the launchers.
+    LarpDefault(PathBuf),
+    /// Another Larp folder (the one holding `data\`): the folder played from,
+    /// when this one is a copy unzipped beside it or inside it.
+    LarpFolder(PathBuf),
+}
+
+/// The most folders beside this Larp folder looked into for saves.
+const SIBLINGS_MAX: usize = 64;
+
+/// Where else this player's saves may be, for when `data` has none: larp.exe's
+/// own default under `local_app_data`, the folder above `root` (a copy unzipped
+/// inside the folder played from) and the folders beside `root` (unzipped next
+/// to it). Only folders with saves, never `data` itself. Read-only.
+pub fn saves_elsewhere(data: &Path, root: &Path, local_app_data: Option<&Path>) -> Vec<Elsewhere> {
+    let mut out = Vec::new();
+    if let Some(local) = local_app_data {
+        let dir = local.join("larp").join("data");
+        if dir != data && !titles_with_saves(&dir).is_empty() {
+            out.push(Elsewhere::LarpDefault(dir));
+        }
+    }
+    let Some(parent) = root.parent() else {
+        return out;
+    };
+    let mut folders = vec![parent.to_owned()];
+    if let Ok(rd) = std::fs::read_dir(parent) {
+        let mut beside: Vec<PathBuf> = rd
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .filter(|p| p != root)
+            .take(SIBLINGS_MAX)
+            .collect();
+        beside.sort();
+        folders.extend(beside);
+    }
+    for folder in folders {
+        let dir = folder.join("data");
+        if dir != data && !titles_with_saves(&dir).is_empty() {
+            out.push(Elsewhere::LarpFolder(folder));
+        }
+    }
+    out
+}
+
 fn has_files(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|rd| {
         rd.flatten().any(|e| {
@@ -202,6 +252,42 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn save_in(data: &Path) {
+        let saves = data.join("5E1A2B3C").join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot0.sav"), b"3%").unwrap();
+    }
+
+    #[test]
+    fn saves_left_in_the_folder_played_from_are_found_from_an_unzipped_copy() {
+        let t = Temp::new("elsewhere");
+        let old = t.0.join("Larp");
+        let fresh = t.0.join("LarpCity-V2");
+        let inside = old.join("LarpCity-V2");
+        let local = t.0.join("AppData").join("Local");
+        save_in(&old.join("data"));
+        std::fs::create_dir_all(fresh.join("data")).unwrap();
+        std::fs::create_dir_all(inside.join("data")).unwrap();
+        // Unzipped beside the folder played from.
+        assert_eq!(
+            saves_elsewhere(&fresh.join("data"), &fresh, Some(&local)),
+            vec![Elsewhere::LarpFolder(old.clone())]
+        );
+        // Unzipped inside it.
+        assert_eq!(
+            saves_elsewhere(&inside.join("data"), &inside, Some(&local)),
+            vec![Elsewhere::LarpFolder(old.clone())]
+        );
+        // larp.exe started without the launchers kept them in its own folder.
+        save_in(&local.join("larp").join("data"));
+        assert_eq!(
+            saves_elsewhere(&fresh.join("data"), &fresh, Some(&local))[0],
+            Elsewhere::LarpDefault(local.join("larp").join("data"))
+        );
+        // The folder in use is never reported as elsewhere, nor one without saves.
+        assert!(saves_elsewhere(&old.join("data"), &old, None).is_empty());
     }
 
     #[test]

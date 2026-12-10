@@ -78,6 +78,12 @@ pub struct Facts {
     pub series_s: bool,
     /// Free bytes on the drive of the Larp folder (the shader cache).
     pub disk_free: Option<u64>,
+    /// The data folder larp will use (`crate::saves::data_dir`).
+    pub data_dir: PathBuf,
+    /// Whether it holds saves of any title.
+    pub saves_here: bool,
+    /// Saves outside it, looked for only when it has none.
+    pub saves_elsewhere: Vec<crate::saves::Elsewhere>,
 }
 
 const GB: u64 = 1 << 30;
@@ -219,6 +225,39 @@ pub fn checks(f: &Facts) -> Vec<Check> {
         }
     }
 
+    if !f.saves_here {
+        use crate::saves::Elsewhere;
+        let data = f.data_dir.display();
+        match f.saves_elsewhere.first() {
+            Some(Elsewhere::LarpFolder(folder)) => add(
+                Level::Warn,
+                "Saves",
+                format!(
+                    "No saves in {data}, but {} has saves: this launcher is not in the folder you \
+                     played from. Close it, copy everything in this folder into {} (Replace), and \
+                     start LarpCity.exe there: your saves and compiled shaders are picked up as they \
+                     are. Nothing is deleted either way.",
+                    folder.join("data").display(),
+                    folder.display()
+                ),
+                None,
+            ),
+            Some(Elsewhere::LarpDefault(dir)) => add(
+                Level::Warn,
+                "Saves",
+                format!(
+                    "No saves in {data}, but {} has saves (larp.exe keeps them there when it is \
+                     started without the launchers). Close the game and copy the folders in it \
+                     (8 letters and numbers, each with saves\\ inside) into {data}. Copy, don't \
+                     move: the originals stay as a backup.",
+                    dir.display()
+                ),
+                None,
+            ),
+            None => {}
+        }
+    }
+
     if let Some(free) = f.disk_free {
         if free < 2 * GB {
             add(
@@ -298,6 +337,14 @@ pub fn gather(
         .ok()
         .map(|bytes| agility_version(&bytes));
     let picked = |name: &str| settings.upscaler == name || settings.frame_generator == name;
+    let data_dir = crate::saves::data_dir(&env, layout);
+    let saves_here = !crate::saves::titles_with_saves(&data_dir).is_empty();
+    let saves_elsewhere = if saves_here {
+        Vec::new()
+    } else {
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        crate::saves::saves_elsewhere(&data_dir, &layout.root, local.as_deref())
+    };
     Facts {
         game_exe,
         game_config,
@@ -312,6 +359,9 @@ pub fn gather(
         commit: commit(),
         series_s: settings.console == "series-s",
         disk_free: disk_free(&layout.root),
+        saves_here,
+        saves_elsewhere,
+        data_dir,
     }
 }
 
@@ -592,6 +642,35 @@ mod tests {
             disk_free: Some(200 * GB),
             ..Facts::default()
         }
+    }
+
+    #[test]
+    fn saves_in_another_folder_are_pointed_at_and_a_first_start_says_nothing() {
+        use crate::saves::Elsewhere;
+        let f = Facts { data_dir: PathBuf::from(r"C:\Downloads\LarpCity-V2\data"), ..facts() };
+        // A first start, no saves anywhere: nothing to say.
+        assert!(checks(&f).iter().all(|c| c.title != "Saves"));
+        // Saves here: nothing to say either.
+        let here = Facts {
+            saves_here: true,
+            saves_elsewhere: vec![Elsewhere::LarpFolder(PathBuf::from(r"C:\Games\Larp"))],
+            ..f.clone()
+        };
+        assert!(checks(&here).iter().all(|c| c.title != "Saves"));
+        // None here, some in the folder played from: a warning naming it.
+        let moved = Facts { saves_elsewhere: vec![Elsewhere::LarpFolder(PathBuf::from(r"C:\Games\Larp"))], ..f.clone() };
+        let c = checks(&moved);
+        let s = c.iter().find(|c| c.title == "Saves").expect("a saves check");
+        assert_eq!(s.level, Level::Warn);
+        assert!(s.text.contains(r"C:\Games\Larp\data") || s.text.contains("C:\\Games\\Larp"), "{}", s.text);
+        // None here, some in larp.exe's own folder.
+        let default = Facts {
+            saves_elsewhere: vec![Elsewhere::LarpDefault(PathBuf::from(r"C:\Users\me\AppData\Local\larp\data"))],
+            ..f
+        };
+        let c = checks(&default);
+        let s = c.iter().find(|c| c.title == "Saves").expect("a saves check");
+        assert!(s.text.contains(r"AppData\Local\larp\data"), "{}", s.text);
     }
 
     #[test]
