@@ -2159,8 +2159,12 @@ mod gpu {
                 body.extend(load);
                 let shader = build_cs(&body, false);
                 TEST_ADDR_FOLD.set(None);
-                // Each mode makes other code.
-                assert!(!made.contains(&shader.dxil), "{what}: mode {mode} made what another did");
+                // Each mode makes other code for a computed offset. A constant
+                // one the translator proves in bounds (`raw_buffer_load_i32`)
+                // has no clamp left to fold away, so modes may make the same
+                // code there; what it reads is still checked below.
+                let same = made.iter().position(|d| *d == shader.dxil);
+                assert!(what == "constant" || same.is_none(), "{what}: mode {mode} made what mode #{same:?} did");
                 made.push(shader.dxil.clone());
                 for (label, warp) in [("hardware", false), ("warp", true)] {
                     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
