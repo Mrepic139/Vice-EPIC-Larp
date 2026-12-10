@@ -19,6 +19,10 @@ Install
 First start
 -----------
 - Play page: Browse to the folder that holds game_scarlett_master.exe.
+- Ready check (Play page): green chips are fine; anything else says what
+  to do. "Get it" fetches Microsoft's Direct3D 12 runtime (Agility SDK
+  1.620.2) into bin\D3D12\ and AMD's FSR runtime (FidelityFX SDK 2.4.0)
+  into bin\fsr\, each file checked against a pinned SHA-256.
 - "Use recommended settings" picks the console by your card's memory
   (Series X from 16 GB, e.g. RX 9070 / 9070 XT), FSR for AMD cards and a
   frame cap that fits your display.
