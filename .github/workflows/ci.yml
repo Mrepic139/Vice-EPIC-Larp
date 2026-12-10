@@ -180,6 +180,10 @@ jobs:
           cp -r target/shader-replace dist/bin/shader-replace
           cp target/release/larpcity.exe dist/LarpCity.exe
           cp docs/v2/README-LarpCity-V2.txt dist/
+          # Ship the mods\ folder so it exists on first run and explains itself;
+          # the launcher's Mod Manager reads mods from here (and bin\mods).
+          mkdir -p dist/mods
+          cp docs/v2/mods-README.txt dist/mods/README.txt
           # GG Engine's mod kit: the header, its guide and an example mod.
           mkdir -p dist/gg-sdk
           cp include/gg_engine.h docs/gg-engine.md examples/gg_mod/example_mod.c dist/gg-sdk/
