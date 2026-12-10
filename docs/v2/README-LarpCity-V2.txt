@@ -86,6 +86,20 @@ in the middle of a frame, and streaming memory the game gives back is kept
 ready (up to 256 MB) instead of being returned to Windows and zeroed again
 a moment later.
 
+Less hitching while the city streams in (fast driving): the work of
+bringing new textures onto the card no longer runs on the game's own
+thread. Textures are made ahead on threads of their own, their copies are
+recorded ahead and in parallel, and the game's thread no longer waits for
+the texture lock. Upstream measured the game thread's texture time in the
+heaviest moments falling from about 35 ms to about 5 ms a frame, and the
+worst second of fps rising from 10.8 to 15.5 (an NVIDIA 6 GB laptop card;
+not yet measured on AMD). Uploads also go to the card as they come
+instead of all at once with the next frame, so the graphics card waits
+less for them, and with frame generation 2x the game's frame and the next
+generated one no longer land in the same screen refresh when the card is
+the limit (upstream's hitch every half second). None of this changes
+shaders: no recompile.
+
 Faster shaders on AMD (one recompile): on Radeon cards under Windows, the
 shader translator now drops buffer checks it can prove change nothing,
 simplifies selects where only one side counts, and uses RDNA's own
