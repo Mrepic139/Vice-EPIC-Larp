@@ -75,6 +75,10 @@ Also new:
   shows what grew.
 - The Runs page (Ctrl+2) compares any two of your last eight runs and has
   a Copy report button (see "Comparing runs" below).
+- Frame generation pacing: at 2x the pacer now waits for, and moves by,
+  the half-frame step its pictures are queued at (it used a third), and
+  at 3x and 4x the pictures of a frame are evenly spaced again (the merge
+  had bunched them, with a long gap before the next frame).
 
 Over 60 fps
 -----------

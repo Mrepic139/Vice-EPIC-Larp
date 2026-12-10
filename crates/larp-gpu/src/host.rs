@@ -4145,10 +4145,16 @@ fn create() -> windows::core::Result<Host> {
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
             .ok();
+        // The same test as [`Host::is_amd`] ([`amd_adapter`]): under DXVK a
+        // hidden NVIDIA card can report AMD's vendor id, and the translator's
+        // AMD defaults must agree with the host's.
         let amd_device = adapter
             .as_ref()
             .and_then(|a| a.GetDesc1().ok())
-            .filter(|d| d.VendorId == 0x1002)
+            .filter(|d| {
+                let end = d.Description.iter().position(|&c| c == 0).unwrap_or(d.Description.len());
+                amd_adapter(d.VendorId, &String::from_utf16_lossy(&d.Description[..end]))
+            })
             .map(|d| d.DeviceId);
         let is_amd = amd_device.is_some();
         larp_shader::emit::set_host_amd(is_amd);

@@ -1998,7 +1998,11 @@ mod tests {
         const VAR: &str = "LARP_TEST_CAMERA_FRAME_RATE";
         assert_eq!(from_env("frame_rate", VAR, "144"), Some(144.0));
         assert_eq!(from_env("frame_rate", VAR, "off"), None);
-        assert_eq!(from_env("frame_rate", VAR, "0"), None);
+        // 0 is the title's own "no limit", as `LARP_FRAME_RATE=0` and
+        // `uncap` are for the frame clock (`larp_core::pacing::parse_rate`).
+        assert_eq!(from_env("frame_rate", VAR, "0"), Some(0.0));
+        assert_eq!(from_env("frame_rate", VAR, "uncap"), Some(0.0));
+        assert_eq!(from_env("frame_rate", VAR, "1001"), None);
     }
 
     #[test]

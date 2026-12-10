@@ -4172,8 +4172,16 @@ mod tests {
             let mut fresh = build_random_module(seed);
             let effects = fresh.effects();
             let mut dead_clean = false;
-            for _ in 0..4 {
-                let mut changed = fresh.merge(passes, &effects, &mut None);
+            // `optimise`'s own rounds, each pass with a tree of its own.
+            for _ in 0..8 {
+                let mut changed = false;
+                if passes & FOLD != 0 {
+                    changed |= fresh.factor_select_i1();
+                }
+                changed |= fresh.merge(passes, &effects, &mut None);
+                if passes & LOADS != 0 {
+                    changed |= fresh.coalesce_raw_loads(&effects);
+                }
                 if passes & SELECTS != 0 {
                     changed |= fresh.narrow_guarded_selects(&mut None);
                 }

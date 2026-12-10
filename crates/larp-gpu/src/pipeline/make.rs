@@ -3340,8 +3340,10 @@ fn amd_leave_out_list(value: Option<&str>, rx9000: bool) -> Vec<String> {
 /// RX 9000 card is known by its PCI device id ([`crate::amdgen`]), not its driver.
 fn amd_leave_out() -> &'static [String] {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
-    HASHES.get_or_init(|| match crate::host::host().and_then(|h| h.adapter_ids()) {
-        Some((0x1002, device)) => {
+    // An AMD card as the host takes it ([`crate::host::Host::is_amd`]), not
+    // its vendor id alone: DXVK can give a hidden NVIDIA card AMD's.
+    HASHES.get_or_init(|| match crate::host::host().filter(|h| h.is_amd()).and_then(|h| h.adapter_ids()) {
+        Some((_, device)) => {
             let rx9000 = crate::amdgen::generation(device) == Some(crate::amdgen::AmdGen::Rdna4);
             let list = amd_leave_out_list(std::env::var("LARP_AMD_LEAVE_OUT").ok().as_deref(), rx9000);
             if !list.is_empty() {

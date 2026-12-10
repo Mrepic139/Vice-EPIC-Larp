@@ -1553,13 +1553,21 @@ fn take_due(waiting: &mut VecDeque<(Instant, Shown)>, now: Instant) -> Option<(S
 /// instead. The title frame never moves later: when the first generated frame
 /// is ready only after its deadline, the generated ones are clamped to it and
 /// `take_due` skips them. 2× and 3× keep the uniform shift.
+///
+/// Our `present()` queues the first generated picture too (due at once: the
+/// pacer shows it when the card has made it), where upstream's shows it
+/// straight away; the rule counts and fits only the pictures after it
+/// ([`queued_after_first`]), so it is the same rule for the same frame
+/// generation (3× keeps the uniform shift) and the first one is not moved
+/// later than the card made it.
 fn anchor_deadlines(waiting: &mut VecDeque<(Instant, Shown)>, start: Instant, shift: Duration) {
-    let n = waiting.len() as u32;
+    let first_queued = usize::from(matches!(waiting.front(), Some((_, Shown::Generated(0)))));
+    let n = queued_after_first(waiting);
     if n >= 3 {
         let last = waiting.back().unwrap().0;
         let first = (start + shift).min(last);
         let span = last.saturating_duration_since(first);
-        for (i, (at, _)) in waiting.iter_mut().enumerate() {
+        for (i, (at, _)) in waiting.iter_mut().skip(first_queued).enumerate() {
             *at = first + span * (i as u32 + 1) / n;
         }
     } else {
@@ -1567,6 +1575,14 @@ fn anchor_deadlines(waiting: &mut VecDeque<(Instant, Shown)>, start: Instant, sh
             *at += shift;
         }
     }
+}
+
+/// The pictures that wait after the first generated one, if it waits too:
+/// the generated pictures still to come and the title's own (`Kept`), as
+/// many as frame generation makes of a frame (1 at 2×, 2 at 3×).
+fn queued_after_first(waiting: &VecDeque<(Instant, Shown)>) -> u32 {
+    let first_queued = usize::from(matches!(waiting.front(), Some((_, Shown::Generated(0)))));
+    (waiting.len() - first_queued) as u32
 }
 
 #[cfg(test)]
@@ -1621,6 +1637,52 @@ fn four_x_anchor_preserves_the_title_deadline() {
     assert_eq!(times(&late), [at(24), at(24), at(24)]);
     assert!(take_due(&mut late, at(24)) == Some((Shown::Kept, 2)));
     assert!(late.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn our_queued_first_picture_keeps_the_rule_of_its_frame_generation() {
+    // Our `present()` queues the first generated picture as well (due at
+    // once). The rule counts the pictures after it: 3x keeps the uniform
+    // shift, as before the fit for 4x came, and 4x fits the ones after it
+    // as upstream fits its queue without it.
+    let start = Instant::now();
+    let at = |us: u64| start + Duration::from_micros(us);
+    let times = |q: &VecDeque<(Instant, Shown)>| q.iter().map(|(at, _)| *at).collect::<Vec<_>>();
+
+    // 3x at 60 fps (steps of 5.556 ms), the first picture made after 2 ms:
+    // 2, 7.556 and 13.111 ms, whole steps apart.
+    let mut three_x = VecDeque::from([
+        (at(0), Shown::Generated(0)),
+        (at(5_556), Shown::Generated(1)),
+        (at(11_111), Shown::Kept),
+    ]);
+    assert_eq!(queued_after_first(&three_x), 2);
+    anchor_deadlines(&mut three_x, start, Duration::from_millis(2));
+    assert_eq!(times(&three_x), [at(2_000), at(7_556), at(13_111)]);
+
+    // 2x: one picture after the first, so the steps are halves of the frame.
+    let mut two_x = VecDeque::from([(at(0), Shown::Generated(0)), (at(8_000), Shown::Kept)]);
+    assert_eq!(queued_after_first(&two_x), 1);
+    anchor_deadlines(&mut two_x, start, Duration::from_millis(3));
+    assert_eq!(times(&two_x), [at(3_000), at(11_000)]);
+
+    // 4x (32 ms, steps of 8): the first stays due; the rest are fitted
+    // between the made picture and the title's own time, as upstream's.
+    let mut four_x = VecDeque::from([
+        (at(0), Shown::Generated(0)),
+        (at(8_000), Shown::Generated(1)),
+        (at(16_000), Shown::Generated(2)),
+        (at(24_000), Shown::Kept),
+    ]);
+    assert_eq!(queued_after_first(&four_x), 3);
+    anchor_deadlines(&mut four_x, start, Duration::from_millis(6));
+    assert_eq!(times(&four_x), [at(0), at(12_000), at(18_000), at(24_000)]);
+    assert!(take_due(&mut four_x, at(1_000)) == Some((Shown::Generated(0), 0)));
+
+    // A queue without it (a picture already shown) is counted whole.
+    let rest = VecDeque::from([(at(8_000), Shown::Generated(1)), (at(16_000), Shown::Kept)]);
+    assert_eq!(queued_after_first(&rest), 2);
 }
 
 #[cfg(test)]
@@ -3675,7 +3737,9 @@ fn pacer() {
             // SAFETY: our fence.
             let made = unsafe { p.fence.GetCompletedValue() } >= value;
             let took = since.elapsed();
-            let each = (p.waiting.len() as u32).max(generated_each()).max(1);
+            // As many as `present()` queued the steps by (`each`): the
+            // first generated picture, queued too, is not one of them.
+            let each = queued_after_first(&p.waiting).max(generated_each()).max(1);
             let most = anchor_wait_cap(p.interval, each);
             let step = p.interval / (each + 1);
             if made || took >= most || took >= step / 2 {
