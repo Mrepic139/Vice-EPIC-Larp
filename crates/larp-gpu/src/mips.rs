@@ -564,6 +564,63 @@ fn record_in(slots: &mut [Slot], handle: u64) -> Result<&mut Record, usize> {
     slot.record.as_mut().ok_or(STALE)
 }
 
+/// Host textures of changes to make ahead of their uploads and copies
+/// ([`make_soon`]).
+static TO_MAKE: Mutex<Vec<Arc<Hosted>>> = Mutex::new(Vec::new());
+static TO_MAKE_READY: Condvar = Condvar::new();
+
+/// Has `hosted`, a change's new texture, made on a thread of its own soon
+/// (larp-mip-textures): it is made there and not by the submission that
+/// sends its copies (`Host::mips_send`, which makes what is not made by
+/// then; the texture's `OnceLock`: whichever comes first makes it, the
+/// other waits or finds it made). A change whose levels are all kept, or
+/// whose read has not landed, had its texture made there: 30 to 45 a frame
+/// while the title streamed, some 70 us each (placed in the pools' heaps; a
+/// 6 GB card near its budget, measured upstream). One the change no longer
+/// holds when its turn comes is not made.
+///
+/// Where the thread could not be started (`crate::workers`), nothing is
+/// queued: a queue no thread takes from would hold its textures for the rest
+/// of the run. The texture is then made by the submission, as before.
+fn make_soon(hosted: Arc<Hosted>) {
+    static MAKER: OnceLock<bool> = OnceLock::new();
+    let running = crate::workers::running(&MAKER, "larp-mip-textures", || {
+        loop {
+            let batch = {
+                let mut queued = TO_MAKE.lock().unwrap_or_else(|e| e.into_inner());
+                while queued.is_empty() {
+                    queued = TO_MAKE_READY.wait(queued).unwrap_or_else(|e| e.into_inner());
+                }
+                std::mem::take(&mut *queued)
+            };
+            // (Under no lock: a placed texture takes the allocator's.)
+            for hosted in batch {
+                if worth_making(Arc::strong_count(&hosted)) {
+                    let _ = hosted.texture(crate::texevents::Maker::Thread);
+                }
+            }
+        }
+    });
+    if !running {
+        return;
+    }
+    TO_MAKE.lock().unwrap_or_else(|e| e.into_inner()).push(hosted);
+    TO_MAKE_READY.notify_one();
+}
+
+/// Whether a texture the maker holds with `strong` references in all is
+/// still wanted: something besides the maker holds it.
+fn worth_making(strong: usize) -> bool {
+    strong > 1
+}
+
+#[cfg(test)]
+#[test]
+fn the_maker_makes_only_textures_something_else_holds() {
+    assert!(!worth_making(1));
+    assert!(worth_making(2));
+}
+
 /// Opens a change of `r` to the levels from `first` on, bringing `new`:
 /// with the store's texture of its name if it has one (no read), else a
 /// texture of its own.
@@ -578,6 +635,9 @@ fn open_change(store: &mut Store, r: &mut Record, first: u32, new: (u32, u32)) {
         Some((hosted, hashes)) => (Some(hosted), true, hashes),
         None => (shape.as_deref().and_then(Hosted::for_handle), false, None),
     };
+    if let (Some(hosted), false) = (&hosted, found) {
+        make_soon(hosted.clone());
+    }
     if shape.is_none() {
         premise(PLACE, || {
             format!(
