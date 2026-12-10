@@ -8798,8 +8798,18 @@ impl Host {
                 retire(buffer);
             }
         }
+        // The slots the events wrote are made again, changed or not, as the
+        // title's create of a placed view makes its slot
+        // (`crate::descriptor` `placed_record`): an event record's key is
+        // its texture's shape and address, so a texture placed again where
+        // one of the same shape was (released since) gets the record the
+        // slot was made from. Taken for unchanged, the slot kept the old
+        // texture's copy, which the end of its linger then made null
+        // (`crate::texevents::lingered`): black until the title wrote the
+        // slot again. Ported from Androtim/MiniXS (GPL-3.0-or-later)
+        // 6ba1ebe (#469).
         for handle in drained.mirrors {
-            crate::descriptor::mirror_now(handle);
+            crate::descriptor::remake(handle, crate::descriptor::host::By::Drain);
         }
     }
 
