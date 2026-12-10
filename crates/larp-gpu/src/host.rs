@@ -15067,7 +15067,9 @@ impl Meter {
         if let Some(before) = self.presented.replace(now) {
             let us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(us);
-            // The whole run's figures (its 99th percentile, its lows).
+            // The whole run's figures (its 99th percentile, its lows), and how
+            // many pipelines were compiled meanwhile (a run of hitches says so).
+            larp_core::frametimes::pipelines_compiled(crate::pipeline::compiled_so_far());
             larp_core::frametimes::present_interval(now, us);
         }
         #[cfg(feature = "diagnostics")]

@@ -58,7 +58,14 @@ pub struct FrameReport {
     /// With frame generation: about how many frames a second reached the
     /// screen.
     pub on_screen_fps: Option<f64>,
+    /// Pipelines compiled during the run: its hitches, which the next run,
+    /// finding them cached, does not have.
+    pub compiled: Option<u64>,
 }
+
+/// From this many pipelines compiled in a run, its lows are said to be mostly
+/// compiling (a new build's translator, a new driver, or a first start).
+pub const COMPILE_RUN: u64 = 500;
 
 impl FrameReport {
     /// The figures in one line, as the Play page and the toast show them.
@@ -69,6 +76,9 @@ impl FrameReport {
         );
         if let Some(shown) = self.on_screen_fps {
             text.push_str(&format!(" · about {shown:.0} fps on screen"));
+        }
+        if let Some(n) = self.compiled.filter(|&n| n >= COMPILE_RUN) {
+            text.push_str(&format!(" · {n} shaders compiled this run: its hitches, not the next run's"));
         }
         text
     }
@@ -90,6 +100,7 @@ pub fn frame_report(line: &str) -> Option<FrameReport> {
         p99_ms: number(", 99th ")?,
         low1_fps: number("; 1% low ")?,
         on_screen_fps: number(" for each: about "),
+        compiled: number("; pipelines compiled during the run ").map(|n| n as u64),
     })
 }
 
@@ -616,7 +627,8 @@ mod tests {
                 average_fps: 125.7,
                 p99_ms: 11.4,
                 low1_fps: 84.1,
-                on_screen_fps: None
+                on_screen_fps: None,
+                compiled: None,
             }
         );
         // As play.log has it, after the log's own prefix.
@@ -629,6 +641,14 @@ mod tests {
             "125.7 fps average · 99th percentile 11.40 ms · 1% low 84.1 fps"
         );
         assert!(frame_report(&generated).unwrap().short().ends_with(" · about 251 fps on screen"));
+        // A run that compiled many pipelines says its lows are those; a few
+        // (new places in a cached run) are not worth a word.
+        let compiling = format!("{SAMPLE}; frame generation shows 2 for each: about 251 fps on screen; pipelines compiled during the run 3412");
+        let c = frame_report(&compiling).unwrap();
+        assert_eq!((c.on_screen_fps, c.compiled), (Some(251.0), Some(3412)));
+        assert!(c.short().ends_with(" · 3412 shaders compiled this run: its hitches, not the next run's"), "{}", c.short());
+        let few = frame_report(&format!("{SAMPLE}; pipelines compiled during the run 12")).unwrap();
+        assert_eq!(few.short(), r.short());
         // Other lines, and a cut one, are not reports.
         assert_eq!(frame_report("125.7 fps, 8.0 ms/frame (2.0 ms preparing)"), None);
         assert_eq!(frame_report("frame times over the whole run: garbled"), None);

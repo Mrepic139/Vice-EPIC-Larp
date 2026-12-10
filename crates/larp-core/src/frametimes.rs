@@ -250,6 +250,8 @@ static FIRST: OnceLock<Instant> = OnceLock::new();
 static NEXT_LINE_NS: AtomicU64 = AtomicU64::new(0);
 /// Frames on screen for each of the title's, as the layer last said.
 static SHOWN: AtomicU32 = AtomicU32::new(0);
+/// Pipelines the driver compiled since the start, as the layer last said.
+static COMPILED: AtomicU64 = AtomicU64::new(0);
 
 /// How long after `first` a present at `now` came, if past [`WARM`].
 fn counted(first: Instant, now: Instant) -> Option<Duration> {
@@ -283,9 +285,25 @@ pub fn shown_per_frame(n: u32) {
     SHOWN.store(n, Relaxed);
 }
 
+/// The layer has compiled `n` pipelines since the start (not counting those
+/// created from cached blobs).
+pub fn pipelines_compiled(n: u64) {
+    COMPILED.store(n, Relaxed);
+}
+
 /// The run's line, once enough frames are counted.
 pub fn line() -> Option<String> {
-    RUN.summary().map(|s| s.line(SHOWN.load(Relaxed)))
+    RUN.summary().map(|s| with_compiled(s.line(SHOWN.load(Relaxed)), COMPILED.load(Relaxed)))
+}
+
+/// `line` with the pipelines compiled during the run, when there were any: a
+/// run's hitches and lows are mostly those after an update or in new places,
+/// and the next run, finding them cached, does not have them.
+fn with_compiled(mut line: String, compiled: u64) -> String {
+    if compiled > 0 {
+        let _ = write!(line, "; pipelines compiled during the run {compiled}");
+    }
+    line
 }
 
 fn log_line() {
@@ -540,6 +558,10 @@ mod tests {
              240.00; 1% low 84.1 fps, 0.1% low 51.3 fps; frames of 50 ms or more 3, of 100 ms or more 1"
         );
         assert!(s.line(1).ends_with("of 100 ms or more 1"));
+        // A run that compiled pipelines says how many, last (the launcher
+        // reads it too); one that compiled none says nothing.
+        assert!(with_compiled(s.line(0), 3412).ends_with("of 100 ms or more 1; pipelines compiled during the run 3412"));
+        assert_eq!(with_compiled(s.line(0), 0), s.line(0));
         assert!(s.line(2).ends_with("; frame generation shows 2 for each: about 251 fps on screen"));
         assert!(s.line(0).starts_with(LINE_START));
     }

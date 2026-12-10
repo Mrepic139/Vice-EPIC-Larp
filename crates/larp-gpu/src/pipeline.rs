@@ -958,6 +958,12 @@ static FUNCTIONS: Table<24> = {
 };
 
 mod blobs;
+
+/// Host pipelines the driver compiled since the start (not those created from
+/// their cached blobs), for the run's frame-time line.
+pub(crate) fn compiled_so_far() -> u64 {
+    blobs::MADE.load(std::sync::atomic::Ordering::Relaxed)
+}
 pub(crate) use blobs::{WindowsIdentity, set_windows_identity};
 mod created;
 pub(crate) mod host;
