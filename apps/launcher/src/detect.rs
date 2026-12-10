@@ -67,8 +67,9 @@ pub struct Candidate {
 }
 
 /// Directory names never worth descending into: huge, or system, or caches
-/// that cannot hold a game install. Matched case-insensitively.
-const SKIP_DIRS: &[&str] = &[
+/// that cannot hold a game install. Matched case-insensitively. The save
+/// search (`crate::savefind`) skips them too.
+pub(crate) const SKIP_DIRS: &[&str] = &[
     "windows",
     "$recycle.bin",
     "$windows.~bt",

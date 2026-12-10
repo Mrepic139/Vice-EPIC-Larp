@@ -184,8 +184,9 @@ impl Brought {
 }
 
 /// Copies `src` to `dst` through a temporary name beside it, so `dst` is
-/// either absent or whole.
-fn copy_whole(src: &Path, dst: &Path) -> io::Result<u64> {
+/// either absent or whole. Also what "Use these saves" (`crate::savefind`)
+/// copies with.
+pub(crate) fn copy_whole(src: &Path, dst: &Path) -> io::Result<u64> {
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -200,7 +201,7 @@ fn copy_whole(src: &Path, dst: &Path) -> io::Result<u64> {
 }
 
 /// Each file under `src`, as its path relative to it; `skip` names folders left out.
-fn files_under(src: &Path, skip: &[&str]) -> Vec<PathBuf> {
+pub(crate) fn files_under(src: &Path, skip: &[&str]) -> Vec<PathBuf> {
     fn walk(base: &Path, rel: &Path, skip: &[&str], out: &mut Vec<PathBuf>) {
         let Ok(rd) = std::fs::read_dir(base.join(rel)) else { return };
         for e in rd.flatten() {
