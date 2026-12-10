@@ -435,8 +435,11 @@ impl App {
                         .corner_radius(10)
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
+                            // Without a floor, egui squeezes a scroll area at
+                            // the foot of the page to 64 points (four lines).
                             egui::ScrollArea::vertical()
                                 .max_height(280.0)
+                                .min_scrolled_height(280.0)
                                 .stick_to_bottom(true)
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
@@ -920,6 +923,7 @@ impl App {
                         .show(ui, |ui| {
                             egui::ScrollArea::vertical()
                                 .max_height(260.0)
+                                .min_scrolled_height(260.0)
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
                                     ui.add(

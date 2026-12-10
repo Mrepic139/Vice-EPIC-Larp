@@ -399,6 +399,12 @@ impl Settings {
         set("LARP_FRAME_GENERATOR", &self.frame_generator);
         set("LARP_PRELOAD_THREADS", &self.compile_threads);
         set("LARP_LANGUAGE", &self.language);
+        // Check folders (`larp config`) reports the game folder and its save
+        // paths from this, and `census` / `translate` default to it; `run`
+        // is given the executable itself.
+        if let Some(dir) = self.game_exe().as_deref().and_then(Path::parent) {
+            set("LARP_GAME_DIR", dir.to_string_lossy().as_ref());
+        }
         if self.hdr {
             set("LARP_HDR", "1");
         }
@@ -688,6 +694,21 @@ mod tests {
         );
         assert_eq!(get(&env, "LARP_X"), Some("y"));
         assert_eq!(get(&env, "BAD-NAME"), None);
+    }
+
+    #[test]
+    fn the_game_folder_reaches_larp_tools() {
+        let unset = Settings::default().environment(&layout());
+        assert_eq!(get(&unset, "LARP_GAME_DIR"), None);
+        let dir = Path::new("Games").join("GTA");
+        for picked in [dir.clone(), dir.join(GAME_EXE)] {
+            let s = Settings {
+                game_dir: picked.to_string_lossy().into_owned(),
+                ..Settings::default()
+            };
+            let env = s.environment(&layout());
+            assert_eq!(get(&env, "LARP_GAME_DIR"), Some(dir.to_string_lossy().as_ref()));
+        }
     }
 
     #[test]
