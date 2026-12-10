@@ -52,6 +52,8 @@ pub enum Icon {
     Log,
     Gauge,
     Globe,
+    /// Bars of a chart, for figures side by side.
+    Bars,
 }
 
 /// Paints `icon` centred on `c`, about `size` across.
@@ -315,6 +317,16 @@ pub fn paint_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, size: f32, colou
             let mirrored: Vec<_> = meridian.iter().map(|q| pos2(2.0 * c.x - q.x, q.y)).collect();
             p.line(meridian, thin);
             p.line(mirrored, thin);
+        }
+        Icon::Bars => {
+            for (i, long) in [1.0, 0.6, 0.8].iter().enumerate() {
+                let y = c.y + (i as f32 - 1.0) * h * 0.66;
+                let bar = Rect::from_min_max(
+                    pos2(c.x - h, y - size * 0.1),
+                    pos2(c.x - h + 2.0 * h * long, y + size * 0.1),
+                );
+                p.rect_filled(bar, size * 0.08, colour);
+            }
         }
     }
 }

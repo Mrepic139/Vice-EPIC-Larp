@@ -1,9 +1,10 @@
 //! The launcher's window: a dark, accented egui app with a page per topic
-//! (Play, Graphics, Controls, Tools, About), a sidebar whose highlight
+//! (Play, Runs, Graphics, Controls, Tools, About), a sidebar whose highlight
 //! slides to the page picked, pages that fade in, toasts, and a Play button
 //! that runs the game with what the pages chose.
 
 mod pages;
+mod runspage;
 mod theme;
 mod widgets;
 
@@ -15,6 +16,7 @@ use eframe::egui::{
     ViewportCommand, pos2, vec2,
 };
 
+use crate::cardtimes;
 use crate::config::{self, Layout as Paths, Settings};
 use crate::detect::{self, Candidate};
 use crate::fmt;
@@ -22,24 +24,27 @@ use crate::modman::{self, ModEntry};
 use crate::gpu::{self, Card};
 use crate::ready;
 use crate::run::{self, Game, Phase, Tool, Wake};
+use crate::runs;
 use theme::*;
 use widgets::{Icon, PlayState, glide, paint_icon};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Play,
+    Runs,
     Graphics,
     Controls,
     Tools,
     About,
 }
 
-const PAGES: [(Page, Icon, &str, &str); 5] = [
+const PAGES: [(Page, Icon, &str, &str); 6] = [
     (Page::Play, Icon::Play, "Play", "Ctrl+1"),
-    (Page::Graphics, Icon::Display, "Graphics", "Ctrl+2"),
-    (Page::Controls, Icon::Pad, "Controls", "Ctrl+3"),
-    (Page::Tools, Icon::Tools, "Tools", "Ctrl+4"),
-    (Page::About, Icon::Info, "About", "Ctrl+5"),
+    (Page::Runs, Icon::Gauge, "Runs", "Ctrl+2"),
+    (Page::Graphics, Icon::Display, "Graphics", "Ctrl+3"),
+    (Page::Controls, Icon::Pad, "Controls", "Ctrl+4"),
+    (Page::Tools, Icon::Tools, "Tools", "Ctrl+5"),
+    (Page::About, Icon::Info, "About", "Ctrl+6"),
 ];
 
 /// A note that slides in at the bottom right and fades after a while.
@@ -103,6 +108,16 @@ pub struct App {
     /// Moving in from the folder played from (`crate::migrate`), while its
     /// shaders and mods are copied, and until the result is shown.
     moving: Option<Moving>,
+    /// The switches the running game started with, kept with its figures
+    /// when it ends.
+    run_switches: Option<Vec<(String, String)>>,
+    /// The kept run the Runs page compares the latest with, by its place
+    /// (none: the one before the latest).
+    compare_with: Option<usize>,
+    /// The card's time a timing run logged, read from the logs on a thread
+    /// of its own (none: not found, or not read yet).
+    card_times: Arc<Mutex<Option<cardtimes::Found>>>,
+    card_times_busy: Arc<AtomicBool>,
 }
 
 struct Moving {
@@ -139,6 +154,7 @@ impl App {
         // The preview opens on the page it is asked for, for screenshots.
         #[cfg(feature = "preview")]
         let page = match std::env::var("LARPCITY_PREVIEW_PAGE").as_deref() {
+            Ok("runs") => Page::Runs,
             Ok("graphics") => Page::Graphics,
             Ok("controls") => Page::Controls,
             Ok("tools") => Page::Tools,
@@ -185,11 +201,16 @@ impl App {
             mods: Vec::new(),
             mods_scanned: false,
             moving: None,
+            run_switches: None,
+            compare_with: None,
+            card_times: Arc::new(Mutex::new(None)),
+            card_times_busy: Arc::new(AtomicBool::new(false)),
         };
         if let Some((src, first)) = moved {
             app.start_moving(&cc.egui_ctx, src, first);
         }
         app.count_cache();
+        app.read_card_times();
         // Nothing picked yet? Start sweeping the drives straight away, so a
         // suggestion is ready by the time the player looks at the Play page.
         if config::clean_path(&app.settings.game_dir).is_none() {
@@ -329,6 +350,32 @@ impl App {
                 busy.store(false, Ordering::Relaxed);
                 wake();
             });
+    }
+
+    /// Finds the card's time of the last timing run in the logs on a thread
+    /// of its own: a long play.log takes a moment to read through.
+    fn read_card_times(&self) {
+        if self.card_times_busy.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let logs = self.paths.logs();
+        let slot = Arc::clone(&self.card_times);
+        let busy = Arc::clone(&self.card_times_busy);
+        let wake = self.wake.clone();
+        let _ = std::thread::Builder::new()
+            .name("card-times".into())
+            .spawn(move || {
+                let found = cardtimes::find(&logs);
+                if let Ok(mut s) = slot.lock() {
+                    *s = found;
+                }
+                busy.store(false, Ordering::Relaxed);
+                wake();
+            });
+    }
+
+    fn found_card_times(&self) -> Option<cardtimes::Found> {
+        self.card_times.lock().ok().and_then(|f| f.clone())
     }
 
     /// What the ready check depends on among the settings.
@@ -485,6 +532,11 @@ impl App {
         if !self.ready() || self.game.phase().busy() {
             return;
         }
+        // Read now, as larp.exe takes them at its start: what the F10 menu
+        // changes during the run counts for the next one.
+        self.run_switches = Some(runs::switches_at_start(&self.settings, &self.paths, |k| {
+            std::env::var(k).ok()
+        }));
         run::start(
             Arc::clone(&self.game),
             self.paths.clone(),
@@ -499,6 +551,10 @@ impl App {
             self.page = page;
             self.page_since = ctx.input(|i| i.time);
             self.confirm_clear = false;
+            if page == Page::Runs {
+                // A play.log put in place by hand (or another launcher's run).
+                self.read_card_times();
+            }
         }
     }
 
@@ -518,28 +574,47 @@ impl App {
             self.close_blocked = false;
         }
         if was_running && !running {
+            let mut played = 0;
             if let Some(since) = self.started_at.take() {
-                self.settings.play_seconds += since.elapsed().as_secs();
+                played = since.elapsed().as_secs();
+                self.settings.play_seconds += played;
                 self.settings.sessions += 1;
                 self.settings.last_played = fmt::now();
             }
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
             // The run's frame times as larp last logged them (its average,
-            // 99th percentile and 1% low), kept for the Play page.
-            let report = self.game.report().map(|r| r.short());
+            // 99th percentile and 1% low), kept for the Play page, and kept
+            // whole with the switches it started with for the Runs page.
+            let figures = self.game.report();
+            let switches = self.run_switches.take().unwrap_or_default();
+            if let Some(report) = figures {
+                runs::keep(
+                    &mut self.settings.runs,
+                    runs::Run {
+                        number: self.settings.sessions,
+                        ended: fmt::now(),
+                        seconds: played,
+                        report,
+                        switches,
+                    },
+                );
+                self.compare_with = None;
+            }
+            let report = figures.map(|r| r.short());
             if let Some(text) = &report {
                 self.settings.last_report = text.clone();
             }
             // A diagnostic run is one run: its timings are in play.log, and
             // the next start is a normal one again.
             let timed = std::mem::take(&mut self.settings.card_times);
+            self.read_card_times();
             match &phase {
                 Phase::Ended { code: Some(0), .. } if timed => self.toast(
                     ctx,
                     Icon::Check,
                     GOOD,
-                    "Game closed. The card's timings are in logs\\play.log (timing turned off again).",
+                    "Game closed. Where the frame time went is on the Runs page (timing turned off again).",
                 ),
                 Phase::Ended { code: Some(0), .. } => match report {
                     Some(text) => self.toast(ctx, Icon::Check, GOOD, format!("Game closed. {text}")),
@@ -587,7 +662,7 @@ impl App {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let pressed = |ctx: &egui::Context, m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
-        for (i, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5]
+        for (i, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6]
             .into_iter()
             .enumerate()
         {
@@ -703,6 +778,7 @@ impl eframe::App for App {
                                 ui.set_max_width(w);
                                 match self.page {
                                     Page::Play => self.play_page(ui),
+                                    Page::Runs => self.runs_page(ui),
                                     Page::Graphics => self.graphics_page(ui),
                                     Page::Controls => self.controls_page(ui),
                                     Page::Tools => self.tools_page(ui),
