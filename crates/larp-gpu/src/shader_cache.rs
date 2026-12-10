@@ -46,8 +46,9 @@ pub(crate) fn counts() -> (u64, u64) {
 /// hash are not among them, each program's key takes its own, [`cached`]), of this file's
 /// code (the entries' encoding, `LARP_SHADER_CACHE_SOURCE` from `build.rs`), and of the
 /// translation settings it runs with (the loop limit, the view heap's null slot and the
-/// end of the title's slots there, the clean-up passes, and every
-/// `LARP_` switch a translation reads, `larp_shader::SWITCHES`).
+/// end of the title's slots there, the clean-up passes, every
+/// `LARP_` switch a translation reads, `larp_shader::SWITCHES`, and the code
+/// generation switches as this host takes them, `larp_shader::emit::codegen_key`).
 fn build() -> &'static [u8; 32] {
     static BUILD: OnceLock<[u8; 32]> = OnceLock::new();
     BUILD.get_or_init(|| {
@@ -110,8 +111,22 @@ fn build() -> &'static [u8; 32] {
             hash.update(value.as_bytes());
             hash.update(&[0]);
         }
-        // And which clean-up passes ran over the translated code.
+        // And which clean-up passes ran over the translated code (an AMD card's
+        // default under Windows adds the narrowing of guarded selects).
         hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
+        // And the code generation switches as they come out on this host
+        // (`LARP_ADDR_FOLD`, `LARP_RDNA_FLOAT`, an AMD card's defaults under
+        // Windows included): nothing when none is on, so the keys of other
+        // hosts stay as they were.
+        if let Some(value) = larp_shader::emit::codegen_key() {
+            hash.update(b"codegen\0");
+            hash.update(value.as_bytes());
+            hash.update(&[0]);
+            tracing::info!("shaders: {value} on");
+        }
+        if larp_shader::emit::shader_opt() & larp_shader::emit::SHADER_OPT_SELECTS != 0 {
+            tracing::info!("shaders: LARP_SHADER_OPT narrowing of guarded selects (128) on");
+        }
         *hash.finalize().as_bytes()
     })
 }

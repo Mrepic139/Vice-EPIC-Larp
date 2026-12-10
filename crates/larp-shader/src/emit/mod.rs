@@ -241,7 +241,8 @@ pub fn join_edges() -> bool {
 /// is exact, so the switch is for telling a translator fault from a
 /// clean-up fault, and for measuring what the clean-up is worth.
 /// `LARP_SHADER_OPT`:
-/// - unset: every pass.
+/// - unset (or unreadable): every pass but 128, and 128 too on an AMD host
+///   under Windows.
 /// - `0`: none (the module as the lowering made it).
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
 ///   and identities, 4 one instruction for one value, 8 what a branch taken
@@ -250,13 +251,37 @@ pub fn join_edges() -> bool {
 ///   which half has a lane (where every lane has one).
 ///   64 one read for one place of a buffer the program cannot change,
 ///   over the blocks above it.
+///   128 a value that counts only where a select's condition holds reads
+///   that select's arm (`bitcode::opt::SELECTS`, from ReVIctory via
+///   BedLarp). Not one of the passes above that unset runs: unset, it runs
+///   only on an AMD host under Windows ([`amd_windows_host`]); `255` is
+///   every pass with it on any host, `127` every pass without it.
 ///
-/// Part of the translation: the shader cache keys on it (`larp-gpu`'s
-/// does).
+/// Unset on any other host (NVIDIA, Intel, Wine): the passes, and so the
+/// output and the cache key, are what they were before bit 128. The host's
+/// vendor is read at each call (`set_host_amd`, when the host device is
+/// made), not kept. Part of the translation: the shader cache keys on it
+/// (`larp-gpu`'s does).
 pub fn shader_opt() -> u32 {
-    static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *PASSES.get_or_init(|| parse_shader_opt(std::env::var("LARP_SHADER_OPT").ok().as_deref()))
+    static ASKED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| parse_shader_opt(std::env::var("LARP_SHADER_OPT").ok().as_deref()));
+    resolve_shader_opt(asked, amd_windows_host())
 }
+
+/// The host the AMD defaults of the code generation switches are for
+/// ([`shader_opt`]'s [`SHADER_OPT_SELECTS`], [`addr_fold`], [`rdna_float`]):
+/// an AMD card under Windows, where BedLarp measured them (RX 9070 XT,
+/// Windows). Not under Wine (vkd3d-proton and RADV/ACO: never measured
+/// there), as [`live_quads_host`]. The host's vendor is read at each call
+/// (`set_host_amd`, when the host device is made), not kept.
+fn amd_windows_host() -> bool {
+    lower::host_is_amd() && !on_wine()
+}
+
+/// [`shader_opt`]'s bit for the narrowing of guarded selects
+/// (`bitcode::opt::SELECTS`): on by default on an AMD host under Windows,
+/// elsewhere only where `LARP_SHADER_OPT` names it.
+pub const SHADER_OPT_SELECTS: u32 = bitcode::opt::SELECTS;
 
 /// Whether pixel-shader discard calls are deferred to a unified exit block.
 /// This is an opt-in workaround for an AMD RDNA 2 DXIL compiler miscompile;
@@ -273,16 +298,221 @@ pub fn defer_pixel_discards() -> bool {
     })
 }
 
-/// `LARP_SHADER_OPT`'s value; every pass when it is unset or
-/// unreadable.
-fn parse_shader_opt(value: Option<&str>) -> u32 {
-    let parsed = value
+/// `LARP_SHADER_OPT`'s passes as given (decimal or `0x` hex, of
+/// [`bitcode::opt::ALL`] and [`bitcode::opt::SELECTS`]); `None` when it is
+/// unset or unreadable.
+fn parse_shader_opt(value: Option<&str>) -> Option<u32> {
+    value
         .map(str::trim)
         .and_then(|v| match v.strip_prefix("0x") {
             Some(hex) => u32::from_str_radix(hex, 16).ok(),
             None => v.parse().ok(),
-        });
-    parsed.map_or(bitcode::opt::ALL, |n| n & bitcode::opt::ALL)
+        })
+        .map(|n: u32| n & (bitcode::opt::ALL | bitcode::opt::SELECTS))
+}
+
+/// [`shader_opt`] of what `LARP_SHADER_OPT` gave ([`parse_shader_opt`]): that, or
+/// when it gave nothing every pass of [`bitcode::opt::ALL`], with
+/// [`bitcode::opt::SELECTS`] on an AMD host under Windows (`amd_windows`).
+fn resolve_shader_opt(asked: Option<u32>, amd_windows: bool) -> u32 {
+    asked.unwrap_or(if amd_windows {
+        bitcode::opt::ALL | bitcode::opt::SELECTS
+    } else {
+        bitcode::opt::ALL
+    })
+}
+
+/// [`shader_opt`] on a host of the vendor `amd` (under Wine: `wine`) with
+/// `LARP_SHADER_OPT` set to `value`.
+#[cfg(test)]
+fn shader_opt_for(amd: bool, wine: bool, value: Option<&str>) -> u32 {
+    resolve_shader_opt(parse_shader_opt(value), amd && !wine)
+}
+
+/// The words for on and off the code generation switches take
+/// ([`addr_fold`], [`rdna_float`]), case aside, as `LARP_NO_LIVE_QUADS`
+/// takes them.
+const SWITCH_ON: [&str; 4] = ["1", "on", "true", "yes"];
+const SWITCH_OFF: [&str; 5] = ["0", "off", "false", "no", "none"];
+
+/// `LARP_ADDR_FOLD`: buffer byte offsets made without the operations that
+/// cannot change them ([`ADDR_FOLD`]), and on an AMD host without the
+/// clamp NVIDIA's card needs under vkd3d-proton ([`ADDR_NO_CLAMP`]). From
+/// BedLarp (sanzaru-js, 3a5c9f942), where it is off unless set.
+/// - `1` (`on`, `true`, `yes`): both ([`ADDR_NO_CLAMP`] only where the host
+///   is AMD).
+/// - `exact`: [`ADDR_FOLD`] alone.
+/// - `0` (`off`, `false`, `no`, `none`): neither, on any host.
+/// - unset or anything else: as `1` on an AMD host under Windows
+///   ([`amd_windows_host`]), neither on any other host (as before the
+///   switch: the output and the cache key there are what they were).
+///
+/// The host's vendor is read at each call (`set_host_amd`, when the host
+/// device is made). Part of the translation: the shader cache keys on it
+/// ([`codegen_key`]).
+pub fn addr_fold() -> u32 {
+    #[cfg(test)]
+    if let Some(bits) = TEST_ADDR_FOLD.get() {
+        return bits;
+    }
+    static ASKED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| parse_addr_fold(std::env::var("LARP_ADDR_FOLD").ok().as_deref()));
+    resolve_addr_fold(asked, lower::host_is_amd(), on_wine())
+}
+
+/// [`addr_fold`]: a wrap check (`lower.rs` `shifted`) or an offset clamp
+/// (`shader.rs` `op`) is left out where the offset's bounds, from what it
+/// is made of (`Module::upper_bound`), show it changes nothing; the shift
+/// tables' dwords are read through the masks their contents fit in (the
+/// host writes 0, 4, 8, 12 or `SHIFT_STRUCTURE` there, and offsets in the
+/// heap view below `CONSTANTS_REACH`), so a constant offset's sum is
+/// bounded. Exact.
+pub const ADDR_FOLD: u32 = 1;
+/// [`addr_fold`]: no clamp of buffer offsets to 2^31 - 64 (`shader.rs`
+/// `op`), on an AMD host: an offset past the clamp is past every host
+/// buffer view either way, which the card bounds (zeros read, writes
+/// dropped). The clamp is for NVIDIA under vkd3d-proton.
+pub const ADDR_NO_CLAMP: u32 = 2;
+
+/// `LARP_ADDR_FOLD`'s value as given; `None` when it is unset or no word it
+/// takes (the host's default then).
+fn parse_addr_fold(value: Option<&str>) -> Option<u32> {
+    let word = value?.trim().to_ascii_lowercase();
+    if SWITCH_ON.contains(&word.as_str()) {
+        Some(ADDR_FOLD | ADDR_NO_CLAMP)
+    } else if word == "exact" {
+        Some(ADDR_FOLD)
+    } else if SWITCH_OFF.contains(&word.as_str()) {
+        Some(0)
+    } else {
+        None
+    }
+}
+
+/// [`addr_fold`] of what `LARP_ADDR_FOLD` gave ([`parse_addr_fold`]) on a host
+/// of the vendor `amd`, under Wine with `wine`.
+fn resolve_addr_fold(asked: Option<u32>, amd: bool, wine: bool) -> u32 {
+    let bits = asked.unwrap_or(if amd && !wine { ADDR_FOLD | ADDR_NO_CLAMP } else { 0 });
+    if amd { bits } else { bits & !ADDR_NO_CLAMP }
+}
+
+/// [`addr_fold`] on a host of the vendor `amd` (under Wine: `wine`) with
+/// `LARP_ADDR_FOLD` set to `value`.
+#[cfg(test)]
+fn addr_fold_for(amd: bool, wine: bool, value: Option<&str>) -> u32 {
+    resolve_addr_fold(parse_addr_fold(value), amd, wine)
+}
+
+/// `LARP_RDNA_FLOAT`, on an AMD host: which of the console's float
+/// instructions are written as the one host operation AMD's compiler makes
+/// the same instruction of, instead of spelled out in operations every host
+/// agrees on (a set of [`rdna`]'s bits, decimal or `0x` hex). From
+/// ReVIctory's `VICTORY_RDNA_FLOAT` (victory-shader `emit::rdna_float`,
+/// GPL-3.0), where they are on by default on RDNA hosts, via BedLarp
+/// (sanzaru-js, 56f7e2432).
+/// - unset or no number: [`RDNA_FLOAT_AMD_DEFAULT`] on an AMD host under
+///   Windows ([`amd_windows_host`]; [`rdna::LEGACY`] is not in it), none
+///   under Wine.
+/// - `0` (`off`, `false`, `no`, `none`): none.
+/// - Nothing on any other host, whatever it says (the output and the cache
+///   key there are what they were).
+///
+/// The host's vendor is read at each call. Part of the translation: the
+/// shader cache keys on it ([`codegen_key`]).
+pub fn rdna_float() -> u32 {
+    #[cfg(test)]
+    if let Some(bits) = TEST_RDNA_FLOAT.get() {
+        return bits;
+    }
+    static ASKED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| parse_rdna_float(std::env::var("LARP_RDNA_FLOAT").ok().as_deref()));
+    resolve_rdna_float(asked, lower::host_is_amd(), on_wine())
+}
+
+/// The bits of [`rdna_float`]. Each differs from the spelled-out form at
+/// most in the sign of a zero result.
+pub mod rdna {
+    /// `v_max_f32` and the like: the host's FMax and FMin, without the code
+    /// that orders -0 below +0.
+    pub const MAX_MIN: u32 = 1;
+    /// `v_mul_legacy_f32` and the like (0 times anything is +0): the plain
+    /// product where a factor is a constant that is a normal number (the
+    /// other factor's 0 then gives a zero of either sign). Never on a factor
+    /// read from memory: ReVIctory's forms that take such values to be
+    /// finite are not ported.
+    pub const LEGACY: u32 = 2;
+    /// `v_med3_f32` of a value between two ordered constants: a minimum of a
+    /// maximum (a NaN gives the lower constant either way).
+    pub const MED3: u32 = 4;
+    /// `v_fract_f32`: the host's Frc as it is (AMD's compiler makes
+    /// `v_fract_f32` of it, which stays below 1.0).
+    pub const FRACT: u32 = 8;
+    pub const ALL: u32 = MAX_MIN | LEGACY | MED3 | FRACT;
+}
+
+/// [`rdna_float`]'s default on an AMD host under Windows: the forms BedLarp
+/// found bit for bit the same as the spelled-out ones on an RX 9070 XT, zero
+/// signs included ([`rdna::MAX_MIN`], [`rdna::MED3`], [`rdna::FRACT`]);
+/// not [`rdna::LEGACY`], which differs in a zero's sign.
+pub const RDNA_FLOAT_AMD_DEFAULT: u32 = rdna::MAX_MIN | rdna::MED3 | rdna::FRACT;
+
+/// `LARP_RDNA_FLOAT`'s bits as given; `None` when it is unset or neither a
+/// number nor a word for off (the host's default then).
+fn parse_rdna_float(value: Option<&str>) -> Option<u32> {
+    let v = value?.trim();
+    if SWITCH_OFF.contains(&v.to_ascii_lowercase().as_str()) {
+        return Some(0);
+    }
+    match v.strip_prefix("0x") {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => v.parse().ok(),
+    }
+    .map(|n: u32| n & rdna::ALL)
+}
+
+/// [`rdna_float`] of what `LARP_RDNA_FLOAT` gave ([`parse_rdna_float`]) on a
+/// host of the vendor `amd`, under Wine with `wine`.
+fn resolve_rdna_float(asked: Option<u32>, amd: bool, wine: bool) -> u32 {
+    if !amd {
+        return 0;
+    }
+    asked.unwrap_or(if wine { 0 } else { RDNA_FLOAT_AMD_DEFAULT })
+}
+
+/// [`rdna_float`] on a host of the vendor `amd` (under Wine: `wine`) with
+/// `LARP_RDNA_FLOAT` set to `value`.
+#[cfg(test)]
+fn rdna_float_for(amd: bool, wine: bool, value: Option<&str>) -> u32 {
+    resolve_rdna_float(parse_rdna_float(value), amd, wine)
+}
+
+/// The code generation switches in effect on this host that change the
+/// translation ([`addr_fold`], [`rdna_float`]; an AMD host's defaults
+/// included), for the shader cache's key: nothing when none does, so the
+/// keys of a host or run without them stay as they were. (The narrowing of
+/// guarded selects is a bit of [`shader_opt`], which the key holds already.)
+pub fn codegen_key() -> Option<String> {
+    codegen_key_of(addr_fold(), rdna_float())
+}
+
+/// [`codegen_key`] of the switches' effective values.
+fn codegen_key_of(fold: u32, rdna: u32) -> Option<String> {
+    let mut parts = Vec::new();
+    if fold != 0 {
+        parts.push(format!("LARP_ADDR_FOLD={fold}"));
+    }
+    if rdna != 0 {
+        parts.push(format!("LARP_RDNA_FLOAT={rdna}"));
+    }
+    (!parts.is_empty()).then(|| parts.join(";"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`addr_fold`] for the tests on this thread.
+    pub(crate) static TEST_ADDR_FOLD: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    /// [`rdna_float`] for the tests on this thread.
+    pub(crate) static TEST_RDNA_FLOAT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 /// `LARP_SHADER_LOOP_LIMIT`'s value; the default when it is unset,
@@ -1611,6 +1841,225 @@ mod no_live_quads_tests {
                 let takes_some = asked.takes(amd, A) || asked.takes(amd, B);
                 assert_eq!(asked.key(amd).is_some(), takes_some, "{value:?} amd={amd}");
             }
+        }
+    }
+}
+
+/// The code generation switches ported from BedLarp (`LARP_ADDR_FOLD`, `LARP_RDNA_FLOAT`,
+/// `LARP_SHADER_OPT` bit 128): what each value reads as, the defaults by host, and the
+/// shader cache's key.
+#[cfg(test)]
+mod codegen_switch_tests {
+    use super::{
+        ADDR_FOLD, ADDR_NO_CLAMP, RDNA_FLOAT_AMD_DEFAULT, TEST_ADDR_FOLD, TEST_RDNA_FLOAT, addr_fold_for, bitcode::opt,
+        codegen_key, codegen_key_of, parse_addr_fold, parse_rdna_float, parse_shader_opt, rdna, rdna_float_for,
+        shader_opt_for,
+    };
+
+    /// The hosts that are not an AMD card under Windows: (amd, wine).
+    const OTHER_HOSTS: [(bool, bool); 3] = [(false, false), (false, true), (true, true)];
+
+    /// `LARP_SHADER_OPT` as it read before bit 128: every pass of `ALL` when unset or
+    /// unreadable, else the number's bits of `ALL`.
+    fn shader_opt_before(value: Option<&str>) -> u32 {
+        value
+            .map(str::trim)
+            .and_then(|v| match v.strip_prefix("0x") {
+                Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                None => v.parse().ok(),
+            })
+            .map_or(opt::ALL, |n: u32| n & opt::ALL)
+    }
+
+    #[test]
+    fn selects_are_narrowed_where_asked_and_by_default_on_amd_under_windows() {
+        assert_eq!(opt::ALL & opt::SELECTS, 0);
+        assert_eq!(opt::MODULE & opt::SELECTS, 0);
+        assert_eq!(opt::SELECTS, 128);
+        // Unset: every pass but SELECTS on every other host, with it on AMD under Windows.
+        for (amd, wine) in OTHER_HOSTS {
+            assert_eq!(shader_opt_for(amd, wine, None), opt::ALL, "amd {amd} wine {wine}");
+        }
+        assert_eq!(shader_opt_for(true, false, None), opt::ALL | opt::SELECTS);
+        // An unreadable value is as unset.
+        assert_eq!(shader_opt_for(true, false, Some("junk")), opt::ALL | opt::SELECTS);
+        assert_eq!(shader_opt_for(false, false, Some("junk")), opt::ALL);
+        // A number wins on any host.
+        for (amd, wine) in [(false, false), (false, true), (true, true), (true, false)] {
+            assert_eq!(shader_opt_for(amd, wine, Some("255")), opt::ALL | opt::SELECTS);
+            assert_eq!(shader_opt_for(amd, wine, Some("0x80")), opt::SELECTS);
+            assert_eq!(shader_opt_for(amd, wine, Some("127")), opt::ALL);
+            assert_eq!(shader_opt_for(amd, wine, Some("0")), 0);
+            // Bits past SELECTS are no pass.
+            assert_eq!(shader_opt_for(amd, wine, Some("0x1ff")), opt::ALL | opt::SELECTS);
+        }
+        assert_eq!(parse_shader_opt(None), None);
+        assert_eq!(parse_shader_opt(Some(" 0x7f ")), Some(opt::ALL));
+    }
+
+    /// On every host but an AMD card under Windows, `LARP_SHADER_OPT` reads as it did before
+    /// bit 128 for every value without that bit: the passes run, and the value the shader
+    /// cache keys on, are the same.
+    #[test]
+    fn shader_opt_is_what_it_was_on_every_other_host() {
+        for value in [None, Some(""), Some("junk"), Some("0"), Some("1"), Some("64"), Some("127"), Some("0x7f"), Some(" 3 ")]
+        {
+            for (amd, wine) in OTHER_HOSTS {
+                assert_eq!(shader_opt_for(amd, wine, value), shader_opt_before(value), "{value:?} amd {amd} wine {wine}");
+            }
+        }
+        // And on an AMD host under Windows too, but where nothing is set.
+        for value in [Some("0"), Some("1"), Some("127"), Some("0x7f")] {
+            assert_eq!(shader_opt_for(true, false, value), shader_opt_before(value), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn addr_fold_reads_its_values() {
+        for unset in [None, Some(""), Some("  "), Some("2"), Some("maybe")] {
+            assert_eq!(parse_addr_fold(unset), None, "{unset:?}");
+        }
+        for off in ["0", "off", " OFF ", "false", "No", "none"] {
+            assert_eq!(parse_addr_fold(Some(off)), Some(0), "{off:?}");
+        }
+        for on in ["1", " 1 ", "on", "TRUE", "yes"] {
+            assert_eq!(parse_addr_fold(Some(on)), Some(ADDR_FOLD | ADDR_NO_CLAMP), "{on:?}");
+        }
+        assert_eq!(parse_addr_fold(Some("exact")), Some(ADDR_FOLD));
+        assert_eq!(parse_addr_fold(Some(" Exact ")), Some(ADDR_FOLD));
+    }
+
+    #[test]
+    fn addr_fold_is_on_by_default_on_amd_under_windows_only() {
+        // Unset (or no word it takes): off on every other host, `1` on AMD under Windows.
+        for value in [None, Some(""), Some("junk")] {
+            for (amd, wine) in OTHER_HOSTS {
+                assert_eq!(addr_fold_for(amd, wine, value), 0, "{value:?} amd {amd} wine {wine}");
+            }
+            assert_eq!(addr_fold_for(true, false, value), ADDR_FOLD | ADDR_NO_CLAMP, "{value:?}");
+        }
+        // Off wins on AMD too.
+        for off in ["0", "off"] {
+            for (amd, wine) in [(true, false), (true, true), (false, false)] {
+                assert_eq!(addr_fold_for(amd, wine, Some(off)), 0);
+            }
+        }
+        // Asked for, on any host; the clamp is left out on an AMD host only.
+        assert_eq!(addr_fold_for(false, false, Some("1")), ADDR_FOLD);
+        assert_eq!(addr_fold_for(false, true, Some("1")), ADDR_FOLD);
+        assert_eq!(addr_fold_for(true, true, Some("1")), ADDR_FOLD | ADDR_NO_CLAMP);
+        assert_eq!(addr_fold_for(true, false, Some("1")), ADDR_FOLD | ADDR_NO_CLAMP);
+        for (amd, wine) in [(false, false), (false, true), (true, true), (true, false)] {
+            assert_eq!(addr_fold_for(amd, wine, Some("exact")), ADDR_FOLD);
+        }
+    }
+
+    #[test]
+    fn rdna_float_reads_its_values() {
+        for unset in [None, Some(""), Some("on"), Some("junk"), Some("0xzz")] {
+            assert_eq!(parse_rdna_float(unset), None, "{unset:?}");
+        }
+        for off in ["0", "off", " OFF ", "false", "no", "none", "0x0"] {
+            assert_eq!(parse_rdna_float(Some(off)), Some(0), "{off:?}");
+        }
+        assert_eq!(parse_rdna_float(Some("13")), Some(rdna::MAX_MIN | rdna::MED3 | rdna::FRACT));
+        assert_eq!(parse_rdna_float(Some(" 0xd ")), Some(13));
+        assert_eq!(parse_rdna_float(Some("15")), Some(rdna::ALL));
+        assert_eq!(parse_rdna_float(Some("1")), Some(rdna::MAX_MIN));
+        // Bits that are no form are dropped.
+        assert_eq!(parse_rdna_float(Some("31")), Some(rdna::ALL));
+        assert_eq!(parse_rdna_float(Some("16")), Some(0));
+    }
+
+    #[test]
+    fn rdna_float_defaults_on_amd_under_windows_and_does_nothing_elsewhere() {
+        // The default leaves out the legacy product (a zero's sign differs).
+        assert_eq!(RDNA_FLOAT_AMD_DEFAULT, 13);
+        assert_eq!(RDNA_FLOAT_AMD_DEFAULT & rdna::LEGACY, 0);
+        assert_eq!(rdna_float_for(true, false, None), RDNA_FLOAT_AMD_DEFAULT);
+        assert_eq!(rdna_float_for(true, false, Some("on")), RDNA_FLOAT_AMD_DEFAULT);
+        // Off wins; a set of bits wins, LEGACY included where asked.
+        assert_eq!(rdna_float_for(true, false, Some("0")), 0);
+        assert_eq!(rdna_float_for(true, false, Some("off")), 0);
+        assert_eq!(rdna_float_for(true, false, Some("15")), rdna::ALL);
+        assert_eq!(rdna_float_for(true, false, Some("8")), rdna::FRACT);
+        // Under Wine on AMD: off unless asked.
+        assert_eq!(rdna_float_for(true, true, None), 0);
+        assert_eq!(rdna_float_for(true, true, Some("13")), 13);
+        // Nothing on any other host, whatever is asked.
+        for value in [None, Some("1"), Some("13"), Some("15"), Some("0x0f"), Some("on")] {
+            for wine in [false, true] {
+                assert_eq!(rdna_float_for(false, wine, value), 0, "{value:?} wine {wine}");
+            }
+        }
+    }
+
+    /// With every switch off the key takes nothing more: the shader cache's keys stay as
+    /// they were. (BedLarp's test, the switches set for this thread.)
+    #[test]
+    fn switches_off_add_nothing_to_the_key() {
+        TEST_ADDR_FOLD.set(Some(0));
+        TEST_RDNA_FLOAT.set(Some(0));
+        assert_eq!(codegen_key(), None);
+        TEST_ADDR_FOLD.set(Some(ADDR_FOLD));
+        assert_eq!(codegen_key().as_deref(), Some("LARP_ADDR_FOLD=1"));
+        TEST_ADDR_FOLD.set(Some(ADDR_FOLD | ADDR_NO_CLAMP));
+        assert_eq!(codegen_key().as_deref(), Some("LARP_ADDR_FOLD=3"));
+        TEST_ADDR_FOLD.set(Some(0));
+        TEST_RDNA_FLOAT.set(Some(rdna::MAX_MIN | rdna::FRACT));
+        assert_eq!(codegen_key().as_deref(), Some("LARP_RDNA_FLOAT=9"));
+        TEST_ADDR_FOLD.set(Some(ADDR_FOLD));
+        assert_eq!(codegen_key().as_deref(), Some("LARP_ADDR_FOLD=1;LARP_RDNA_FLOAT=9"));
+        TEST_ADDR_FOLD.set(None);
+        TEST_RDNA_FLOAT.set(None);
+    }
+
+    /// What the shader cache keys on (`larp-gpu` `shader_cache::build`: [`super::shader_opt`]'s
+    /// bits, and [`codegen_key`] only when it is something) is, on a host that is not an AMD
+    /// card under Windows with the switches unset, what it was before them: the passes of
+    /// `ALL` (127) and no code generation key. An AMD card under Windows keys on its
+    /// defaults, and its defaults asked for by name key the same.
+    #[test]
+    fn the_cache_key_is_unchanged_off_amd_with_the_switches_unset() {
+        let key = |amd: bool, wine: bool, fold: Option<&str>, rdna_bits: Option<&str>| {
+            codegen_key_of(addr_fold_for(amd, wine, fold), rdna_float_for(amd, wine, rdna_bits))
+        };
+        for (amd, wine) in OTHER_HOSTS {
+            assert_eq!(key(amd, wine, None, None), None, "amd {amd} wine {wine}");
+            assert_eq!(shader_opt_for(amd, wine, None), 127, "amd {amd} wine {wine}");
+            assert_eq!(shader_opt_for(amd, wine, None), shader_opt_before(None));
+        }
+        let amd = key(true, false, None, None);
+        assert_eq!(amd.as_deref(), Some("LARP_ADDR_FOLD=3;LARP_RDNA_FLOAT=13"));
+        assert_eq!(key(true, false, Some("1"), Some("13")), amd);
+        assert_eq!(key(true, false, Some("0"), Some("0")), None);
+        // Asked for off AMD: keyed by what it does there (no clamp left out, no RDNA forms).
+        assert_eq!(key(false, false, Some("1"), Some("13")).as_deref(), Some("LARP_ADDR_FOLD=1"));
+        assert_eq!(key(false, false, Some("exact"), None), key(false, false, Some("1"), None));
+    }
+
+    /// The accessors themselves, with this thread's host said not to be AMD's and nothing
+    /// set in the environment: the passes and the key are those of before the switches.
+    #[test]
+    fn the_accessors_off_amd_give_what_was_keyed_before() {
+        let set = |name| std::env::var_os(name).is_some();
+        if set("LARP_SHADER_OPT") || set("LARP_ADDR_FOLD") || set("LARP_RDNA_FLOAT") {
+            return;
+        }
+        let was = super::lower::TEST_HOST_AMD.replace(Some(false));
+        let (passes, key, fold, rdna_bits) =
+            (super::shader_opt(), codegen_key(), super::addr_fold(), super::rdna_float());
+        super::lower::TEST_HOST_AMD.set(was);
+        assert_eq!(passes, opt::ALL);
+        assert_eq!(key, None);
+        assert_eq!((fold, rdna_bits), (0, 0));
+        // (On Windows CI the process is not under Wine: an AMD host there takes the defaults.)
+        if !super::on_wine() {
+            let was = super::lower::TEST_HOST_AMD.replace(Some(true));
+            let (passes, key) = (super::shader_opt(), codegen_key());
+            super::lower::TEST_HOST_AMD.set(was);
+            assert_eq!(passes, opt::ALL | opt::SELECTS);
+            assert_eq!(key.as_deref(), Some("LARP_ADDR_FOLD=3;LARP_RDNA_FLOAT=13"));
         }
     }
 }

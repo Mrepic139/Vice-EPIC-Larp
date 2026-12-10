@@ -1987,4 +1987,156 @@ mod gpu {
         }
         assert!(saw_own_positive, "expected at least one wave64>32 on wave32-host case to run own_bits::find");
     }
+
+    /// `LARP_ADDR_FOLD` (`super::super::addr_fold`) changes no result: raw
+    /// loads through the table's view at offsets the code computes (in
+    /// the view, past it, past the clamp to 2^31 - 64, near 2^32, and
+    /// one whose sum wraps to the view's start) and at a constant offset,
+    /// translated without it, with its exact folds alone and with the
+    /// clamp left out too, read the same on the hardware and on WARP.
+    /// (BedLarp 3a5c9f942.)
+    #[test]
+    fn folded_buffer_offsets_read_what_unfolded_ones_read() {
+        use super::super::TEST_ADDR_FOLD;
+        // buffer_store_dword v2, off, s[8:11] offset:16 (the marker), then
+        // buffer_load_dword v0, v1, s[8:11] offen offset:4, or
+        // buffer_load_dword v0, off, s[8:11] offset:16.
+        let marker_store = buffer_store_dword(2, 8, 16);
+        let [w0, w1] = mubuf(0x0C, 0, 1, 8, false, 4);
+        let computed = [w0 | 1 << 12, w1];
+        let constant = mubuf(0x0C, 0, 0, 8, false, 16);
+        const MARKER: u32 = 0x5EED_1234;
+        // (v1, the dword a load at v1 + 4 reads: None where a sum wraps
+        // onto the view's start, which holds an earlier result).
+        let offsets: &[(u32, Option<u32>)] = &[
+            (12, Some(MARKER)),
+            (0, Some(0)),
+            (12 + 256, Some(0)),
+            (0x7fff_ffb8, Some(0)),
+            (0x7fff_ffc0, Some(0)),
+            (0x7fff_fffc, Some(0)),
+            (0x8000_0000, Some(0)),
+            (0xffff_fff0, Some(0)),
+            (0xffff_fff8, Some(0)),
+            (0xffff_fffc, None),
+        ];
+        let cases: Vec<[u32; 4]> = offsets.iter().map(|&(at, _)| [at, MARKER, 0, 0]).collect();
+        let mut by_mode: Vec<(u32, String, Vec<u32>)> = Vec::new();
+        let mut wrong = Vec::new();
+        for (what, load) in [("computed", computed), ("constant", constant)] {
+            let mut made: Vec<Vec<u8>> = Vec::new();
+            for mode in [0, super::super::ADDR_FOLD, super::super::ADDR_FOLD | super::super::ADDR_NO_CLAMP] {
+                TEST_ADDR_FOLD.set(Some(mode));
+                let mut body = marker_store.to_vec();
+                body.extend(load);
+                let shader = build_cs(&body, false);
+                TEST_ADDR_FOLD.set(None);
+                // Each mode makes other code.
+                assert!(!made.contains(&shader.dxil), "{what}: mode {mode} made what another did");
+                made.push(shader.dxil.clone());
+                for (label, warp) in [("hardware", false), ("warp", true)] {
+                    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+                    let Ok(host) = device(warp) else { continue };
+                    let got = run(&host, &shader, &cases, None).unwrap_or_else(|e| panic!("{label}: {e}"));
+                    for (&(at, want), &got) in offsets.iter().zip(&got) {
+                        let want = if what == "constant" { Some(MARKER) } else { want };
+                        if want.is_some_and(|w| w != got) {
+                            wrong.push(format!("{label} {what} mode {mode}: at {at:#x}: {got:#010x}, want {want:#x?}"));
+                        }
+                    }
+                    let key = format!("{label} {what}");
+                    if let Some((_, _, first)) = by_mode.iter().find(|(_, k, _)| *k == key) {
+                        if *first != got {
+                            wrong.push(format!("{key} mode {mode}: {got:#x?}, unfolded {first:#x?}"));
+                        }
+                    } else {
+                        by_mode.push((mode, key, got));
+                    }
+                }
+            }
+        }
+        assert!(!by_mode.is_empty(), "no SM 6.6 device");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The host device's vendor (`VendorId`).
+    fn vendor(host: &Host) -> u32 {
+        // SAFETY: plain DXGI calls with valid out pointers.
+        unsafe {
+            let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).expect("factory");
+            factory
+                .EnumAdapterByLuid::<IDXGIAdapter1>(host.device.GetAdapterLuid())
+                .and_then(|a| a.GetDesc1())
+                .map_or(0, |d| d.VendorId)
+        }
+    }
+
+    /// `LARP_RDNA_FLOAT` (`super::super::rdna_float`): each form gives what
+    /// the spelled-out one gives, but the sign of a zero, on an AMD card
+    /// (every form) and on WARP (all but [`super::super::rdna::FRACT`],
+    /// whose host Frc may round to 1.0 there): maxima and minima of every
+    /// pair of special values, medians between two inline constants in
+    /// either order and place, legacy products by a constant, fractions.
+    /// (BedLarp 56f7e2432.)
+    #[test]
+    fn rdna_float_forms_give_the_spelled_out_results_but_zero_signs() {
+        use super::super::{TEST_RDNA_FLOAT, rdna};
+        let values: Vec<u32> = [
+            0.0f32, -0.0, 1.0, -1.0, 0.5, -0.5, 0.75, 1.5, 3.0, -2.5, 1e30, -1e30, 1e-8, -1e-8, -1e-30,
+            f32::INFINITY, f32::NEG_INFINITY, f32::MIN_POSITIVE,
+        ]
+        .iter()
+        .map(|f| f.to_bits())
+        .chain([1, 0x8000_0001, 0x007F_FFFF, 0x7FC0_0000, 0xFFC0_0000, 0x7F80_0001])
+        .collect();
+        let pairs: Vec<[u32; 4]> = values.iter().flat_map(|&a| values.iter().map(move |&b| [a, b, 0, 0])).collect();
+        let singles: Vec<[u32; 4]> = values.iter().map(|&a| [a, 0, 0, 0]).collect();
+        let vop3 = |op: u32, src0: u32, src1: u32, src2: u32| [0x35 << 26 | op << 16, src2 << 18 | src1 << 9 | src0];
+        let v1 = u32::from(vgpr(1));
+        // (name, bit, body, cases)
+        let mut programs: Vec<(&str, u32, Vec<u32>, &[[u32; 4]])> = vec![
+            ("v_max_f32 v0, v1, v2", rdna::MAX_MIN, vec![0x10 << 25 | 2 << 9 | v1], &pairs),
+            ("v_min_f32 v0, v1, v2", rdna::MAX_MIN, vec![0x0F << 25 | 2 << 9 | v1], &pairs),
+            ("v_fract_f32 v0, v1", rdna::FRACT, vec![vop1(0x20, 0, vgpr(1))], &singles),
+            ("v_mul_legacy_f32 v0, 3.0, v1", rdna::LEGACY, vec![0x07 << 25 | 1 << 9 | 0xFF, 3.0f32.to_bits()], &singles),
+            ("v_mul_legacy_f32 v0, -0.5, v1", rdna::LEGACY, vec![0x07 << 25 | 1 << 9 | 0xF1], &singles),
+        ];
+        for (name, [a, b, c]) in [
+            ("v_med3_f32 v0, v1, 0.5, 1.0", [v1, 0xF0, 0xF2]),
+            ("v_med3_f32 v0, v1, 1.0, 0.5", [v1, 0xF2, 0xF0]),
+            ("v_med3_f32 v0, 0.5, v1, -1.0", [0xF0, v1, 0xF3]),
+            ("v_med3_f32 v0, 0, 1.0, v1", [0x80, 0xF2, v1]),
+        ] {
+            programs.push((name, rdna::MED3, vop3(0x157, a, b, c).to_vec(), &singles));
+        }
+        let mut wrong = Vec::new();
+        let mut ran = 0;
+        for (name, bit, body, cases) in programs {
+            TEST_RDNA_FLOAT.set(Some(0));
+            let spelled = build_valu_cs(&body);
+            TEST_RDNA_FLOAT.set(Some(bit));
+            let short = build_valu_cs(&body);
+            TEST_RDNA_FLOAT.set(None);
+            assert!(short.dxil.len() < spelled.dxil.len(), "{name}: the form is not shorter");
+            for warp in [false, true] {
+                let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+                let Ok(host) = device(warp) else { continue };
+                if !warp && vendor(&host) != 0x1002 || warp && bit == rdna::FRACT {
+                    continue;
+                }
+                let label = if warp { "warp" } else { "amd" };
+                let want = run(&host, &spelled, cases, None).unwrap_or_else(|e| panic!("{label}: {e}"));
+                let got = run(&host, &short, cases, None).unwrap_or_else(|e| panic!("{label}: {e}"));
+                ran += 1;
+                for ((case, w), g) in cases.iter().zip(want).zip(got) {
+                    let zeros = w & 0x7FFF_FFFF == 0 && g & 0x7FFF_FFFF == 0;
+                    if w != g && !zeros {
+                        wrong.push(format!("{label} {name} of {:#010x} {:#010x}: {g:#010x}, spelled out {w:#010x}", case[0], case[1]));
+                    }
+                }
+            }
+        }
+        assert!(ran > 0, "no SM 6.6 device");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }

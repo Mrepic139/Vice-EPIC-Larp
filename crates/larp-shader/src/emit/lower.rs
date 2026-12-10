@@ -5448,11 +5448,17 @@ impl<'a> Lower<'a> {
     /// The hardware's maximum (`max`) or minimum of two floats: as DXIL's
     /// FMax/FMin, but -0 orders below +0 (RDNA2 ISA, `v_max_f32`), where
     /// the compare and select DXIL specifies gives either zero.
+    /// With `LARP_RDNA_FLOAT` bit 1 ([`super::rdna::MAX_MIN`]) on an AMD
+    /// host the host's operation alone, which AMD's compiler makes
+    /// `v_max_f32` of (ReVIctory `max_min`, via BedLarp).
     fn max_min(&mut self, max: bool, a: V, b: V) -> V {
         let c = self.cur;
         let r = self.binary(if max { 35 } else { 36 }, a, b);
         // NVIDIA native FMax/FMin (ported from longroad 630bdb4 / VIctory-RTX 7ef45ba4).
         if host_float_bits() & 1 != 0 {
+            return r;
+        }
+        if super::rdna_float() & super::rdna::MAX_MIN != 0 {
             return r;
         }
         let (ia, ib) = (self.as_int(a), self.as_int(b));
@@ -5732,8 +5738,32 @@ impl<'a> Lower<'a> {
     /// The median of three. With a NaN among them the hardware gives the
     /// minimum of the three instead (the host's minimum skips NaNs, so that
     /// is the smallest number among them).
+    ///
+    /// With `LARP_RDNA_FLOAT` bit 4 ([`super::rdna::MED3`]) on an AMD host,
+    /// of a value and two ordered constants (not NaN, not equal): the
+    /// maximum with the lower constant, then the minimum with the higher;
+    /// a NaN gives the lower constant either way (ReVIctory `med3`, via
+    /// BedLarp).
     fn med3(&mut self, a: V, b: V, third: V) -> V {
         let c = self.cur;
+        if super::rdna_float() & super::rdna::MED3 != 0 {
+            let k = [a, b, third].map(|x| self.s.m.float_value(x));
+            let ordered = match k {
+                [None, Some(x), Some(y)] => Some((a, b, third, x, y)),
+                [Some(x), None, Some(y)] => Some((b, a, third, x, y)),
+                [Some(x), Some(y), None] => Some((third, a, b, x, y)),
+                _ => None,
+            };
+            if let Some((v, p, q, x, y)) = ordered
+                && !x.is_nan()
+                && !y.is_nan()
+                && x != y
+            {
+                let (low, high) = if x < y { (p, q) } else { (q, p) };
+                let t = self.binary(35, v, low);
+                return self.binary(36, t, high);
+            }
+        }
         // Native clamp for med3(x, lo_const, hi_const) (ported from longroad 630bdb4 / Darner).
         if host_float_bits() & 4 != 0 {
             let k = [a, b, third].map(|x| self.s.m.float_k(x));
@@ -5771,9 +5801,17 @@ impl<'a> Lower<'a> {
     /// here (some give 1.0). Comparing against a `threshold` distinct from
     /// `below_one` prevents drivers (observed on NVIDIA) from folding
     /// `r > k ? k : r` into `minNum` (`FMNMX`) and swallowing NaN.
+    ///
+    /// With `LARP_RDNA_FLOAT` bit 8 ([`super::rdna::FRACT`]) on an AMD host,
+    /// of 32 bits: the host's Frc alone, which AMD's compiler makes
+    /// `v_fract_f32` of (ReVIctory `fract`, via BedLarp). Not of halves
+    /// (their largest value below 1.0 is not the f32's).
     fn fract(&mut self, a: V, threshold: f32, below_one: f32) -> V {
         let c = self.cur;
         let r = self.unary(22, a);
+        if super::rdna_float() & super::rdna::FRACT != 0 && below_one.to_bits() == 0x3F7F_FFFF {
+            return r;
+        }
         let limit = self.s.m.f32(threshold.to_bits());
         let k = self.s.m.f32(below_one.to_bits());
         let over = self.s.m.cmp(c, pred::OGE, r, limit);
@@ -5828,12 +5866,30 @@ impl<'a> Lower<'a> {
     /// where the host's compare flushes it), and there `x × x` is +0 too (a denormal's
     /// square is below half the least denormal, so +0 to nearest whether the host
     /// flushes or not); everywhere else the legacy product is the plain one.
+    ///
+    /// With `LARP_RDNA_FLOAT` bit 2 ([`super::rdna::LEGACY`]) on an AMD host,
+    /// the plain product where a factor is a constant that is a normal
+    /// number (not 0, not a denormal the host may flush to 0, not an
+    /// infinity nor a NaN): the legacy rule's +0 is then the plain
+    /// product's zero of either sign (the other factor is ±0, or a
+    /// denormal the host flushes in both), and every other product is the
+    /// plain one. Never on what a factor read from memory may hold
+    /// (ReVIctory's `LegacyMul::Data` takes such values to be finite; not
+    /// ported). Not among an AMD host's defaults: the sign of a zero differs.
     fn legacy_mul(&mut self, inst: &Inst, a: V, b: V) -> V {
         let c = self.cur;
         if self.same_fsrc(inst, 0, 1) {
             return self.s.m.bin(c, Bin::Mul, a, a);
         }
         let m = self.s.m.bin(c, Bin::Mul, a, b);
+        if super::rdna_float() & super::rdna::LEGACY != 0 {
+            // (BedLarp takes any finite constant not 0; a denormal one is left
+            // out here: a host that flushes it multiplies an infinity by 0.)
+            let normal = |l: &Self, x: V| l.s.m.float_value(x).is_some_and(f32::is_normal);
+            if normal(self, a) || normal(self, b) {
+                return m;
+            }
+        }
         let zero = self.s.m.f32(0);
         // NVIDIA host float fast-path (ported from longroad 630bdb4 / VIctory-RTX 7ef45ba4):
         // check only the non-constant factor when one factor is a finite non-zero constant;
@@ -10477,6 +10533,16 @@ impl<'a> Lower<'a> {
         }
         let (in_heap, _, offset) = self.in_heap(index);
         let shift = self.shift_at(index);
+        // `LARP_ADDR_FOLD`: the offset as the host writes it, below
+        // `CONSTANTS_REACH` (`descriptor/host.rs` `heap_view` clamps the
+        // view to it), so a constant offset added to it cannot pass 2^32
+        // ([`Self::shifted`]).
+        let offset = if super::addr_fold() & super::ADDR_FOLD != 0 {
+            let below = self.s.m.i32(0x7fff_fff0);
+            self.s.m.bin(self.cur, Bin::And, offset, below)
+        } else {
+            offset
+        };
         self.s.m.select(self.cur, in_heap, offset, shift)
     }
 
@@ -10504,7 +10570,15 @@ impl<'a> Lower<'a> {
             &[h, byte, iu, mask, align],
         );
         let f = self.s.m.extract(c, r, 0);
-        self.as_int(f)
+        let shift = self.as_int(f);
+        // `LARP_ADDR_FOLD`: the dword as the host writes it (0, 4, 8, 12 or
+        // `SHIFT_STRUCTURE`, `descriptor/host.rs` `write_shift`), so a
+        // constant offset added to it cannot pass 2^32 ([`Self::shifted`]).
+        if super::addr_fold() & super::ADDR_FOLD != 0 {
+            let byte = self.s.m.i32(0xff);
+            return self.s.m.bin(c, Bin::And, shift, byte);
+        }
+        shift
     }
 
     /// The byte offset `off` through a raw view that begins `shift` bytes
@@ -10512,9 +10586,16 @@ impl<'a> Lower<'a> {
     /// sum passes 2^32. An offset of 2^32 - 4, say (an element below index
     /// 0), lies outside the console's view and outside the host's, and must
     /// not wrap onto the bytes the host's view has before the console's.
+    /// With `LARP_ADDR_FOLD` the sum alone where the bounds of `off` and
+    /// `shift` show it cannot pass 2^32 (`Module::upper_bound`).
     fn shifted(&mut self, off: V, shift: V) -> V {
         let c = self.cur;
         let biased = self.s.m.bin(c, Bin::Add, off, shift);
+        if super::addr_fold() & super::ADDR_FOLD != 0
+            && self.s.m.upper_bound(off) + self.s.m.upper_bound(shift) <= u64::from(u32::MAX)
+        {
+            return biased;
+        }
         let wrapped = self.s.m.cmp(c, pred::IULT, biased, shift);
         self.s.m.select(c, wrapped, off, biased)
     }
@@ -17346,6 +17427,108 @@ mod int_image_load_tests {
         ]));
         assert!(names.iter().any(|n| n == "dx.op.textureLoad.f32"), "{names:?}");
         assert!(!names.iter().any(|n| n == "dx.op.textureLoad.i32"), "{names:?}");
+    }
+
+    /// MUBUF `buffer_load_dword vdata, vaddr, s[srsrc:srsrc+3], 0 offen offset:byte_off`
+    /// (`offen`: at `vaddr`'s byte plus `byte_off`), or at `byte_off` alone.
+    const fn buffer_load_dword(vdata: u8, vaddr: u8, srsrc: u8, offen: bool, byte_off: u16) -> [u32; 2] {
+        [
+            0x38 << 26 | 0x0C << 18 | (offen as u32) << 12 | (byte_off as u32 & 0xFFF),
+            0x80 << 24 | ((srsrc as u32 >> 2) & 0x1F) << 16 | (vdata as u32) << 8 | vaddr as u32,
+        ]
+    }
+
+    /// The programs the code generation switches change (BedLarp's on-card cases): each
+    /// leaves its result in `v0`, which [`lower_cs_with`] stores.
+    fn switch_programs() -> Vec<(&'static str, Vec<u32>)> {
+        let v = |n: u16| 256 + n;
+        vec![
+            ("v_max_f32 v0, v1, v2", vec![vop2(0x10, 0, 2, v(1))]),
+            ("v_min_f32 v0, v1, v2", vec![vop2(0x0F, 0, 2, v(1))]),
+            ("v_med3_f32 v0, v1, 0.5, 1.0", vop3(0x157, 0, v(1), 0xF0, 0xF2).to_vec()),
+            ("v_med3_f32 v0, 0, 1.0, v1", vop3(0x157, 0, 0x80, 0xF2, v(1)).to_vec()),
+            ("v_fract_f32 v0, v1", vec![vop1(0x20, 0, v(1))]),
+            ("v_mul_legacy_f32 v0, 3.0, v1", vec![vop2(0x07, 0, 1, 0xFF), 3.0f32.to_bits()]),
+            ("buffer_load_dword v0, v1 offen offset:4", buffer_load_dword(0, 1, 8, true, 4).to_vec()),
+            ("buffer_load_dword v0, off offset:16", buffer_load_dword(0, 0, 8, false, 16).to_vec()),
+        ]
+    }
+
+    /// `LARP_ADDR_FOLD`, `LARP_RDNA_FLOAT` and `LARP_SHADER_OPT` bit 128 as a host takes
+    /// them (`emit::addr_fold`, `emit::rdna_float`, `emit::shader_opt`): on a host that is
+    /// not AMD's, with them unset, every program lowers to the bytes it lowers to with each
+    /// switch off, which is the code as it was before them; on an AMD host their defaults
+    /// make other, shorter code.
+    #[test]
+    fn codegen_switches_change_nothing_off_amd_with_them_unset() {
+        use super::super::{TEST_ADDR_FOLD, TEST_RDNA_FLOAT};
+        let unset = ["LARP_SHADER_OPT", "LARP_ADDR_FOLD", "LARP_RDNA_FLOAT"]
+            .iter()
+            .all(|name| std::env::var_os(name).is_none());
+        if !unset || super::super::on_wine() {
+            return;
+        }
+        let lower = |amd: bool, fold: Option<u32>, rdna: Option<u32>, body: &[u32]| {
+            let was = super::TEST_HOST_AMD.replace(Some(amd));
+            TEST_ADDR_FOLD.set(fold);
+            TEST_RDNA_FLOAT.set(rdna);
+            let dxil = lower_cs_with(&[], body, [1, 1, 1]).dxil;
+            TEST_ADDR_FOLD.set(None);
+            TEST_RDNA_FLOAT.set(None);
+            super::TEST_HOST_AMD.set(was);
+            dxil
+        };
+        for (name, body) in switch_programs() {
+            let off = lower(false, Some(0), Some(0), &body);
+            assert_eq!(lower(false, None, None, &body), off, "{name}: the unset switches changed it off AMD");
+            let amd = lower(true, None, None, &body);
+            assert!(amd.len() < off.len(), "{name}: {} bytes on AMD, {} off it", amd.len(), off.len());
+        }
+    }
+
+    /// Each form of `LARP_RDNA_FLOAT` and of `LARP_ADDR_FOLD` makes shorter code of the
+    /// programs it applies to, and none of the others (BedLarp's
+    /// `rdna_float_forms_give_the_spelled_out_results_but_zero_signs` and
+    /// `folded_buffer_offsets_read_what_unfolded_ones_read` check the results on a card).
+    #[test]
+    fn each_codegen_form_shortens_its_programs() {
+        use super::super::{ADDR_FOLD, ADDR_NO_CLAMP, TEST_ADDR_FOLD, TEST_RDNA_FLOAT, rdna};
+        let lower = |fold: u32, rdna_bits: u32, body: &[u32]| {
+            let was = super::TEST_HOST_AMD.replace(Some(false));
+            TEST_ADDR_FOLD.set(Some(fold));
+            TEST_RDNA_FLOAT.set(Some(rdna_bits));
+            let dxil = lower_cs_with(&[], body, [1, 1, 1]).dxil;
+            TEST_ADDR_FOLD.set(None);
+            TEST_RDNA_FLOAT.set(None);
+            super::TEST_HOST_AMD.set(was);
+            dxil
+        };
+        let programs = switch_programs();
+        let body = |name: &str| &programs.iter().find(|(n, _)| *n == name).expect(name).1;
+        let shorter = |name: &str, fold: u32, rdna_bits: u32| {
+            let (base, with) = (lower(0, 0, body(name)), lower(fold, rdna_bits, body(name)));
+            assert!(with.len() < base.len(), "{name}: fold {fold} rdna {rdna_bits}: {} bytes, {} without", with.len(), base.len());
+        };
+        let same = |name: &str, rdna_bits: u32| {
+            assert_eq!(lower(0, rdna_bits, body(name)), lower(0, 0, body(name)), "{name}: rdna {rdna_bits}");
+        };
+        shorter("v_max_f32 v0, v1, v2", 0, rdna::MAX_MIN);
+        shorter("v_min_f32 v0, v1, v2", 0, rdna::MAX_MIN);
+        shorter("v_med3_f32 v0, v1, 0.5, 1.0", 0, rdna::MED3);
+        shorter("v_med3_f32 v0, 0, 1.0, v1", 0, rdna::MED3);
+        shorter("v_fract_f32 v0, v1", 0, rdna::FRACT);
+        shorter("v_mul_legacy_f32 v0, 3.0, v1", 0, rdna::LEGACY);
+        // A form leaves the instructions of the others alone.
+        same("v_max_f32 v0, v1, v2", rdna::ALL & !rdna::MAX_MIN);
+        same("v_fract_f32 v0, v1", rdna::ALL & !rdna::FRACT);
+        same("v_mul_legacy_f32 v0, 3.0, v1", rdna::ALL & !rdna::LEGACY);
+        same("v_med3_f32 v0, v1, 0.5, 1.0", rdna::LEGACY | rdna::FRACT);
+        // A constant offset needs neither the wrap check nor the clamp (exact); a computed
+        // one keeps both unless the clamp is left out (an AMD host's `1`).
+        shorter("buffer_load_dword v0, off offset:16", ADDR_FOLD, 0);
+        let computed = body("buffer_load_dword v0, v1 offen offset:4");
+        let (exact, all) = (lower(ADDR_FOLD, 0, computed), lower(ADDR_FOLD | ADDR_NO_CLAMP, 0, computed));
+        assert!(all.len() < exact.len(), "{} bytes without the clamp, {} with", all.len(), exact.len());
     }
 }
 

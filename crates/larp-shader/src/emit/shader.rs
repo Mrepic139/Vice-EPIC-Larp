@@ -502,7 +502,16 @@ impl Shader {
                 let at = if opcode == 78 { 2 } else { 1 };
                 let most = if matches!(opcode, 68 | 69) { 0x07ff_ffff } else { 0x7fff_ffc0 };
                 let i32t = self.t.i32;
-                if args.len() > at && self.m.type_of(args[at]) == i32t {
+                // `LARP_ADDR_FOLD` (`super::addr_fold`): no clamp on an AMD
+                // host with `1` (its default there), none of an offset whose
+                // bounds show it cannot pass the clamp (`Module::upper_bound`).
+                // Off: the clamp as before.
+                let fold = super::addr_fold();
+                if fold & super::ADDR_NO_CLAMP == 0
+                    && args.len() > at
+                    && self.m.type_of(args[at]) == i32t
+                    && !(fold & super::ADDR_FOLD != 0 && self.m.upper_bound(args[at]) <= u64::from(most))
+                {
                     let last = self.m.i32(most);
                     let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[args[at], last]);
                     if args.len() <= bounded_stack.len() {
@@ -850,7 +859,7 @@ impl Shader {
         // The clean-up, before anything is declared about the code: a
         // feature whose last use it removed must not be declared (the
         // validator compares the flags with what the code uses).
-        let passes = super::shader_opt() & super::bitcode::opt::MODULE;
+        let passes = super::shader_opt() & (super::bitcode::opt::MODULE | super::bitcode::opt::SELECTS);
         if passes != 0 {
             self.m.optimise(passes);
             let used = self.m.usage();

@@ -499,7 +499,8 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
 /// (`host_uses_wave32`), the host's float lowering mode
 /// (`host_float_bits`), whether the host is NVIDIA's (`host_nvidia`),
 /// every switch a translation reads
-/// (`larp_shader::SWITCHES`) and the clean-up passes (`shader_opt`). This
+/// (`larp_shader::SWITCHES`), the clean-up passes (`shader_opt`) and the code
+/// generation switches as the host takes them (`codegen_key`). This
 /// hashes the same settings, by the same accessors, the switches by name
 /// whatever their prefix, so none is left to [`blob_env`]; the sources, that
 /// file are in the executable's hash
@@ -525,6 +526,14 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     hash.update(&float_bits.to_le_bytes());
     hash.update(&[u8::from(larp_shader::emit::host_nvidia())]);
     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
+    // The code generation switches as this host takes them (an AMD card's
+    // defaults included), as the shader cache's identity: nothing when none
+    // is on, so the identity of other hosts stays as it was.
+    if let Some(value) = larp_shader::emit::codegen_key() {
+        hash.update(b"codegen\0");
+        hash.update(value.as_bytes());
+        hash.update(&[0]);
+    }
     hash.update(&(larp_shader::SWITCHES.len() as u64).to_le_bytes());
     for name in larp_shader::SWITCHES {
         hash.update(&(name.len() as u64).to_le_bytes());

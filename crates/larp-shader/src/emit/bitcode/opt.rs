@@ -37,6 +37,12 @@
 //!   writable view of memory its read-only views lie in (one of the whole
 //!   graphics heap, where its constants are).
 //!
+//! - [`SELECTS`] (not one of [`ALL`]: on by default on an AMD host under
+//!   Windows only, `emit::shader_opt`): a value that counts only where a
+//!   select's condition holds reads that select's arm. From ReVIctory
+//!   (victory-dxil `bitcode/opt.rs` `narrow_guarded_selects`, GPL-3.0), as
+//!   BedLarp (sanzaru-js, 0e1fa703c) widened it.
+//!
 //! Which passes run is `emit::shader_opt()` (`LARP_SHADER_OPT`), part of
 //! the translation and so of the shader cache's key.
 
@@ -66,6 +72,16 @@ pub const FIXED: u32 = 64;
 /// half has a lane where every lane is in EXEC (`lower.rs`,
 /// `v_readfirstlane_b32`).
 pub const FIRST: u32 = 32;
+/// Guarded selects narrowed: in `select(c, t, f)`, a select on `c` that
+/// `t` (or `f`) is made of, through instructions without an effect that
+/// nothing else reads, is its true (false) arm. The lowering guards each
+/// instruction behind a lane's condition with a select on it, and nests
+/// them (BedLarp counted 2125 selects on one guard in one program). Not
+/// one of [`ALL`] nor of [`MODULE`]: on where `LARP_SHADER_OPT` names it
+/// (`255`: every pass), and by default on an AMD host under Windows
+/// (`emit::shader_opt`), so every other host's default output stays as it
+/// was.
+pub const SELECTS: u32 = 128;
 /// The passes over the module.
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED;
 /// Every pass.
@@ -390,6 +406,15 @@ fn signed(bits: u32, x: u64) -> i64 {
     }
 }
 
+/// Whether `a` and `b` read the same operands (`a` made from `b` by
+/// [`map_operands`]).
+fn same_operands(a: &Op, b: &Op) -> bool {
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    for_each_operand(a, |v| x.push(v));
+    for_each_operand(b, |v| y.push(v));
+    x == y
+}
+
 /// What `v` stands for after the replacements so far.
 fn resolve(repl: &[Option<V>], mut v: V) -> V {
     while let V::Inst(i) = v {
@@ -462,16 +487,19 @@ pub(super) fn effect(f: &Func) -> Effect {
 impl Module {
     /// Runs the clean-up passes named in `passes` ([`ALL`]: every one).
     pub(crate) fn optimise(&mut self, passes: u32) {
-        let effects = (passes & (FOLD | REUSE | FACTS | LOADS | FIXED | DEAD) != 0)
+        let effects = (passes & (FOLD | REUSE | FACTS | LOADS | FIXED | SELECTS | DEAD) != 0)
             .then(|| self.effects());
         let mut dead_clean = false;
-        if passes & (FOLD | REUSE | FACTS | LOADS | FIXED) != 0 {
+        if passes & (FOLD | REUSE | FACTS | LOADS | FIXED | SELECTS) != 0 {
             let effects = effects.as_deref().expect("effects computed");
             // Values merged in one round can make two joins the same in
             // the next (a loop's registers that only go round), and a
             // branch that goes one way leaves blocks with one way in.
             for _ in 0..4 {
                 let mut changed = self.merge(passes, effects);
+                if passes & SELECTS != 0 {
+                    changed |= self.narrow_guarded_selects();
+                }
                 let mut reached = None;
                 if passes & FOLD != 0 {
                     changed |= self.retype_float_phis();
@@ -507,6 +535,163 @@ impl Module {
             self.drop_unused_functions();
             self.drop_unused_tables();
         }
+    }
+
+    /// [`SELECTS`]: what holds wherever a value counts. A value read only
+    /// as the true arm of `select(c, ..)` counts only where `c` holds; one
+    /// read only by instructions without an effect counts only where they
+    /// do, and what holds there holds for it (the facts its readers share,
+    /// with `a` and `b` of an `and` that holds, of an `or` that does not,
+    /// the opposite of a negation). Such an instruction then reads `x` for
+    /// `select(c, x, y)` where `c` holds for it (`y` where `c` does not),
+    /// and a select's arm likewise with its own condition. Walked from the
+    /// last instruction up, so every reader of a value has its final
+    /// operands when the value's facts are taken; values joins read, and
+    /// branch conditions, count everywhere. Instructions whose result an
+    /// operand can make undefined (a quotient, a remainder), reads, and
+    /// calls but the arithmetic ones without derivatives read their
+    /// operands as they are (and count everywhere). Returns whether an
+    /// operand changed.
+    ///
+    /// After ReVIctory (victory-dxil `bitcode/opt.rs`
+    /// `narrow_guarded_selects`, GPL-3.0), which narrows through
+    /// instructions with one reader inside a select's arms on its own
+    /// condition; here, as BedLarp (sanzaru-js, 0e1fa703c) has it, through
+    /// every reader, on every condition that holds.
+    fn narrow_guarded_selects(&mut self) -> bool {
+        /// Facts kept per value, at most.
+        const MOST: usize = 16;
+        type Facts = Vec<(V, bool)>;
+        if self.blocks.is_empty() {
+            return false;
+        }
+        let reached = self.reached();
+        let tree = self.dominator_tree();
+        // Per instruction: None while nothing read it yet, else the facts
+        // every reader so far shares (empty: none).
+        let mut facts: Vec<Option<Facts>> = vec![None; self.insts.len()];
+        let meet = |facts: &mut [Option<Facts>], v: V, given: &[(V, bool)]| {
+            if let V::Inst(i) = v {
+                let f = &mut facts[i as usize];
+                match f {
+                    None => *f = Some(given.to_vec()),
+                    Some(old) => old.retain(|x| given.contains(x)),
+                }
+            }
+        };
+        // Read by joins and branches: everywhere.
+        for (b, blk) in self.blocks.iter().enumerate() {
+            if !reached[b] {
+                continue;
+            }
+            for &p in &blk.phis {
+                for_each_operand(&self.insts[p as usize].op, |v| meet(&mut facts, v, &[]));
+            }
+            if let Some(Term::CondBr(c, _, _)) = blk.term {
+                meet(&mut facts, c, &[]);
+            }
+        }
+        // Instructions whose operands may change where their result does
+        // not count: none whose result an operand can make undefined (a
+        // quotient, a remainder), and of calls only arithmetic that reads
+        // nothing of other lanes (no derivative). Never a read: its address
+        // stays the one the guard picked (a root view has no bounds).
+        fn passes_through(m: &Module, op: &Op) -> bool {
+            const ARITHMETIC: [&str; 10] = [
+                "dx.op.unary.",
+                "dx.op.binary.",
+                "dx.op.tertiary.",
+                "dx.op.unaryBits.",
+                "dx.op.isSpecialFloat.",
+                "dx.op.legacyF32ToF16",
+                "dx.op.legacyF16ToF32",
+                "dx.op.dot2.",
+                "dx.op.dot3.",
+                "dx.op.dot4.",
+            ];
+            match op {
+                Op::Bin(b, ..) => !matches!(b, Bin::UDiv | Bin::SDiv | Bin::URem),
+                Op::Cast(..) | Op::Cmp(..) | Op::Extract(..) | Op::Select(..) => true,
+                Op::Call(f, args) => {
+                    let f = &m.funcs[*f as usize];
+                    let name = f.name.as_str();
+                    // DerivCoarseX/Y, DerivFineX/Y: other lanes' values.
+                    let derivative = name.starts_with("dx.op.unary.")
+                        && args.first().and_then(|&o| m.int_value(o)).is_some_and(|o| (83..=86).contains(&o));
+                    effect(f) == Effect::Pure && !derivative && ARITHMETIC.iter().any(|p| name.starts_with(p))
+                }
+                _ => false,
+            }
+        }
+        // `(c, side)` and what follows from it.
+        fn add(m: &Module, out: &mut Facts, c: V, side: bool) {
+            let mut work = vec![(c, side, 0u32)];
+            while let Some((c, side, depth)) = work.pop() {
+                if out.len() >= MOST || out.contains(&(c, side)) {
+                    continue;
+                }
+                out.push((c, side));
+                let V::Inst(i) = c else { continue };
+                if depth >= 3 {
+                    continue;
+                }
+                match m.insts[i as usize].op {
+                    Op::Bin(Bin::And, a, b) if side => work.extend([(a, true, depth + 1), (b, true, depth + 1)]),
+                    Op::Bin(Bin::Or, a, b) if !side => work.extend([(a, false, depth + 1), (b, false, depth + 1)]),
+                    Op::Bin(Bin::Xor, a, b) if m.int_k(b) == Some((1, 1)) => work.push((a, !side, depth + 1)),
+                    Op::Bin(Bin::Xor, a, b) if m.int_k(a) == Some((1, 1)) => work.push((b, !side, depth + 1)),
+                    _ => {}
+                }
+            }
+        }
+        let mut changed = false;
+        for &b in tree.order.iter().rev() {
+            for k in (0..self.blocks[b].body.len()).rev() {
+                let u = self.blocks[b].body[k];
+                let mut op = self.insts[u as usize].op.clone();
+                if !passes_through(self, &op) {
+                    for_each_operand(&op, |v| meet(&mut facts, v, &[]));
+                    continue;
+                }
+                // Nothing reads it: it reads its operands for nothing.
+                let Some(here) = facts[u as usize].clone() else { continue };
+                // What holds where each operand counts: the arms of a select
+                // have its condition too.
+                let mut given: Vec<Facts> = Vec::new();
+                let arms = match op {
+                    Op::Select(c, ..) => Some(c),
+                    _ => None,
+                };
+                let mut position = 0;
+                let m: &Module = self;
+                map_operands(&mut op, |v| {
+                    let mut f = here.clone();
+                    if let Some(c) = arms
+                        && position > 0
+                    {
+                        add(m, &mut f, c, position == 1);
+                    }
+                    position += 1;
+                    let mut v = v;
+                    while let V::Inst(i) = v
+                        && let Op::Select(c, x, y) = m.insts[i as usize].op
+                        && let Some(&(_, side)) = f.iter().find(|&&(fc, _)| fc == c)
+                    {
+                        v = if side { x } else { y };
+                    }
+                    given.push(f);
+                    v
+                });
+                let mut readers = given.into_iter();
+                for_each_operand(&op, |v| {
+                    let f = readers.next().unwrap_or_default();
+                    meet(&mut facts, v, &f);
+                });
+                let old = std::mem::replace(&mut self.insts[u as usize].op, op);
+                changed |= !same_operands(&old, &self.insts[u as usize].op);
+            }
+        }
+        changed
     }
 
     /// Per function: what a call of it does.
@@ -3429,10 +3614,27 @@ mod tests {
 
     #[test]
     fn optimise_single_pass_flags_do_not_panic() {
-        for flag in [DEAD, FOLD, FIRST, 0] {
+        for flag in [DEAD, FOLD, FIRST, SELECTS, 0] {
             let mut m = build_random_module(7);
             m.optimise(flag);
             m.write();
+        }
+    }
+
+    /// With [`SELECTS`] (an AMD host's default) the clean-up stays
+    /// deterministic and writes a module, over the same random modules.
+    #[test]
+    fn optimise_with_selects_is_deterministic_across_random_modules() {
+        for seed in 0..50u64 {
+            let mut m1 = build_random_module(seed);
+            let mut m2 = build_random_module(seed);
+            m1.optimise(ALL | SELECTS);
+            m2.optimise(ALL | SELECTS);
+            assert_eq!(m1.usage(), m2.usage());
+            let b1 = m1.write();
+            let b2 = m2.write();
+            assert_eq!(b1, b2, "non-deterministic output on seed {seed}");
+            assert!(b1.starts_with(b"BC\xC0\xDE"));
         }
     }
 
@@ -4017,5 +4219,284 @@ mod tests {
             consts_before,
             "failed select-bitcast fold must not leak first-arm f32 constant"
         );
+    }
+}
+
+/// [`SELECTS`] (`Module::narrow_guarded_selects`): the rewrite rules and the
+/// cases left alone (BedLarp 0e1fa703c).
+#[cfg(test)]
+mod select_tests {
+    use super::*;
+
+    /// A module of one block with two i32 values the pass cannot see into
+    /// (`x`, `y`), a condition on them, and a call with an effect (`keep`)
+    /// to read what is checked.
+    struct Made {
+        m: Module,
+        b: usize,
+        x: V,
+        y: V,
+        c: V,
+        keep: V,
+    }
+
+    fn made() -> Made {
+        let mut m = Module::default();
+        let i32t = m.int(32);
+        let void = m.void();
+        let b = m.new_block();
+        let read_ty = m.func_ty(i32t, vec![]);
+        let _ = m.ptr(read_ty);
+        let read = m.function("dx.op.read", read_ty, Some(Attr::ReadOnly), false);
+        let keep_ty = m.func_ty(void, vec![i32t]);
+        let _ = m.ptr(keep_ty);
+        let keep = m.function("dx.op.keep", keep_ty, Some(Attr::NoUnwind), false);
+        let x = m.call(b, read, vec![]);
+        let y = m.call(b, read, vec![]);
+        let c = m.cmp(b, pred::EQ, x, y);
+        Made { m, b, x, y, c, keep }
+    }
+
+    fn op(m: &Module, v: V) -> Op {
+        let V::Inst(i) = v else { panic!("{v:?} is no instruction") };
+        m.insts[i as usize].op.clone()
+    }
+
+    #[test]
+    fn a_select_on_the_same_condition_gives_its_arm_of_the_same_side() {
+        let Made { mut m, b, x, y, c, keep } = made();
+        let k = m.i32(4);
+        // t = select(c, x, y) + 4; s = select(c, t, y): t counts only where
+        // c holds, so it is x + 4.
+        let inner = m.select(b, c, x, y);
+        let t = m.bin(b, Bin::Add, inner, k);
+        let s = m.select(b, c, t, y);
+        m.call(b, keep, vec![s]);
+        // The arm itself: select(c, select(c, x, y), select(c, y, x)) is
+        // select(c, x, x).
+        let a = m.select(b, c, x, y);
+        let f = m.select(b, c, y, x);
+        let s2 = m.select(b, c, a, f);
+        m.call(b, keep, vec![s2]);
+        m.terminate(b, Term::Ret);
+        assert!(m.narrow_guarded_selects());
+        assert!(matches!(op(&m, t), Op::Bin(Bin::Add, v, kk) if v == x && kk == k));
+        assert!(matches!(op(&m, s2), Op::Select(cc, tt, ff) if cc == c && tt == x && ff == x));
+        // Nothing left to do.
+        assert!(!m.narrow_guarded_selects());
+    }
+
+    #[test]
+    fn values_read_elsewhere_other_conditions_and_quotients_are_left_alone() {
+        let Made { mut m, b, x, y, c, keep } = made();
+        let k = m.i32(4);
+        // Read elsewhere too: t is kept whole.
+        let inner = m.select(b, c, x, y);
+        let t = m.bin(b, Bin::Add, inner, k);
+        let s = m.select(b, c, t, y);
+        m.call(b, keep, vec![s]);
+        m.call(b, keep, vec![t]);
+        // Another condition.
+        let d = m.cmp(b, pred::NE, x, k);
+        let other = m.select(b, d, x, y);
+        let u = m.bin(b, Bin::Add, other, k);
+        let s2 = m.select(b, c, u, y);
+        m.call(b, keep, vec![s2]);
+        // A quotient: its divisor stays what it was.
+        let div = m.select(b, c, x, y);
+        let q = m.bin(b, Bin::UDiv, k, div);
+        let s3 = m.select(b, c, y, q);
+        m.call(b, keep, vec![s3]);
+        m.terminate(b, Term::Ret);
+        assert!(!m.narrow_guarded_selects());
+        assert!(matches!(op(&m, t), Op::Bin(Bin::Add, v, _) if v == inner));
+        assert!(matches!(op(&m, u), Op::Bin(Bin::Add, v, _) if v == other));
+        assert!(matches!(op(&m, q), Op::Bin(Bin::UDiv, _, v) if v == div));
+    }
+
+    /// Through a chain: the false arm's select of a select on `c` reads
+    /// the false side, and a value read only by a select narrowed away is
+    /// then free to narrow.
+    #[test]
+    fn chains_narrow_on_their_side() {
+        let Made { mut m, b, x, y, c, keep } = made();
+        let k = m.i32(1);
+        let inner = m.select(b, c, x, y);
+        let shifted = m.bin(b, Bin::Shl, inner, k);
+        let cmp = m.cmp(b, pred::IULT, shifted, k);
+        let i32t = m.int(32);
+        let wide = m.cast(b, Cast::ZExt, cmp, i32t);
+        let s = m.select(b, c, x, wide);
+        m.call(b, keep, vec![s]);
+        m.terminate(b, Term::Ret);
+        assert!(m.narrow_guarded_selects());
+        assert!(matches!(op(&m, shifted), Op::Bin(Bin::Shl, v, _) if v == y));
+        // With the clean-up after it, the inner select is gone.
+        m.optimise(DEAD);
+        assert!(!m.blocks[b].body.contains(&match inner {
+            V::Inst(i) => i,
+            _ => unreachable!(),
+        }));
+    }
+
+    /// A value with several readers, every one of which counts only where
+    /// `c` holds, counts only there too; and what an `and` that holds, or
+    /// a negation, says of its terms holds as well.
+    #[test]
+    fn readers_that_all_count_where_c_holds_narrow_together() {
+        let Made { mut m, b, x, y, c, keep } = made();
+        let k = m.i32(4);
+        // g = select(c, x, y) read by p = g + 4 and q = g * g, both only in
+        // the true arm of select(c, p ^ q, y).
+        let g = m.select(b, c, x, y);
+        let p = m.bin(b, Bin::Add, g, k);
+        let q = m.bin(b, Bin::Mul, g, g);
+        let both = m.bin(b, Bin::Xor, p, q);
+        let s = m.select(b, c, both, y);
+        m.call(b, keep, vec![s]);
+        // Under `c & d` holding, a select on `c` gives its true arm; under
+        // `!c` holding, its false arm.
+        let d = m.cmp(b, pred::NE, x, k);
+        let cd = m.bin(b, Bin::And, c, d);
+        let h = m.select(b, c, x, y);
+        let r = m.bin(b, Bin::Add, h, k);
+        let s2 = m.select(b, cd, r, y);
+        m.call(b, keep, vec![s2]);
+        let yes = m.bool(true);
+        let not_c = m.bin(b, Bin::Xor, c, yes);
+        let j = m.select(b, c, x, y);
+        let w = m.bin(b, Bin::Add, j, k);
+        let s3 = m.select(b, not_c, w, x);
+        m.call(b, keep, vec![s3]);
+        m.terminate(b, Term::Ret);
+        assert!(m.narrow_guarded_selects());
+        assert!(matches!(op(&m, p), Op::Bin(Bin::Add, v, _) if v == x));
+        assert!(matches!(op(&m, q), Op::Bin(Bin::Mul, v, w) if v == x && w == x));
+        assert!(matches!(op(&m, r), Op::Bin(Bin::Add, v, _) if v == x));
+        assert!(matches!(op(&m, w), Op::Bin(Bin::Add, v, _) if v == y));
+    }
+
+    /// Each reader narrows on its own side; the select stays for a reader
+    /// that counts everywhere.
+    #[test]
+    fn each_reader_narrows_on_its_own_side() {
+        let Made { mut m, b, x, y, c, keep } = made();
+        let k = m.i32(4);
+        let g = m.select(b, c, x, y);
+        let p = m.bin(b, Bin::Add, g, k);
+        let q = m.bin(b, Bin::Sub, g, k);
+        let s = m.select(b, c, p, q);
+        m.call(b, keep, vec![s]);
+        let e = m.bin(b, Bin::Mul, g, k);
+        m.call(b, keep, vec![e]);
+        m.terminate(b, Term::Ret);
+        assert!(m.narrow_guarded_selects());
+        assert!(matches!(op(&m, p), Op::Bin(Bin::Add, v, _) if v == x));
+        assert!(matches!(op(&m, q), Op::Bin(Bin::Sub, v, _) if v == y));
+        assert!(matches!(op(&m, e), Op::Bin(Bin::Mul, v, _) if v == g));
+    }
+
+    /// An address a read takes and a derivative's operand (other lanes read
+    /// it) count everywhere: what they are made of keeps its selects.
+    #[test]
+    fn reads_and_derivatives_keep_their_operands() {
+        let Made { mut m, b, x, y, c, keep } = made();
+        let i32t = m.int(32);
+        let k = m.i32(4);
+        let load_ty = m.func_ty(i32t, vec![i32t]);
+        let _ = m.ptr(load_ty);
+        let load = m.function("dx.op.rawBufferLoad.i32", load_ty, Some(Attr::ReadOnly), false);
+        let g = m.select(b, c, x, y);
+        let at = m.bin(b, Bin::Add, g, k);
+        let r = m.call(b, load, vec![at]);
+        let s = m.select(b, c, r, y);
+        m.call(b, keep, vec![s]);
+        let un_ty = m.func_ty(i32t, vec![i32t, i32t]);
+        let _ = m.ptr(un_ty);
+        let unary = m.function("dx.op.unary.f32", un_ty, Some(Attr::ReadNone), false);
+        let ddx = m.i32(83);
+        let h = m.select(b, c, x, y);
+        let d = m.call(b, unary, vec![ddx, h]);
+        let s2 = m.select(b, c, d, y);
+        m.call(b, keep, vec![s2]);
+        m.terminate(b, Term::Ret);
+        m.narrow_guarded_selects();
+        assert!(matches!(op(&m, at), Op::Bin(Bin::Add, v, _) if v == g));
+        assert!(matches!(op(&m, d), Op::Call(_, a) if a[1] == h));
+    }
+
+    /// Values joins read and branch conditions count everywhere, across
+    /// blocks too: what they are made of keeps its selects, and a value read
+    /// in a later block only by a select on the same condition narrows.
+    #[test]
+    fn joins_and_branches_count_everywhere() {
+        let Made { mut m, b, x, y, c, keep } = made();
+        let i32t = m.int(32);
+        let k = m.i32(4);
+        let zero = m.i32(0);
+        let then = m.new_block();
+        let join = m.new_block();
+        // Read by a branch's condition.
+        let g = m.select(b, c, x, y);
+        let t = m.bin(b, Bin::Add, g, k);
+        let cond = m.cmp(b, pred::NE, t, zero);
+        // Read by a join.
+        let h = m.select(b, c, x, y);
+        let u = m.bin(b, Bin::Add, h, k);
+        // Read in a later block by a select on `c` only.
+        let n = m.select(b, c, x, y);
+        let w = m.bin(b, Bin::Add, n, k);
+        m.terminate(b, Term::CondBr(cond, then, join));
+        let s = m.select(then, c, w, y);
+        m.call(then, keep, vec![s]);
+        m.terminate(then, Term::Br(join));
+        let p = m.phi(join, i32t);
+        m.set_phi(p, vec![(u, b), (y, then)]);
+        m.call(join, keep, vec![p]);
+        m.terminate(join, Term::Ret);
+        assert!(m.narrow_guarded_selects());
+        assert!(matches!(op(&m, t), Op::Bin(Bin::Add, v, _) if v == g));
+        assert!(matches!(op(&m, u), Op::Bin(Bin::Add, v, _) if v == h));
+        assert!(matches!(op(&m, w), Op::Bin(Bin::Add, v, _) if v == x));
+    }
+
+    /// The pass runs within `optimise` only where [`SELECTS`] is asked:
+    /// the default passes leave the selects as they were.
+    #[test]
+    fn optimise_narrows_only_with_selects() {
+        let build = || {
+            let mut m = Module::default();
+            let i32t = m.int(32);
+            let void = m.void();
+            let b = m.new_block();
+            // Two reads of different places (one place read twice is one
+            // value for `LOADS`), and a condition on one of them.
+            let read_ty = m.func_ty(i32t, vec![i32t]);
+            let _ = m.ptr(read_ty);
+            let read = m.function("dx.op.read", read_ty, Some(Attr::ReadOnly), false);
+            let keep_ty = m.func_ty(void, vec![i32t]);
+            let _ = m.ptr(keep_ty);
+            let keep = m.function("dx.op.keep", keep_ty, Some(Attr::NoUnwind), false);
+            let (at0, at1, k) = (m.i32(0), m.i32(1), m.i32(4));
+            let x = m.call(b, read, vec![at0]);
+            let y = m.call(b, read, vec![at1]);
+            let c = m.cmp(b, pred::IULT, x, k);
+            let inner = m.select(b, c, x, y);
+            let t = m.bin(b, Bin::Add, inner, k);
+            let s = m.select(b, c, t, y);
+            m.call(b, keep, vec![s]);
+            m.terminate(b, Term::Ret);
+            (m, t, x, inner)
+        };
+        let (mut plain, t, _, inner) = build();
+        plain.optimise(MODULE);
+        assert!(matches!(op(&plain, t), Op::Bin(Bin::Add, v, _) if v == inner));
+        let (mut narrowed, t, x, _) = build();
+        narrowed.optimise(MODULE | SELECTS);
+        assert!(matches!(op(&narrowed, t), Op::Bin(Bin::Add, v, _) if v == x));
+        // SELECTS alone (LARP_SHADER_OPT=128) runs too.
+        let (mut alone, t, x, _) = build();
+        alone.optimise(SELECTS);
+        assert!(matches!(op(&alone, t), Op::Bin(Bin::Add, v, _) if v == x));
     }
 }
