@@ -8,6 +8,7 @@
 #![cfg_attr(not(windows), allow(dead_code, unused_mut, unused_imports))]
 
 mod config;
+mod fmt;
 mod gpu;
 mod run;
 #[cfg(any(windows, feature = "preview"))]
@@ -22,13 +23,22 @@ fn main() -> eframe::Result {
         .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let paths = config::Layout::find(&exe_dir, std::path::Path::is_file);
+    // The window opens where it was left, if that place is still on a screen.
+    let kept = std::fs::read_to_string(paths.settings_file())
+        .ok()
+        .and_then(|t| config::Settings::parse(&t).window_rect())
+        .filter(|&r| on_screen(r));
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("LarpCity V2")
+        .with_inner_size([1180.0, 780.0])
+        .with_min_inner_size([960.0, 640.0])
+        .with_icon(std::sync::Arc::new(ui::icon()));
+    if let Some([x, y, w, h]) = kept {
+        viewport = viewport.with_position([x, y]).with_inner_size([w, h]);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("LarpCity V2")
-            .with_inner_size([1120.0, 760.0])
-            .with_min_inner_size([920.0, 620.0])
-            .with_icon(std::sync::Arc::new(ui::icon())),
-        centered: true,
+        viewport,
+        centered: kept.is_none(),
         ..Default::default()
     };
     eframe::run_native(
@@ -36,6 +46,40 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| Ok(Box::new(ui::App::new(cc, paths)))),
     )
+}
+
+/// Whether the title bar of a window at `[x, y, w, h]` (in points) falls
+/// on the desktop as it is now: a screen unplugged since must not leave the
+/// launcher out of reach.
+#[cfg(windows)]
+fn on_screen([x, y, w, _]: [f32; 4]) -> bool {
+    use windows::Win32::UI::HiDpi::GetDpiForSystem;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    };
+    // SAFETY: plain queries without arguments to keep alive.
+    let (left, top, wide, high, dpi) = unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            GetDpiForSystem(),
+        )
+    };
+    if wide <= 0 || high <= 0 {
+        return false;
+    }
+    let scale = (dpi.max(96) as f32) / 96.0;
+    let (left, top) = (left as f32 / scale, top as f32 / scale);
+    let (right, bottom) = (left + wide as f32 / scale, top + high as f32 / scale);
+    // At least 120 points of the title bar's width, and its top, on screen.
+    x + w.min(240.0) > left + 120.0 && x < right - 120.0 && y >= top - 8.0 && y < bottom - 40.0
+}
+
+#[cfg(all(not(windows), feature = "preview"))]
+fn on_screen(_: [f32; 4]) -> bool {
+    true
 }
 
 #[cfg(not(any(windows, feature = "preview")))]
