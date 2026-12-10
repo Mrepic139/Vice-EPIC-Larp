@@ -65,6 +65,10 @@ pub(crate) struct Lowered {
     /// (constant row, the value added to it if any; see `bitcode::Module::cbuffer_rows`).
     #[cfg(test)]
     pub(super) user_rows: Vec<(i64, Option<V>)>,
+    /// For tests: the arguments of each `wavePrefixOp` of the lowered IR, before clean-up, as
+    /// their integer constants (the DXIL opcode first; see `bitcode::Module::call_int_args`).
+    #[cfg(test)]
+    pub(super) wave_prefixes: Vec<Vec<Option<i64>>>,
     /// Bit n: immediate sampler n is used for comparisons.
     pub cmp_samplers: u64,
     pub root_cbvs: Vec<u8>,
@@ -3684,14 +3688,15 @@ impl<'a> Lower<'a> {
         let sfx = if float { "f32" } else { "i32" };
         let r = match (op, prefix) {
             (Op::AddU | Op::AddF, Some(inclusive)) => {
-                let (k0, k1) = (self.s.m.i8(0), self.s.m.i8(1));
+                // (sum; unsigned for integers only, as `waveActiveOp` and DXC have it)
+                let (k0, unsigned) = (self.s.m.i8(0), self.s.m.i8(u8::from(!float)));
                 let r = self.s.op(
                     c,
                     &format!("wavePrefixOp.{sfx}"),
                     Attr::NoUnwind,
                     ty,
                     121,
-                    &[arg, k0, k1],
+                    &[arg, k0, unsigned],
                 );
                 if inclusive {
                     self.s.m.bin(c, Bin::Add, r, arg)
@@ -4162,6 +4167,8 @@ impl<'a> Lower<'a> {
             .collect();
         #[cfg(test)]
         let user_rows = self.user_data.map_or_else(Vec::new, |h| self.s.m.cbuffer_rows(h));
+        #[cfg(test)]
+        let wave_prefixes = self.s.m.call_int_args("dx.op.wavePrefixOp.");
         let dxil = {
             let _zone = larp_tracy::zone!("shader: write DXIL");
             self.s.finish()
@@ -4171,6 +4178,8 @@ impl<'a> Lower<'a> {
             typed_buffer_accesses,
             #[cfg(test)]
             user_rows,
+            #[cfg(test)]
+            wave_prefixes,
             wave_size,
             cmp_samplers,
             root_cbvs,
@@ -16451,6 +16460,12 @@ mod int_image_load_tests {
     }
 
     fn lower_image_load_cs_with(load: [u32; 2], body: &[u32]) -> super::Lowered {
+        lower_cs_with(&load, body, [1, 1, 1])
+    }
+
+    /// The wave32 compute program of [`lower_image_load_cs_with`], with `load` (none, or an
+    /// image load) and a group of `threads`.
+    fn lower_cs_with(load: &[u32], body: &[u32], threads: [u32; 3]) -> super::Lowered {
         // s0..s3: root constants -> v1..v4 (v1,v2 = 2D coords, v3 = mip/aux, v4 = aux2)
         // s4: UAV output table -> s[8:11]
         // s6: SRV image table  -> s[16:23]
@@ -16460,7 +16475,7 @@ mod int_image_load_tests {
         for i in 0..4u8 {
             words.push(vop1(0x001, i + 1, i as u16));
         }
-        words.extend_from_slice(&load);
+        words.extend_from_slice(load);
         words.extend_from_slice(body);
         words.extend_from_slice(&buffer_store_dword(0, 8, 0));
         words.push(S_ENDPGM);
@@ -16519,7 +16534,7 @@ mod int_image_load_tests {
             ],
             io: StageIo::Cs(ComputeIo {
                 rsrc2: 7 << 1,
-                threads: [1, 1, 1],
+                threads,
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
         };
@@ -16564,6 +16579,40 @@ mod int_image_load_tests {
         let (user_data, dxil) = lower_with_user_zero(false);
         assert!(user_data.iter().all(|u| u.root != zero), "{user_data:?}");
         assert_eq!(dxil, emit_image_load_cs_with(image_load_2d(5, 1, 16, 1), &[vop1(0x006, 0, 256 + 5)]));
+    }
+
+    #[test]
+    fn a_float_wave_prefix_sum_is_signed() {
+        // The console compiler's inclusive prefix sum of floats over a wave of 32 (DPP row
+        // shifts, then the upper rows add lane 15) is `wavePrefixOp.f32` (Sum) plus the
+        // lane's own value. Its signedness operand is 0 for floats, as DXC emits it and as
+        // `waveActiveOp.f32` here has it; it was 1 (unsigned).
+        let sop1 = |op: u32, sdst: u32, src: u32| 0xBE80_0000 | sdst << 16 | op << 8 | src;
+        let v_add_f32 = |vsrc1: u8, src0: u16| vop2(0x03, 1, vsrc1, src0); // v1 = src0 + vsrc1
+        let mut body = vec![vop1(0x006, 0, 256)]; // v_cvt_f32_u32 v0, v0
+        body.push(sop1(0x3D, 12, 193)); // s_or_saveexec_b32 s12, -1
+        body.extend_from_slice(&vop3(0x101, 1, 128, 256, 12)); // v_cndmask_b32 v1, 0, v0, s12
+        for shift in [1, 2, 4, 8] {
+            // v_add_f32_dpp v1, v1, v1 row_shr:shift
+            body.extend_from_slice(&[v_add_f32(1, 0xFA), 0xFF00_0000 | (0x110 + shift) << 8 | 1]);
+        }
+        body.extend_from_slice(&vop3(0x360, 13, 257, 128 + 15, 0)); // v_readlane_b32 s13, v1, 15
+        body.extend_from_slice(&[sop1(0x03, 126, 255), 0xFFFF_0000]); // s_mov_b32 exec_lo, lit
+        body.push(v_add_f32(1, 13)); // v_add_f32 v1, s13, v1
+        body.push(sop1(0x03, 126, 12)); // s_mov_b32 exec_lo, s12
+        body.push(vop1(0x001, 0, 257)); // v_mov_b32 v0, v1
+        let was = super::TEST_HOST_WAVE32.replace(Some(true));
+        let lowered = lower_cs_with(&[], &body, [32, 1, 1]);
+        super::TEST_HOST_WAVE32.set(was);
+        // (opcode 121, the value, Sum, signedness)
+        let prefixes = lowered.wave_prefixes;
+        assert_eq!(prefixes.len(), 1, "the scan is no prefix sum: {prefixes:?}");
+        assert_eq!(prefixes[0][0], Some(121), "{prefixes:?}");
+        assert_eq!(
+            prefixes[0][2..],
+            [Some(0), Some(0)],
+            "a float prefix sum: {prefixes:?}"
+        );
     }
 
     /// A pixel program that reads its four root constants (user data 0 to 3, `s0..s3`) and
