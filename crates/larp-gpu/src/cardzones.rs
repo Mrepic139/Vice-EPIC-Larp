@@ -1051,6 +1051,7 @@ pub(crate) fn report() {
     crate::submitzones::report(frames);
     crate::tablefill::report(frames);
     crate::descriptor::stage::ways::report(frames);
+    crate::submitzones::texture_report(frames);
     if !stood.is_empty() {
         tracing::info!(
             "the time submissions stood sent and not begun (LARP_CARD_TIMES), per frame over {frames:.0} frames, by the \

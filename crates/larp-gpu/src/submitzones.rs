@@ -351,6 +351,114 @@ pub(crate) fn host<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+// ---------------------------------------------------------------------------
+// `texture_send` by part (`LARP_CARD_TIMES`; nothing otherwise).
+//
+// Its own counters and line ([`texture_report`], behind the card's times'
+// report, `crate::cardzones::report`), apart from the zones above.
+
+/// Parts of the `texture_send` stage timed with `LARP_CARD_TIMES`
+/// ([`texture_part`]): the mip handles' copies, the texture events' drain,
+/// the slots made again that were due, the slots of released textures
+/// made null.
+pub(crate) const TEXTURE_MIPS: usize = 0;
+pub(crate) const TEXTURE_DRAIN: usize = 1;
+pub(crate) const TEXTURE_DUE: usize = 2;
+pub(crate) const TEXTURE_LINGERED: usize = 3;
+/// Of the mip handles' part: the store's look at the card's memory
+/// (`crate::mips::submission`).
+pub(crate) const TEXTURE_LOOK: usize = 4;
+/// Of the mip handles' part: the graphics queue's sends ahead of their list;
+/// recording their list (with the host textures made for it); the lists'
+/// textures and ops let go; the slots showing their handles made again.
+pub(crate) const TEXTURE_MIPS_AHEAD: usize = 5;
+pub(crate) const TEXTURE_MIPS_RECORD: usize = 6;
+pub(crate) const TEXTURE_MIPS_DROP: usize = 7;
+pub(crate) const TEXTURE_MIPS_REMAKE: usize = 8;
+/// Of recording the mip handles' list: its close and `ExecuteCommandLists`.
+pub(crate) const TEXTURE_MIPS_EXECUTE: usize = 9;
+/// Of recording the mip handles' list: recording the ops the recorder had
+/// not taken yet (with the host textures made for them), and working out the
+/// textures' states ahead of and behind the list.
+pub(crate) const TEXTURE_MIPS_PLAN: usize = 10;
+const TEXTURE_PARTS: usize = 11;
+
+/// The mip handles' copies recorded since the last line (`Host::mips_send`).
+pub(crate) static MIPS_COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Of them, the card copies of levels a change keeps.
+pub(crate) static MIPS_CARD_COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Of them, the copies the recorder had recorded ahead of the submission
+/// (`crate::host`'s `larp-mip-recorder`).
+pub(crate) static MIPS_AHEAD_COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The host textures the mip handles' list made at the submission, not made
+/// before it (`crate::host` `make_ahead`).
+pub(crate) static MIPS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The texture events' drain: the host textures it made, not made before it,
+/// and its copies.
+pub(crate) static DRAIN_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static DRAIN_COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The drain's slots kept on released textures (lingering), and its slots
+/// made again from the records its events wrote: each counted, and
+/// microseconds.
+pub(crate) static DRAIN_LINGER: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+pub(crate) static DRAIN_MIRRORS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+/// Microseconds the submission waited for the slots made aside
+/// (`crate::host` `mirrors_made`, `larp-drain-mirrors`).
+pub(crate) static DRAIN_MIRRORS_WAITED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Microseconds in each part of `texture_send` since the last line.
+static TEXTURE_US: [std::sync::atomic::AtomicU64; TEXTURE_PARTS] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; TEXTURE_PARTS];
+
+/// With `LARP_CARD_TIMES`: part `part` of `texture_send` took the time
+/// since `since`.
+pub(crate) fn texture_part(part: usize, since: std::time::Instant) {
+    if crate::cardzones::times() && part < TEXTURE_PARTS {
+        TEXTURE_US[part].fetch_add(since.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// With `LARP_CARD_TIMES`, behind the card's times' report: `texture_send`
+/// by part since the last line, over the `frames` presented since.
+pub(crate) fn texture_report(frames: f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !crate::cardzones::times() {
+        return;
+    }
+    let t: [f64; TEXTURE_PARTS] = std::array::from_fn(|i| TEXTURE_US[i].swap(0, Relaxed) as f64 / 1e3 / frames);
+    tracing::info!(
+        "texture_send by part (LARP_CARD_TIMES), ms per frame: the mip handles' copies {:.2} (of it the store's look \
+         {:.2}; the sends ahead {:.2}, recording {:.2} (working out its commands {:.2} with {:.1} host textures \
+         made, its close and execute {:.2}, {:.0} copies a frame, {:.0} of them card copies, {:.0} recorded ahead), \
+         letting go {:.2}, slots made again {:.2}), the texture events' drain {:.2} ({:.1} host textures made, {:.0} \
+         copies a frame; {:.0} slots kept on released textures, {:.2} ms; {:.0} slots made again from its events' \
+         records, {:.2} ms, aside, waited for {:.2} ms), slots made again that were due {:.2}, slots of released \
+         textures made null {:.2}",
+        t[TEXTURE_MIPS],
+        t[TEXTURE_LOOK],
+        t[TEXTURE_MIPS_AHEAD],
+        t[TEXTURE_MIPS_RECORD],
+        t[TEXTURE_MIPS_PLAN],
+        MIPS_MADE.swap(0, Relaxed) as f64 / frames,
+        t[TEXTURE_MIPS_EXECUTE],
+        MIPS_COPIES.swap(0, Relaxed) as f64 / frames,
+        MIPS_CARD_COPIES.swap(0, Relaxed) as f64 / frames,
+        MIPS_AHEAD_COPIES.swap(0, Relaxed) as f64 / frames,
+        t[TEXTURE_MIPS_DROP],
+        t[TEXTURE_MIPS_REMAKE],
+        t[TEXTURE_DRAIN],
+        DRAIN_MADE.swap(0, Relaxed) as f64 / frames,
+        DRAIN_COPIES.swap(0, Relaxed) as f64 / frames,
+        DRAIN_LINGER[0].swap(0, Relaxed) as f64 / frames,
+        DRAIN_LINGER[1].swap(0, Relaxed) as f64 / 1e3 / frames,
+        DRAIN_MIRRORS[0].swap(0, Relaxed) as f64 / frames,
+        DRAIN_MIRRORS[1].swap(0, Relaxed) as f64 / 1e3 / frames,
+        DRAIN_MIRRORS_WAITED.swap(0, Relaxed) as f64 / 1e3 / frames,
+        t[TEXTURE_DUE],
+        t[TEXTURE_LINGERED]
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::close_present;

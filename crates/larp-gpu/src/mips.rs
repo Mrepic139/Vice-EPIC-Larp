@@ -538,11 +538,35 @@ static OPS: Mutex<Vec<Op>> = Mutex::new(Vec::new());
 
 fn queue(ops: impl IntoIterator<Item = Op>) {
     OPS.lock().unwrap_or_else(|e| e.into_inner()).extend(ops);
+    crate::host::mip_ops_queued();
 }
 
 /// What waits for the submission about to start, in order.
 pub(crate) fn take() -> Vec<Op> {
     std::mem::take(&mut *OPS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// The textures the first `most` of what waits name, left waiting: for the
+/// recorder to make before it takes them (`crate::host` `mip_recorder`).
+pub(crate) fn peek_textures(most: usize) -> Vec<Arc<Hosted>> {
+    let queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut textures = Vec::new();
+    for op in queued.iter().take(most) {
+        match op {
+            Op::Upload { into, .. } => textures.push(into.clone()),
+            Op::Copy { from, into, .. } => textures.extend([from.clone(), into.clone()]),
+            Op::Shows { hosted, .. } => textures.push(hosted.clone()),
+        }
+    }
+    textures
+}
+
+/// The first `most` of what waits, in order: the rest stays for the next
+/// take (`crate::host`'s recorder of the mip handles' ops).
+pub(crate) fn take_some(most: usize) -> Vec<Op> {
+    let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
+    let n = queued.len().min(most);
+    queued.drain(..n).collect()
 }
 
 /// The record of `handle`, or the premise its use breaks: not of a
@@ -564,6 +588,63 @@ fn record_in(slots: &mut [Slot], handle: u64) -> Result<&mut Record, usize> {
     slot.record.as_mut().ok_or(STALE)
 }
 
+/// Host textures of changes to make ahead of their uploads and copies
+/// ([`make_soon`]).
+static TO_MAKE: Mutex<Vec<Arc<Hosted>>> = Mutex::new(Vec::new());
+static TO_MAKE_READY: Condvar = Condvar::new();
+
+/// Has `hosted`, a change's new texture, made on a thread of its own soon
+/// (larp-mip-textures): it is made there and not by the submission that
+/// sends its copies (`Host::mips_send`, which makes what is not made by
+/// then; the texture's `OnceLock`: whichever comes first makes it, the
+/// other waits or finds it made). A change whose levels are all kept, or
+/// whose read has not landed, had its texture made there: 30 to 45 a frame
+/// while the title streamed, some 70 us each (placed in the pools' heaps; a
+/// 6 GB card near its budget, measured upstream). One the change no longer
+/// holds when its turn comes is not made.
+///
+/// Where the thread could not be started (`crate::workers`), nothing is
+/// queued: a queue no thread takes from would hold its textures for the rest
+/// of the run. The texture is then made by the submission, as before.
+fn make_soon(hosted: Arc<Hosted>) {
+    static MAKER: OnceLock<bool> = OnceLock::new();
+    let running = crate::workers::running(&MAKER, "larp-mip-textures", || {
+        loop {
+            let batch = {
+                let mut queued = TO_MAKE.lock().unwrap_or_else(|e| e.into_inner());
+                while queued.is_empty() {
+                    queued = TO_MAKE_READY.wait(queued).unwrap_or_else(|e| e.into_inner());
+                }
+                std::mem::take(&mut *queued)
+            };
+            // (Under no lock: a placed texture takes the allocator's.)
+            for hosted in batch {
+                if worth_making(Arc::strong_count(&hosted)) {
+                    let _ = hosted.texture(crate::texevents::Maker::Thread);
+                }
+            }
+        }
+    });
+    if !running {
+        return;
+    }
+    TO_MAKE.lock().unwrap_or_else(|e| e.into_inner()).push(hosted);
+    TO_MAKE_READY.notify_one();
+}
+
+/// Whether a texture the maker holds with `strong` references in all is
+/// still wanted: something besides the maker holds it.
+fn worth_making(strong: usize) -> bool {
+    strong > 1
+}
+
+#[cfg(test)]
+#[test]
+fn the_maker_makes_only_textures_something_else_holds() {
+    assert!(!worth_making(1));
+    assert!(worth_making(2));
+}
+
 /// Opens a change of `r` to the levels from `first` on, bringing `new`:
 /// with the store's texture of its name if it has one (no read), else a
 /// texture of its own.
@@ -578,6 +659,9 @@ fn open_change(store: &mut Store, r: &mut Record, first: u32, new: (u32, u32)) {
         Some((hosted, hashes)) => (Some(hosted), true, hashes),
         None => (shape.as_deref().and_then(Hosted::for_handle), false, None),
     };
+    if let (Some(hosted), false) = (&hosted, found) {
+        make_soon(hosted.clone());
+    }
     if shape.is_none() {
         premise(PLACE, || {
             format!(
@@ -1388,6 +1472,13 @@ fn detile(
         }
     }
     if !copies.is_empty() {
+        // The host texture is made here, on the thread that detiled it (a
+        // storage worker, or the detile thread for a loaded texture,
+        // [`send_detile`]), and not by the submission that sends its upload
+        // (`Host::mips_send`): making placed textures there, a heap now and
+        // then among them, took that thread up to 16 ms a frame while the
+        // title streamed (a 6 GB card near its budget, measured upstream).
+        let _ = hosted.texture(crate::texevents::Maker::Thread);
         d.upload = Some(Op::Upload { into: hosted.clone(), buffer, copies });
         d.base = data.wrapping_sub(at as usize).cast_const();
     }
@@ -1528,7 +1619,7 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
 /// queue's lock, so a drain takes both or neither (its making of the
 /// handle's slots finds the new entry). A texture no drain has sent waits
 /// behind the handle's entry until the drain that takes these ops has
-/// sent them (`crate::texevents::handle_shows`, `handle_sent`): that drain
+/// sent them (`crate::texevents::handle_shows`, `handles_sent`): that drain
 /// finds it waiting, as the registry has it before the ops are queued.
 fn exchange(handle: u64, r: &Record, first: u32, shape: Arc<Shape>, hosted: Arc<Hosted>, mut ops: Vec<Op>) {
     ops.push(Op::Shows { handle, hosted: hosted.clone() });
@@ -1536,6 +1627,8 @@ fn exchange(handle: u64, r: &Record, first: u32, shape: Arc<Shape>, hosted: Arc<
     let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
     crate::texevents::handle_shows(handle, r.key, first, shape, hosted);
     queued.extend(ops);
+    drop(queued);
+    crate::host::mip_ops_queued();
 }
 
 /// A plain image of a texture's level ([`cpu_image`]: level 0;
@@ -1813,8 +1906,16 @@ pub(crate) fn kept_bytes() -> u64 {
 
 /// The store's look at the card's memory once a submission
 /// (`Host::mips_send`).
+///
+/// With it, the handles [`sent`] left waiting are marked: the lock is taken
+/// here every submission all the same, so none waits past the next one.
+/// ([`SENT_LATER`] is taken and let go before the handles' lock.)
 pub(crate) fn submission() {
-    with_mips(|m| m.store.trim());
+    let later = std::mem::take(&mut *SENT_LATER.lock().unwrap_or_else(|e| e.into_inner()));
+    with_mips(|m| {
+        m.store.trim();
+        mark_sent(m, later);
+    });
 }
 
 /// Diagnostics builds with `LARP_KEPT_CHECK=1` (read once): a change
@@ -2123,6 +2224,8 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
                 let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
                 crate::texevents::handle_shows(handle, key, 0, shape.clone(), hosted.clone());
                 queued.extend(ops);
+                drop(queued);
+                crate::host::mip_ops_queued();
             }
         }
         handle
@@ -2465,7 +2568,7 @@ fn publish_detiled(handle: u64, land: &Arc<Land>, ops: Vec<Op>, unsent: Option<U
             l.sent = true;
         }
         // The Shows is always among the ops (with no upload too): at the
-        // drain it tells the registry (`texevents::handle_sent`) and
+        // drain it tells the registry (`texevents::handles_sent`) and
         // remakes the showing slots — there its `sent` is a second telling
         // of what the record was already told above.
         queue(ops);
@@ -3264,15 +3367,72 @@ thread_local! {
 /// (`Host::mips_send`, after its list is on the graphics queue): a loaded
 /// handle's levels are read on the card from here on ([`level_image`]),
 /// and its upload memory goes.
-pub(crate) fn sent(handle: u64) {
-    with_mips(|m| {
+///
+/// Where another thread holds the handles' lock (the title's threads and
+/// the storage workers take it), the handles wait for the next call that
+/// finds it free, or for the next submission's look ([`submission`], which
+/// takes the lock all the same): the submission's thread stood 0.4-0.75 ms
+/// a frame here while the title streamed (measured upstream). Until then
+/// [`level_image`] reads a handle's levels from its upload, which
+/// [`Unsent`] keeps mapped and which holds the bytes the queue copies; its
+/// release waits as long. A loaded handle's record has one upload in its
+/// life, and a handle released meanwhile is not found (its record is
+/// another's or none), so a late marking marks only what was sent.
+///
+/// Lock order: [`SENT_LATER`] is taken first here, and the handles' lock
+/// only tried under it (never waited for); nothing takes [`SENT_LATER`]
+/// under the handles' lock.
+pub(crate) fn sent(handles: impl IntoIterator<Item = u64>) {
+    let mut later = SENT_LATER.lock().unwrap_or_else(|e| e.into_inner());
+    later.extend(handles);
+    if later.is_empty() {
+        return;
+    }
+    let mut g = match MIPS.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    // (Under one taking of the handles' lock: a submission's exchanges.)
+    let m = g.get_or_insert_with(Mips::default);
+    mark_sent(m, later.drain(..));
+}
+
+/// Handles [`sent`] found the handles' lock taken for.
+static SENT_LATER: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+#[test]
+fn handles_sent_while_the_lock_is_taken_wait_for_a_call_that_finds_it_free() {
+    // No handle's: its record is not found, and it is let go once marked.
+    let handle = u64::MAX - 0x5e47;
+    let waits = || SENT_LATER.lock().unwrap_or_else(|e| e.into_inner()).contains(&handle);
+    {
+        let _taken = MIPS.lock().unwrap_or_else(|e| e.into_inner());
+        sent([handle]);
+        assert!(waits());
+    }
+    // (Other tests may hold the lock a moment.)
+    for _ in 0..1000 {
+        sent([]);
+        if !waits() {
+            return;
+        }
+        std::thread::yield_now();
+    }
+    panic!("a waiting handle was not marked once the lock was free");
+}
+
+/// [`sent`] under the handles' lock.
+fn mark_sent(m: &mut Mips, handles: impl IntoIterator<Item = u64>) {
+    for handle in handles {
         if let Ok(r) = record(m, handle)
             && let Some(l) = r.loaded.as_mut()
         {
             l.unsent = None;
             l.sent = true;
         }
-    });
+    }
 }
 
 /// A reader's plain image of title level `level` of loaded handle
