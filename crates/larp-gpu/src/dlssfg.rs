@@ -2678,7 +2678,9 @@ pub(crate) fn present(
     // once a Present of ours under way has returned, none comes before the
     // caller's.
     if PACING.load(Relaxed) {
+        let locking = Instant::now();
         drop(held(&SHOWING));
+        crate::submitzones::present_part(crate::submitzones::PRESENT_LOCK, locking);
     }
     false
 }
@@ -2711,8 +2713,10 @@ fn queue_shown(
     // [`PRESENTING`], as everywhere), so that the swap chain's generation
     // during that Present sees this frame's inputs.
     let proxy = crate::fsrfg::proxy_on(swap_chain);
+    let locking = Instant::now();
     let _showing = proxy.then(|| held(&SHOWING));
     let mut presenting = held(&PRESENTING);
+    crate::submitzones::present_part(crate::submitzones::PRESENT_LOCK, locking);
     let _zone = larp_tracy::zone!("frame generation: present");
     let each = switch(&mut presenting, host, swap_chain, (window, format), target);
     if each == 0 {
@@ -3441,7 +3445,14 @@ fn present_on(host: &Host, swap_chain: &IDXGISwapChain3) {
     // Serialize Present against concurrent GRAPHICS queue submissions
     // (`Host::graphics_queue_lock`) to avoid driver-internal queue races
     // (`nvwgf2umx.dll` crash #4785 / #2568).
+    let called = Instant::now();
     crate::host::presented(host.present_swap_chain(swap_chain));
+    let part = if ON_PACER.with(std::cell::Cell::get) {
+        crate::submitzones::PRESENT_PACER
+    } else {
+        crate::submitzones::PRESENT_SWAP
+    };
+    crate::submitzones::present_part(part, called);
     PRESENTED.fetch_add(1, Relaxed);
 }
 
@@ -3505,9 +3516,16 @@ fn the_pacer_waits_coarsely_then_sleeps_the_last_stretch_without_the_lock() {
     assert!(Instant::now() >= at);
 }
 
+thread_local! {
+    /// Whether this thread is the pacer's (its Present calls are counted
+    /// apart: `crate::submitzones::PRESENT_PACER`).
+    static ON_PACER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The thread that shows the pictures that wait, each at its time; the only
 /// one that presents pictures of ours.
 fn pacer() {
+    ON_PACER.with(|p| p.set(true));
     crate::host::frame_thread();
     // It sleeps nearly all the time; when a picture is due it must run at
     // once (AMD's frame-generation presenter runs at the highest priority).

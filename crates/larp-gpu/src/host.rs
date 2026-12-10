@@ -17853,7 +17853,9 @@ impl Host {
                 if streamline {
                     crate::slfg::before_present(crate::reflex::presenting(), [width, height]);
                 }
+                let presenting = std::time::Instant::now();
                 presented(self.present_swap_chain(&p.swap_chain));
+                crate::submitzones::present_part(crate::submitzones::PRESENT_SWAP, presenting);
                 if streamline {
                     crate::slfg::after_present();
                 }
