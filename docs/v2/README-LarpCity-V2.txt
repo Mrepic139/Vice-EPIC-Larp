@@ -102,6 +102,20 @@ object missing for a frame; Frames -> Motion blur off (or a shorter blur
 limit) keeps fast driving sharp, at no fps cost. None of this recompiles
 shaders.
 
+Two new AMD frame generation switches, both off until you turn them on
+(F10 -> Frames -> Generation, Radeon cards only; each takes effect at the
+next start):
+- Frame generation on async compute: FSR's generated frame is made on a
+  compute queue beside the game's next frame instead of ahead of it. The
+  fork it comes from measured 5-8% more frames on an RX 9070 XT (4K, FG
+  2x). Turn it off again if frame generation stutters or flickers.
+- AMD frame generation swap chain: AMD's own swap chain shows and paces
+  FSR's frames, the only way AMD's driver paces them (RX 9000, Adrenalin
+  26.10.1 or later). It needs borderless or exclusive full screen, VSync
+  off, and an fps inside your monitor's FreeSync range. If it fails, V2
+  paces the frames itself and says so in play.log.
+Try one at a time and compare the launcher's Last run line.
+
 Ray tracing
 -----------
 V2 ray traces on cards with DXR tier 1.1 (RX 6000 and newer, RTX 20 and
