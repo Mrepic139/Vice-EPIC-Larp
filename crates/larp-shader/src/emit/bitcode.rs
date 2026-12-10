@@ -2040,7 +2040,8 @@ pub(crate) struct RayQuerySim {
 #[cfg(test)]
 impl Module {
     /// Evaluates a straight-line SSA `i1` expression emitted in tests (covering constants,
-    /// bitcasts, bitwise `And`, `OLE`/`IULT` compares, and `dx.op.binary.f32` `FMax`).
+    /// bitcasts, bitwise `And`, `OLE`/`OGT`/`ORD`/`IULT` compares, selects, and
+    /// `dx.op.binary.f32` `FMax`).
     pub(crate) fn eval_i1(&self, value: V) -> bool {
         fn eval_u32(m: &Module, v: V) -> u32 {
             match v {
@@ -2054,12 +2055,22 @@ impl Module {
                     Op::Bin(Bin::And, a, b) => eval_u32(m, *a) & eval_u32(m, *b),
                     Op::Cmp(p, a, b) => {
                         let (lhs, rhs) = (eval_u32(m, *a), eval_u32(m, *b));
+                        let (fl, fr) = (f32::from_bits(lhs), f32::from_bits(rhs));
                         let ok = match *p {
                             pred::IULT => lhs < rhs,
-                            pred::OLE => f32::from_bits(lhs) <= f32::from_bits(rhs),
+                            pred::OLE => fl <= fr,
+                            pred::OGT => fl > fr,
+                            pred::ORD => !fl.is_nan() && !fr.is_nan(),
                             other => panic!("eval_i1: unexpected predicate {other}"),
                         };
                         u32::from(ok)
+                    }
+                    Op::Select(c, t, f) => {
+                        if eval_u32(m, *c) & 1 != 0 {
+                            eval_u32(m, *t)
+                        } else {
+                            eval_u32(m, *f)
+                        }
                     }
                     Op::Call(f, args) if m.funcs[*f as usize].name == "dx.op.binary.f32" => {
                         assert_eq!(m.int_value(args[0]), Some(35), "eval_i1: unexpected binary opcode");
@@ -2192,9 +2203,14 @@ impl Module {
                             pred::EQ => lhs == rhs,
                             pred::NE => lhs != rhs,
                             pred::OLE => f32::from_bits(lhs) <= f32::from_bits(rhs),
+                            pred::OGT => f32::from_bits(lhs) > f32::from_bits(rhs),
+                            pred::ORD => !f32::from_bits(lhs).is_nan() && !f32::from_bits(rhs).is_nan(),
                             other => panic!("exec_ray_query_cfg: unexpected predicate {other}"),
                         };
                         Some(u32::from(ok))
+                    }
+                    Op::Select(c, t, f) => {
+                        Some(if resolve(&env, *c) != 0 { resolve(&env, *t) } else { resolve(&env, *f) })
                     }
                     Op::Call(f, args) => match self.funcs[*f as usize].name.as_str() {
                         "dx.op.createHandleFromBinding" | "dx.op.annotateHandle" => Some(0),

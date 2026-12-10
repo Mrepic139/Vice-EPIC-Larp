@@ -40,7 +40,7 @@
 //! `LARP_PIPELINE_HOLD=all` holds the title until every queued pipeline is
 //! made.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -333,6 +333,16 @@ impl Pending {
     /// Whether it is a compute pipeline.
     fn computes(&self) -> bool {
         matches!(self.shaders.as_slice(), [only] if only.stage == "compute")
+    }
+
+    /// What the host driver compiles for it, one key per shader ([`Queue::pop`]):
+    /// the shared container (never freed), and the low bit for a quad mask
+    /// variant's pixel stage, which is a program of its own.
+    fn stage_keys(&self) -> impl Iterator<Item = usize> + '_ {
+        let quad = self.base.is_some();
+        self.shaders
+            .iter()
+            .map(move |s| Arc::as_ptr(s) as usize | usize::from(quad && s.stage == "pixel"))
     }
 
     /// Whether a `drawn` hold makes it before the title gets its input
@@ -2122,6 +2132,12 @@ const QUEUED: u8 = 1;
 const REQUESTED: u8 = 2;
 const MAKING: u8 = 3;
 
+/// How far into a graphics lane [`Queue::pop`] looks for a pipeline
+/// whose new shaders no other worker is compiling: a material's variants
+/// run to more than 64 in the world's load (a model of the queue over its
+/// 22,882 pipelines left 441 such starts at 64, 4 at 256).
+const GRAPHICS_SCAN: usize = 256;
+
 /// The workers' queue: what a draw or dispatch asks for, then the first
 /// lanes (a `drawn` hold's, [`hold_drawn`]; empty with an `all` hold), then
 /// the rest; compute pipelines ahead of graphics ones in both.
@@ -2136,6 +2152,12 @@ struct Queue {
     /// The first lanes ([`Pending::first_lane`]), compute and graphics.
     compute_first: VecDeque<Arc<Pending>>,
     first: VecDeque<Arc<Pending>>,
+    /// Every shader a popped pipeline had ([`Pending::stage_keys`]): the
+    /// first pipeline with one has the driver compile it.
+    started: BTreeSet<usize>,
+    /// Of those, the ones the first pipeline is still being made with, and
+    /// by which worker: until that worker pops again ([`Queue::done`]).
+    compiling: Vec<(usize, usize)>,
 }
 
 /// The first entry of `lane` that still stands at `state`, taken off it: one
@@ -2143,6 +2165,36 @@ struct Queue {
 /// `requested` too, is passed over.
 fn take_at(lane: &mut VecDeque<Arc<Pending>>, state: u8) -> Option<Arc<Pending>> {
     std::iter::from_fn(|| lane.pop_front()).find(|p| p.queue_state.load(Ordering::Relaxed) == state)
+}
+
+/// The first queued graphics pipeline of `lane` none of whose shaders
+/// another worker is compiling for the first time (`compiling`), within
+/// [`GRAPHICS_SCAN`] of the front; else the front one. The host driver
+/// compiles each new shader at the pipeline it first comes with and reuses
+/// it whatever the partner or state (NVIDIA, cold cache: 5.0 s for a
+/// pipeline with a new mesh and pixel shader, 37 ms with both compiled), and
+/// the title creates a material's variants one after another. Taken in
+/// order, 12 workers started 5,943 of the world load's 22,882 pipelines
+/// while one of their shaders was being compiled elsewhere, and the driver
+/// compiled it again: 8,354 s of process time; 7 such starts and 7,164 s
+/// (-14 %) with this. Only the order changes, never what is made.
+fn take_graphics(lane: &mut VecDeque<Arc<Pending>>, compiling: &[(usize, usize)]) -> Option<Arc<Pending>> {
+    // A queued entry can have been asked for since, and claimed.
+    while lane.front().is_some_and(|p| p.queue_state.load(Ordering::Relaxed) != QUEUED) {
+        lane.pop_front();
+    }
+    let at = if compiling.is_empty() {
+        0
+    } else {
+        lane.iter()
+            .take(GRAPHICS_SCAN)
+            .position(|p| {
+                p.queue_state.load(Ordering::Relaxed) == QUEUED
+                    && !p.stage_keys().any(|k| compiling.iter().any(|&(_, c)| c == k))
+            })
+            .unwrap_or(0)
+    };
+    lane.remove(at)
 }
 
 impl Queue {
@@ -2153,7 +2205,14 @@ impl Queue {
             requested: VecDeque::new(),
             compute_first: VecDeque::new(),
             first: VecDeque::new(),
+            started: BTreeSet::new(),
+            compiling: Vec::new(),
         }
+    }
+
+    /// Worker `worker` made what it popped last (or leaves).
+    fn done(&mut self, worker: usize) {
+        self.compiling.retain(|&(w, _)| w != worker);
     }
 
     /// Queues a pipeline (in a first lane if `first`), or puts a queued one
@@ -2181,16 +2240,24 @@ impl Queue {
     /// of the rest (neither asked for nor of a first lane); of the rest only
     /// if `rest` ([`Role::Any`]).
     fn pop(&mut self, worker: usize, rest: bool) -> Option<(Arc<Pending>, bool)> {
+        self.done(worker);
         let foreground = take_at(&mut self.requested, REQUESTED)
             .or_else(|| take_at(&mut self.compute_first, QUEUED))
-            .or_else(|| take_at(&mut self.first, QUEUED));
+            .or_else(|| take_graphics(&mut self.first, &self.compiling));
         let (p, of_rest) = match foreground {
             Some(p) => (p, false),
-            None if rest => {
-                (take_at(&mut self.compute_queued, QUEUED).or_else(|| take_at(&mut self.queued, QUEUED))?, true)
-            }
+            None if rest => (
+                take_at(&mut self.compute_queued, QUEUED)
+                    .or_else(|| take_graphics(&mut self.queued, &self.compiling))?,
+                true,
+            ),
             None => return None,
         };
+        for key in p.stage_keys() {
+            if self.started.insert(key) {
+                self.compiling.push((worker, key));
+            }
+        }
         p.queue_state.store(MAKING, Ordering::Relaxed);
         p.maker.store(worker_id(worker), Ordering::Release);
         Some((p, of_rest))
@@ -2735,11 +2802,13 @@ fn spawn_worker_slot(hold_role: Option<(usize, usize)>) -> bool {
             if let Some((i, steady)) = hold_role
                 && leaves(i, steady, holding_input())
             {
+                QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(slot);
                 WORKERS.fetch_sub(1, Ordering::Relaxed);
                 return;
             }
             let asked = Instant::now();
             let Some((p, of_rest)) = next(slot, hold_role) else {
+                QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(slot);
                 WORKERS.fetch_sub(1, Ordering::Relaxed);
                 tracing::debug!(worker = slot, "host pipeline workers: one ends after the drawn hold");
                 return;
@@ -3354,6 +3423,9 @@ fn lost(slot: usize) {
     // and worker counts before replacing it, and count its queue slot done.
     BUSY.fetch_sub(1, Ordering::Relaxed);
     WORKERS.fetch_sub(1, Ordering::Relaxed);
+    // Its shaders are not being compiled any more: the queue stops passing
+    // over the pipelines that share them ([`Queue::done`]).
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(slot);
     finished(&p);
     // Each crashed worker stays parked with what the driver allocated for
     // its compile (hundreds of MB), so replacements are bounded: past that
@@ -3578,6 +3650,77 @@ mod tests {
             quad: OnceLock::new(),
         });
         Arc::new(Pending::new(vec![shader], None))
+    }
+
+    fn shader(stage: &'static str, name: &str) -> Arc<Shader> {
+        Arc::new(Shader {
+            stage,
+            hash: name.to_owned(),
+            container: Default::default(),
+            translated: OnceLock::new(),
+            quad: OnceLock::new(),
+        })
+    }
+
+    /// What worker `worker` pops, by its shaders' names.
+    fn took(queue: &mut Queue, worker: usize) -> String {
+        let (p, _) = queue.pop(worker, true).expect("a pipeline queued");
+        p.shaders.iter().map(|s| s.hash.as_str()).collect::<Vec<_>>().join("+")
+    }
+
+    #[test]
+    fn graphics_lane_passes_over_a_shader_another_worker_compiles_first() {
+        let [m1, m2, m3, m4] = ["m1", "m2", "m3", "m4"].map(|n| shader("mesh", n));
+        let [pa, pb, pc, pd, pe, pf, pg] = ["pa", "pb", "pc", "pd", "pe", "pf", "pg"].map(|n| shader("pixel", n));
+        let of = |m: &Arc<Shader>, p: &Arc<Shader>| Arc::new(Pending::new(vec![m.clone(), p.clone()], None));
+        let mut queue = Queue::new();
+        let [a1, a2, b1, c1] = [of(&m1, &pa), of(&m1, &pb), of(&m2, &pc), of(&m3, &pd)];
+        for p in [&a1, &a2, &b1, &c1] {
+            queue.push(p, QUEUED, false);
+        }
+        assert_eq!(took(&mut queue, 0), "m1+pa");
+        // m1 is being compiled by worker 0: a2 waits, not compiled twice.
+        assert_eq!(took(&mut queue, 1), "m2+pc");
+        // One asked for by a draw goes first all the same.
+        let asked = of(&m1, &pe);
+        queue.push(&asked, REQUESTED, false);
+        assert_eq!(took(&mut queue, 2), "m1+pe");
+        // Worker 0 made a1: m1 is compiled, a2 is next again, in order.
+        assert_eq!(took(&mut queue, 0), "m1+pb");
+        assert_eq!(took(&mut queue, 1), "m3+pd");
+        // With none to pass to, the front one is made anyway.
+        let [e1, e2] = [of(&m4, &pf), of(&m4, &pg)];
+        queue.push(&e1, QUEUED, false);
+        queue.push(&e2, QUEUED, false);
+        assert_eq!(took(&mut queue, 0), "m4+pf");
+        assert_eq!(took(&mut queue, 1), "m4+pg");
+        assert!(queue.pop(2, true).is_none());
+        // A quad mask variant shares its base's mesh program, not its pixel one.
+        let quad = Pending::quad_of(&a1);
+        let [base, variant] = [a1.stage_keys().collect::<Vec<_>>(), quad.stage_keys().collect::<Vec<_>>()];
+        assert_eq!(base[0], variant[0]);
+        assert_ne!(base[1], variant[1]);
+    }
+
+    /// A `drawn` hold's first lane is scanned the same way: the first
+    /// lane's next variant of a shader in compile waits for another.
+    #[test]
+    fn first_lane_passes_over_a_shader_another_worker_compiles_first() {
+        let [m1, m2] = ["m1", "m2"].map(|n| shader("mesh", n));
+        let [pa, pb, pc] = ["pa", "pb", "pc"].map(|n| shader("pixel", n));
+        let of = |m: &Arc<Shader>, p: &Arc<Shader>| Arc::new(Pending::new(vec![m.clone(), p.clone()], None));
+        let mut queue = Queue::new();
+        for p in [of(&m1, &pa), of(&m1, &pb), of(&m2, &pc)] {
+            queue.push(&p, QUEUED, true);
+        }
+        let first = |queue: &mut Queue, worker| {
+            let (p, of_rest) = queue.pop(worker, false).expect("a first-lane pipeline");
+            assert!(!of_rest);
+            p.shaders.iter().map(|s| s.hash.as_str()).collect::<Vec<_>>().join("+")
+        };
+        assert_eq!(first(&mut queue, 0), "m1+pa");
+        assert_eq!(first(&mut queue, 1), "m2+pc");
+        assert_eq!(first(&mut queue, 0), "m1+pb");
     }
 
     fn drained(queue: &mut Queue) -> Vec<String> {
