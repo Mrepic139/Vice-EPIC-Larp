@@ -342,6 +342,7 @@ pub(crate) fn aspect_viewport(buf: [u32; 2]) -> Option<D3D12_VIEWPORT> {
     aspect_viewport_for(buf, win)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn record(
     host: &crate::host::Host,
     list: &ID3D12GraphicsCommandList,
@@ -351,6 +352,27 @@ pub(crate) fn record(
     plane: &ID3D12Resource,
     viewed: DXGI_FORMAT,
     blend: bool,
+) -> bool {
+    let target = host.rtv(0, Some(back), None);
+    record_to(host, list, target, size, format, plane, viewed, blend, aspect_viewport(size))
+}
+
+/// [`record`] into the render target view `target` (of a buffer of `size`),
+/// with the window's viewport given (`window_viewport`, as
+/// [`aspect_viewport`] says it): AMD's swap chain's present callback draws
+/// on its own thread, into its own buffer, with a view of its own
+/// (`crate::fsrfg`), and with the viewport of the frame the planes are of.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_to(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    target: D3D12_CPU_DESCRIPTOR_HANDLE,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    blend: bool,
+    window_viewport: Option<D3D12_VIEWPORT>,
 ) -> bool {
     let Some(pass) = pass(&host.device) else { return false };
     let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
@@ -365,7 +387,6 @@ pub(crate) fn record(
     };
     let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + (slot * pass.step) as usize };
     let gpu = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) };
-    let target = host.rtv(0, Some(back), None);
     // SAFETY: an open list; a slot of our heap; live resources and objects
     // (the pass's own live as long as the process).
     unsafe {
@@ -387,7 +408,6 @@ pub(crate) fn record(
         };
         let constants = [exposure_mul.to_bits(), paper_white.to_bits(), flags];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
-        let window_viewport = aspect_viewport(size);
         let mut vp = window_viewport.unwrap_or(D3D12_VIEWPORT {
             TopLeftX: 0.0,
             TopLeftY: 0.0,

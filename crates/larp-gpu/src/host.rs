@@ -17543,6 +17543,12 @@ impl Host {
             // As before a resize: nothing of ours still holds a back buffer.
             settle_now(WHY_SYNC);
             crate::dlssfg::before_resize();
+            if crate::fsrfg::proxy() {
+                // AMD's swap chain goes, its frame generation context first;
+                // the next swap chain may be AMD's again.
+                crate::dlssfg::swap_chain_gone();
+                crate::fsrfg::release_proxy();
+            }
             crate::slfg::resizing();
             // Not the window shown in any more: until a swap chain is made
             // for another, the helpers that read it find none.
@@ -17830,6 +17836,23 @@ impl Host {
             let proxied = crate::slfg::swap_chain_factory(&factory).map(|(proxy, queue)| {
                 proxy.CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None).and_then(|s| s.cast::<IDXGISwapChain3>())
             });
+            // Else ours; and AMD's frame generation swap chain in its place
+            // where it is wanted (`crate::fsrfg::wants_proxy`: by default on
+            // AMD cards with FSR chosen), which then shows and paces FSR's
+            // frames itself. Where AMD's runtime took ours and failed, ours
+            // is made again.
+            let ours = || -> windows::core::Result<IDXGISwapChain3> {
+                let queue = &self.queues[crate::queues::GRAPHICS];
+                let made = factory.CreateSwapChainForHwnd(queue, hwnd, &desc, None, None)?.cast::<IDXGISwapChain3>()?;
+                if !crate::fsrfg::proxy_wanted(self.is_amd(), on_wine(), crate::dlssfg::fsr_chosen()) {
+                    return Ok(made);
+                }
+                match crate::fsrfg::wrap(made, queue) {
+                    // AMD's, or ours given back untouched.
+                    Ok(chain) | Err(Some(chain)) => Ok(chain),
+                    Err(None) => factory.CreateSwapChainForHwnd(queue, hwnd, &desc, None, None)?.cast::<IDXGISwapChain3>(),
+                }
+            };
             let swap_chain = match proxied {
                 Some(Ok(swap_chain)) => {
                     crate::slfg::swap_chain_made(true, None);
@@ -17837,13 +17860,9 @@ impl Host {
                 }
                 Some(Err(e)) => {
                     crate::slfg::swap_chain_made(false, Some(&e));
-                    factory
-                        .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
-                        .cast::<IDXGISwapChain3>()?
+                    ours()?
                 }
-                None => factory
-                    .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
-                    .cast::<IDXGISwapChain3>()?,
+                None => ours()?,
             };
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen

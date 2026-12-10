@@ -139,8 +139,8 @@ fn session(t: u32) -> u32 {
 }
 
 /// Frame generation now: frames shown for each of the title's (0: off), its name, whether it is
-/// AMD's (one added to each), and whether Streamline presents the generated frames (our presents
-/// then count only the title's).
+/// AMD's (one added to each), and whether Streamline or AMD's swap chain presents the generated
+/// frames (our presents then count only the title's).
 pub(crate) fn generation() -> (u32, &'static str, bool, bool) {
     if crate::slfg::live() {
         let n = crate::slfg::shown_per_frame();
@@ -151,7 +151,9 @@ pub(crate) fn generation() -> (u32, &'static str, bool, bool) {
             crate::dlssfg::generated_each() + 1,
             g.name(),
             matches!(g, crate::dlssfg::Generator::Fsr | crate::dlssfg::Generator::Ditto),
-            false,
+            // Under AMD's swap chain FSR's generated pictures are its own
+            // (`crate::fsrfg::proxy`).
+            g == crate::dlssfg::Generator::Fsr && crate::fsrfg::proxy_generates(),
         ),
         None => (0, "", false, false),
     }

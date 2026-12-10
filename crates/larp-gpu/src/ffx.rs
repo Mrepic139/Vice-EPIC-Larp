@@ -55,6 +55,12 @@ pub const DISPATCH_FRAMEGENERATION_PREPARE_CAMERAINFO: u64 = 0x0002_000A;
 pub const QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE: u64 = 0x0002_0007;
 pub const DISPATCH_FRAMEGENERATION_PREPARE_V2: u64 = 0x0002_000C;
 pub const CREATE_FRAMEGENERATION_VERSION: u64 = 0x0002_000E;
+/// AMD's frame generation swap chain on D3D12
+/// (`ffx_api_framegeneration_dx12.h`: its effect, `0x0003_0000`, and the
+/// sub-identifiers 0x01, 0x07 and 0x0b there).
+pub const CREATE_FGSWAPCHAIN_WRAP_DX12: u64 = 0x0003_0001;
+pub const DISPATCH_FGSWAPCHAIN_WAIT_FOR_PRESENTS_DX12: u64 = 0x0003_0007;
+pub const CREATE_FGSWAPCHAIN_VERSION_DX12: u64 = 0x0003_000B;
 
 /// `FfxApiResourceState`: the state a resource named in a description is
 /// in, and is left in, around the call that records with it.

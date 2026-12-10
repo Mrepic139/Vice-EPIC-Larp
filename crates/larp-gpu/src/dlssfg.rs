@@ -421,6 +421,13 @@ fn asked() -> u32 {
     ASKED.load(Relaxed)
 }
 
+/// Whether FSR, through AMD's runtime, is the generator chosen and can
+/// generate in this run (whether or not frames are asked for yet): AMD's
+/// swap chain is then made by default on AMD cards (`crate::fsrfg::wants_proxy`).
+pub(crate) fn fsr_chosen() -> bool {
+    chosen() == Generator::Fsr && can(Generator::Fsr)
+}
+
 /// The generator asked for, and the count asked for within what it offers.
 fn wanted() -> (Generator, u32) {
     let generator = chosen();
@@ -1235,6 +1242,11 @@ fn ran_in_order(sent: impl Iterator<Item = u64>, finished: u64) -> Vec<usize> {
 struct Pictures {
     kept: ID3D12Resource,
     generated: Vec<ID3D12Resource>,
+    /// Under AMD's swap chain: our copies of the colour without the
+    /// interface, which it reads when it generates, after the title's
+    /// Present (on a compute queue of its own, maybe still while the next
+    /// frame is copied): two in turn ([`Presenting::proxy_turn`]).
+    proxy_hudless: Vec<ID3D12Resource>,
     over: Vec<(ID3D12Resource, DXGI_FORMAT)>,
     made_for: (u32, u32, i32),
     /// Width, height and format of each of the title's planes over it.
@@ -1369,6 +1381,11 @@ struct Presenting {
     /// Every picture [`Self::show`] presents, from the title's present (the first generated
     /// one, and the title's own when generation fails) and from [`pacer`] (the rest).
     meter: ShownMeter,
+    /// Under AMD's swap chain: where it last saw the scene in its back
+    /// buffer (`crate::fsrfg::frame_geometry`), and which of
+    /// [`Pictures::proxy_hudless`] is next.
+    proxy_rect: Option<[i32; 4]>,
+    proxy_turn: usize,
 }
 
 // SAFETY: host objects that are free-threaded (a swap chain, a fence, lists
@@ -1421,6 +1438,8 @@ impl Presenting {
             failures: 0,
             anchor: None,
             meter: ShownMeter::new(),
+            proxy_rect: None,
+            proxy_turn: 0,
         })
     }
 
@@ -1520,8 +1539,11 @@ impl Presenting {
     /// Puts one of our pictures into the swap chain's buffer on a list of
     /// ours, with the planes over it; the swap chain to present it on, if the
     /// list ran ([`present_on`]). Under [`SHOWING`], held until that Present
-    /// has returned.
-    fn show(&mut self, host: &Host, shown: Shown) -> Option<IDXGISwapChain3> {
+    /// has returned. Under AMD's swap chain (`proxy_ui`), the picture alone:
+    /// the planes and the layer's panels go over every picture it shows
+    /// (`crate::fsrfg::set_interface`), its generated ones too.
+    fn show(&mut self, host: &Host, shown: Shown, proxy_ui: Option<crate::fsrfg::PresentUi>) -> Option<IDXGISwapChain3> {
+        let amd_ui = proxy_ui.is_some();
         let pictures = self.pictures.clone()?;
         let source = match shown {
             Shown::Kept => &pictures.kept,
@@ -1557,16 +1579,18 @@ impl Presenting {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                     list.CopyResource(&back, source);
                 }
-                if !whole || !pictures.over.is_empty() {
+                if !whole || (!amd_ui && !pictures.over.is_empty()) {
                     to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                     if !whole {
                         crate::planes::record(host, list, &back, size, format, source, DXGI_FORMAT(pictures.made_for.2), false);
                     }
-                    for (plane, viewed) in &pictures.over {
-                        crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
+                    if !amd_ui {
+                        for (plane, viewed) in &pictures.over {
+                            crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
+                        }
                     }
                 }
-                if crate::overlay::shown() {
+                if !amd_ui && crate::overlay::shown() {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                     panel = crate::overlay::record(host, list, &back, format, size[0], size[1]);
                 }
@@ -1577,7 +1601,20 @@ impl Presenting {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
         }
+        if ran && amd_ui {
+            crate::fsrfg::set_interface(proxy_ui);
+        }
         ran.then(|| self.swap_chain.clone())
+    }
+
+    /// Takes FSR's context off AMD's swap chain, if it is on it
+    /// (`crate::fsrfg::Context::pause_proxy`).
+    fn pause_fsr_proxy(&self) {
+        if let Some(feature) = &self.feature
+            && let Of::Fsr(context) = &feature.of
+        {
+            context.pause_proxy();
+        }
     }
 
     /// The title's next frame is here: what still waits is let go. The
@@ -1619,13 +1656,33 @@ impl Presenting {
     }
 
     /// Our pictures for a frame of this size and format, with `count`
-    /// generated ones, and our copies for the planes `over` it.
-    fn pictures_for(&mut self, size: [u32; 2], format: DXGI_FORMAT, count: usize, over: &[Over]) -> Option<Arc<Pictures>> {
+    /// generated ones, our copies for the planes `over` it, and, under AMD's
+    /// swap chain, for the colour without the interface (`proxy_hudless`,
+    /// its texture).
+    fn pictures_for(
+        &mut self,
+        size: [u32; 2],
+        format: DXGI_FORMAT,
+        count: usize,
+        over: &[Over],
+        proxy_hudless: Option<&ID3D12Resource>,
+    ) -> Option<Arc<Pictures>> {
         let key = (size[0], size[1], format.0);
         let (over_descs, over_for): (Vec<_>, Vec<_>) = over.iter().map(|plane| describe(&plane.0.texture)).unzip();
-        if let Some(p) =
-            self.pictures.as_ref().filter(|p| p.made_for == key && p.generated.len() == count && p.over_for == over_for)
-        {
+        // SAFETY: a live texture's description.
+        let hudless_desc = proxy_hudless.map(|source| unsafe { source.GetDesc() });
+        if let Some(p) = self.pictures.as_ref().filter(|p| {
+            p.made_for == key
+                && p.generated.len() == count
+                && p.over_for == over_for
+                && hudless_desc.is_none_or(|want| {
+                    p.proxy_hudless.first().is_some_and(|have| {
+                        // SAFETY: as above.
+                        let have = unsafe { have.GetDesc() };
+                        (have.Width, have.Height, have.Format) == (want.Width, want.Height, want.Format)
+                    })
+                })
+        }) {
             return Some(p.clone());
         }
         let desc = D3D12_RESOURCE_DESC {
@@ -1641,6 +1698,15 @@ impl Presenting {
         };
         let kept = texture(&desc, PICTURE_REST)?;
         let generated = (0..count).map(|_| texture(&desc, PICTURE_REST)).collect::<Option<Vec<_>>>()?;
+        let proxy_hudless = match hudless_desc {
+            Some(mut desc) => {
+                desc.Alignment = 0;
+                (0..2)
+                    .map(|_| texture(&desc, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                    .collect::<Option<Vec<_>>>()?
+            }
+            None => Vec::new(),
+        };
         // As the title's, less what only its own use needs: a copy is
         // written by copies and read by the draw.
         let over = over_descs
@@ -1652,7 +1718,7 @@ impl Presenting {
                 Some((texture(&desc, OVER_REST)?, plane.1))
             })
             .collect::<Option<Vec<_>>>()?;
-        let made = Arc::new(Pictures { kept, generated, over, made_for: key, over_for });
+        let made = Arc::new(Pictures { kept, generated, proxy_hudless, over, made_for: key, over_for });
         if let Some(old) = self.pictures.replace(made.clone()) {
             self.retire(Box::new(old));
         }
@@ -2138,6 +2204,7 @@ fn switch(
             // of it is released (and [`present`] waits for a Present of ours
             // still under way).
             p.drop_waiting();
+            p.pause_fsr_proxy();
             p.wait();
             p.land();
         }
@@ -2149,6 +2216,9 @@ fn switch(
     }
     match presenting {
         Some(p) => {
+            // Another generator or count: FSR's context comes off AMD's swap
+            // chain before anything else is shown on it.
+            p.pause_fsr_proxy();
             p.anew = true;
             p.earlier = None;
             p.failures = 0;
@@ -2234,6 +2304,13 @@ fn queue_shown(
         // Off, and nothing of ours is left.
         return false;
     }
+    // Under AMD's swap chain the title's present presents FSR's frames
+    // itself (below): this frame's configuration, preparation and Present
+    // are one, with [`SHOWING`] held throughout (taken before
+    // [`PRESENTING`], as everywhere), so that the swap chain's generation
+    // during that Present sees this frame's inputs.
+    let proxy = crate::fsrfg::proxy_on(swap_chain);
+    let _showing = proxy.then(|| held(&SHOWING));
     let mut presenting = held(&PRESENTING);
     let _zone = larp_tracy::zone!("frame generation: present");
     let each = switch(&mut presenting, host, swap_chain, (window, format), target);
@@ -2241,6 +2318,7 @@ fn queue_shown(
         return false;
     }
     let generator = target.0;
+    let amd_path = proxy && generator == Generator::Fsr;
     let Some(p) = presenting.as_mut() else { return false };
     if p.swap_chain != *swap_chain {
         p.swap_chain = swap_chain.clone();
@@ -2265,6 +2343,11 @@ fn queue_shown(
         counter.fetch_add(1, Relaxed);
         p.anew = true;
         p.earlier = None;
+        if amd_path {
+            // The caller presents it on AMD's swap chain, which then has
+            // nothing to generate from.
+            p.pause_fsr_proxy();
+        }
         false
     };
     if plain {
@@ -2302,7 +2385,11 @@ fn queue_shown(
         }
     }
     let failed = &FAILED[generator.index()];
-    let picture = (size[0], size[1], format.0);
+    // AMD's swap chain generates from its back buffer, the window's size,
+    // with the picture drawn into the part of it its aspect takes.
+    let proxy_viewport = if amd_path { crate::planes::aspect_viewport(window) } else { None };
+    let (input, rect) = crate::fsrfg::frame_geometry(size, amd_path.then_some(window), proxy_viewport);
+    let picture = (input[0], input[1], format.0);
     let wanted = Made {
         generator,
         picture,
@@ -2317,7 +2404,26 @@ fn queue_shown(
     if p.refused == Some(wanted) {
         return aside(p, failed);
     }
-    let Some(pictures) = p.pictures_for(size, format, each as usize, over) else {
+    // The colour without the interface is only wanted where the interface is no
+    // plane of the present ([`crate::hudless`]); with AMD's swap chain, only
+    // where the picture is its back buffer as it is.
+    let hudless = if over.is_empty() { hudless } else { None };
+    let hudless = hudless.filter(|_| {
+        !amd_path || (size == input && proxy_viewport.is_none() && !crate::planes::exposure_active())
+    });
+    let proxy_panels = if amd_path && crate::overlay::shown() {
+        crate::overlay::prepare(host, format, window[0], window[1])
+    } else {
+        None
+    };
+    // The planes copied below may still be put over the last frame's
+    // pictures by AMD's swap chain.
+    if amd_path && let Err(result) = crate::fsrfg::finish_interface(proxy_panels.as_ref()) {
+        give_up_proxy(p, format_args!("the last frame's interface could not be waited for (FidelityFX {result})"));
+        return aside(p, failed);
+    }
+    let count = if amd_path { 0 } else { each as usize };
+    let Some(pictures) = p.pictures_for(size, format, count, over, hudless.as_ref().filter(|_| amd_path)) else {
         give_up(
             generator,
             format_args!("no textures for the generated frames"),
@@ -2325,17 +2431,21 @@ fn queue_shown(
         );
         return aside(p, failed);
     };
-    let reset = p.anew || inputs.reset || p.earlier.is_none();
-    let earlier = p.earlier.unwrap_or(view);
     let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);
+    if amd_path && feature.is_none() {
+        // The context before goes off AMD's swap chain before another goes on.
+        p.pause_fsr_proxy();
+    }
+    let proxy_rect_changed = amd_path && p.proxy_rect != Some(rect);
+    let reset = p.anew || inputs.reset || p.earlier.is_none() || proxy_rect_changed || (amd_path && feature.is_none());
+    let earlier = p.earlier.unwrap_or(view);
     let mut made = None;
     // Why the generation failed, if it did.
     let mut failure: Option<String> = None;
     let swap_chain = p.swap_chain.as_raw();
     let frame_ms = p.step.as_secs_f32() * 1000.0;
-    // The colour without the interface is only wanted where the interface is no
-    // plane of the present ([`crate::hudless`]).
-    let hudless = if over.is_empty() { hudless } else { None };
+    let proxy_hudless = pictures.proxy_hudless.get(p.proxy_turn % 2).filter(|_| hudless.is_some());
+    p.proxy_turn += 1;
     let ran = p.run(host, CARD_KEPT, |list, zones| {
         if feature.is_none() {
             made = Some(make_feature(list, wanted).map(Arc::new));
@@ -2372,10 +2482,24 @@ fn queue_shown(
                     .iter()
                     .map(|g| transition(g, PICTURE_REST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
                     .collect();
-                list.ResourceBarrier(&to_write);
+                if !to_write.is_empty() {
+                    list.ResourceBarrier(&to_write);
+                }
                 // The colour without the interface, read by the evaluation
-                // (ours, a copy's destination at rest).
-                if let Some(hudless) = &hudless {
+                // (ours, a copy's destination at rest); under AMD's swap
+                // chain, which reads it after the title's Present, our copy
+                // of it (at rest where it is read).
+                if let (Some(source), Some(copy)) = (&hudless, proxy_hudless) {
+                    list.ResourceBarrier(&[
+                        transition(source, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                        transition(copy, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+                    ]);
+                    list.CopyResource(copy, source);
+                    list.ResourceBarrier(&[
+                        transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+                        transition(copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                    ]);
+                } else if let Some(hudless) = &hudless {
                     list.ResourceBarrier(&[transition(
                         hudless,
                         D3D12_RESOURCE_STATE_COPY_DEST,
@@ -2421,9 +2545,11 @@ fn queue_shown(
                             depth: &inputs.copies.depth,
                             vectors: &inputs.copies.vectors,
                             picture: bare.unwrap_or(&pictures.kept),
-                            output: &pictures.generated[0],
-                            size,
+                            output: pictures.generated.first(),
+                            rect,
                             format,
+                            proxy: amd_path,
+                            allow_async: false,
                             render: inputs.render,
                             jitter: inputs.jitter,
                             vectors_scale: inputs.vectors_scale,
@@ -2435,7 +2561,7 @@ fn queue_shown(
                             up,
                             right,
                             forward,
-                            hudless: hudless.as_ref(),
+                            hudless: proxy_hudless.or(hudless.as_ref()),
                         };
                         failure = context.generate(list, &frame).err();
                         if let (None, Some(bare)) = (&failure, bare) {
@@ -2470,8 +2596,12 @@ fn queue_shown(
                     .iter()
                     .map(|g| transition(g, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, PICTURE_REST))
                     .collect();
-                list.ResourceBarrier(&to_show);
-                if let Some(hudless) = &hudless {
+                if !to_show.is_empty() {
+                    list.ResourceBarrier(&to_show);
+                }
+                if proxy_hudless.is_none()
+                    && let Some(hudless) = &hudless
+                {
                     list.ResourceBarrier(&[transition(
                         hudless,
                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
@@ -2490,6 +2620,9 @@ fn queue_shown(
                 p.retire(Box::new(old));
             }
         }
+        // A context for AMD's swap chain that could not be made: the layer
+        // generates from the next frame on, as without it.
+        Some(None) if amd_path => give_up_proxy(p, format_args!("no frame generation context for it")),
         Some(None) => p.refused = Some(wanted),
         None => {}
     }
@@ -2500,6 +2633,18 @@ fn queue_shown(
             format_args!("a list of ours did not run"),
             || None,
         );
+        return aside(p, failed);
+    }
+    if amd_path && (feature.is_none() || failure.is_some()) {
+        // The caller presents the frame as it is (`aside` takes the context
+        // off the swap chain); after failures in a row, the layer generates.
+        if let Some(why) = failure {
+            p.failures += 1;
+            if gives_up(p.failures) {
+                p.failures = 0;
+                give_up_proxy(p, format_args!("{}", failures_in_a_row(&why)));
+            }
+        }
         return aside(p, failed);
     }
     if feature.is_none() || failure.is_some() {
@@ -2542,6 +2687,29 @@ fn queue_shown(
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     crate::host::frames_generated();
+    if amd_path {
+        // The title's picture into the swap chain's buffer and presented,
+        // here, under [`SHOWING`]: during that Present AMD's swap chain
+        // generates the frame before it, and shows both at its own times
+        // with the interface over each.
+        let ui = crate::fsrfg::PresentUi {
+            planes: pictures.over.clone(),
+            panels: proxy_panels,
+            size: window,
+            format,
+            viewport: proxy_viewport,
+        };
+        let Some(chain) = p.show(host, Shown::Kept, Some(ui)) else {
+            return aside(p, failed);
+        };
+        if proxy_rect_changed {
+            tracing::info!(picture = ?size, back_buffer = ?input, ?rect, "FSR frame generation: AMD's swap chain's input");
+        }
+        p.proxy_rect = Some(rect);
+        drop(presenting);
+        present_on(host, &chain);
+        return true;
+    }
     // The first generated frame now (the pacer shows it, once the card has
     // made it where the steps start from that); the others and the title's
     // own at even steps of its frame time.
@@ -2565,9 +2733,39 @@ pub(crate) fn before_resize() {
     let mut presenting = held(&PRESENTING);
     let Some(p) = presenting.as_mut() else { return };
     p.drop_waiting();
+    // AMD's swap chain has shown all it was given before its buffers go.
+    p.pause_fsr_proxy();
     p.anew = true;
     p.earlier = None;
     p.wait();
+}
+
+/// The swap chain is about to go with its window and it is AMD's
+/// (`crate::fsrfg::release_proxy` follows): the presenting side goes with
+/// it, FSR's context first (AMD's shutdown order: the frame generation
+/// context before the swap chain's), and frame generation is taken up
+/// again on the next swap chain, at the title's next present.
+pub(crate) fn swap_chain_gone() {
+    let _showing = held(&SHOWING);
+    let mut presenting = held(&PRESENTING);
+    if let Some(mut p) = presenting.take() {
+        p.drop_waiting();
+        p.pause_fsr_proxy();
+        p.wait();
+        p.land();
+    }
+    GENERATED_EACH.store(0, Relaxed);
+    RUNNING.store(0, Relaxed);
+}
+
+/// AMD's swap chain is given up for FSR's frame generation (said once):
+/// FSR's context comes off it, and from the next frame on the layer
+/// generates, shows and paces the frames, presenting them through it as it
+/// would through its own swap chain.
+fn give_up_proxy(p: &mut Presenting, why: std::fmt::Arguments) {
+    p.pause_fsr_proxy();
+    p.proxy_rect = None;
+    crate::fsrfg::give_up_proxy(why);
 }
 
 /// Whether the steps between shown pictures start when the card has made
@@ -2908,7 +3106,7 @@ fn pacer() {
                     }
                     let _zone = larp_tracy::zone!("frame generation: show a waiting picture");
                     p.meter.skipped += skipped;
-                    to_present = p.show(host, shown).map(|chain| (chain, shown));
+                    to_present = p.show(host, shown, None).map(|chain| (chain, shown));
                 }
                 if let Some((chain, shown)) = to_present {
                     drop(presenting);
