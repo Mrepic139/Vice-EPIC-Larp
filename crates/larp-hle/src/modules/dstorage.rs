@@ -894,8 +894,13 @@ impl Lanes {
             let Some((_, next, _, _)) = self.lanes.get(&id).and_then(|l| l.reads.front()) else {
                 break;
             };
-            let span = next.offset + u64::from(next.source_size) - jobs[0].request.offset;
-            if !continues(last, next) || span > MERGE_MAX || self.staged + staging_bytes(next) > self.staging {
+            // A read before the first one (another file, or back at the start) has no span: it
+            // breaks the run before the subtraction could wrap.
+            let span = (next.offset + u64::from(next.source_size)).checked_sub(jobs[0].request.offset);
+            if !continues(last, next)
+                || span.is_none_or(|span| span > MERGE_MAX)
+                || self.staged + staging_bytes(next) > self.staging
+            {
                 break;
             }
             let Some(job) = self.take_front(id, class) else {
