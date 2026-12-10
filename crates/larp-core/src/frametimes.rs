@@ -252,6 +252,14 @@ static NEXT_LINE_NS: AtomicU64 = AtomicU64::new(0);
 static SHOWN: AtomicU32 = AtomicU32::new(0);
 /// Pipelines the driver compiled since the start, as the layer last said.
 static COMPILED: AtomicU64 = AtomicU64::new(0);
+/// The card's busy share, by the layer's card clock, over the seconds counted
+/// since [`WARM`]: their sum in tenths of a percent, how many seconds, and how
+/// many of them had the card [`AT_LIMIT`] or busier.
+static BUSY_TENTHS: AtomicU64 = AtomicU64::new(0);
+static BUSY_SECONDS: AtomicU64 = AtomicU64::new(0);
+static BUSY_AT_LIMIT: AtomicU64 = AtomicU64::new(0);
+/// From this busy share a second's frame waited on the card: it was the limit.
+pub const AT_LIMIT: f64 = 90.0;
 
 /// How long after `first` a present at `now` came, if past [`WARM`].
 fn counted(first: Instant, now: Instant) -> Option<Duration> {
@@ -291,9 +299,44 @@ pub fn pipelines_compiled(n: u64) {
     COMPILED.store(n, Relaxed);
 }
 
+/// The card was `percent` busy over the last second the layer counted. Only
+/// seconds after [`WARM`] count, as the frame times do: not the loading.
+pub fn card_busy_second(percent: f64) {
+    let Some(first) = FIRST.get() else { return };
+    if !percent.is_finite() || counted(*first, Instant::now()).is_none() {
+        return;
+    }
+    let percent = percent.clamp(0.0, 100.0);
+    BUSY_TENTHS.fetch_add((percent * 10.0).round() as u64, Relaxed);
+    BUSY_SECONDS.fetch_add(1, Relaxed);
+    if percent >= AT_LIMIT {
+        BUSY_AT_LIMIT.fetch_add(1, Relaxed);
+    }
+}
+
+/// The run's card figures: its average busy share and the share of seconds
+/// it was the limit, both in percent, once a few seconds are counted.
+fn card_busy() -> Option<(f64, f64)> {
+    let seconds = BUSY_SECONDS.load(Relaxed);
+    (seconds >= 5).then(|| {
+        let n = seconds as f64;
+        (BUSY_TENTHS.load(Relaxed) as f64 / 10.0 / n, 100.0 * BUSY_AT_LIMIT.load(Relaxed) as f64 / n)
+    })
+}
+
 /// The run's line, once enough frames are counted.
 pub fn line() -> Option<String> {
-    RUN.summary().map(|s| with_compiled(s.line(SHOWN.load(Relaxed)), COMPILED.load(Relaxed)))
+    RUN.summary()
+        .map(|s| with_card(with_compiled(s.line(SHOWN.load(Relaxed)), COMPILED.load(Relaxed)), card_busy()))
+}
+
+/// `line` with how busy the card was: whether the card or the rest (the
+/// title's own threads, the layer, a frame-rate cap) held the frame rate.
+fn with_card(mut line: String, card: Option<(f64, f64)>) -> String {
+    if let Some((average, limit)) = card {
+        let _ = write!(line, "; card busy {average:.0}% on average, at its limit in {limit:.0}% of seconds");
+    }
+    line
 }
 
 /// `line` with the pipelines compiled during the run, when there were any: a
@@ -562,6 +605,8 @@ mod tests {
         // reads it too); one that compiled none says nothing.
         assert!(with_compiled(s.line(0), 3412).ends_with("of 100 ms or more 1; pipelines compiled during the run 3412"));
         assert_eq!(with_compiled(s.line(0), 0), s.line(0));
+        assert!(with_card(s.line(0), Some((87.4, 64.2))).ends_with("; card busy 87% on average, at its limit in 64% of seconds"));
+        assert_eq!(with_card(s.line(0), None), s.line(0));
         assert!(s.line(2).ends_with("; frame generation shows 2 for each: about 251 fps on screen"));
         assert!(s.line(0).starts_with(LINE_START));
     }

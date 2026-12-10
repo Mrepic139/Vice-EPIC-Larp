@@ -57,6 +57,13 @@ screen with frame generation). logs\play.log has the full line ("frame times
 over the whole run": median, 95th / 99th / 99.9th, lows, long frames). For
 graphs, Graphics page -> Frame-time log writes every frame to
 logs\frametimes.csv.
+Last run also says what held the frame rate, from how busy the graphics
+card was: "graphics card at its limit" means a faster upscaler mode (FSR
+Balanced -> Performance) or ray tracing off gives more fps; "the card had
+room" means the frame-rate cap or the CPU side set the pace, so picture
+settings would cost quality for nothing. A run that compiled many shaders
+(the first after an update, or a new driver) says so: its stutters are the
+compiles, which the next run finds cached.
 
 Ray tracing
 -----------

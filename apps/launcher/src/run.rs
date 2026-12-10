@@ -61,11 +61,20 @@ pub struct FrameReport {
     /// Pipelines compiled during the run: its hitches, which the next run,
     /// finding them cached, does not have.
     pub compiled: Option<u64>,
+    /// How busy the graphics card was on average, and in what share of the
+    /// run's seconds it was at its limit, both in percent.
+    pub card_busy: Option<f64>,
+    pub card_at_limit: Option<f64>,
 }
 
 /// From this many pipelines compiled in a run, its lows are said to be mostly
 /// compiling (a new build's translator, a new driver, or a first start).
 pub const COMPILE_RUN: u64 = 500;
+
+/// From this share of seconds at its limit the card is said to have held the
+/// frame rate; below [`CARD_ROOM`] busy on average it is said to have had room.
+pub const CARD_HELD: f64 = 50.0;
+pub const CARD_ROOM: f64 = 75.0;
 
 impl FrameReport {
     /// The figures in one line, as the Play page and the toast show them.
@@ -77,8 +86,26 @@ impl FrameReport {
         if let Some(shown) = self.on_screen_fps {
             text.push_str(&format!(" · about {shown:.0} fps on screen"));
         }
-        if let Some(n) = self.compiled.filter(|&n| n >= COMPILE_RUN) {
+        let compiling = self.compiled.is_some_and(|n| n >= COMPILE_RUN);
+        if let Some(n) = self.compiled.filter(|_| compiling) {
             text.push_str(&format!(" · {n} shaders compiled this run: its hitches, not the next run's"));
+        }
+        // What held the frame rate: the card, or not the card (the frame-rate
+        // cap, or the game's and the layer's CPU work). A compiling run's card
+        // waits on the compiles, so it says only the figure.
+        if let Some(busy) = self.card_busy {
+            let held = self.card_at_limit.is_some_and(|l| l >= CARD_HELD);
+            if held && !compiling {
+                text.push_str(&format!(
+                    " · graphics card at its limit (busy {busy:.0}%): a faster upscaler mode or ray tracing off raises the fps"
+                ));
+            } else if busy < CARD_ROOM && !compiling {
+                text.push_str(&format!(
+                    " · the card had room (busy {busy:.0}%): the frame-rate cap or the CPU side set the pace, not the picture settings"
+                ));
+            } else {
+                text.push_str(&format!(" · card busy {busy:.0}%"));
+            }
         }
         text
     }
@@ -101,6 +128,8 @@ pub fn frame_report(line: &str) -> Option<FrameReport> {
         low1_fps: number("; 1% low ")?,
         on_screen_fps: number(" for each: about "),
         compiled: number("; pipelines compiled during the run ").map(|n| n as u64),
+        card_busy: number("; card busy "),
+        card_at_limit: number(" at its limit in "),
     })
 }
 
@@ -629,6 +658,8 @@ mod tests {
                 low1_fps: 84.1,
                 on_screen_fps: None,
                 compiled: None,
+                card_busy: None,
+                card_at_limit: None,
             }
         );
         // As play.log has it, after the log's own prefix.
@@ -649,6 +680,20 @@ mod tests {
         assert!(c.short().ends_with(" · 3412 shaders compiled this run: its hitches, not the next run's"), "{}", c.short());
         let few = frame_report(&format!("{SAMPLE}; pipelines compiled during the run 12")).unwrap();
         assert_eq!(few.short(), r.short());
+        // How busy the card was says what held the frame rate.
+        let card = |busy: u32, limit: u32, compiled: u32| {
+            frame_report(&format!(
+                "{SAMPLE}; pipelines compiled during the run {compiled}; card busy {busy}% on average, at its limit in {limit}% of seconds"
+            ))
+            .unwrap()
+        };
+        let gpu = card(97, 88, 0);
+        assert_eq!((gpu.card_busy, gpu.card_at_limit), (Some(97.0), Some(88.0)));
+        assert!(gpu.short().ends_with(" · graphics card at its limit (busy 97%): a faster upscaler mode or ray tracing off raises the fps"), "{}", gpu.short());
+        assert!(card(58, 3, 0).short().ends_with(" · the card had room (busy 58%): the frame-rate cap or the CPU side set the pace, not the picture settings"));
+        assert!(card(82, 30, 0).short().ends_with(" · card busy 82%"));
+        // A compiling run's card waits on the compiles: only the figure.
+        assert!(card(40, 0, 3000).short().ends_with("its hitches, not the next run's · card busy 40%"));
         // Other lines, and a cut one, are not reports.
         assert_eq!(frame_report("125.7 fps, 8.0 ms/frame (2.0 ms preparing)"), None);
         assert_eq!(frame_report("frame times over the whole run: garbled"), None);

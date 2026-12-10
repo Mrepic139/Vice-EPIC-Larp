@@ -15194,6 +15194,9 @@ impl Meter {
             busy,
         );
         crate::overlay::perf::second(busy, copy_mb);
+        if let Some(busy) = busy {
+            larp_core::frametimes::card_busy_second(busy);
+        }
         crate::hostmem::second();
         crate::heapfeed::line(frames);
         copy_line(frames);
