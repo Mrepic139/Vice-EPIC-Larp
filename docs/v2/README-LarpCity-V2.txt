@@ -2,8 +2,8 @@ LarpCity V2 (AMD edition)
 =========================
 
 An unofficial build of LarpCity (github.com/larpcity/larp) with the RDNA 4
-fixes of iceboerg00/larp-amd, an uncapped frame rate, faster starts and a
-launcher. GPL-3.0-or-later. You need your own copy of the game.
+fixes of iceboerg00/larp-amd, graphics-fidelity fixes from Androtim/MiniXS,
+an uncapped frame rate, faster starts and a launcher. GPL-3.0-or-later. You need your own copy of the game.
 
 Install
 -------
@@ -53,6 +53,7 @@ Alt+Enter fullscreen.
 
 Credits
 -------
-LarpCity and its contributors; iceboerg00/larp-amd; VIctory and the projects
+LarpCity and its contributors; iceboerg00/larp-amd; Androtim/MiniXS
+(github.com/Androtim/MiniXS, GPL-3.0-or-later); VIctory and the projects
 LarpCity credits. Not affiliated with or endorsed by the game's publisher,
 AMD or NVIDIA.
