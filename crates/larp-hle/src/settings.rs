@@ -433,8 +433,6 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::Field { .. } if s.key == "frame_rate" => {
             larp_core::pacing::parse_rate(text.trim()).map(|rate| f64::from(rate.title()))
         }
-        // A switch of the title's (`LARP_MOTION_BLUR`).
-        Target::Field { kind: Kind::Bool, .. } => switch_value(&text),
         Target::Field { .. } => text
             .trim()
             .parse::<u32>()
@@ -558,7 +556,6 @@ fn env_values(s: &Setting) -> String {
     };
     match s.target {
         Target::UpscalerScale => format!("{}, or a number from 0.33 to 1", names()),
-        Target::Field { kind: Kind::Bool, .. } => "on, off, 1, 0, true, false, yes, no".to_owned(),
         Target::Field { .. } => "a whole number from 1 to 1000".to_owned(),
         Target::Upscaler => format!("{}, or 0 to 3", names()),
         Target::FrameGenerator => format!("{}, or 1 to 4", names()),
@@ -1960,8 +1957,18 @@ mod tests {
     }
 
     #[test]
-    fn the_effect_switches_and_motion_blur_take_off_and_on_from_their_variables() {
-        for key in ["vignette", "film_grain", "lens_flares", "motion_blur", "hdr"] {
+    fn the_effect_rows_and_motion_blur_have_no_variable() {
+        for key in ["vignette", "film_grain", "lens_flares", "motion_blur"] {
+            let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
+            assert_eq!(def.env, None, "{key}");
+            assert!(env(def).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn the_hdr_switch_takes_off_and_on_from_its_variable() {
+        {
+            let key = "hdr";
             const VAR: &str = "LARP_TEST_CAMERA_SWITCH";
             for off in ["0", "off", " OFF ", "false", "no"] {
                 assert_eq!(from_env(key, VAR, off), Some(0.0), "{key}={off:?}");
