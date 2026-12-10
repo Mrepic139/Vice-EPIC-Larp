@@ -17860,8 +17860,8 @@ impl Host {
                 proxy.CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None).and_then(|s| s.cast::<IDXGISwapChain3>())
             });
             // Else ours; and AMD's frame generation swap chain in its place
-            // where it is wanted (`crate::fsrfg::wants_proxy`: by default on
-            // AMD cards with FSR chosen), which then shows and paces FSR's
+            // where it is wanted (`crate::fsrfg::wants_proxy`: where asked
+            // for, with FSR chosen), which then shows and paces FSR's
             // frames itself. Where AMD's runtime took ours and failed, ours
             // is made again.
             let ours = || -> windows::core::Result<IDXGISwapChain3> {

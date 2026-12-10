@@ -424,7 +424,7 @@ fn asked() -> u32 {
 
 /// Whether FSR, through AMD's runtime, is the generator chosen and can
 /// generate in this run (whether or not frames are asked for yet): AMD's
-/// swap chain is then made by default on AMD cards (`crate::fsrfg::wants_proxy`).
+/// swap chain can then take the layer's place (`crate::fsrfg::wants_proxy`).
 pub(crate) fn fsr_chosen() -> bool {
     chosen() == Generator::Fsr && can(Generator::Fsr)
 }
@@ -1263,9 +1263,15 @@ fn ran_in_order(sent: impl Iterator<Item = u64>, finished: u64) -> Vec<usize> {
     ran.into_iter().map(|(_, place)| place).collect()
 }
 
+/// Whether `auto` puts FSR's generation on a compute queue of its own where
+/// it would fit (AMD cards under Windows). Off until it has been seen
+/// working on players' cards: until then it runs there only where asked for.
+const ASYNC_BY_DEFAULT: bool = false;
+
 /// Whether FSR's frame generation runs on a compute queue of its own
 /// (`LARP_FG_ASYNC`, the start option of that name): asked for (`1`); with
-/// `auto`, on AMD cards under Windows (not Wine); never with `0`. Where the
+/// `auto` (unset), only where [`ASYNC_BY_DEFAULT`] says so, and then on AMD
+/// cards under Windows (not Wine); never with `0`. Where the
 /// layer generates (not under AMD's swap chain), AMD's preparation and
 /// generation go into a compute list on a queue of frame generation's own,
 /// beside the graphics queue's lists of the title's next frame, instead of
@@ -1275,7 +1281,7 @@ fn ran_in_order(sent: impl Iterator<Item = u64>, finished: u64) -> Vec<usize> {
 /// BedLarp, an RX 9070 XT, 4K, FG 2x): 5 to 8 percent more frames, the
 /// graphics queue's time a frame driving 25.8 ms to 23.8.
 fn wants_async(switch: crate::fsrfg::Switch, amd_card: bool, on_wine: bool) -> bool {
-    switch.or(amd_card && !on_wine)
+    switch.or(ASYNC_BY_DEFAULT && amd_card && !on_wine)
 }
 
 /// [`wants_async`] for this run, once the host is there (said once when on).
@@ -1324,10 +1330,11 @@ fn the_title_picture_follows_an_async_generation_by_a_step_but_ahead_of_its_next
 
 #[cfg(test)]
 #[test]
-fn own_compute_queue_by_default_only_on_amd_cards_under_windows() {
+fn own_compute_queue_only_where_asked_for() {
     use crate::fsrfg::Switch::{Auto, Off, On};
-    // auto: AMD cards under Windows only (NVIDIA's and Wine's stay as they were).
-    assert!(wants_async(Auto, true, false));
+    // auto: off, even on AMD cards under Windows, until it is made the default
+    // there; never by default on NVIDIA's or under Wine.
+    assert_eq!(wants_async(Auto, true, false), ASYNC_BY_DEFAULT);
     assert!(!wants_async(Auto, false, false));
     assert!(!wants_async(Auto, true, true));
     // Asked for: on any card; turned off: on none.

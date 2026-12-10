@@ -220,18 +220,18 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("LARP_FSR_FG_VERSION"),
     },
     // FSR frame generation through AMD's own frame generation swap chain, and on a compute
-    // queue of its own: `auto` is on for AMD cards under Windows (`larp_gpu::fsrfg`,
-    // `larp_gpu::dlssfg`).
+    // queue of its own: off unless turned on, until each has been seen working on players'
+    // cards (`larp_gpu::fsrfg`, `larp_gpu::dlssfg`).
     Start {
         key: "fsr_fg_swap_chain",
         store: Store::Menu,
-        values: &[("auto", "menu.choice.auto"), ("1", "menu.choice.on"), ("0", "menu.choice.off")],
+        values: &[("0", "menu.choice.off"), ("1", "menu.choice.on")],
         first: Some("LARP_FSR_FG_PROXY"),
     },
     Start {
         key: "fg_async",
         store: Store::Menu,
-        values: &[("auto", "menu.choice.auto"), ("1", "menu.choice.on"), ("0", "menu.choice.off")],
+        values: &[("0", "menu.choice.off"), ("1", "menu.choice.on")],
         first: Some("LARP_FG_ASYNC"),
     },
 ];
@@ -969,12 +969,11 @@ mod tests {
         assert_eq!(val("sensitivity", "1.0"), Some("1"));
         assert_eq!(val("stream_budget", "4000"), Some("4000"));
 
-        // AMD's frame generation swap chain and the compute queue of its own: auto, on, off,
-        // as `larp_gpu::fsrfg::Switch` reads them.
+        // AMD's frame generation swap chain and the compute queue of its own: off (first),
+        // on, as `larp_gpu::fsrfg::Switch` reads them.
         for key in ["fsr_fg_swap_chain", "fg_async"] {
-            assert_eq!(by_key(key).values[0].0, "auto", "{key}: auto first");
-            assert_eq!(val(key, "auto"), Some("auto"), "{key}");
-            assert_eq!(val(key, " AUTO "), Some("auto"), "{key}");
+            assert_eq!(by_key(key).values[0].0, "0", "{key}: off first");
+            assert_eq!(val(key, "auto"), None, "{key}");
             for on in ["1", "on", "true", "yes"] {
                 assert_eq!(val(key, on), Some("1"), "{key} {on}");
             }

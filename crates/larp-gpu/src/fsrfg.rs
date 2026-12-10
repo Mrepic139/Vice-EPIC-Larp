@@ -39,7 +39,7 @@
 //!
 //! AMD's own frame generation swap chain (`frame-interpolation-swap-chain.md`)
 //! can take the place of the layer's instead ([`wrap`], `LARP_FSR_FG_PROXY`;
-//! by default on AMD cards where FSR is the frame generation chosen): AMD's
+//! where asked for, until it is made the default on AMD cards): AMD's
 //! driver paces the pictures of that swap chain alone (Driver-Assisted Frame
 //! Pacing: RX 9000 cards, Adrenalin 26.10.1 or later, its swap chain 4.0.0
 //! or 3.1.6 and later raised to it by the driver, borderless or exclusive
@@ -302,13 +302,19 @@ fn proxy_switch() -> Switch {
     *ASKED.get_or_init(|| Switch::parse(std::env::var("LARP_FSR_FG_PROXY").ok().as_deref()))
 }
 
+/// Whether `auto` takes AMD's swap chain where it would fit (an AMD card
+/// under Windows with FSR chosen). Off until the swap chain has been seen
+/// working on players' cards: until then it is made only where asked for.
+const PROXY_BY_DEFAULT: bool = false;
+
 /// Whether AMD's swap chain takes the place of the layer's: where it was
-/// asked for (`1`); with `auto`, on an AMD card under Windows (not Wine)
-/// where FSR (AMD's runtime) is the frame generation chosen. Never with `0`,
-/// nor on another card unless asked for: there the layer shows and paces
-/// the pictures as before.
+/// asked for (`1`); with `auto` (unset), only where [`PROXY_BY_DEFAULT`]
+/// says so, and then on an AMD card under Windows (not Wine) where FSR
+/// (AMD's runtime) is the frame generation chosen. Never with `0`: there,
+/// as everywhere it is not asked for, the layer shows and paces the
+/// pictures as before.
 pub(crate) fn wants_proxy(switch: Switch, amd_card: bool, on_wine: bool, fsr_chosen: bool) -> bool {
-    switch.or(amd_card && !on_wine && fsr_chosen)
+    switch.or(PROXY_BY_DEFAULT && amd_card && !on_wine && fsr_chosen)
 }
 
 /// [`wants_proxy`] for this run.
@@ -1048,9 +1054,10 @@ mod tests {
     }
 
     #[test]
-    fn amd_swap_chain_by_default_only_on_amd_cards_under_windows_with_fsr_chosen() {
-        // auto: AMD card, Windows, FSR chosen.
-        assert!(wants_proxy(Switch::Auto, true, false, true));
+    fn amd_swap_chain_only_where_asked_for() {
+        // auto: off, even on an AMD card under Windows with FSR chosen, until
+        // it is made the default there.
+        assert_eq!(wants_proxy(Switch::Auto, true, false, true), PROXY_BY_DEFAULT);
         // Never by default on another card (NVIDIA keeps the layer's), under
         // Wine, or with another generator chosen.
         assert!(!wants_proxy(Switch::Auto, false, false, true));
