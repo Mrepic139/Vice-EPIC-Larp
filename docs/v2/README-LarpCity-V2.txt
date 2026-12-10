@@ -314,6 +314,22 @@ Saves: before every start the launcher copies the game's saves into
 save-backups\ beside them (newest 10 kept). Tools > Save backups has
 "Back up now", "Open backups" and the switch.
 
+Finding your saves: when this Larp folder's data\ has no saves, the
+launcher looks for them by itself on every fixed drive and in larp.exe's
+own folder (%LOCALAPPDATA%\larp\data): a folder holding folders named like
+5E1A2B3C with saves\ inside. It skips Windows, Program Files' system
+folders, the recycle bin and hidden folders, and only reads. The Play page
+then says "Hey, we found your saves" (where, which game, how many files,
+when they were last saved) with "Use these saves", or "Hey, we couldn't
+find your saves" with "Choose the folder myself" (the data folder, a
+5E1A2B3C folder or its saves folder) and "Search again". "Use these saves"
+backs up this folder's saves into save-backups\ first, then copies the
+found ones in; the originals stay where they are and nothing is deleted.
+"Not mine" hides a place for good (launcher.ini, [saves]). A search that
+found nothing is not repeated by itself for a day; Tools > Save backups >
+"Find my saves" runs one whenever you like. With saves here, the launcher
+only looks beside this folder, and offers newer saves it finds there.
+
 The old .bat launchers keep working: LarpCity.exe writes game-dir.txt too.
 In game: F11 GG Engine, F9 GG Mod, F10 settings, F2 overlay, F7 first person,
 Alt+Enter fullscreen.

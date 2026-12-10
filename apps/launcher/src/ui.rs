@@ -5,6 +5,7 @@
 
 mod pages;
 mod runspage;
+mod savebanner;
 mod theme;
 mod widgets;
 
@@ -118,6 +119,8 @@ pub struct App {
     /// of its own (none: not found, or not read yet).
     card_times: Arc<Mutex<Option<cardtimes::Found>>>,
     card_times_busy: Arc<AtomicBool>,
+    /// "Find my saves": the Play page's notice and its search (`savebanner`).
+    savefind: crate::savefind::Finder,
 }
 
 struct Moving {
@@ -205,12 +208,15 @@ impl App {
             compare_with: None,
             card_times: Arc::new(Mutex::new(None)),
             card_times_busy: Arc::new(AtomicBool::new(false)),
+            savefind: crate::savefind::Finder::default(),
         };
         if let Some((src, first)) = moved {
             app.start_moving(&cc.egui_ctx, src, first);
         }
         app.count_cache();
         app.read_card_times();
+        // No saves here (and none moved in above)? Look for them on every drive.
+        app.saves_at_start();
         // Nothing picked yet? Start sweeping the drives straight away, so a
         // suggestion is ready by the time the player looks at the Play page.
         if config::clean_path(&app.settings.game_dir).is_none() {
@@ -721,6 +727,7 @@ impl eframe::App for App {
         self.poll_moving(&ctx);
         self.follow_tool(&ctx);
         self.poll_detect(&ctx);
+        self.poll_saves(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         // The game writes to the launcher's pipes: closing the launcher under
