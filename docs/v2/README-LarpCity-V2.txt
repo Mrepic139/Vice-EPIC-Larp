@@ -113,6 +113,17 @@ sky drop, drop to ground, back to where you died, last vehicle, go back.
 Rows marked EXP aren't checked in game yet; mission skip, mission unlock
 and force save are marked N/A because the game has no native for them.
 
+Kerosene with LarpCity's fixes: this zip carries mods\Kerosene.asi, built
+from Kerosene's own source (MIT) with LarpCity's fixes; copying the zip over
+your Larp folder puts it in place of the release's (Menu Settings shows
+v0.10.1-alpha+LarpCity.1). Get Kerosene keeps it and still brings
+ViceHook.dll and the Kerosene folder. Fixed: Infinite Ammo and Refill All
+Ammo fill weapons they skipped (and say when the game took none); driving
+with WASD no longer stops after opening the menu (its old F5 key flipped
+larp's on-foot mode); Page Down teleports to the waypoint; Traffic and
+Pedestrian Density "None" now hold; changing model warns before the phone
+or shops break. Details: mods\Kerosene\LarpCity-fixes.txt.
+
 Saves: before every start the launcher copies the game's saves into
 save-backups\ beside them (newest 10 kept). Tools > Save backups has
 "Back up now", "Open backups" and the switch.

@@ -1,0 +1,438 @@
+diff --git a/src/bookmarks.cpp b/src/bookmarks.cpp
+index 436d94e..1829b04 100644
+--- a/src/bookmarks.cpp
++++ b/src/bookmarks.cpp
+@@ -212,3 +212,7 @@ int buildMenu() {
+ }
+ 
+ }  // namespace bookmarks
++
++namespace bookmarks {
++void toWaypoint() { waypoint(); }
++}  // namespace bookmarks
+diff --git a/src/core.h b/src/core.h
+index 9b0df68..1d74f8c 100644
+--- a/src/core.h
++++ b/src/core.h
+@@ -246,7 +246,7 @@ struct Settings {
+     bool showHints = true;      // footer key hints
+     bool pricedown = true;      // page titles in Pricedown (Kerosene\pricedown letter images)
+     std::string language = "en-US";  // locale file selected for the next plugin reload
+-    int keys[5] = {0, 0, 0, 0, 0}; // hotkeys by ui::Hotkey; 0: automatic (see hotkey())
++    int keys[6] = {};               // hotkeys by ui::Hotkey; 0: automatic (see hotkey())
+ };
+ extern Settings settings;
+ 
+@@ -256,7 +256,11 @@ extern Settings settings;
+ // the emulator uses can't be a hotkey; an automatic key that one you picked has moves to a spare one.
+ // Vodka uses F5-F10 (and is told apart from larp by vodka.exe, or vodka-launcher.exe beside an older larp.exe), so
+ // its automatic keys are F4 / F3 / F2 / F11 / F12.
+-enum class Hotkey : uint8_t { Menu, CleanMode, Ghost, Noclip, FirstPerson, Count };
++// LarpCity: larp also has F5 (force on-foot: Kerosene's F5 menu key flipped it, so WASD driving stopped, issues #39 and
++// #43) and F8 (vehicle camera), and LarpCity V2 F11 (GG Engine), so larp's automatic keys are F3 / Home / F4 / End /
++// F12. Teleport to Waypoint (waypoint_key, issue #78) is Page Down on every emulator.
++enum class Hotkey : uint8_t { Menu, CleanMode, Ghost, Noclip, FirstPerson, Waypoint, Count };
++static_assert(sizeof(Settings::keys) / sizeof(int) == size_t(Hotkey::Count), "a stored key per hotkey");
+ int hotkey(Hotkey h);                       // the key in effect
+ int autoHotkey(Hotkey h);                   // the automatic key on this emulator
+ const char* hotkeyLabel(Hotkey h);          // "Open / Close Menu"
+diff --git a/src/kerosene.h b/src/kerosene.h
+index 169a4e6..90c1973 100644
+--- a/src/kerosene.h
++++ b/src/kerosene.h
+@@ -324,6 +324,7 @@ void load();
+ void rememberSpot();  // call right before a teleport of the player: Undo Last Teleport comes back here
+ void undo();          // Undo Last Teleport
+ void forgetLastSpot();  // the teleport didn't happen after all (you were put back): drop its undo entry
++void toWaypoint();      // Teleport to Waypoint (its hotkey)
+ }  // namespace bookmarks
+ // Teleports that land you safely (teleport.cpp): you're held still while the spot's collision streams in, put on the
+ // ground (or the water surface), and watched for a moment in case you sink through. Everything that crosses the map
+diff --git a/src/main.cpp b/src/main.cpp
+index 22d0dac..db5d0ca 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -101,6 +101,9 @@ void uiMain() {
+                 ui::settings.cleanMode = !ui::settings.cleanMode;
+                 if (!ui::settings.cleanMode) util::notify("Clean recording mode off");
+             }
++            // Teleport to Waypoint in one key (issue #78): the same landing as the menu's.
++            if (ui::keyPressed(ui::hotkey(ui::Hotkey::Waypoint)) && !ui::textInputActive() && !ui::capturingKey())
++                bookmarks::toWaypoint();
+             models::validateSome(40);
+             game::learnRotationUnits();
+             game::trackAim(now);
+diff --git a/src/peds.cpp b/src/peds.cpp
+index 738e3d9..64d58f2 100644
+--- a/src/peds.cpp
++++ b/src/peds.cpp
+@@ -58,6 +58,8 @@ void becameNote(const std::string& label) {
+     const int n = looks::count(game::me());
+     if (n > 1) util::notify("You are now %s: %d looks in Wardrobe > Character Looks", label.c_str(), n);
+     else util::notify("You are now %s", label.c_str());
++    // Story systems look for your real character (issue #41): say so before the phone or a shop is opened.
++    util::notify("The phone, shops and missions need your own character: Peds > Restore Original Character first");
+ }
+ 
+ void become(uint64_t key, const std::string& label) {
+diff --git a/src/settings.cpp b/src/settings.cpp
+index 1d633da..6557972 100644
+--- a/src/settings.cpp
++++ b/src/settings.cpp
+@@ -109,10 +109,10 @@ void save() {
+         ini.set(ui::hotkeyIniKey(ui::Hotkey(i)), s.keys[i] ? ui::keyName(s.keys[i]) : std::string("auto"));
+     addons::writeSettings(ini);
+     ini.save(path(), "# Kerosene settings (written by the menu; safe to edit while the game is closed)\n"
+-                     "# Hotkeys (menu_key, clean_key, ghost_key, noclip_key, first_person_key): F1-F12, Home, End, Page Up, Page Down, Delete,\n"
+-                     "# Num *, Num /, Num -, Num +, Scroll Lock, Pause, or auto (F7/F8/F9/F11/F5; F6/F10/F9/F11/F5 under darner;\n"
+-                     "# F5/F8/F4/F11/F12 under larp; F4/F3/F2/F11/F12 under Vodka).\n"
+-                     "# Not the emulator's own keys: darner F1-F3/F7/F8, larp F6/F7/F9/F10 (and F2), Vodka F5-F10.\n");
++                     "# Hotkeys (menu_key, clean_key, ghost_key, noclip_key, first_person_key, waypoint_key): F1-F12, Home, End, Page Up,\n"
++                     "# Page Down, Delete, Num *, Num /, Num -, Num +, Scroll Lock, Pause, or auto (F7/F8/F9/F11/F5; F6/F10/F9/F11/F5 under\n"
++                     "# darner; F3/Home/F4/End/F12 under larp; F4/F3/F2/F11/F12 under Vodka; waypoint_key Page Down everywhere).\n"
++                     "# Not the emulator's own keys: darner F1-F3/F7/F8, larp F2/F5-F10 (LarpCity F11 too), Vodka F5-F10.\n");
+ }
+ 
+ int buildMenu() {
+@@ -246,19 +246,20 @@ int buildMenu() {
+                 });
+         }
+         m.action("Reset Hotkeys", "Back to automatic: F7 / F8 / F9 / F11 / F5 under VIctory, F6 / F10 / F9 / F11 / F5 under darner (it uses F7 and F8), "
+-                 "F5 / F8 / F4 / F11 / F12 under larp, and F4 / F3 / F2 / F11 / F12 under Vodka.", [] {
++                 "F3 / Home / F4 / End / F12 under larp, and F4 / F3 / F2 / F11 / F12 under Vodka; Teleport to Waypoint is Page Down.", [] {
+                 for (int& k : ui::settings.keys) k = 0;
+                 save();
+                 util::notify("Hotkeys reset: %s / %s / %s / %s / %s", ui::keyName(ui::hotkey(ui::Hotkey::Menu)).c_str(),
+                              ui::keyName(ui::hotkey(ui::Hotkey::CleanMode)).c_str(), ui::keyName(ui::hotkey(ui::Hotkey::Ghost)).c_str(),
+                              ui::keyName(ui::hotkey(ui::Hotkey::Noclip)).c_str(), ui::keyName(ui::hotkey(ui::Hotkey::FirstPerson)).c_str());
++                util::notify("Teleport to Waypoint: %s", ui::keyName(ui::hotkey(ui::Hotkey::Waypoint)).c_str());
+                 ui::refresh();
+             })
+             .info("Pad", "On a pad the menu opens with RB + d-pad left (R1 + left on PlayStation). Not changeable.",
+                   [] { return std::string("RB + Left"); })
+-            .info("Emulator", "The automatic keys depend on it: darner uses F1-F3, F7 and F8 for its own menus; larp F6 (mouse), "
+-                  "F7 (first person), F9 and F10 (GIMZZY's build F2 too); Vodka F5 to F10 (on foot, cursor, first person, camera, HUD, "
+-                  "menu). Those keys can't be hotkeys.",
++            .info("Emulator", "The automatic keys depend on it: darner uses F1-F3, F7 and F8 for its own menus; larp F5 (on foot), "
++                  "F6 (mouse), F7 (first person), F8 (vehicle camera), F9 and F10 (GIMZZY's build F2 too, LarpCity F11); Vodka F5 to "
++                  "F10 (on foot, cursor, first person, camera, HUD, menu). Those keys can't be hotkeys.",
+                   [] { return std::string(ui::layerName()); });
+     };
+ 
+diff --git a/src/ui.cpp b/src/ui.cpp
+index 2b516af..f91b5b4 100644
+--- a/src/ui.cpp
++++ b/src/ui.cpp
+@@ -477,20 +477,27 @@ const KeyName kKeyNames[] = {
+     {VK_END, "End"}, {VK_PRIOR, "Page Up"}, {VK_NEXT, "Page Down"}, {VK_DELETE, "Delete"}, {VK_MULTIPLY, "Num *"},
+     {VK_DIVIDE, "Num /"}, {VK_SUBTRACT, "Num -"}, {VK_ADD, "Num +"}, {VK_SCROLL, "Scroll Lock"}, {VK_PAUSE, "Pause"},
+ };
+-const char* const kHotkeyLabels[] = {"Open / Close Menu", "Clean Recording Mode", "Ghost Observer", "Noclip", "First Person"};
+-const char* const kHotkeyIni[] = {"menu_key", "clean_key", "ghost_key", "noclip_key", "first_person_key"};
+-const int kAutoVictory[] = {VK_F7, VK_F8, VK_F9, VK_F11, VK_F5};
+-const int kAutoDarner[] = {VK_F6, VK_F10, VK_F9, VK_F11, VK_F5};
++const char* const kHotkeyLabels[] = {"Open / Close Menu", "Clean Recording Mode", "Ghost Observer", "Noclip", "First Person",
++                                     "Teleport to Waypoint"};
++const char* const kHotkeyIni[] = {"menu_key", "clean_key", "ghost_key", "noclip_key", "first_person_key", "waypoint_key"};
++const int kAutoVictory[] = {VK_F7, VK_F8, VK_F9, VK_F11, VK_F5, VK_NEXT};
++const int kAutoDarner[] = {VK_F6, VK_F10, VK_F9, VK_F11, VK_F5, VK_NEXT};
+ // larp uses F6 (lets the mouse go, in its mouse-and-keyboard mode), F7 (its first-person view, since 4.3), F9 (its
+ // performance panel) and F10 (its settings menu); GIMZZY's build F2 (lets the mouse go). Read in larp-amd's source,
+ // 2026-12-06 (crates/larp-hle/src/modules/gameinput.rs, gameinput/mnk.rs; issue #5). F8 is only taken by larp's
+ // diagnostics builds.
+-const int kAutoLarp[] = {VK_F5, VK_F8, VK_F4, VK_F11, VK_F12};
++// LarpCity: larp since 1.3 also has F5 (force on-foot, read in larp's crates/larp-hle/src/modules/gameinput/mouse.rs):
++// Kerosene's F5 menu key flipped it at every open, which is why WASD driving stopped (issues #39, #43). F8 is its
++// vehicle camera auto-center and LarpCity V2's F11 its GG Engine menu. None of those, then; Home and End are free.
++const int kAutoLarp[] = {VK_F3, VK_HOME, VK_F4, VK_END, VK_F12, VK_NEXT};
+ // Vodka (skuza's fork of larp) uses F5 (force on-foot), F6 (cursor lock), F7 (first person), F8 (vehicle camera
+ // auto-center), F9 (performance HUD) and F10 (settings menu), plus [ and ] for aim sensitivity and Alt+Enter. Read in
+ // Vodka's source, 2026-12-09 (crates/larp-hle/src/modules/gameinput.rs, gameinput/mnk.rs, settings/menu.rs).
+ // Its default bindings.ini has no F1-F4, F11 or F12.
+-const int kAutoVodka[] = {VK_F4, VK_F3, VK_F2, VK_F11, VK_F12};
++const int kAutoVodka[] = {VK_F4, VK_F3, VK_F2, VK_F11, VK_F12, VK_NEXT};
++static_assert(sizeof(kHotkeyLabels) / sizeof(*kHotkeyLabels) == size_t(Hotkey::Count), "a label per hotkey");
++static_assert(sizeof(kHotkeyIni) / sizeof(*kHotkeyIni) == size_t(Hotkey::Count), "an ini key per hotkey");
++static_assert(sizeof(kAutoLarp) / sizeof(*kAutoLarp) == size_t(Hotkey::Count), "an automatic key per hotkey");
+ // Where an automatic hotkey goes when its key is taken (by a key you picked for another hotkey): the first free one.
+ const int kSpare[] = {VK_F5, VK_F4, VK_F12, VK_F11, VK_F8, VK_F3, VK_F6, VK_F9, VK_F7, VK_F10, VK_F1, VK_F2,
+                       VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_DELETE, VK_PAUSE, VK_SCROLL};
+@@ -525,6 +532,24 @@ Layer layer() {
+     return detected;
+ }
+ bool underDarner() { return layer() == Layer::Darner; }
++// LarpCity V2: larp with LarpCity.exe (its launcher) beside it. Its F11 opens the GG Engine menu.
++static bool larpCity() {
++    static const bool found = [] {
++        if (layer() != Layer::Larp) return false;
++        std::wstring path(32768, L'\0');
++        const DWORD length = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
++        if (length == 0 || length >= path.size()) return false;
++        path.resize(length);
++        const size_t slash = path.find_last_of(L"\\/");
++        const std::wstring folder = slash == std::wstring::npos ? std::wstring() : path.substr(0, slash + 1);
++        for (const wchar_t* name : {L"LarpCity.exe", L"..\\LarpCity.exe"}) {
++            const DWORD a = GetFileAttributesW((folder + name).c_str());
++            if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) return true;
++        }
++        return false;
++    }();
++    return found;
++}
+ const char* layerName() {
+     switch (layer()) {
+         case Layer::Darner: return "darner";
+@@ -560,9 +585,12 @@ bool reservedKey(int vk, std::string* who) {
+                       : vk == VK_F3 ? "darner's stats panel" : vk == VK_F7 ? "darner's hard GPU flush" : "darner's soft GPU flush";
+         return true;
+     }
+-    if (layer() == Layer::Larp && (vk == VK_F2 || vk == VK_F6 || vk == VK_F7 || vk == VK_F9 || vk == VK_F10)) {
+-        if (who) *who = vk == VK_F2 ? "the mouse release in GIMZZY's larp" : vk == VK_F6 ? "larp's mouse release"
+-                      : vk == VK_F7 ? "larp's first-person view" : vk == VK_F9 ? "larp's performance panel" : "larp's settings menu";
++    if (layer() == Layer::Larp && (vk == VK_F2 || vk == VK_F5 || vk == VK_F6 || vk == VK_F7 || vk == VK_F8 || vk == VK_F9 ||
++                                   vk == VK_F10 || (vk == VK_F11 && larpCity()))) {
++        if (who) *who = vk == VK_F2 ? "the mouse release in GIMZZY's larp" : vk == VK_F5 ? "larp's force on-foot toggle"
++                      : vk == VK_F6 ? "larp's mouse release" : vk == VK_F7 ? "larp's first-person view"
++                      : vk == VK_F8 ? "larp's vehicle camera" : vk == VK_F9 ? (larpCity() ? "LarpCity's GG Mod menu" : "larp's performance panel")
++                      : vk == VK_F11 ? "LarpCity's GG Engine menu" : "larp's settings menu";
+         return true;
+     }
+     return false;
+diff --git a/src/version.h b/src/version.h
+index 7ea5380..bce56e5 100644
+--- a/src/version.h
++++ b/src/version.h
+@@ -6,7 +6,7 @@
+ #define KEROSENE_VERSION_MINOR  10
+ #define KEROSENE_VERSION_PATCH  1
+ #define KEROSENE_VERSION_TAG    "alpha"          // "alpha", "beta", "rc1", "" for a release
+-#define KEROSENE_VERSION_STRING "0.10.1-alpha"
++#define KEROSENE_VERSION_STRING "0.10.1-alpha+LarpCity.1"  // LarpCity: Kerosene with LarpCity's fixes (mods/kerosene-larpcity)
+ 
+ // The one game build every address-free native id in this plugin was checked against.
+ #define KEROSENE_GAME_BUILD     1794606036u      // Xbox Series 1.0.2.1 (game_scarlett_master.exe PE timestamp)
+diff --git a/src/weapons.cpp b/src/weapons.cpp
+index d63f1fd..fd069b4 100644
+--- a/src/weapons.cpp
++++ b/src/weapons.cpp
+@@ -26,6 +26,7 @@
+ // Translations (0.10.0): weapon and category names in the selected language, by xuanwoa (github.com/xuanwoa, pull
+ // request #15).
+ #include "kerosene.h"
++#include <set>
+ 
+ #include "weapons_default.inc"
+ 
+@@ -110,21 +111,42 @@ const Weapon* find(uint32_t h) {
+     return nullptr;
+ }
+ 
+-void fillAmmo(const Ped& p, uint32_t w) {
+-    uint32_t ammo = WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON(p, w);
+-    if (!ammo) return;
+-    int mx = 0;
+-    vh::invoke<uint64_t>(0x85DF36CC23E9EDD3ull, p, &mx, w);  // GET_MAX_AMMO(ped, int*, weapon)
+-    if (mx <= 0) mx = 9999;
+-    WEAPON::SET_PED_AMMO_BY_TYPE(p, ammo, mx, 0);
+-}
+-
+ uint32_t currentWeapon(const Ped& p) {
+     alignas(16) uint64_t out[2] = {};
+     vh::invoke<uint64_t>(0x465FE2ABC5781BB4ull, p, out, 0, FALSE);  // GET_CURRENT_PED_WEAPON(ped, Hash*, int, bool)
+     return uint32_t(out[0]);
+ }
+ 
++// LarpCity: ammo that sticks. Up to 0.10.1 a weapon whose ammo type read 0 got nothing at all, a failed GET_MAX_AMMO
++// asked for 9999 (more than some weapons hold, which the game can refuse), and nothing checked that the game kept
++// it. Now: the weapon's type, else the type the game recommends for it; its max, else 9999, else 999; read back;
++// and for the weapon in your hands the game's own refill when none of that took. How each weapon was filled is
++// logged once, so Kerosene's log says what works in this game build.
++std::set<uint32_t> g_ammoLogged;
++
++bool fillAmmo(const Ped& p, uint32_t w) {
++    const char* how = nullptr;
++    bool recommended = false;
++    uint32_t type = WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON(p, w);
++    if (!type) { type = WEAPON::_GET_AMMO_RECOMMENDED_TYPE_FOR_WEAPON(w); recommended = type != 0; }
++    int mx = 0, have = 0, after = 0;
++    if (type) {
++        vh::invoke<uint64_t>(0x85DF36CC23E9EDD3ull, p, &mx, w);  // GET_MAX_AMMO(ped, int*, weapon)
++        have = WEAPON::GET_PED_AMMO_BY_TYPE(p, type);
++        if (mx > 0 && have >= mx) return true;  // already full (Infinite Ammo asks four times a second)
++        const auto set = [&](int want) {
++            WEAPON::SET_PED_AMMO_BY_TYPE(p, type, want, 0);
++            after = WEAPON::GET_PED_AMMO_BY_TYPE(p, type);
++            return after > have || after >= want;
++        };
++        if (mx > 0 ? set(mx) : (set(9999) || set(999))) how = recommended ? "the ammo type the game recommends" : "its ammo type";
++    }
++    if (!how && currentWeapon(p) == w && WEAPON::_REFILL_AMMO_IN_CURRENT_PED_WEAPON(p)) how = "the game's current-weapon refill";
++    if (g_ammoLogged.insert(w).second)
++        util::log("ammo %08X: %s (type %08X, max %d, had %d, now %d)", w, how ? how : "not filled", type, mx, have, after);
++    return how != nullptr;
++}
++
+ // On your body, what the wheel shows. IS_PED_CARRYING_WEAPON looks the weapon up in the carried set (RVA 0x1AEEA60,
+ // the same lookup SET_CURRENT_PED_WEAPON uses).
+ bool carried(const Ped& p, uint32_t w) { return WEAPON::IS_PED_CARRYING_WEAPON(p, w) != FALSE; }
+@@ -615,10 +637,14 @@ void buildLoadoutMenus() {
+     };
+ }
+ 
+-void refillAll() {
++// Every ammo type is filled (a weapon picked up later finds its ammo there); the count is of weapons you have.
++int refillAll() {
+     Ped p = game::me();
+-    for (const Weapon& w : g_all) fillAmmo(p, w.hash);
+-    WEAPON::_REFILL_AMMO_IN_CURRENT_PED_WEAPON(p);
++    int filled = 0;
++    for (const Weapon& w : g_all)
++        if (fillAmmo(p, w.hash) && has(p, w.hash)) ++filled;
++    if (WEAPON::_REFILL_AMMO_IN_CURRENT_PED_WEAPON(p) && !filled) filled = 1;
++    return filled;
+ }
+ 
+ // Camera ray: where the player's shot lands (the gameplay camera's line, as the crosshair is).
+@@ -785,10 +811,19 @@ int buildMenu() {
+     };
+ 
+     ui::get(ammo)
+-        .action("Refill All Ammo", "Max ammo for every weapon.", [] { validate(); refillAll(); util::notify("Ammo refilled"); })
++        .action("Refill All Ammo", "Max ammo for every weapon.", [] {
++            validate();
++            const int n = refillAll();
++            if (n > 0) util::notify("Ammo refilled (%d weapon%s)", n, n == 1 ? "" : "s");
++            else util::notify("The game didn't take the refill: Kerosene's log says which weapons");
++        })
+         .toggle("Infinite Ammo", &g_infAmmo, "Keeps the weapon in your hands full.")
+         .toggle("No Reload", &g_noReload, "Bottomless magazine.", [] {
+-            if (!g_noReload) WEAPON::SET_PED_INFINITE_AMMO_CLIP(game::me(), FALSE);
++            if (g_noReload) return;
++            WEAPON::SET_PED_INFINITE_AMMO_CLIP(game::me(), FALSE);
++            // You may have become another ped meanwhile: your story character's magazine goes back to normal too.
++            const Ped base = game::basePed();
++            if (base.valid() && base != game::me()) WEAPON::SET_PED_INFINITE_AMMO_CLIP(base, FALSE);
+         })
+         .action("Remove All Ammo", "Empties every weapon.", [] { WEAPON::_REMOVE_ALL_PED_AMMO(game::me()); });
+ 
+@@ -810,6 +845,7 @@ void tick(double now) {
+         g_nextAmmo = now + 0.25;
+         uint32_t w = currentWeapon(p);
+         if (w && w != kUnarmed) fillAmmo(p, w);
++        else if (!w) WEAPON::_REFILL_AMMO_IN_CURRENT_PED_WEAPON(p);  // the current weapon didn't read: the game's refill
+     }
+     if ((g_impact || g_oneHit) && now >= g_nextImpact && PED::IS_PED_SHOOTING(p)) {
+         g_nextImpact = now + 0.08;
+diff --git a/src/world.cpp b/src/world.cpp
+index 6e61772..0941571 100644
+--- a/src/world.cpp
++++ b/src/world.cpp
+@@ -179,6 +179,65 @@ Cleared clearArea(float r, int what, int hops, bool log = false) {
+     return out;
+ }
+ 
++// ---- Density "None" that holds (LarpCity; issue #52) ----
++// The density natives last one frame and Kerosene runs on about every other frame, so with None the game still made
++// cars and people on the frames between. Now, with None, the random population (population types 1-5, as storyMission
++// reads them) is removed every 2 s within 120 m. Never you or yours, your current or last vehicle, a story mission's
++// (type 7) or what you spawned; an unknown type is kept, so a build that reports other types loses nothing. Random
++// trains and boats are switched off while traffic is None, and back on after.
++double g_nextThin = 0;
++bool g_switchesOff = false;
++
++void trafficSwitches(bool on) {
++    VEHICLE::SET_RANDOM_TRAINS(on ? TRUE : FALSE);
++    VEHICLE::SET_RANDOM_BOATS(on ? TRUE : FALSE);
++    g_switchesOff = !on;
++}
++
++bool randomPopulation(const Entity& e) {
++    if (game::spawnedByKerosene(e)) return false;
++    const uint32_t t = ENTITY::GET_ENTITY_POPULATION_TYPE(e);
++    return t >= 1 && t <= 5;
++}
++
++void thinNone(bool peds, bool vehs) {
++    const Ped me = game::me();
++    if (!game::exists(me)) return;
++    const Vehicle mine = game::vehicle();
++    const Vehicle last = PLAYER::GET_PLAYERS_LAST_VEHICLE();
++    Area a = gather(120.f, 200, hopsFor(120.f) / 2);
++    static bool s_logged = false;  // once: what the population types were, so the log tells whether this can work
++    if (!s_logged && (a.peds.size() + a.vehs.size()) >= 4) {
++        s_logged = true;
++        std::vector<Entity> all(a.peds.begin(), a.peds.end());
++        all.insert(all.end(), a.vehs.begin(), a.vehs.end());
++        util::log("world: density None thins random population; %s", census(all).c_str());
++    }
++    std::vector<Ped> riders;  // people in a vehicle go with it (Traffic), never alone (Pedestrians)
++    for (Vehicle v : a.vehs) {
++        if (!game::exists(v)) continue;
++        std::vector<Ped> occ;
++        bool keep = v == mine || v == last || !randomPopulation(v);
++        for (int seat = -1; seat < 3; ++seat) {
++            const Ped o = VEHICLE::GET_PED_IN_VEHICLE_SEAT(v, seat);
++            if (!o.valid() || !game::exists(o)) continue;
++            riders.push_back(o);
++            occ.push_back(o);
++            keep = keep || yours(o, mine) || !randomPopulation(o);
++        }
++        if (!vehs || keep) continue;
++        for (Ped o : occ)
++            if (!PED::IS_PED_A_PLAYER(o)) game::deleteEntity(o);
++        game::deleteEntity(v);
++    }
++    if (peds)
++        for (Ped p : a.peds) {
++            if (!game::exists(p) || yours(p, mine) || !randomPopulation(p)) continue;
++            if (std::find(riders.begin(), riders.end(), p) != riders.end()) continue;
++            game::deleteEntity(p);
++        }
++}
++
+ void clearNow() {
+     const Cleared c = clearArea(kClearR[g_clearR], g_clearWhat, hopsFor(kClearR[g_clearR]), true);
+     std::string kept = c.kept ? util::fmt(", kept %d (yours or story mission)", c.kept) : std::string();
+@@ -276,6 +335,7 @@ void reset() {
+     stopRiot();
+     g_freeze = g_riot = g_flee = g_keepClear = false;
+     g_traffic = g_peds = 4;  // the density natives are per frame: not calling them hands density back to the game
++    if (g_switchesOff) trafficSwitches(true);
+     if (g_noCops) { g_noCops = false; PED::SET_CREATE_RANDOM_COPS(TRUE); }
+     if (g_gravity != 0) { g_gravity = 0; MISC::SET_GRAVITY_LEVEL(0); }
+     if (std::fabs(g_speed - 1.f) > 0.001f) { g_speed = 1.f; MISC::SET_TIME_SCALE(1.0f); }
+@@ -310,11 +370,13 @@ int buildWorld() {
+         .toggle("Riot Includes You", &g_riotPlayer, "Rioters may target you too.")
+         .list("Traffic Density", &g_traffic, names(kDensityNames),
+               "How many new cars the game creates (moving and parked), held every frame. Cars already there stay: use "
+-              "Clear Area. Above Normal the game may cap it.")
++              "Clear Area. None also removes the random cars the game slips in (within 120 m, every 2 s; never yours, a "
++              "mission's or what you spawned) and stops random trains and boats. Above Normal the game may cap it.")
+         .exp()
+         .list("Pedestrian Density", &g_peds, names(kDensityNames),
+               "How many new people the game creates (walking, ambient and scenario), held every frame. People already "
+-              "there stay: use Clear Area. Above Normal the game may cap it.")
++              "there stay: use Clear Area. None also removes the random people the game slips in (within 120 m, every "
++              "2 s; never yours or a mission's). Above Normal the game may cap it.")
+         .exp()
+         .toggle("Peds Flee From You", &g_flee, "Every ambient ped runs from you (held every frame).")
+         .exp()
+@@ -414,6 +476,18 @@ void tick(double now) {
+     if (g_flee) PLAYER::SET_ALL_RANDOM_PEDS_FLEE_THIS_FRAME(me);
+     static double s_nextCops = 0;  // a switch, not a per-frame native: held every 0.75 s in case a script turns it back
+     if (g_noCops && now >= s_nextCops) { s_nextCops = now + 0.75; PED::SET_CREATE_RANDOM_COPS(FALSE); }
++    // None that holds (thinNone above). The switches are held every 0.75 s, like No Cops, in case a script turns them back.
++    if (g_traffic == 0) {
++        VEHICLE::SET_DISABLE_RANDOM_TRAINS_THIS_FRAME(TRUE);
++        static double s_nextSwitches = 0;
++        if (!g_switchesOff || now >= s_nextSwitches) { s_nextSwitches = now + 0.75; trafficSwitches(false); }
++    } else if (g_switchesOff) {
++        trafficSwitches(true);
++    }
++    if ((g_traffic == 0 || g_peds == 0) && now >= g_nextThin) {
++        g_nextThin = now + 2.0;
++        thinNone(g_peds == 0, g_traffic == 0);
++    }
+     if (g_keepClear && now >= g_nextKeepClear) {
+         g_nextKeepClear = now + 1.5;
+         clearArea(kClearR[g_clearR], g_clearWhat, std::max(2, hopsFor(kClearR[g_clearR]) / 2));  // lighter: it repeats

@@ -494,10 +494,12 @@ Write-Output "Installed AMD FidelityFX SDK 2.4.0 in $To."
 pub const KEROSENE_VERSION: &str = "0.10.1-alpha";
 pub const KEROSENE_ZIP_SHA256: &str = "EAE4D5C6810EFA65087279B0241FBA6A45CDFAA9B43CEE0549D60D37D0FEF537";
 
-/// The hotkeys written to a new `Kerosene\settings.ini`: Kerosene's larp
-/// defaults (F5, F8, F11) are LarpCity V2's back-on-foot, vehicle camera and
-/// GG Engine keys, so these are the free ones (not F2, the overlay, nor F9,
-/// GG Mod, either). Never overwrites a file.
+/// The hotkeys written to a new `Kerosene\settings.ini`: Kerosene 0.10.1's
+/// larp defaults (F5, F8, F11) are LarpCity V2's back-on-foot, vehicle camera
+/// and GG Engine keys, so these are the free ones (not F2, the overlay, nor
+/// F9, GG Mod, either), the same as the automatic keys of LarpCity's fixed
+/// Kerosene (mods/kerosene-larpcity), whose Teleport to Waypoint key is Page
+/// Down. Never overwrites a file.
 pub const KEROSENE_SETTINGS: &str = "# Kerosene settings, first written by the LarpCity V2 launcher.\n\
 # LarpCity V2 keeps F2 (overlay), F5 (back on foot), F6 (free mouse), F7 (first person), F8 (vehicle camera),\n\
 # F9 (GG Mod), F10 (settings) and F11 (GG Engine), so Kerosene's hotkeys are moved to free keys here.\n\
@@ -505,12 +507,16 @@ menu_key=F3\n\
 clean_key=Home\n\
 ghost_key=F4\n\
 noclip_key=End\n\
-first_person_key=F12\n";
+first_person_key=F12\n\
+waypoint_key=Page Down\n";
 
 /// Downloads Kerosene's larp zip from its GitHub release into a temporary
 /// file, checks it, and extracts only `mods\` (ViceHook.dll, Kerosene.asi,
 /// Kerosene\) and the licences into `-To`, the Larp `mods` folder. Never the
-/// zip's `bin\xinput1_4.dll`: LarpCity V2 loads ViceHook itself.
+/// zip's `bin\xinput1_4.dll`: LarpCity V2 loads ViceHook itself. A
+/// Kerosene.asi with `Kerosene\LarpCity-fixes.txt` beside it is LarpCity's
+/// fixed build (shipped in the LarpCity zip): kept, not replaced by the
+/// release's.
 const KEROSENE_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$To)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -527,6 +533,8 @@ $Settings = @'
 '@
 New-Item -ItemType Directory -Force $To | Out-Null
 $root = [IO.Path]::GetFullPath($To).TrimEnd('\') + '\'
+# LarpCity's fixed Kerosene (its notes beside it) stays: the release's would undo the fixes.
+$keepFixed = (Test-Path (Join-Path $root 'Kerosene.asi')) -and (Test-Path (Join-Path $root 'Kerosene\LarpCity-fixes.txt'))
 Write-Output "Downloading Kerosene $version (larp) from its GitHub release (about 3 MB)..."
 $part = Join-Path ([IO.Path]::GetTempPath()) "larpcity-kerosene-$PID.zip.part"
 try {
@@ -548,6 +556,7 @@ try {
             if ($name.StartsWith('mods/')) { $rel = $name.Substring(5) }
             elseif ($name.StartsWith('licenses/')) { $rel = 'Kerosene/licenses/' + $name.Substring(9) }
             else { continue }
+            if ($keepFixed -and $rel -eq 'Kerosene.asi') { Write-Output "  Kerosene.asi: kept LarpCity's fixed build"; continue }
             $dest = [IO.Path]::GetFullPath((Join-Path $root $rel.Replace('/', '\')))
             if (-not $dest.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw "Unsafe path in the zip: $name" }
             New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
@@ -573,7 +582,7 @@ if (Test-Path $ini) {
     Write-Output "  Kept your Kerosene\settings.ini (menu key as you set it)."
 } else {
     [IO.File]::WriteAllText($ini, ($Settings.TrimEnd() -replace "`r?`n", "`r`n") + "`r`n")
-    Write-Output "  Wrote Kerosene\settings.ini: menu F3, clean mode Home, ghost F4, noclip End, first person F12."
+    Write-Output "  Wrote Kerosene\settings.ini: menu F3, clean mode Home, ghost F4, noclip End, first person F12, waypoint Page Down."
 }
 $loader = Join-Path (Split-Path $root.TrimEnd('\')) 'bin\xinput1_4.dll'
 if (Test-Path $loader) { Write-Output "  Note: bin\xinput1_4.dll is there. LarpCity V2 loads ViceHook itself; if that file came from a Kerosene zip, you can delete it." }
@@ -794,7 +803,23 @@ mod tests {
         assert!(s.contains("Remove-Item $tmp -Force; throw"));
         // The settings text sits inside a here-string whose closing line is intact.
         assert!(s.contains("menu_key=F3\nclean_key=Home"));
-        assert!(s.contains("first_person_key=F12\n'@\n"));
+        assert!(s.contains("first_person_key=F12\nwaypoint_key=Page Down\n'@\n"));
+    }
+
+    #[test]
+    fn get_kerosene_keeps_the_fixed_build_the_larpcity_zip_ships() {
+        // CI puts LarpCity's fixed Kerosene.asi in mods\ with its notes in
+        // mods\Kerosene\; Get Kerosene sees those notes and leaves that asi.
+        let ci = include_str!("../../../.github/workflows/ci.yml");
+        assert!(ci.contains("cp mods/kerosene-larpcity/build/Kerosene.asi dist/mods/"));
+        assert!(ci.contains("dist/mods/Kerosene/LarpCity-fixes.txt"));
+        let s = kerosene_script();
+        assert!(s.contains("Join-Path $root 'Kerosene\\LarpCity-fixes.txt'"));
+        let skip = s.find("if ($keepFixed -and $rel -eq 'Kerosene.asi')").expect("the fixed build is skipped");
+        let extract = s.find("ExtractToFile").expect("files are extracted");
+        assert!(skip < extract, "checked before anything is written");
+        // The release's ViceHook.dll still comes in, checked as before.
+        assert!(s.contains("'ViceHook.dll' = 'BECFED30"));
     }
 
     #[test]
@@ -806,7 +831,7 @@ mod tests {
             .filter_map(|l| l.split_once('='))
             .collect();
         let names: Vec<&str> = keys.iter().map(|(k, _)| *k).collect();
-        assert_eq!(names, ["menu_key", "clean_key", "ghost_key", "noclip_key", "first_person_key"]);
+        assert_eq!(names, ["menu_key", "clean_key", "ghost_key", "noclip_key", "first_person_key", "waypoint_key"]);
         for (k, v) in &keys {
             assert!(!taken.contains(v), "{k}={v} is one of LarpCity's keys");
         }
