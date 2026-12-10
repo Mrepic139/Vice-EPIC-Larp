@@ -468,6 +468,9 @@ fn end() {
     super::gameinput::shutdown();
     // Compiled host pipelines kept for the next run.
     larp_gpu::pipeline::save_pipeline_cache();
+    // The run's frame-time line (its 99th percentile, its lows) and the
+    // frame-time CSV, written before the process goes.
+    larp_core::frametimes::finish();
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

@@ -37,6 +37,14 @@ follows the cap and the game is offered 120 Hz and your display's refresh.
 The game was made for 30/60: if physics or animation act up, go back to 60.
 FSR frame generation (2x) on top gives smooth 120+ on an RX 9070.
 
+Your real numbers: every run's frame times are measured. When the game
+closes, the launcher shows "Last run" on the Play page: average fps, the
+99th-percentile frame time and the 1% low (plus about how many reach the
+screen with frame generation). logs\play.log has the full line ("frame times
+over the whole run": median, 95th / 99th / 99.9th, lows, long frames). For
+graphs, Graphics page -> Frame-time log writes every frame to
+logs\frametimes.csv.
+
 GG Engine (F11)
 ---------------
 Press F11 in game (or click both sticks on a controller) for the GG Engine

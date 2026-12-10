@@ -45,11 +45,61 @@ impl Phase {
     }
 }
 
+/// The start of larp's whole-run frame-time line
+/// (`larp_core::frametimes::LINE_START`).
+const FRAME_REPORT: &str = "frame times over the whole run";
+
+/// A run's frame-time figures, from larp's whole-run line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameReport {
+    pub average_fps: f64,
+    pub p99_ms: f64,
+    pub low1_fps: f64,
+    /// With frame generation: about how many frames a second reached the
+    /// screen.
+    pub on_screen_fps: Option<f64>,
+}
+
+impl FrameReport {
+    /// The figures in one line, as the Play page and the toast show them.
+    pub fn short(&self) -> String {
+        let mut text = format!(
+            "{:.1} fps average · 99th percentile {:.2} ms · 1% low {:.1} fps",
+            self.average_fps, self.p99_ms, self.low1_fps
+        );
+        if let Some(shown) = self.on_screen_fps {
+            text.push_str(&format!(" · about {shown:.0} fps on screen"));
+        }
+        text
+    }
+}
+
+/// The figures of larp's whole-run frame-time line, if `line` is one (with
+/// or without the log's own prefix).
+pub fn frame_report(line: &str) -> Option<FrameReport> {
+    let line = &line[line.find(FRAME_REPORT)?..];
+    let number = |key: &str| -> Option<f64> {
+        let rest = &line[line.find(key)? + key.len()..];
+        let end = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    };
+    Some(FrameReport {
+        average_fps: number("; average ")?,
+        p99_ms: number(", 99th ")?,
+        low1_fps: number("; 1% low ")?,
+        on_screen_fps: number(" for each: about "),
+    })
+}
+
 /// A game run's state, shared with the threads that follow it.
 pub struct Game {
     pub phase: Mutex<Phase>,
     pub lines: Mutex<VecDeque<String>>,
     pub log: Mutex<Option<PathBuf>>,
+    /// The run's latest frame-time figures larp logged.
+    report: Mutex<Option<FrameReport>>,
     child: Mutex<Option<Child>>,
     stop: Mutex<bool>,
 }
@@ -60,6 +110,7 @@ impl Default for Game {
             phase: Mutex::new(Phase::Idle),
             lines: Mutex::new(VecDeque::new()),
             log: Mutex::new(None),
+            report: Mutex::new(None),
             child: Mutex::new(None),
             stop: Mutex::new(false),
         }
@@ -80,7 +131,15 @@ impl Game {
         wake();
     }
 
+    /// The run's latest frame-time figures, once larp logged some.
+    pub fn report(&self) -> Option<FrameReport> {
+        *lock(&self.report)
+    }
+
     pub fn push(&self, line: String) {
+        if let Some(report) = frame_report(&line) {
+            *lock(&self.report) = Some(report);
+        }
         let mut lines = lock(&self.lines);
         if lines.len() >= KEPT_LINES {
             lines.pop_front();
@@ -123,6 +182,7 @@ pub fn start(game: Arc<Game>, layout: Layout, settings: Settings, wake: Wake) {
         return;
     }
     lock(&game.lines).clear();
+    *lock(&game.report) = None;
     *lock(&game.stop) = false;
     game.set(Phase::Preparing, &wake);
     std::thread::spawn(move || {
@@ -531,6 +591,51 @@ pub fn empty_dir(dir: &Path) -> (usize, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The line `larp_core::frametimes`'s own test holds: change both
+    /// together.
+    const SAMPLE: &str = "frame times over the whole run (the title's frames, from 10 s after the first): 12345 \
+                          frames in 98.2 s; average 125.7 fps (7.96 ms); median 7.90 ms, 95th percentile 9.10, 99th \
+                          11.40, 99.9th 18.25, longest 240.00; 1% low 84.1 fps, 0.1% low 51.3 fps; frames of 50 ms \
+                          or more 3, of 100 ms or more 1";
+
+    #[test]
+    fn larps_frame_report_line_is_read() {
+        let r = frame_report(SAMPLE).unwrap();
+        assert_eq!(
+            r,
+            FrameReport {
+                average_fps: 125.7,
+                p99_ms: 11.4,
+                low1_fps: 84.1,
+                on_screen_fps: None
+            }
+        );
+        // As play.log has it, after the log's own prefix.
+        let logged = format!("2026-12-10T12:00:00.123456Z  INFO larp_core::frametimes: {SAMPLE}");
+        assert_eq!(frame_report(&logged), Some(r));
+        let generated = format!("{SAMPLE}; frame generation shows 2 for each: about 251 fps on screen");
+        assert_eq!(frame_report(&generated).and_then(|r| r.on_screen_fps), Some(251.0));
+        assert_eq!(
+            r.short(),
+            "125.7 fps average · 99th percentile 11.40 ms · 1% low 84.1 fps"
+        );
+        assert!(frame_report(&generated).unwrap().short().ends_with(" · about 251 fps on screen"));
+        // Other lines, and a cut one, are not reports.
+        assert_eq!(frame_report("125.7 fps, 8.0 ms/frame (2.0 ms preparing)"), None);
+        assert_eq!(frame_report("frame times over the whole run: garbled"), None);
+    }
+
+    #[test]
+    fn the_run_keeps_its_latest_report() {
+        let g = Game::default();
+        assert_eq!(g.report(), None);
+        g.push(SAMPLE.into());
+        g.push("[launcher] larp.exe ended with code Some(0) after 1:38".into());
+        assert_eq!(g.report().map(|r| r.average_fps), Some(125.7));
+        g.push(SAMPLE.replace("average 125.7", "average 99.5"));
+        assert_eq!(g.report().map(|r| r.average_fps), Some(99.5));
+    }
 
     #[test]
     fn colour_codes_are_stripped() {

@@ -40,10 +40,33 @@ Vulkan rasterizer (lavapipe) and no GPU — it cannot produce a real FPS, and
 none is claimed. The pipeline is proven to admit and apply >60 / uncapped
 intervals; the frames themselves are yours to clock on the card.
 
-To capture it: in game press **F11** → Home tab has a live FPS sparkline and
-current/average read-out. Set the Graphics-page cap to 120, 240 or Uncapped
-(and FSR frame-gen 2x for the smooth 120+ path), then read the Home tab or
-your own overlay (Radeon's, RTSS). `logs\play.log` records the run.
+To capture it: set the Graphics-page cap to 120, 240 or Uncapped (and FSR
+frame-gen 2x for the smooth 120+ path), play, close the game. The launcher's
+Play page then shows **Last run**: average fps, 99th-percentile frame time and
+1 % low (and about how many frames reached the screen with frame
+generation). `logs\play.log` has the full `frame times over the whole run`
+line; the Graphics page **Frame-time log** (`LARP_FRAMETIMES=1`) also writes
+every frame to `logs\frametimes.csv` for graphs.
+
+## Frame-time report — what is proven
+
+`larp-core::frametimes` (host, 10/10): bins meet at their edges; fewer than
+100 frames give no figures; an even 120 fps run reads 120.0 fps and 8.333 ms
+at every percentile; percentiles take the nearest rank (990 × 8 ms + 10 ×
+33 ms → 99th 8.005 ms, 99.9th 33 ms; one more 33 ms frame moves the 99th to
+33 ms); lows are the mean of the slowest 1 % / 0.1 % across bins (the F9
+panel's definition); frames of a second or more keep their exact time; the
+run's own table driven with 30 s of 120 fps presents counts exactly the 2,399
+past the 10 s warm-up and logs its line at 15 s. The launcher (50/50) reads
+the same sample line, with the log's prefix and with frame generation, and
+keeps the latest report of a run. The layer glue (`host.rs`, `lifecycle.rs`,
+`overlay/perf.rs`) type-checks for Windows (`x86_64-pc-windows-gnu`, clippy
+clean on the lines touched); the full Windows build and tests run in CI.
+
+Cost, measured in a release build on the 2.1 GHz Xeon this was built on:
+counting a frame 17.8 ns; the whole per-frame entry, the 15 s summary
+included, 56.9 ns (0.0007 % of an 8.33 ms frame); a summary 71 µs, every
+15 s and at exit. On by default for that reason; the CSV is opt-in.
 
 ## AMD / RX 9070 (RDNA 4) — what is proven
 
@@ -63,8 +86,8 @@ on-hardware step.
 
 ## Full host + CI test tally
 
-Host (`x86_64-unknown-linux-gnu`): launcher 47/47, larp-core 39/39 (incl.
-pacing 2/2), larp-formats 64/0, larp-pe 14/0, larp-shader release 158/0 on
+Host (`x86_64-unknown-linux-gnu`): launcher 50/50, larp-core 49/49 (incl.
+pacing 2/2 and frametimes 10/10), larp-formats 64/0, larp-pe 14/0, larp-shader release 158/0 on
 real GCN/RDNA fixtures; launcher preview UI build clean; clippy clean.
 
 Green CI (`windows-latest`, `e9525afa`): full `cargo test --workspace` (incl.

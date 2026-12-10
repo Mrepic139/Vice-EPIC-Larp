@@ -30,12 +30,12 @@ pub fn classify(name: &str) -> Option<(String, bool)> {
     if lower.ends_with(".dll") || lower.ends_with(".asi") {
         return Some((name.to_owned(), true));
     }
-    if let Some(stem) = lower.strip_suffix(".off") {
-        if stem.ends_with(".dll") || stem.ends_with(".asi") {
-            // Keep the original case of the enabled name.
-            let enabled = &name[..name.len() - ".off".len()];
-            return Some((enabled.to_owned(), false));
-        }
+    if let Some(stem) = lower.strip_suffix(".off")
+        && (stem.ends_with(".dll") || stem.ends_with(".asi"))
+    {
+        // Keep the original case of the enabled name.
+        let enabled = &name[..name.len() - ".off".len()];
+        return Some((enabled.to_owned(), false));
     }
     None
 }
@@ -74,7 +74,7 @@ pub fn collect(folders: &[(PathBuf, Vec<String>)]) -> Vec<ModEntry> {
             }
         }
     }
-    out.sort_by(|a, b| a.display.to_ascii_lowercase().cmp(&b.display.to_ascii_lowercase()));
+    out.sort_by_key(|e| e.display.to_ascii_lowercase());
     out
 }
 

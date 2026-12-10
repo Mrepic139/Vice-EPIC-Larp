@@ -179,6 +179,11 @@ impl App {
         self.hero(ui);
         ui.add_space(18.0);
         self.stats_row(ui);
+        if !self.settings.last_report.is_empty() {
+            ui.add_space(10.0);
+            let text = format!("Last run: {}", self.settings.last_report);
+            widgets::icon_line(ui, Icon::Gauge, &text, ACCENT);
+        }
         ui.add_space(18.0);
 
         card(ui, Icon::Folder, "Game folder", |ui| {
@@ -698,6 +703,15 @@ impl App {
                 "Steadier frame times with frame generation, for a little latency.",
                 |ui| {
                     toggle(ui, &mut self.settings.even_pacing);
+                },
+            );
+            divider(ui);
+            setting(
+                ui,
+                "Frame-time log",
+                "Every frame's time in logs\\frametimes.csv, for graphs. The run's average, 99th percentile and 1% low show on the Play page either way.",
+                |ui| {
+                    toggle(ui, &mut self.settings.frametimes_csv);
                 },
             );
         });

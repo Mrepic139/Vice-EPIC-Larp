@@ -149,6 +149,9 @@ pub struct Settings {
     /// The GG Engine in-game mod menu (F11). On by default; off sets
     /// `LARP_GG=off` so the runtime leaves the menu and its input out.
     pub mod_menu: bool,
+    /// Every frame's time in `logs\frametimes.csv` (`LARP_FRAMETIMES=1`).
+    /// Off by default; the run's 99th percentile is logged either way.
+    pub frametimes_csv: bool,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -157,6 +160,9 @@ pub struct Settings {
     pub sessions: u32,
     /// When the last run ended, in seconds since 1970 (0: never).
     pub last_played: u64,
+    /// The last run's frame-time figures as the Play page shows them
+    /// (empty: none reported yet).
+    pub last_report: String,
     /// The window's place and size, `x,y,width,height` in points.
     pub window: String,
 }
@@ -186,10 +192,12 @@ impl Default for Settings {
             adaptive_triggers: true,
             minimize_while_playing: true,
             mod_menu: true,
+            frametimes_csv: false,
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
             last_played: 0,
+            last_report: String::new(),
             window: String::new(),
         }
     }
@@ -279,10 +287,12 @@ impl Settings {
                 "adaptive_triggers" => toggle(&mut s.adaptive_triggers),
                 "minimize_while_playing" => toggle(&mut s.minimize_while_playing),
                 "mod_menu" => toggle(&mut s.mod_menu),
+                "frametimes_csv" => toggle(&mut s.frametimes_csv),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
                 "last_played" => s.last_played = value.parse().unwrap_or(0),
+                "last_report" => s.last_report = value.to_owned(),
                 "window" if parse_window(value).is_some() => s.window = value.to_owned(),
                 _ => {}
             }
@@ -320,6 +330,7 @@ impl Settings {
         put("adaptive_triggers", flag(self.adaptive_triggers));
         put("minimize_while_playing", flag(self.minimize_while_playing));
         put("mod_menu", flag(self.mod_menu));
+        put("frametimes_csv", flag(self.frametimes_csv));
         for line in self
             .extra_env
             .lines()
@@ -335,6 +346,9 @@ impl Settings {
         put("play_seconds", &self.play_seconds.to_string());
         put("sessions", &self.sessions.to_string());
         put("last_played", &self.last_played.to_string());
+        if !self.last_report.is_empty() {
+            put("last_report", &self.last_report);
+        }
         if !self.window.is_empty() {
             put("window", &self.window);
         }
@@ -427,6 +441,11 @@ impl Settings {
         if !self.mod_menu {
             set("LARP_GG", "off");
             set("LARP_NO_MODS", "1");
+        }
+        // Every frame's time in logs\frametimes.csv; the whole run's line
+        // (average, 99th percentile, 1% low) is logged without it too.
+        if self.frametimes_csv {
+            set("LARP_FRAMETIMES", "1");
         }
         match self.controls.as_str() {
             "kbm" => {
@@ -778,6 +797,23 @@ mod tests {
             ..Settings::default()
         };
         assert!(!Settings::parse(&s.to_ini()).mod_menu);
+    }
+
+    #[test]
+    fn the_frame_time_csv_is_off_by_default_and_the_last_report_is_kept() {
+        let off = Settings::default().environment(&layout());
+        assert_eq!(get(&off, "LARP_FRAMETIMES"), None);
+        let s = Settings {
+            frametimes_csv: true,
+            last_report: "125.7 fps average · 99th percentile 11.40 ms · 1% low 84.1 fps".into(),
+            ..Settings::default()
+        };
+        assert_eq!(get(&s.environment(&layout()), "LARP_FRAMETIMES"), Some("1"));
+        let back = Settings::parse(&s.to_ini());
+        assert!(back.frametimes_csv);
+        assert_eq!(back.last_report, s.last_report);
+        // No report yet: no line for it.
+        assert!(!Settings::default().to_ini().contains("last_report"));
     }
 
     #[test]

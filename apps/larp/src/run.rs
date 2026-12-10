@@ -319,6 +319,8 @@ pub fn run(
         .join()
         .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
     drop(_title_watchdog);
+    // The run's frame-time line, when the title ends by returning.
+    larp_core::frametimes::finish();
     println!("title exited with {code}");
     Ok(())
 }

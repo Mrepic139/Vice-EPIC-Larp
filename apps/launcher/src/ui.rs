@@ -90,11 +90,10 @@ pub struct App {
     window_now: Option<[f32; 4]>,
     started_at: Option<std::time::Instant>,
     /// Auto-detect: the candidates found (None until a sweep finishes), the
-    /// sweep's busy flag, when it started, and whether its result has been
-    /// acted on (so a found folder is filled in and announced only once).
+    /// sweep's busy flag, and whether its result has been acted on (so a
+    /// found folder is filled in and announced only once).
     detected: Arc<Mutex<Option<Vec<Candidate>>>>,
     detect_busy: Arc<AtomicBool>,
-    detect_at: f64,
     detect_seen: bool,
     /// Directories read so far by the running sweep, for a live count.
     detect_progress: Arc<std::sync::atomic::AtomicUsize>,
@@ -165,7 +164,6 @@ impl App {
             started_at: None,
             detected: Arc::new(Mutex::new(None)),
             detect_busy: Arc::new(AtomicBool::new(false)),
-            detect_at: f64::NEG_INFINITY,
             detect_seen: false,
             detect_progress: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             mods: Vec::new(),
@@ -438,10 +436,17 @@ impl App {
             }
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
+            // The run's frame times as larp last logged them (its average,
+            // 99th percentile and 1% low), kept for the Play page.
+            let report = self.game.report().map(|r| r.short());
+            if let Some(text) = &report {
+                self.settings.last_report = text.clone();
+            }
             match &phase {
-                Phase::Ended { code: Some(0), .. } => {
-                    self.toast(ctx, Icon::Check, GOOD, "Game closed. See you soon.");
-                }
+                Phase::Ended { code: Some(0), .. } => match report {
+                    Some(text) => self.toast(ctx, Icon::Check, GOOD, format!("Game closed. {text}")),
+                    None => self.toast(ctx, Icon::Check, GOOD, "Game closed. See you soon."),
+                },
                 Phase::Ended { zip: Some(_), .. } => {
                     self.show_output = true;
                     self.toast(ctx, Icon::Warn, WARN, "The game ended with an error: logs zipped");
