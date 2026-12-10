@@ -1271,6 +1271,7 @@ impl HostHeap {
                 null_view(self.cpu(index as u32));
                 self.null_kind[index].store(NULL_KIND_DEFAULT_SRV, std::sync::atomic::Ordering::Relaxed);
                 self.keep(index as u32, None);
+                self.set_shift(index as u32, 0);
                 n[1] += 1;
             }
             n[0] += 1;
@@ -1301,7 +1302,12 @@ impl HostHeap {
     }
 
     /// Makes host slot `index` null again, as it is before its view is
-    /// made: a null view of the kind it held.
+    /// made: a null view of the kind it held, with no shift. A shift left
+    /// behind would keep [`larp_shader::emit::SHIFT_STRUCTURE`] on a slot
+    /// that no longer shows a structure: the shadow-ray replacements trace
+    /// a slot by that mark alone, and AMD's walk of a null view as a
+    /// structure faults (as that mark's own fix, iceboerg00/larp-amd
+    /// 1a4d2dc5; Androtim/MiniXS 0c335c9).
     fn unmake(&self, index: u32) {
         let Some(slot) = self.made.get(index as usize) else {
             return;
@@ -1323,6 +1329,7 @@ impl HostHeap {
             }
         }
         self.keep(index, None);
+        self.set_shift(index, 0);
     }
 
     /// The title slots that hold buffer views.
@@ -5510,5 +5517,30 @@ mod tests {
             assert!(buffer_view_ok(DXGI_FORMAT_R32_TYPELESS, 0, 16, 0, true, 4096, uav));
             assert!(buffer_view_ok(DXGI_FORMAT_UNKNOWN, 0, 16, 16, false, 4096, uav));
         }
+    }
+
+    #[test]
+    fn a_structure_mark_goes_when_the_slot_shows_something_else_or_nothing() {
+        // The shift a slot's making (or `HostHeap::unmake`) writes reaches the card's table
+        // even when the slot held the structure mark: the shadow-ray replacements trace a
+        // slot only while it reads `SHIFT_STRUCTURE` (Androtim/MiniXS 0c335c9).
+        let mut table = vec![0u32; 8];
+        let held = (0..8).map(|_| std::sync::atomic::AtomicU8::new(0)).collect();
+        let shifts = Shifts { card: table.as_mut_ptr(), held };
+        // SAFETY: inside the table, which outlives `shifts`.
+        let at = |i: usize| unsafe { shifts.card.add(i).read_volatile() };
+        let mark = larp_shader::emit::SHIFT_STRUCTURE;
+        write_shift(Some(&shifts), 3, mark);
+        assert_eq!(at(3), mark);
+        // A raw view's shift in its place, then the structure again.
+        write_shift(Some(&shifts), 3, 4);
+        assert_eq!(at(3), 4);
+        write_shift(Some(&shifts), 3, mark);
+        assert_eq!(at(3), mark);
+        // Made null: no shift, so no mark.
+        write_shift(Some(&shifts), 3, 0);
+        assert_eq!(at(3), 0);
+        // Its neighbours were never touched.
+        assert!((0..8).filter(|&i| i != 3).all(|i| at(i) == 0));
     }
 }
