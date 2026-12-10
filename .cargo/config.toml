@@ -3,3 +3,7 @@
 # layer asks for none, and on Windows their set-up loads every module's
 # symbols through DbgHelp and changes `_NT_SYMBOL_PATH`.
 TRACY_CLIENT_SYS_CXXFLAGS = "-DTRACY_NO_CALLSTACK"
+# libdeflate (`libdeflate-sys`, DirectStorage's zlib) compiles C11 atomics
+# in some releases; MSVC only exposes them in C11 mode. Harmless for the
+# other C sources built with `cc`.
+CFLAGS_x86_64_pc_windows_msvc = "/std:c11"

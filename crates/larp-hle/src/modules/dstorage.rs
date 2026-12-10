@@ -35,6 +35,7 @@ use larp_formats::bcpack::{self, Tables};
 use larp_gpu::mips::Destination;
 
 mod destinations;
+mod inflate_fast;
 mod stats;
 mod store;
 
@@ -1538,13 +1539,19 @@ fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out
 
 /// Inflates a zlib stream into `out`, returning the bytes written. A stream
 /// that ends short of `out` passes: the title's chunks fill it exactly, and
-/// nothing says that is required.
+/// nothing says that is required. libdeflate goes first ([`inflate_fast`]);
+/// anything it does not take whole goes through zlib-rs.
 fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     let _zone = larp_tracy::zone!("dstorage: inflate");
-    stats::timed(Phase::Inflate, || inflate_into(source, out))
+    stats::timed(Phase::Inflate, || match inflate_fast::inflate(source, out) {
+        Some(n) => Ok(n),
+        None => inflate_zlib_rs(source, out),
+    })
 }
 
-fn inflate_into(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
+/// [`inflate`] through zlib-rs: the decoder a chunk ends in when libdeflate
+/// does not take it.
+fn inflate_zlib_rs(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     thread_local! {
         static INFLATE: std::cell::RefCell<zlib_rs::Inflate> =
             std::cell::RefCell::new(zlib_rs::Inflate::new(true, 15));
