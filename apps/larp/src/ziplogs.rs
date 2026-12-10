@@ -685,6 +685,13 @@ pub fn run() -> Result<()> {
         &pipeline_dirs(env.as_deref(), setting.as_deref(), cache.as_deref(), root),
     );
 
+    // Nothing found: say so, rather than write an empty ZIP and call it the
+    // logs ("No log files found yet." then "Logs zipped (1 KB)").
+    if entries.is_empty() {
+        println!("No log files found yet: nothing to zip.");
+        return Ok(());
+    }
+
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -697,9 +704,6 @@ pub fn run() -> Result<()> {
 
     for (name, _) in &entries {
         println!("in the zip: {name}");
-    }
-    if entries.is_empty() {
-        println!("No log files found yet.");
     }
     let kb = fs::metadata(&zip_path)
         .map_or(0, |m| m.len())
