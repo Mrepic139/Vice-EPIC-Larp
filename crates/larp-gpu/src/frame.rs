@@ -113,6 +113,22 @@ fn faster_interval(asked: Option<Rate>) -> Option<Duration> {
     }
 }
 
+/// The title's frame-rate cap now, in frames a second, for AMD Anti-Lag 2's
+/// limiter (`crate::antilag`): the cap [`asked_rate`] gives (`LARP_FRAME_RATE`
+/// folded in), 0 when uncapped or before the settings apply, as the SDK's
+/// `maxFPS` 0 turns the limiter off. The most the title aims for, not the
+/// rate a frame happened to take.
+pub fn target_fps() -> u32 {
+    target_fps_of(asked_rate())
+}
+
+fn target_fps_of(asked: Option<Rate>) -> u32 {
+    match asked {
+        Some(Rate::Fps(fps)) => fps,
+        Some(Rate::Uncut) | None => 0,
+    }
+}
+
 /// The clock's interval for a requested one. The title still requests a
 /// 60 Hz device clock with a higher setting; requests for longer intervals,
 /// such as a 30 Hz sequence, are kept.
@@ -318,6 +334,15 @@ pub(crate) extern "system" fn statistics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_fps_is_the_cap_asked_for_and_zero_without_one() {
+        assert_eq!(target_fps_of(Some(Rate::Fps(30))), 30);
+        assert_eq!(target_fps_of(Some(Rate::Fps(144))), 144);
+        // No cap, or none applied yet: the limiter is off.
+        assert_eq!(target_fps_of(Some(Rate::Uncut)), 0);
+        assert_eq!(target_fps_of(None), 0);
+    }
 
     #[test]
     fn faster_caps_replace_the_sixty_hertz_interval_and_keep_longer_ones() {
