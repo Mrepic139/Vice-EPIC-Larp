@@ -79,6 +79,11 @@ Also new:
   the half-frame step its pictures are queued at (it used a third), and
   at 3x and 4x the pictures of a frame are evenly spaced again (the merge
   had bunched them, with a long gap before the next frame).
+- Less CPU work a frame, from the newest upstream speed-ups: repeated
+  barriers in one call are sent once, a host-copy refresh no longer scans
+  every held range, table words take 4 bytes of scratch memory instead of
+  256, and the audio convolution uses AVX2 where the CPU has it. None of
+  them changes the shaders, so there is no extra recompile.
 
 Over 60 fps
 -----------
