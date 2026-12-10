@@ -99,6 +99,22 @@
 //   coordinates. Where two components tie in magnitude the face may differ.
 // - The order of the wave sums: the console adds by DPP rows, here each host wave adds its 32 lanes and
 //   then the two are added (the translation's order).
+//
+// Values that are not finite: departures from the console, none of which changes a finite result (after
+// Androtim/MiniXS, from larpcity/larp #637; that change's clamps of finite values, its light-word bounds and its
+// LDS key are not taken).
+// - meet_sums leaves out of its sums and its count a lane whose S or T is not finite, so one such sample does
+//   not make the wave's averages NaN. store_slices stores nothing for a count of 0 (every lane left out), and an
+//   average that is still not finite as S = 0, T = 1.
+// - store_slices starts at slice max(lo, 0): a store below slice 0 is past the volume and dropped either way,
+//   and the loop no longer passes through those slices (some 2^31 of them for a lo of -inf made an integer).
+// - setup takes log2 of max(fogt, 0): a negative or NaN fogt (the console's NaN) gives -inf, and the sun
+//   colour's coordinate exp2(fogt / 4) is then 0. slice_of takes log2 of max(x, 1e-30): an x of 0 or below
+//   gives a slice below 0, not stored (above), where -inf or NaN gave the driver's integer.
+// - light_one adds a light to the lane's in-scatter only where the sum stays finite: a light whose in-scatter is
+//   not finite (a zero length or distance under rsqrt or rcp) is left out of that sample.
+// - The outputs: an in-scatter (table 1 +0x180) that is not finite is stored as 0, a transmittance (+0x160)
+//   that is not finite as 1 (with its dither).
 
 #include "view_heap_layout.hlsli"
 
@@ -356,9 +372,10 @@ struct Sums { float3 S; float3 T; uint n; };
 Sums meet_sums(bool act, float3 S, float3 T)
 {
     uint m = meet_begin();
-    float sx = WaveActiveSum(act ? S.x : 0.0f), sy = WaveActiveSum(act ? S.y : 0.0f), sz = WaveActiveSum(act ? S.z : 0.0f);
-    float tx = WaveActiveSum(act ? T.x : 0.0f), ty = WaveActiveSum(act ? T.y : 0.0f), tz = WaveActiveSum(act ? T.z : 0.0f);
-    uint n = WaveActiveCountBits(act);
+    bool ok = act && all(isfinite(S)) && all(isfinite(T));        // a sample not finite is left out (header)
+    float sx = WaveActiveSum(ok ? S.x : 0.0f), sy = WaveActiveSum(ok ? S.y : 0.0f), sz = WaveActiveSum(ok ? S.z : 0.0f);
+    float tx = WaveActiveSum(ok ? T.x : 0.0f), ty = WaveActiveSum(ok ? T.y : 0.0f), tz = WaveActiveSum(ok ? T.z : 0.0f);
+    uint n = WaveActiveCountBits(ok);
     if (WaveIsFirstLane()) {
         g_meet[m][wave_id][0] = asuint(sx); g_meet[m][wave_id][1] = asuint(sy); g_meet[m][wave_id][2] = asuint(sz);
         g_meet[m][wave_id][3] = asuint(tx); g_meet[m][wave_id][4] = asuint(ty); g_meet[m][wave_id][5] = asuint(tz);
@@ -490,7 +507,7 @@ Setup setup(uint lx, uint ly, uint3 gid)
     k.sun_dir = float3(raw_kf(a180, 0xecu), raw_kf(a180, 0xf0u), raw_kf(a180, 0xf4u));
     float s10c8 = cbv_f(b1c0, 0xc8u);
     P float fogt = lmul(asfloat(0xb903126fu), s10c8);             // 0x44c
-    fogt = log2(fogt);                                            // 0x46c
+    fogt = log2(max(fogt, 0.0f));                                 // 0x46c; max: header
     P float ml = rsqrt(m2);                                       // 0x470
     P float gph = clamp(k.sun_dir.z, asfloat(0x38d1b717u), 1.0f); // 0x474
     fogt = lmul(0.25f, fogt);                                     // 0x480
@@ -1680,9 +1697,8 @@ void light_one(uint L)
         og = lmul(og, q);
         P float hx = lmul(fx, att);
         og = lmul(asfloat(0x3da2f983u), og);
-        acc.x = mad(hx, og, acc.x);                               // 0x3d0c
-        acc.y = mad(hy, og, acc.y);
-        acc.z = mad(hz, og, acc.z);
+        float3 na = float3(mad(hx, og, acc.x), mad(hy, og, acc.y), mad(hz, og, acc.z));   // 0x3d0c
+        if (all(isfinite(na))) acc = na;                          // header
     }
 }
 
@@ -1695,7 +1711,7 @@ int slice_of(float t)
     P float k = lmul(asfloat(0x42880000u), d250);
     P float x = sat(lmul(t, r));
     x = mad(x, d254, 1.0f);
-    x = log2(x);
+    x = log2(max(x, 1e-30f));                                     // max: header
     x = lmul(k, x);
     return int(x);
 }
@@ -1704,13 +1720,15 @@ int slice_of(float t)
 void store_slices(int lo, int hi1, float3 sumS, float3 sumT, uint count, uint fx, uint fy)
 {
     int top = min(hi1 + 1, 67);
-    if (lo > top) return;
+    int z = max(lo, 0);                                           // header: values that are not finite
+    if (z > top || count == 0u) return;
     P float r = rcp_c(float(count));
     P float3 aS = float3(lmul(sumS.x, r), lmul(sumS.y, r), lmul(sumS.z, r));
     P float3 aT = float3(lmul(sumT.x, r), lmul(sumT.y, r), lmul(sumT.z, r));
+    aS = select(isfinite(aS), aS, 0.0f);
+    aT = select(isfinite(aT), aT, 1.0f);
     RWTexture3D<float4> v120 = ResourceDescriptorHeap[sB_120];
     RWTexture3D<float4> v140 = ResourceDescriptorHeap[sB_140];
-    int z = lo;
     for (;;) {                                                    // at most 68 slices
         v120[uint3(fx, fy, uint(z))] = float4(aS, 0.0f);
         v140[uint3(fx, fy, uint(z))] = float4(aT, 0.0f);
@@ -2263,11 +2281,13 @@ void run_copy(bool inc, uint lx, uint ly)
         P float ix = lmul(a120_4, S.x);
         P float iy = lmul(a120_4, S.y);
         P float iz = lmul(a120_4, S.z);
-        P float tx = mad(asfloat(0x3a800000u), dd, T.x);
-        P float ty = mad(asfloat(0x3a800000u), dd, T.y);
-        P float tz = mad(asfloat(0x3a800000u), dd, T.z);
+        float3 Tf = select(isfinite(T), T, 1.0f);                 // header: values that are not finite
+        P float tx = mad(asfloat(0x3a800000u), dd, Tf.x);
+        P float ty = mad(asfloat(0x3a800000u), dd, Tf.y);
+        P float tz = mad(asfloat(0x3a800000u), dd, Tf.z);
         bool none = 0.0f == m3;
-        o180[uint2(K.px, K.py)] = float4(ix, iy, iz, 0.0f);      // 0x4b64
+        float3 io = float3(ix, iy, iz);
+        o180[uint2(K.px, K.py)] = float4(select(isfinite(io), io, 0.0f), 0.0f);   // 0x4b64
         o160[uint2(K.px, K.py)] = float4(none ? 0.0f : tx, none ? 0.0f : ty, none ? 0.0f : tz, 1.0f);   // 0x4b6c
     }
 }
