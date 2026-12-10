@@ -174,6 +174,11 @@ static LIVE: AtomicBool = AtomicBool::new(false);
 /// subsystem init 0.0, and its per-frame consumer divides by it, so
 /// [`lod_scale_once`] puts the asked value back.
 static LOD_WANT: AtomicU32 = AtomicU32::new(0);
+/// The option the hold of the world LOD scale follows: the menu's "Object
+/// detail distance" (the file's `lod_scale` before #2309 renamed it; the
+/// hold kept watching the old key, so the title's LOD start-up took the
+/// asked value back to 1.0 every run).
+const LOD_KEY: &str = "object_detail_distance";
 /// Where the title keeps that scale in the image (the table's global; `0`
 /// until `apps/larp` `hooks.rs` `lod_scale` installed it).
 static LOD_SCALE_AT: AtomicUsize = AtomicUsize::new(0);
@@ -1293,7 +1298,7 @@ pub unsafe fn applying(block: *mut u8) {
     let mut ours = Vec::new();
     let mut own = Vec::new();
     for o in &mut s.opts {
-        if o.def.key == "lod_scale" {
+        if o.def.key == LOD_KEY {
             lod_want(o.written());
         }
         // SAFETY: the caller's block.
@@ -1492,9 +1497,20 @@ mod tests {
     use larp_game::settings::{BLOCK_SIZE, SETTINGS, Setting, Target, size_of};
 
     use super::{
-        Opt, Pick, State, applying, env, env_values, file, get, legacy_ui_size, lod_hold, lod_say,
-        menu, parse, put, state,
+        LOD_KEY, Opt, Pick, State, applying, env, env_values, file, get, legacy_ui_size, lod_hold,
+        lod_say, menu, parse, put, state,
     };
+
+    /// The hold of the world LOD scale follows a key the menu has: the old
+    /// `lod_scale` is read as it, and nothing is named `lod_scale` any more,
+    /// so a rename can no longer leave the hold watching nothing.
+    #[test]
+    fn the_lod_hold_follows_the_object_detail_distance_option() {
+        let setting = SETTINGS.iter().find(|s| s.key == LOD_KEY).expect("the LOD option is in the menu");
+        assert!(matches!(setting.target, Target::Field { at: 0x524, .. }), "{:?}", setting.target);
+        assert_eq!(larp_game::settings::renamed_key("lod_scale"), Some(LOD_KEY));
+        assert!(SETTINGS.iter().all(|s| s.key != "lod_scale"));
+    }
 
     #[test]
     fn output_size_parses_exact_and_shorthand_presets() {
