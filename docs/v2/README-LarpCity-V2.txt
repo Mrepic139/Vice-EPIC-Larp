@@ -65,10 +65,27 @@ settings would cost quality for nothing. A run that compiled many shaders
 (the first after an update, or a new driver) says so: its stutters are the
 compiles, which the next run finds cached.
 To find what causes a stutter, Graphics page -> "Where frame time goes (one
-run)": the next run writes the card's time by kind of work (copies,
-streaming, frame generation, waits) into logs\play.log, then the switch
-turns itself off. It costs a few fps while on, so use it to find stutter,
-not to measure fps; send play.log from that run.
+run)" (or "Time the next run" on the Runs page): the next run writes the
+card's time by kind of work (copies, streaming, frame generation, waits)
+into logs\play.log, then the switch turns itself off. The Runs page shows
+the heaviest kinds as bars, with a line on what each one is. It costs a few
+fps while on, so use it to find stutter, not to measure fps; send play.log
+(or Copy report) from that run.
+
+Comparing runs: the launcher keeps your last eight runs on its Runs page
+(Ctrl+2), each with its figures, how long you played, and the switches it
+started with (the frame-rate cap, upscaler and frame generation, and F10
+switches such as Submit ahead). Compare runs puts the latest beside the
+run before it, or any kept run you pick: every figure with its change,
+green when better (more fps, a higher 1% low, a lower 99th percentile) and
+red when worse, and the switches that differ ("Submit ahead: off -> on").
+A change under 1% is the usual wobble between two runs. It also says when
+two runs are not a fair comparison: a run that compiled many shaders, a
+"Where frame time goes" run, or a different frame-rate cap. For a fair A/B
+test, change one switch at a time and play the same stretch for a few
+minutes, after a first run has cached the shaders. Copy report puts the two
+runs, the switches that differ and where the frame time goes on the
+clipboard as plain text, to paste in a message when you ask for help.
 
 Smooth at speed (driving or flying fast): streamed textures are now
 unpacked on a thread of V2's own instead of the game's, and the process
@@ -119,9 +136,9 @@ thread starts its next frame sooner. Upstream measured about 2% more fps
 and a quarter fewer frames over 35 ms where the CPU is the limit, and the
 worst frame 94 -> 58 ms where the card is (NVIDIA, frame generation off;
 not yet tried with frame generation or on AMD). Try a run with it on and
-one off, and compare Last run in the launcher. Turning it, or either AMD
-frame generation switch, on or off no longer makes the next start
-re-check every pipeline. No recompile.
+one off, and compare the two on the launcher's Runs page. Turning it, or
+either AMD frame generation switch, on or off no longer makes the next
+start re-check every pipeline. No recompile.
 
 Faster shaders on AMD (one recompile): on Radeon cards under Windows, the
 shader translator now drops buffer checks it can prove change nothing,
@@ -156,7 +173,7 @@ next start):
   26.10.1 or later). It needs borderless or exclusive full screen, VSync
   off, and an fps inside your monitor's FreeSync range. If it fails, V2
   paces the frames itself and says so in play.log.
-Try one at a time and compare the launcher's Last run line.
+Try one at a time and compare the runs on the launcher's Runs page.
 
 Ray tracing
 -----------
