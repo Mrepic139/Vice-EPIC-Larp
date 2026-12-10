@@ -17906,6 +17906,15 @@ impl Host {
             .map_or(0, |d| d.DedicatedVideoMemory as u64)
     }
 
+    /// The host adapter's PCI vendor and device id, if the adapter can say
+    /// (iceboerg00/larp-amd a8ec6b5a).
+    pub(crate) fn adapter_ids(&self) -> Option<(u32, u32)> {
+        self.adapter
+            .as_ref()
+            .and_then(|a| unsafe { a.GetDesc1() }.ok())
+            .map(|d| (d.VendorId, d.DeviceId))
+    }
+
     /// Whether the host GPU adapter is an AMD GPU (`VendorId == 0x1002`).
     pub(crate) fn is_amd(&self) -> bool {
         self.adapter

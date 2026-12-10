@@ -2972,12 +2972,76 @@ fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
     is_amd && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_GLASS_PREPASS))
 }
 
+/// Mesh program at whose `DispatchMesh` AMD's RX 9000 driver loses the device
+/// (page fault, 0x887A0006): every GPU crash record with breadcrumbs from an
+/// RX 9000 card that stopped at one of two programs stopped at this one or at
+/// [`AMD_MESH_ASKED`] (larp-amd #65 on an RX 9060 XT, at the gun shop; the
+/// zoom-in at the bachelor party). Left out by default on an RX 9000 card
+/// ([`amd_leave_out`]). From iceboerg00/larp-amd a8ec6b5a.
+const AMD_MESH_RX9000: &str = "06a8af4c912176a2";
+
+/// The other mesh program such records stopped at (larp-amd #68 on an RX 9070
+/// XT). Fewer reports: left out only when `LARP_AMD_LEAVE_OUT` names it.
+const AMD_MESH_ASKED: &str = "4cc64e0e379e2541";
+
+/// The programs `LARP_AMD_LEAVE_OUT` leaves out on an AMD card: unset or
+/// `default`, [`AMD_MESH_RX9000`] on an RX 9000 card and none on others; `off`
+/// (or `0`, `none`), none; else a list of `default`, `on` (or `1`: that
+/// program on any AMD card) and 16-digit hashes, as `default,4cc64e0e379e2541`.
+/// A list without `default` replaces it.
+fn amd_leave_out_list(value: Option<&str>, rx9000: bool) -> Vec<String> {
+    let value = value.map(str::trim).filter(|v| !v.is_empty()).unwrap_or("default");
+    if matches!(value.to_ascii_lowercase().as_str(), "off" | "0" | "none") {
+        return Vec::new();
+    }
+    let mut list = Vec::new();
+    for token in value.split(',').map(|t| t.trim().to_ascii_lowercase()) {
+        let add = match token.as_str() {
+            "default" if rx9000 => AMD_MESH_RX9000.to_owned(),
+            "default" => continue,
+            "on" | "1" => AMD_MESH_RX9000.to_owned(),
+            h if h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()) => token,
+            _ => continue,
+        };
+        if !list.contains(&add) {
+            list.push(add);
+        }
+    }
+    list
+}
+
+/// [`amd_leave_out_list`] for this host: none on a card that is not AMD's. An
+/// RX 9000 card is known by its PCI device id ([`crate::amdgen`]), not its driver.
+fn amd_leave_out() -> &'static [String] {
+    static HASHES: OnceLock<Vec<String>> = OnceLock::new();
+    HASHES.get_or_init(|| match crate::host::host().and_then(|h| h.adapter_ids()) {
+        Some((0x1002, device)) => {
+            let rx9000 = crate::amdgen::generation(device) == Some(crate::amdgen::AmdGen::Rdna4);
+            let list = amd_leave_out_list(std::env::var("LARP_AMD_LEAVE_OUT").ok().as_deref(), rx9000);
+            if !list.is_empty() {
+                tracing::info!(programs = ?list, "AMD: these programs' pipelines are left out (LARP_AMD_LEAVE_OUT=off draws them)");
+            }
+            list
+        }
+        _ => Vec::new(),
+    })
+}
+
 fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     if !leave_out().is_empty() && shaders.iter().any(|s| leave_out().contains(&s.hash)) {
         return Some("named in LARP_LEAVE_OUT");
     }
     if amd_glass_left_out(shaders) {
         return Some("AMD amdxc64 breakable-glass prepass crash workaround (LARP_AMD_GLASS_PREPASS=1 keeps it)");
+    }
+    if let Some(s) = shaders.iter().find(|s| amd_leave_out().iter().any(|h| s.hash.eq_ignore_ascii_case(h))) {
+        return Some(if s.hash.eq_ignore_ascii_case(AMD_MESH_RX9000) {
+            "AMD RX 9000: the driver loses the device at this mesh program's dispatch (LARP_AMD_LEAVE_OUT=off draws it)"
+        } else if s.hash.eq_ignore_ascii_case(AMD_MESH_ASKED) {
+            "AMD: named in LARP_AMD_LEAVE_OUT (mesh program of a second RX 9000 crash record)"
+        } else {
+            "AMD: named in LARP_AMD_LEAVE_OUT"
+        });
     }
     None
 }
@@ -3489,6 +3553,20 @@ fn flushed(queued: u64, waited: Duration, limit: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rx9000_mesh_program_is_left_out_by_default_only_on_rx9000() {
+        assert_eq!(amd_leave_out_list(None, true), [AMD_MESH_RX9000]);
+        assert!(amd_leave_out_list(None, false).is_empty());
+        assert!(amd_leave_out_list(Some("off"), true).is_empty());
+        assert!(amd_leave_out_list(Some(" 0 "), true).is_empty());
+        assert_eq!(amd_leave_out_list(Some("on"), false), [AMD_MESH_RX9000]);
+        assert_eq!(
+            amd_leave_out_list(Some("default, 4CC64E0E379E2541, junk"), true),
+            [AMD_MESH_RX9000, AMD_MESH_ASKED]
+        );
+        assert_eq!(amd_leave_out_list(Some(AMD_MESH_ASKED), true), [AMD_MESH_ASKED], "a list without default replaces it");
+    }
 
     #[test]
     fn the_world_load_marks_at_most_its_cap_and_none_when_commit_is_low() {
