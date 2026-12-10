@@ -3,7 +3,8 @@
 //! A worker takes work off the title's and the submission's threads: the mip
 //! textures made ahead of their copies (`crate::mips`, larp-mip-textures),
 //! the mip handles' copies recorded ahead of the submission (`crate::host`,
-//! larp-mip-recorder).
+//! larp-mip-recorder), a drain's slots made while the submission sends the
+//! rest ahead of its lists (`crate::host`, larp-drain-mirrors).
 //! The system may refuse a thread (a quota, or a machine short of memory),
 //! and work queued for a worker that never runs would be held for the rest
 //! of the run. So whether the thread runs is kept, and each caller does its

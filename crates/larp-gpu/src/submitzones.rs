@@ -245,6 +245,9 @@ pub(crate) static DRAIN_COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic
 /// microseconds.
 pub(crate) static DRAIN_LINGER: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 pub(crate) static DRAIN_MIRRORS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+/// Microseconds the submission waited for the slots made aside
+/// (`crate::host` `mirrors_made`, `larp-drain-mirrors`).
+pub(crate) static DRAIN_MIRRORS_WAITED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Microseconds in each part of `texture_send` since the last line.
 static TEXTURE_US: [std::sync::atomic::AtomicU64; TEXTURE_PARTS] =
@@ -272,7 +275,8 @@ pub(crate) fn texture_report(frames: f64) {
          made, its close and execute {:.2}, {:.0} copies a frame, {:.0} of them card copies, {:.0} recorded ahead), \
          letting go {:.2}, slots made again {:.2}), the texture events' drain {:.2} ({:.1} host textures made, {:.0} \
          copies a frame; {:.0} slots kept on released textures, {:.2} ms; {:.0} slots made again from its events' \
-         records, {:.2} ms), slots made again that were due {:.2}, slots of released textures made null {:.2}",
+         records, {:.2} ms, aside, waited for {:.2} ms), slots made again that were due {:.2}, slots of released \
+         textures made null {:.2}",
         t[TEXTURE_MIPS],
         t[TEXTURE_LOOK],
         t[TEXTURE_MIPS_AHEAD],
@@ -292,6 +296,7 @@ pub(crate) fn texture_report(frames: f64) {
         DRAIN_LINGER[1].swap(0, Relaxed) as f64 / 1e3 / frames,
         DRAIN_MIRRORS[0].swap(0, Relaxed) as f64 / frames,
         DRAIN_MIRRORS[1].swap(0, Relaxed) as f64 / 1e3 / frames,
+        DRAIN_MIRRORS_WAITED.swap(0, Relaxed) as f64 / 1e3 / frames,
         t[TEXTURE_DUE],
         t[TEXTURE_LINGERED]
     );
