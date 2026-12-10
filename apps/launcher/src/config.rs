@@ -148,6 +148,14 @@ pub struct Settings {
     pub minimize_while_playing: bool,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
+    /// Seconds played through the launcher, all runs together.
+    pub play_seconds: u64,
+    /// Runs started through the launcher.
+    pub sessions: u32,
+    /// When the last run ended, in seconds since 1970 (0: never).
+    pub last_played: u64,
+    /// The window's place and size, `x,y,width,height` in points.
+    pub window: String,
 }
 
 impl Default for Settings {
@@ -175,6 +183,10 @@ impl Default for Settings {
             adaptive_triggers: true,
             minimize_while_playing: true,
             extra_env: String::new(),
+            play_seconds: 0,
+            sessions: 0,
+            last_played: 0,
+            window: String::new(),
         }
     }
 }
@@ -189,6 +201,19 @@ fn parse_flag(v: &str) -> Option<bool> {
         "0" | "off" | "false" | "no" => Some(false),
         _ => None,
     }
+}
+
+/// `x,y,width,height`, with a size a window could have.
+fn parse_window(v: &str) -> Option<[f32; 4]> {
+    let mut n = v.split(',').map(|p| p.trim().parse::<f32>().ok());
+    let r = [n.next()??, n.next()??, n.next()??, n.next()??];
+    let sane = n.next().is_none()
+        && r.iter().all(|v| v.is_finite())
+        && (-10_000.0..10_000.0).contains(&r[0])
+        && (-10_000.0..10_000.0).contains(&r[1])
+        && (640.0..10_000.0).contains(&r[2])
+        && (480.0..10_000.0).contains(&r[3]);
+    sane.then_some(r)
 }
 
 /// A value kept only if it is one of `choices` (an edited file cannot hand
@@ -250,6 +275,10 @@ impl Settings {
                 "adaptive_triggers" => toggle(&mut s.adaptive_triggers),
                 "minimize_while_playing" => toggle(&mut s.minimize_while_playing),
                 "env" => extra.push(value.to_owned()),
+                "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
+                "sessions" => s.sessions = value.parse().unwrap_or(0),
+                "last_played" => s.last_played = value.parse().unwrap_or(0),
+                "window" if parse_window(value).is_some() => s.window = value.to_owned(),
                 _ => {}
             }
         }
@@ -293,7 +322,22 @@ impl Settings {
         {
             put("env", line);
         }
+        out.push_str("\n[stats]\n");
+        let mut put = |k: &str, v: &str| {
+            let _ = writeln!(out, "{k}={v}");
+        };
+        put("play_seconds", &self.play_seconds.to_string());
+        put("sessions", &self.sessions.to_string());
+        put("last_played", &self.last_played.to_string());
+        if !self.window.is_empty() {
+            put("window", &self.window);
+        }
         out
+    }
+
+    /// The window's place and size kept from the last run, if it is sane.
+    pub fn window_rect(&self) -> Option<[f32; 4]> {
+        parse_window(&self.window)
     }
 
     /// The game's executable, from the folder kept (or an executable picked
@@ -549,10 +593,26 @@ mod tests {
             hdr: true,
             skip_intro: false,
             extra_env: "LARP_FOO=1\nLARP_BAR=two words".into(),
+            play_seconds: 7_380,
+            sessions: 4,
+            last_played: 1_796_774_399,
+            window: "120,80,1180,780".into(),
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.to_ini()), s);
+        assert_eq!(s.window_rect(), Some([120.0, 80.0, 1180.0, 780.0]));
         assert_eq!(Settings::parse(""), Settings::default());
+    }
+
+    #[test]
+    fn a_window_place_that_could_not_be_a_window_is_dropped() {
+        for bad in ["1,2,3", "0,0,100,100", "0,0,1200,800,9", "a,b,c,d", "0,0,inf,800"] {
+            let s = Settings::parse(&format!("window={bad}\n"));
+            assert_eq!(s.window, "", "{bad}");
+            assert_eq!(s.window_rect(), None, "{bad}");
+        }
+        let s = Settings::parse("window=-1600, 40, 1280, 800\n");
+        assert_eq!(s.window_rect(), Some([-1600.0, 40.0, 1280.0, 800.0]));
     }
 
     #[test]
