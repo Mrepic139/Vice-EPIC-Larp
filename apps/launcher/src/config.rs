@@ -123,7 +123,7 @@ pub fn label(choices: &[Choice], value: &str) -> String {
 }
 
 /// What the launcher keeps between starts.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub game_dir: String,
     pub console: String,
@@ -170,6 +170,9 @@ pub struct Settings {
     /// The last run's frame-time figures as the Play page shows them
     /// (empty: none reported yet).
     pub last_report: String,
+    /// The last runs' figures and switches, the newest last
+    /// ([`crate::runs::KEPT`] at most).
+    pub runs: Vec<crate::runs::Run>,
     /// The window's place and size, `x,y,width,height` in points.
     pub window: String,
 }
@@ -207,6 +210,7 @@ impl Default for Settings {
             sessions: 0,
             last_played: 0,
             last_report: String::new(),
+            runs: Vec::new(),
             window: String::new(),
         }
     }
@@ -304,11 +308,28 @@ impl Settings {
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
                 "last_played" => s.last_played = value.parse().unwrap_or(0),
                 "last_report" => s.last_report = value.to_owned(),
+                "run" => s.runs.extend(crate::runs::Run::parse_line(value)),
                 "window" if parse_window(value).is_some() => s.window = value.to_owned(),
                 _ => {}
             }
         }
         s.extra_env = extra.join("\n");
+        let extra = s.runs.len().saturating_sub(crate::runs::KEPT);
+        s.runs.drain(..extra);
+        // A file from before the runs were kept has the last one's line
+        // alone: its figures become the first run kept (its switches were
+        // not), so the next run has one to be compared with.
+        if s.runs.is_empty()
+            && let Some(report) = crate::run::parse_short(&s.last_report)
+        {
+            s.runs.push(crate::runs::Run {
+                number: s.sessions,
+                ended: s.last_played,
+                seconds: 0,
+                report,
+                switches: Vec::new(),
+            });
+        }
         s
     }
 
@@ -364,6 +385,12 @@ impl Settings {
         }
         if !self.window.is_empty() {
             put("window", &self.window);
+        }
+        if !self.runs.is_empty() {
+            out.push_str("\n[runs]\n");
+            for run in &self.runs {
+                let _ = writeln!(out, "run={}", run.to_line());
+            }
         }
         out
     }
@@ -832,6 +859,68 @@ mod tests {
         assert_eq!(back.last_report, s.last_report);
         // No report yet: no line for it.
         assert!(!Settings::default().to_ini().contains("last_report"));
+    }
+
+    fn kept_run(number: u32, average: f64) -> crate::runs::Run {
+        crate::runs::Run {
+            number,
+            ended: 1_796_000_000 + u64::from(number),
+            seconds: 600,
+            report: crate::run::FrameReport {
+                average_fps: average,
+                p99_ms: 9.5,
+                low1_fps: 70.25,
+                on_screen_fps: Some(2.0 * average),
+                compiled: Some(12),
+                card_busy: Some(88.0),
+                card_at_limit: Some(41.0),
+            },
+            switches: vec![("submit_ahead".into(), "on".into()), ("frame_rate".into(), "uncap".into())],
+        }
+    }
+
+    #[test]
+    fn the_runs_survive_the_file_and_only_the_newest_eight_are_kept() {
+        let s = Settings {
+            last_report: "125.7 fps average · 99th percentile 11.40 ms · 1% low 84.1 fps".into(),
+            runs: (1..=3).map(|n| kept_run(n, 100.0 + f64::from(n) / 10.0)).collect(),
+            ..Settings::default()
+        };
+        let text = s.to_ini();
+        assert!(text.contains("\n[runs]\nrun=n=1|"), "{text}");
+        assert_eq!(Settings::parse(&text), s);
+        // No runs: no section.
+        assert!(!Settings::default().to_ini().contains("[runs]"));
+        // A file edited to hold more keeps the newest; a broken line is skipped.
+        let mut text = String::new();
+        for n in 1..=10 {
+            text.push_str(&format!("run={}\n", kept_run(n, 60.0).to_line()));
+        }
+        text.push_str("run=fps=1|garbled\nrun=\n");
+        let back = Settings::parse(&text);
+        let numbers: Vec<u32> = back.runs.iter().map(|r| r.number).collect();
+        assert_eq!(numbers, [3, 4, 5, 6, 7, 8, 9, 10]);
+    }
+
+    #[test]
+    fn an_older_file_with_only_the_last_report_keeps_it_as_a_run() {
+        let old = "[launcher]\ngame_dir=D:\\G\n[stats]\nsessions=7\nlast_played=1796774399\n\
+                   last_report=125.7 fps average · 99th percentile 11.40 ms · 1% low 84.1 fps · about 251 fps on screen · card busy 82%\n";
+        let s = Settings::parse(old);
+        assert_eq!(s.last_report, "125.7 fps average · 99th percentile 11.40 ms · 1% low 84.1 fps · about 251 fps on screen · card busy 82%");
+        assert_eq!(s.runs.len(), 1);
+        let run = &s.runs[0];
+        assert_eq!((run.number, run.ended, run.seconds), (7, 1_796_774_399, 0));
+        assert_eq!(
+            (run.report.average_fps, run.report.p99_ms, run.report.low1_fps, run.report.on_screen_fps, run.report.card_busy),
+            (125.7, 11.4, 84.1, Some(251.0), Some(82.0))
+        );
+        assert!(run.switches.is_empty());
+        // Written again, it stays the one run.
+        assert_eq!(Settings::parse(&s.to_ini()).runs, s.runs);
+        // A last report that is not the launcher's line still loads and shows as it is.
+        let odd = Settings::parse("last_report=something else\n");
+        assert_eq!((odd.last_report.as_str(), odd.runs.len()), ("something else", 0));
     }
 
     #[test]

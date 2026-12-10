@@ -111,6 +111,48 @@ impl FrameReport {
     }
 }
 
+/// The figures back from a line [`FrameReport::short`] wrote: what an older
+/// `launcher.ini` kept of its last run (`last_report`), before the runs were
+/// kept whole. The share of seconds at the card's limit is not in it.
+pub fn parse_short(text: &str) -> Option<FrameReport> {
+    let number = |text: &str| -> Option<f64> {
+        let text = text.trim();
+        let end = text
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(text.len());
+        text[..end].parse().ok().filter(|v: &f64| v.is_finite())
+    };
+    let (mut average, mut p99, mut low) = (None, None, None);
+    let mut report = FrameReport {
+        average_fps: 0.0,
+        p99_ms: 0.0,
+        low1_fps: 0.0,
+        on_screen_fps: None,
+        compiled: None,
+        card_busy: None,
+        card_at_limit: None,
+    };
+    for part in text.split(" · ") {
+        if let Some(v) = part.strip_suffix(" fps average") {
+            average = number(v);
+        } else if let Some(v) = part.strip_prefix("99th percentile ") {
+            p99 = number(v);
+        } else if let Some(v) = part.strip_prefix("1% low ") {
+            low = number(v);
+        } else if let Some(v) = part.strip_prefix("about ").filter(|p| p.ends_with(" fps on screen")) {
+            report.on_screen_fps = number(v);
+        } else if let Some((n, _)) = part.split_once(" shaders compiled this run") {
+            report.compiled = number(n).map(|n| n as u64);
+        } else if let Some(at) = part.find("busy ") {
+            report.card_busy = number(&part[at + "busy ".len()..]);
+        }
+    }
+    report.average_fps = average?;
+    report.p99_ms = p99?;
+    report.low1_fps = low?;
+    Some(report)
+}
+
 /// The figures of larp's whole-run frame-time line, if `line` is one (with
 /// or without the log's own prefix).
 pub fn frame_report(line: &str) -> Option<FrameReport> {
@@ -697,6 +739,33 @@ mod tests {
         // Other lines, and a cut one, are not reports.
         assert_eq!(frame_report("125.7 fps, 8.0 ms/frame (2.0 ms preparing)"), None);
         assert_eq!(frame_report("frame times over the whole run: garbled"), None);
+    }
+
+    #[test]
+    fn a_short_line_gives_its_figures_back() {
+        let full = frame_report(&format!(
+            "{SAMPLE}; frame generation shows 2 for each: about 251 fps on screen; pipelines compiled during the run 3412; card busy 97% on average, at its limit in 88% of seconds"
+        ))
+        .unwrap();
+        let back = parse_short(&full.short()).unwrap();
+        assert_eq!(
+            back,
+            FrameReport {
+                card_at_limit: None,
+                ..full
+            }
+        );
+        for busy in [(58, 3), (82, 30)] {
+            let r = frame_report(&format!("{SAMPLE}; card busy {}% on average, at its limit in {}% of seconds", busy.0, busy.1))
+                .unwrap();
+            assert_eq!(parse_short(&r.short()).and_then(|r| r.card_busy), Some(f64::from(busy.0)));
+        }
+        let plain = frame_report(SAMPLE).unwrap();
+        assert_eq!(parse_short(&plain.short()), Some(plain));
+        // Not one of its lines, or one cut short: nothing.
+        assert_eq!(parse_short(""), None);
+        assert_eq!(parse_short("125.7 fps average · 99th percentile 11.40 ms"), None);
+        assert_eq!(parse_short("garbled · text"), None);
     }
 
     #[test]

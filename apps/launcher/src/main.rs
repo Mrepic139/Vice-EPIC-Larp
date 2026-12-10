@@ -7,6 +7,7 @@
 // Off Windows only the settings and launch logic build, for their tests.
 #![cfg_attr(not(windows), allow(dead_code, unused_mut, unused_imports))]
 
+mod cardtimes;
 mod config;
 mod detect;
 mod fmt;
@@ -15,6 +16,7 @@ mod gpu;
 mod migrate;
 mod ready;
 mod run;
+mod runs;
 mod saves;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
