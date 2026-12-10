@@ -672,6 +672,9 @@ impl App {
             p.circle_filled(r.center(), 5.0, dot);
             ui.add_space(6.0);
             ui.vertical(|ui| {
+                // Clear of the play button; a long reason (a path) is cut
+                // to one line here and shown whole on hover.
+                ui.set_max_width((ui.available_width() - 214.0 - 36.0).max(160.0));
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(status).font(semibold(15.5)).color(TEXT));
                 let detail = match &phase {
@@ -689,7 +692,7 @@ impl App {
                         frame_rate_words(&self.settings.frame_rate)
                     ),
                 };
-                ui.label(egui::RichText::new(detail).font(regular(12.5)).color(WEAK));
+                ui.add(egui::Label::new(egui::RichText::new(detail).font(regular(12.5)).color(WEAK)).truncate());
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 match &phase {

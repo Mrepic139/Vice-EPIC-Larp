@@ -176,7 +176,11 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
             game.push(format!("[setup] {line}"));
         }
         if code != Some(0) {
-            return Err("The console could not be picked by the card. Choose Series X or Series S on the Play page.".into());
+            // larp says why it stopped (a folder that is not the install, an
+            // unreadable config); only with no reason is the card the guess.
+            return Err(setup_error(&out).unwrap_or_else(|| {
+                "The console could not be picked by the card. Choose Series X or Series S on the Play page.".into()
+            }));
         }
     }
     if *lock(&game.stop) {
@@ -296,6 +300,29 @@ fn follow(
 }
 
 /// A line without terminal colour codes (`ESC [ ... m`).
+/// The reason in an anyhow report `larp setup` printed: the `Error:` line,
+/// and the first cause under `Caused by:` (numbered when there are more).
+fn setup_error(out: &str) -> Option<String> {
+    let out = strip_ansi(out);
+    let mut lines = out.lines().map(str::trim);
+    let head = lines.find_map(|l| l.strip_prefix("Error:"))?.trim().to_owned();
+    if head.is_empty() {
+        return None;
+    }
+    let cause = lines
+        .skip_while(|l| *l != "Caused by:")
+        .skip(1)
+        .find(|l| !l.is_empty())
+        .map(|l| match l.split_once(": ") {
+            Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest,
+            _ => l,
+        });
+    Some(match cause {
+        Some(cause) => format!("{head}: {cause}"),
+        None => head,
+    })
+}
+
 pub fn strip_ansi(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
@@ -512,6 +539,24 @@ mod tests {
             " INFO larp: ok"
         );
         assert_eq!(strip_ansi("plain"), "plain");
+    }
+
+    #[test]
+    fn a_failed_setup_names_larps_reason() {
+        // As larp.exe printed it for a folder that is not the install.
+        let out = "D3D12 runtime: asking Windows for SDK version 4 (no D3D12\\D3D12Core.dll beside larp.exe)\n\
+                   Error: reading Z:\\G\\MicrosoftGame.config (is this the game's executable or folder?)\n\
+                   \n\
+                   Caused by:\n    File not found. (os error 2)\n";
+        assert_eq!(
+            setup_error(out).as_deref(),
+            Some("reading Z:\\G\\MicrosoftGame.config (is this the game's executable or folder?): File not found. (os error 2)")
+        );
+        let numbered = "Error: no card\n\nCaused by:\n    0: DXGI found 0 adapters\n    1: E_FAIL\n";
+        assert_eq!(setup_error(numbered).as_deref(), Some("no card: DXGI found 0 adapters"));
+        assert_eq!(setup_error("Error: \u{1b}[31mbad\u{1b}[0m\n").as_deref(), Some("bad"));
+        assert_eq!(setup_error("console set to series-x\n"), None);
+        assert_eq!(setup_error("Error:\n"), None);
     }
 
     #[test]
