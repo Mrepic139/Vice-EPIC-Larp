@@ -711,15 +711,14 @@ fn item_line(s: &State, item: Item, pending_any: &mut bool) -> Line {
         },
         Item::KeyboardDriving => {
             let on = mouse::keyboard_driving_wanted();
-            let pending = on != crate::vehicle::keyboard_driving();
-            *pending_any |= pending;
+            // (Never pending a restart: it applies at once, or this build does not have it.)
             Line::Row {
                 label: t("controls.keyboard_driving.label").to_owned(),
                 value: t(if on { "menu.choice.on" } else { "menu.choice.off" }).to_owned(),
                 values: vec![t("menu.choice.off").to_owned(), t("menu.choice.on").to_owned()],
                 control: Control::Switch(on),
                 dim: false,
-                pending,
+                pending: false,
             }
         }
         Item::Text => Line::Row {
@@ -2034,7 +2033,7 @@ pub(super) fn gg_row(s: &State, item: Item) -> Option<GgRow> {
     let live = match item {
         Item::Opt(o) => s.opts[o].env.is_none() && matches!(s.opts[o].when(s.live), When::Now | When::Reset),
         Item::Start(i) => start_live(super::extra::STARTS[i].key),
-        Item::Style | Item::See | Item::Text => true,
+        Item::Style | Item::See | Item::Text | Item::KeyboardDriving => true,
         _ => false,
     };
     let index = values_of(s, &item).map(|(_, at)| at);
