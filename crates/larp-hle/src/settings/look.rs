@@ -1900,9 +1900,19 @@ mod tests {
 /// Whether a change of the start option `key` takes effect while the title runs (else at the
 /// next start).
 fn start_live(key: &str) -> bool {
-    matches!(key, "display_mode" | "graphics_preset" | "ds_trigger_strength" | "ds_lightbar" | "haptics_gain")
-        || key.starts_with("panel_")
+    matches!(
+        key,
+        "display_mode"
+            | "graphics_preset"
+            | "ds_trigger_strength"
+            | "ds_lightbar"
+            | "haptics_gain"
+            | "sensitivity"
+            | "invert_y"
+            | "wheel_invert"
+    ) || key.starts_with("panel_")
         || (key == "ds_haptics" && crate::modules::gameinput::dualsense_haptics_live())
+        || (key == "vehicle_auto_center" && crate::vehicle::auto_center_hook_active())
 }
 
 /// The row of the look a GG Engine key names, as [`LAYOUT`] names them: an option of the
