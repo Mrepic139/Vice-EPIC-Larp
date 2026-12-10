@@ -825,6 +825,15 @@ impl App {
                     toggle(ui, &mut self.settings.frametimes_csv);
                 },
             );
+            divider(ui);
+            setting(
+                ui,
+                "Where frame time goes (one run)",
+                "For finding stutter, not for measuring fps: the next run logs the card's time by kind of work in logs\\play.log, costing a few fps, and this turns itself off when the game closes.",
+                |ui| {
+                    toggle(ui, &mut self.settings.card_times);
+                },
+            );
         });
 
         card(ui, Icon::Spark, "Upscaling and frame generation", |ui| {

@@ -64,6 +64,11 @@ room" means the frame-rate cap or the CPU side set the pace, so picture
 settings would cost quality for nothing. A run that compiled many shaders
 (the first after an update, or a new driver) says so: its stutters are the
 compiles, which the next run finds cached.
+To find what causes a stutter, Graphics page -> "Where frame time goes (one
+run)": the next run writes the card's time by kind of work (copies,
+streaming, frame generation, waits) into logs\play.log, then the switch
+turns itself off. It costs a few fps while on, so use it to find stutter,
+not to measure fps; send play.log from that run.
 
 Smooth at speed (driving or flying fast): streamed textures are now
 unpacked on a thread of V2's own instead of the game's, and the process

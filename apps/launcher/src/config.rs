@@ -152,6 +152,10 @@ pub struct Settings {
     /// Every frame's time in `logs\frametimes.csv` (`LARP_FRAMETIMES=1`).
     /// Off by default; the run's 99th percentile is logged either way.
     pub frametimes_csv: bool,
+    /// The card's time by kind of work in `logs\play.log` for one run
+    /// (`LARP_CARD_TIMES=1`): off by default, and turned off again when
+    /// that run ends, since the timestamps cost a little frame time.
+    pub card_times: bool,
     /// Copy the game's saves into `save-backups` before every start (the
     /// newest ten kept). On by default.
     pub backup_saves: bool,
@@ -196,6 +200,7 @@ impl Default for Settings {
             minimize_while_playing: true,
             mod_menu: true,
             frametimes_csv: false,
+            card_times: false,
             backup_saves: true,
             extra_env: String::new(),
             play_seconds: 0,
@@ -292,6 +297,7 @@ impl Settings {
                 "minimize_while_playing" => toggle(&mut s.minimize_while_playing),
                 "mod_menu" => toggle(&mut s.mod_menu),
                 "frametimes_csv" => toggle(&mut s.frametimes_csv),
+                "card_times" => toggle(&mut s.card_times),
                 "backup_saves" => toggle(&mut s.backup_saves),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
@@ -336,6 +342,7 @@ impl Settings {
         put("minimize_while_playing", flag(self.minimize_while_playing));
         put("mod_menu", flag(self.mod_menu));
         put("frametimes_csv", flag(self.frametimes_csv));
+        put("card_times", flag(self.card_times));
         put("backup_saves", flag(self.backup_saves));
         for line in self
             .extra_env
@@ -452,6 +459,11 @@ impl Settings {
         // (average, 99th percentile, 1% low) is logged without it too.
         if self.frametimes_csv {
             set("LARP_FRAMETIMES", "1");
+        }
+        // One diagnostic run: where the card's frame time goes, by kind of
+        // work, in play.log (the launcher turns it off when the run ends).
+        if self.card_times {
+            set("LARP_CARD_TIMES", "1");
         }
         match self.controls.as_str() {
             "kbm" => {
@@ -820,6 +832,18 @@ mod tests {
         assert_eq!(back.last_report, s.last_report);
         // No report yet: no line for it.
         assert!(!Settings::default().to_ini().contains("last_report"));
+    }
+
+    #[test]
+    fn card_times_are_off_by_default_and_set_the_runtime_switch_when_on() {
+        assert_eq!(get(&Settings::default().environment(&layout()), "LARP_CARD_TIMES"), None);
+        let s = Settings {
+            card_times: true,
+            ..Settings::default()
+        };
+        assert_eq!(get(&s.environment(&layout()), "LARP_CARD_TIMES"), Some("1"));
+        assert!(Settings::parse(&s.to_ini()).card_times);
+        assert!(!Settings::parse(&Settings::default().to_ini()).card_times);
     }
 
     #[test]

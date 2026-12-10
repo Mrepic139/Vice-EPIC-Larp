@@ -531,7 +531,16 @@ impl App {
             if let Some(text) = &report {
                 self.settings.last_report = text.clone();
             }
+            // A diagnostic run is one run: its timings are in play.log, and
+            // the next start is a normal one again.
+            let timed = std::mem::take(&mut self.settings.card_times);
             match &phase {
+                Phase::Ended { code: Some(0), .. } if timed => self.toast(
+                    ctx,
+                    Icon::Check,
+                    GOOD,
+                    "Game closed. The card's timings are in logs\\play.log (timing turned off again).",
+                ),
                 Phase::Ended { code: Some(0), .. } => match report {
                     Some(text) => self.toast(ctx, Icon::Check, GOOD, format!("Game closed. {text}")),
                     None => self.toast(ctx, Icon::Check, GOOD, "Game closed. See you soon."),
