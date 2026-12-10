@@ -39,6 +39,41 @@ First start
   the game closes. If the game ends with an error, the logs are zipped into
   Larp\logs\ for a report (review the zip before you share it).
 
+New in this update
+------------------
+One shader recompile: the first start after this update compiles your
+shaders again (the translator itself changed), so expect that run to
+stutter while it does, as after a driver update. The launcher's Runs page
+marks it "Compile run" so it is never compared against a normal one. Play
+it to the end once; the next start finds everything cached.
+
+What the recompile brings, from LarpCity's main line (about 150 fixes since
+the last merge): faster translated shaders (mesh shader lowering, fewer
+instructions in the IR passes, loads of the same buffer merged), ray
+tracing replacement shaders built with full optimisation, the sun shadow's
+min/max mips no longer built one texel off (whole tiles of lit ground
+shown shadowed), heap slots clamped again where a table list is read, and
+16-bit conversions kept exact. The RX 9070 compiler-crash fix (a size
+query's handle kept apart from its buffer's loads) is kept through all of
+it.
+
+Also new:
+- F10 has film grain, lens flares, vignette, field of view and the
+  weather fix as rows; keyboard driving applies at once; the long Display
+  tab scrolls and keeps its place.
+- DualSense triggers count as fully pressed at 95%, mouse buttons work on
+  move keys, key presses are no longer lost in a hitch, Tab + Q opens the
+  item wheel.
+- Memory: when Windows memory runs low, V2 stops keeping extra compiled
+  pipelines; that pause now ends again once the page file has grown, so
+  a long session no longer stays in the low-memory mode. The ray tracing
+  counters live in card memory instead of shared memory.
+- play.log gets one line a minute on card memory and commit ("session
+  watch"). If your fps drops after a long session, send that play.log: it
+  shows what grew.
+- The Runs page (Ctrl+2) compares any two of your last eight runs and has
+  a Copy report button (see "Comparing runs" below).
+
 Over 60 fps
 -----------
 Graphics page -> Frame-rate cap: 90 to 240, or Uncapped. V2's frame clock
