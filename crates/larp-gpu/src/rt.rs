@@ -5569,6 +5569,28 @@ mod live_parts_tests {
     }
 
     #[test]
+    fn counts_buffer_uses_device_local_vram_without_diagnostics_and_covers_all_slots() {
+        use super::{
+            COUNT_DWORDS, COUNTS_BYTES, COUNTS_DWORDS, CountsHeap, POSITION_COUNTS, POSITION_COUNTS_AT,
+            counts_heap_for,
+        };
+
+        assert_eq!(counts_heap_for(false), CountsHeap::DeviceLocal);
+        assert_eq!(counts_heap_for(true), CountsHeap::CpuShared);
+        #[cfg(not(feature = "diagnostics"))]
+        assert_eq!(counts_heap_for(cfg!(feature = "diagnostics")), CountsHeap::DeviceLocal);
+        #[cfg(feature = "diagnostics")]
+        assert_eq!(counts_heap_for(cfg!(feature = "diagnostics")), CountsHeap::CpuShared);
+
+        // Buffer must cover both translated-site + instance-miss counters and the 16 replacement
+        // position counters starting at byte 34000 (RT_COUNTS_AT).
+        assert_eq!(COUNTS_BYTES, u64::from(COUNTS_DWORDS) * 4);
+        assert!(COUNTS_BYTES >= u64::from(COUNT_DWORDS) * 4);
+        assert!(COUNTS_BYTES >= 34000 + u64::from(POSITION_COUNTS) * 4);
+        assert_eq!(POSITION_COUNTS_AT * 4, 34000);
+    }
+
+    #[test]
     fn pre_copy_uav_targets_includes_dest_and_positions_pool_without_duplicates() {
         use super::pre_copy_uav_targets;
 
@@ -5587,22 +5609,5 @@ mod live_parts_tests {
         // Same AS buffer and no positions copy: single barrier.
         let (targets, len) = pre_copy_uav_targets(1u32, 1, None);
         assert_eq!(&targets[..len], &[1]);
-    }
-
-    #[test]
-    fn counts_buffer_uses_device_local_vram_without_diagnostics_and_covers_all_slots() {
-        use super::{
-            COUNT_DWORDS, COUNTS_BYTES, COUNTS_DWORDS, CountsHeap, POSITION_COUNTS, POSITION_COUNTS_AT,
-            counts_heap_for,
-        };
-
-        assert_eq!(counts_heap_for(false), CountsHeap::DeviceLocal);
-        assert_eq!(counts_heap_for(true), CountsHeap::CpuShared);
-        // Buffer must cover both translated-site + instance-miss counters and the 16 replacement
-        // position counters starting at byte 34000 (RT_COUNTS_AT).
-        assert_eq!(COUNTS_BYTES, u64::from(COUNTS_DWORDS) * 4);
-        assert!(COUNTS_BYTES >= u64::from(COUNT_DWORDS) * 4);
-        assert!(COUNTS_BYTES >= 34000 + u64::from(POSITION_COUNTS) * 4);
-        assert_eq!(POSITION_COUNTS_AT * 4, 34000);
     }
 }

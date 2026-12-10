@@ -23,6 +23,14 @@ line (average, median, 95th / 99th / 99.9th, 1 % and 0.1 % lows) every 15 s
 and at the end; `LARP_FRAMETIMES=1` keeps every interval in
 `logs\frametimes.csv`.
 
+Compare `interval_change_p95_ms` in the CSV when two windows have similar FPS
+but one looks less smooth. It is the 95th percentile of the absolute difference
+between consecutive title-present intervals in that window, in milliseconds.
+The JSON gives the median of these window P95s and the number of windows with
+a measurement. Older logs without the change statistic leave it blank.
+These timings describe title presents; display scanout and generated frames
+need a separate measurement.
+
 Optional GPU columns need `LARP_CARD_TIMES=1` and a matching frame count.
 The logger lists only the heaviest zones. A missing zone stays unknown and
 coverage counts reports containing each metric. Queue waits may overlap.

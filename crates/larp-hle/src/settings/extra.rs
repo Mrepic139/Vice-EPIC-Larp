@@ -968,6 +968,53 @@ mod tests {
     }
 
     #[test]
+    fn store_controls_matches_numeric_sensitivity_and_updates_live_store() {
+        let sens_idx = start("sensitivity").expect("sensitivity start");
+        let inv_idx = start("invert_y").expect("invert_y start");
+        let wheel_idx = start("wheel_invert").expect("wheel_invert start");
+        let ac_idx = start("vehicle_auto_center").expect("vehicle_auto_center start");
+
+        // `1.50` written by `mouse::set_sensitivity` must match `"1.5"` in STARTS.
+        assert_eq!(
+            STARTS[sens_idx].values[sensitivity_value_index(STARTS[sens_idx].values, 1.50)].0,
+            "1.5"
+        );
+        assert_eq!(
+            STARTS[sens_idx].values[sensitivity_value_index(STARTS[sens_idx].values, 1.00)].0,
+            "1"
+        );
+
+        let _guard = mouse::isolate_store_for_test("extra-live");
+        let mut s = State {
+            path: std::env::temp_dir().join("larp-extra-live-dummy.ini"),
+            file: super::super::file::File::parse(""),
+            opts: Vec::new(),
+            menu: super::super::menu::Menu::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        };
+
+        let pick_15 = STARTS[sens_idx].values.iter().position(|(v, _)| *v == "1.5").unwrap();
+        set(&mut s, sens_idx, pick_15);
+        assert!((mouse::look_sensitivity() - 1.5).abs() < 1e-4);
+        assert_eq!(current(&s, sens_idx), pick_15);
+
+        set(&mut s, inv_idx, 1);
+        assert!(mouse::look_invert_y());
+        assert_eq!(current(&s, inv_idx), 1);
+
+        set(&mut s, wheel_idx, 1);
+        assert!(mouse::wheel_invert());
+        assert_eq!(current(&s, wheel_idx), 1);
+
+        let pick_auto = STARTS[ac_idx].values.iter().position(|(v, _)| *v == "auto").unwrap();
+        set(&mut s, ac_idx, pick_auto);
+        assert_eq!(mouse::vehicle_auto_center_mode(), mouse::AutoCenterMode::Auto);
+        assert_eq!(current(&s, ac_idx), pick_auto);
+    }
+
+    #[test]
     fn env_and_cli_values_map_to_start_option_choices() {
         let by_key = |k: &str| &STARTS[start(k).unwrap_or_else(|| panic!("missing start {k}"))];
         let val = |k: &str, raw: &str| {
@@ -1049,52 +1096,5 @@ mod tests {
 
         assert!(is_fixed);
         assert_eq!(shown, "streamline");
-    }
-
-    #[test]
-    fn store_controls_matches_numeric_sensitivity_and_updates_live_store() {
-        let sens_idx = start("sensitivity").expect("sensitivity start");
-        let inv_idx = start("invert_y").expect("invert_y start");
-        let wheel_idx = start("wheel_invert").expect("wheel_invert start");
-        let ac_idx = start("vehicle_auto_center").expect("vehicle_auto_center start");
-
-        // `1.50` written by `mouse::set_sensitivity` must match `"1.5"` in STARTS.
-        assert_eq!(
-            STARTS[sens_idx].values[sensitivity_value_index(STARTS[sens_idx].values, 1.50)].0,
-            "1.5"
-        );
-        assert_eq!(
-            STARTS[sens_idx].values[sensitivity_value_index(STARTS[sens_idx].values, 1.00)].0,
-            "1"
-        );
-
-        let _guard = mouse::isolate_store_for_test("extra-live");
-        let mut s = State {
-            path: std::env::temp_dir().join("larp-extra-live-dummy.ini"),
-            file: super::super::file::File::parse(""),
-            opts: Vec::new(),
-            menu: super::super::menu::Menu::default(),
-            manager: None,
-            live: false,
-            applied: false,
-        };
-
-        let pick_15 = STARTS[sens_idx].values.iter().position(|(v, _)| *v == "1.5").unwrap();
-        set(&mut s, sens_idx, pick_15);
-        assert!((mouse::look_sensitivity() - 1.5).abs() < 1e-4);
-        assert_eq!(current(&s, sens_idx), pick_15);
-
-        set(&mut s, inv_idx, 1);
-        assert!(mouse::look_invert_y());
-        assert_eq!(current(&s, inv_idx), 1);
-
-        set(&mut s, wheel_idx, 1);
-        assert!(mouse::wheel_invert());
-        assert_eq!(current(&s, wheel_idx), 1);
-
-        let pick_auto = STARTS[ac_idx].values.iter().position(|(v, _)| *v == "auto").unwrap();
-        set(&mut s, ac_idx, pick_auto);
-        assert_eq!(mouse::vehicle_auto_center_mode(), mouse::AutoCenterMode::Auto);
-        assert_eq!(current(&s, ac_idx), pick_auto);
     }
 }

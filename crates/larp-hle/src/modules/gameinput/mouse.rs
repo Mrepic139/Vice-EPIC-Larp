@@ -6033,22 +6033,6 @@ mod tests {
     }
 
     #[test]
-    fn wheel_scroll_steps_radial_panels_when_enabled_and_wheel_open() {
-        // Default off: always D-pad Left / Right regardless of wheel_open.
-        assert_eq!(wheel_scroll_buttons(1, false, false), LEFT);
-        assert_eq!(wheel_scroll_buttons(-1, false, false), RIGHT);
-        assert_eq!(wheel_scroll_buttons(1, true, false), LEFT);
-        assert_eq!(wheel_scroll_buttons(-1, true, false), RIGHT);
-        assert_eq!(wheel_scroll_buttons(0, true, true), 0);
-
-        // Enabled: D-pad outside radial wheel, LB/RB while radial wheel is open.
-        assert_eq!(wheel_scroll_buttons(1, false, true), LEFT);
-        assert_eq!(wheel_scroll_buttons(-1, false, true), RIGHT);
-        assert_eq!(wheel_scroll_buttons(1, true, true), LEFT_SHOULDER);
-        assert_eq!(wheel_scroll_buttons(-1, true, true), RIGHT_SHOULDER);
-    }
-
-    #[test]
     fn alt_system_chords_do_not_leak_into_buttons_or_stick_drag() {
         let mut map = preset_entries(Profile::Classic);
         map.insert("dpad_up".to_owned(), "F4".to_owned());
@@ -6097,6 +6081,22 @@ mod tests {
                 (false, false, false),
             );
         }
+    }
+
+    #[test]
+    fn wheel_scroll_steps_radial_panels_when_enabled_and_wheel_open() {
+        // Default off: always D-pad Left / Right regardless of wheel_open.
+        assert_eq!(wheel_scroll_buttons(1, false, false), LEFT);
+        assert_eq!(wheel_scroll_buttons(-1, false, false), RIGHT);
+        assert_eq!(wheel_scroll_buttons(1, true, false), LEFT);
+        assert_eq!(wheel_scroll_buttons(-1, true, false), RIGHT);
+        assert_eq!(wheel_scroll_buttons(0, true, true), 0);
+
+        // Enabled: D-pad outside radial wheel, LB/RB while radial wheel is open.
+        assert_eq!(wheel_scroll_buttons(1, false, true), LEFT);
+        assert_eq!(wheel_scroll_buttons(-1, false, true), RIGHT);
+        assert_eq!(wheel_scroll_buttons(1, true, true), LEFT_SHOULDER);
+        assert_eq!(wheel_scroll_buttons(-1, true, true), RIGHT_SHOULDER);
     }
 
     #[test]

@@ -462,4 +462,9 @@ mod tests {
         assert!(crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1")).is_ok());
         assert!(crate::host::compile(SOURCE, s!("texel"), s!("ps_5_1")).is_ok());
     }
+
+    #[test]
+    fn aspect_viewport_fills_a_native_32_10_window() {
+        assert!(aspect_viewport_for([3840, 1200], [3840, 1200]).is_none());
+    }
 }

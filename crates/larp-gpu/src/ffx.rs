@@ -506,6 +506,24 @@ fn load(library: Library) -> Result<String, String> {
 }
 
 #[cfg(test)]
+mod effects_tests {
+    use super::{EFFECTS, effects_beside};
+
+    /// The effect libraries are taken from the loader's folder, and only the
+    /// ones that are there.
+    #[test]
+    fn the_effects_come_from_the_loaders_folder() {
+        let folder = std::env::temp_dir().join(format!("larp-ffx-effects-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("the folder");
+        std::fs::write(folder.join(EFFECTS[1]), b"").expect("an effect library");
+        let loader = folder.join("amd_fidelityfx_loader_dx12.dll");
+        let found = effects_beside(&loader.display().to_string());
+        std::fs::remove_dir_all(&folder).expect("the folder removed");
+        assert_eq!(found, [folder.join(EFFECTS[1])]);
+    }
+}
+
+#[cfg(test)]
 mod path_tests {
     use super::{Library, library_path_in};
 
@@ -523,23 +541,5 @@ mod path_tests {
             library_path_in(Library::Ditto, quoted).as_deref(),
             Ok(r"D:\My Games\dittosr\amd_fidelityfx_dx12.dll")
         );
-    }
-}
-
-#[cfg(test)]
-mod effects_tests {
-    use super::{EFFECTS, effects_beside};
-
-    /// The effect libraries are taken from the loader's folder, and only the
-    /// ones that are there.
-    #[test]
-    fn the_effects_come_from_the_loaders_folder() {
-        let folder = std::env::temp_dir().join(format!("larp-ffx-effects-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).expect("the folder");
-        std::fs::write(folder.join(EFFECTS[1]), b"").expect("an effect library");
-        let loader = folder.join("amd_fidelityfx_loader_dx12.dll");
-        let found = effects_beside(&loader.display().to_string());
-        std::fs::remove_dir_all(&folder).expect("the folder removed");
-        assert_eq!(found, [folder.join(EFFECTS[1])]);
     }
 }

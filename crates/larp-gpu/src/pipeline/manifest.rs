@@ -104,7 +104,9 @@ const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
 /// things outside the title's pipelines: its data, the blobs' folder (which
 /// is in the identity as the folder itself), captures, the input script,
 /// controls, and the upscaler, frame generation and pad libraries. Moving
-/// one, or writing it with quotes, kept no manifest before. Not
+/// one, or only quoting it differently, changed the hash and kept no
+/// manifest before (the paths themselves are still read by their own code,
+/// with its own rules). Not
 /// `LARP_SHADER_REPLACE`, whose replacements a description is made from, nor
 /// `LARP_GAME_DIR`, the title itself.
 const PLACES: [&str; 11] = [
@@ -843,6 +845,9 @@ mod tests {
         for place in PLACES {
             assert!(!affects_blobs(OsStr::new(place)), "{place}");
         }
+        // Whole names only: a longer name that starts with one still counts.
+        assert!(affects_blobs(OsStr::new("LARP_INPUT_SCRIPT_2")));
+        assert!(affects_blobs(OsStr::new("LARP_CAPTURE_WORLD")));
     }
 
     /// A run with its data, captures and input script somewhere else (as a
