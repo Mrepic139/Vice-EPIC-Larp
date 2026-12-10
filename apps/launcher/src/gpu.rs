@@ -107,8 +107,9 @@ impl Card {
 pub fn amd_generation(device: u32) -> Option<&'static str> {
     match device {
         0x7310..=0x737f => Some("RDNA 1"),
-        0x73a0..=0x73ff | 0x7420..=0x743f => Some("RDNA 2"),
-        0x7440..=0x749f => Some("RDNA 3"),
+        0x73a0..=0x73ef | 0x73ff | 0x7420..=0x743f => Some("RDNA 2"),
+        // 0x73f0: the RX 7600M XT, a Navi 33 inside Navi 23's ids.
+        0x73f0 | 0x7440..=0x749f => Some("RDNA 3"),
         0x7500..=0x75ff => Some("RDNA 4"),
         _ => None,
     }
@@ -229,6 +230,7 @@ mod tests {
         assert_eq!(amd_generation(0x731f), Some("RDNA 1"));
         assert_eq!(amd_generation(0x73bf), Some("RDNA 2"));
         assert_eq!(amd_generation(0x744c), Some("RDNA 3"));
+        assert_eq!(amd_generation(0x73f0), Some("RDNA 3"));
         assert_eq!(amd_generation(0x7590), Some("RDNA 4"));
         assert_eq!(amd_generation(0x1638), None);
         assert_eq!(card(NVIDIA, 0x7550, 1).amd_generation(), None);

@@ -37,11 +37,12 @@ pub(crate) fn generation(device_id: u32) -> Option<AmdGen> {
         0x7310..=0x737f => Some(AmdGen::Rdna1),
         // Navi 21 (0x73bf: RX 6800, 6800 XT, 6900 XT; 0x73a5: RX 6950 XT), Navi 22 (0x73df:
         // RX 6700 XT, 6750 XT), Navi 23 (0x73ff, 0x73ef: RX 6600, 6600 XT, 6650 XT), Navi 24
-        // (0x743f: RX 6400, 6500 XT).
-        0x73a0..=0x73ff | 0x7420..=0x743f => Some(AmdGen::Rdna2),
+        // (0x743f: RX 6400, 6500 XT). Not 0x73f0, a Navi 33 among them (below).
+        0x73a0..=0x73ef | 0x73ff | 0x7420..=0x743f => Some(AmdGen::Rdna2),
         // Navi 31 (0x744c: RX 7900 XTX, XT, GRE), Navi 32 (0x747e: RX 7700 XT, 7800 XT),
-        // Navi 33 (0x7480: RX 7600, 7600 XT).
-        0x7440..=0x749f => Some(AmdGen::Rdna3),
+        // Navi 33 (0x7480: RX 7600, 7600 XT; 0x73f0: RX 7600M XT, inside Navi 23's ids;
+        // Androtim/MiniXS 17f7bb7).
+        0x73f0 | 0x7440..=0x749f => Some(AmdGen::Rdna3),
         // Navi 48 (0x7550: RX 9070, 9070 XT), Navi 44 (0x7590: RX 9060 XT).
         0x7500..=0x75ff => Some(AmdGen::Rdna4),
         _ => None,
@@ -67,6 +68,9 @@ mod tests {
         assert_eq!(generation(0x744c), Some(AmdGen::Rdna3)); // RX 7900 XTX
         assert_eq!(generation(0x747e), Some(AmdGen::Rdna3)); // RX 7800 XT
         assert_eq!(generation(0x7480), Some(AmdGen::Rdna3)); // RX 7600
+        assert_eq!(generation(0x73f0), Some(AmdGen::Rdna3)); // RX 7600M XT (Navi 33)
+        assert_eq!(generation(0x73f1), None);
+        assert_eq!(generation(0x73ff), Some(AmdGen::Rdna2)); // RX 6600, 6600 XT
         assert_eq!(generation(0x73bf), Some(AmdGen::Rdna2)); // RX 6800 XT, 6900 XT
         assert_eq!(generation(0x73a5), Some(AmdGen::Rdna2)); // RX 6950 XT
         assert_eq!(generation(0x73df), Some(AmdGen::Rdna2)); // RX 6700 XT, 6750 XT
