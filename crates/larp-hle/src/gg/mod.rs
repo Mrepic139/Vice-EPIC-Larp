@@ -55,10 +55,17 @@ fn chord_held(choice: usize, pads: u32) -> bool {
     pads & all == all
 }
 
-/// The Home card's ray-tracing value: on with the card's DXR tier, or off
-/// (the layer needs tier 1.1 for the title's inline ray queries).
-fn ray_tracing_line((on, tier): (bool, String)) -> String {
-    if on { format!("On  ·  DXR {tier}") } else { format!("Off  ·  tier {tier}, needs 1.1") }
+/// The Home card's ray-tracing value: on with the card's DXR tier, or off and
+/// why (switched off in the settings, a card below tier 1.1, which the title's
+/// inline ray queries need, or a failed set-up).
+fn ray_tracing_line(rt: larp_gpu::RayTracing) -> String {
+    use larp_gpu::RayTracing;
+    match rt {
+        RayTracing::On(tier) => format!("On  ·  DXR {tier}"),
+        RayTracing::SwitchedOff => "Off  ·  switched off".to_owned(),
+        RayTracing::BelowTier(tier) => format!("Off  ·  tier {tier}, needs 1.1"),
+        RayTracing::Failed => "Off  ·  set-up failed, see log".to_owned(),
+    }
 }
 
 /// A held direction repeats after this, then this often (as the F10 menu's).
@@ -1767,8 +1774,12 @@ mod tests {
 
     #[test]
     fn the_home_cards_ray_tracing_line_names_the_tier() {
-        assert_eq!(ray_tracing_line((true, "1.1".to_owned())), "On  ·  DXR 1.1");
-        assert_eq!(ray_tracing_line((false, "1.0".to_owned())), "Off  ·  tier 1.0, needs 1.1");
+        use larp_gpu::RayTracing;
+        assert_eq!(ray_tracing_line(RayTracing::On("1.1".to_owned())), "On  ·  DXR 1.1");
+        assert_eq!(ray_tracing_line(RayTracing::BelowTier("1.0".to_owned())), "Off  ·  tier 1.0, needs 1.1");
+        // Switched off in the settings: the card is not blamed.
+        assert_eq!(ray_tracing_line(RayTracing::SwitchedOff), "Off  ·  switched off");
+        assert_eq!(ray_tracing_line(RayTracing::Failed), "Off  ·  set-up failed, see log");
     }
 
     #[test]

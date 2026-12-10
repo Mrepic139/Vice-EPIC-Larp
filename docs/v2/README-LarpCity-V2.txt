@@ -49,6 +49,20 @@ over the whole run": median, 95th / 99th / 99.9th, lows, long frames). For
 graphs, Graphics page -> Frame-time log writes every frame to
 logs\frametimes.csv.
 
+Ray tracing
+-----------
+V2 ray traces on cards with DXR tier 1.1 (RX 6000 and newer, RTX 20 and
+newer). To turn it off: F10 -> Upscaling -> Ray tracing -> off, or F11 GG
+Engine -> Visuals -> Ray tracing. It takes effect at the next start (the
+menu says so), because ray tracing is set up once, when the game builds
+its first scene. Off frees the card, but places lit by bounced light go
+dark and the ray-traced shadows go; there is no stand-in lighting. To
+only trim it: F10 -> Shadows has "Ray-traced distant lights" and
+"Ray-traced moving shadows" (on/off) and "Ray-traced sun shadows" /
+"Ray-traced local shadows" (down to Low), and F10 -> Quality has
+"Ray-tracing structure quality". The GG Engine Home card shows whether
+ray tracing is on and your card's DXR tier.
+
 GG Engine (F11)
 ---------------
 Press F11 in game (or RB + d-pad up on a controller) for the GG Engine

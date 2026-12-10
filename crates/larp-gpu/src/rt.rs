@@ -96,7 +96,7 @@
 //! instance array).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
@@ -194,15 +194,34 @@ unsafe impl Sync for Ready {}
 
 static READY: OnceLock<Option<Ready>> = OnceLock::new();
 
+/// Whether host ray tracing is wanted: the menu's Ray tracing option, given at the start
+/// ([`ask`]) and taken once, when [`READY`] is made. Off, a card that has it runs as one below
+/// tier 1.1 does: no structures, the host-query dispatches dropped, indirectly lit places dark.
+static WANTED: AtomicBool = AtomicBool::new(true);
+
+/// Asks for host ray tracing on or off: taken at the title's first structure build, so a change
+/// after it waits for the next start.
+pub(crate) fn ask(on: bool) {
+    WANTED.store(on, Ordering::Relaxed);
+}
+
 /// [`Ready`], made at the first ask (from a builder hook, the prebuild's or the structure
 /// memory's detour: no lock of the layer is held there, and making it runs a list of ours);
-/// `None` without the builder's hooks or below ray-tracing tier 1.1.
+/// `None` without the builder's hooks, below ray-tracing tier 1.1, or switched off ([`ask`]).
 fn ready() -> Option<&'static Ready> {
     if !crate::bvh::hooked() {
         return None;
     }
     READY
         .get_or_init(|| {
+            if !WANTED.load(Ordering::Relaxed) {
+                tracing::warn!(
+                    "host ray tracing: off, switched off in the settings (Ray tracing): the title's build, \
+                     rehydrate and copy calls make no structures, the dispatches of the programs translated with \
+                     host queries are dropped, and indirectly lit places are dark"
+                );
+                return None;
+            }
             let r = make_ready();
             if r.is_none() {
                 tracing::warn!(
@@ -215,12 +234,62 @@ fn ready() -> Option<&'static Ready> {
         .as_ref()
 }
 
-/// For the menus: whether host ray tracing is on, with the device's tier
-/// ("1.1"); `None` while it is not set up (the title has built no structure
+/// How host ray tracing stands, for the menus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// On, with the device's tier ("1.1").
+    On(String),
+    /// Switched off in the settings ([`ask`]).
+    SwitchedOff,
+    /// Off: the device's tier ("1.0") is below 1.1.
+    BelowTier(String),
+    /// Off: its set-up failed (the log says why).
+    Failed,
+}
+
+/// How host ray tracing stands; `None` while it is not set up (the title has built no structure
 /// since the start, or the builder is not hooked).
-pub(crate) fn shown_state() -> Option<(bool, String)> {
-    let on = READY.get()?.is_some();
-    Some((on, crate::host::tier_text(TIER.load(Ordering::Relaxed) as i32)))
+pub(crate) fn shown_state() -> Option<State> {
+    let made = READY.get()?.is_some();
+    Some(shown_of(made, WANTED.load(Ordering::Relaxed), TIER.load(Ordering::Relaxed) as i32))
+}
+
+/// [`shown_state`] from whether [`Ready`] was made, whether it was wanted and the tier read.
+fn shown_of(made: bool, wanted: bool, tier: i32) -> State {
+    let text = crate::host::tier_text(tier);
+    match (made, wanted) {
+        (true, _) => State::On(text),
+        (false, false) => State::SwitchedOff,
+        (false, true) if tier < D3D12_RAYTRACING_TIER_1_1.0 => State::BelowTier(text),
+        (false, true) => State::Failed,
+    }
+}
+
+/// The menu's status line for the Ray tracing option.
+pub(crate) fn status() -> String {
+    let i18n = |key: &str| larp_core::i18n::text(key).to_owned();
+    match shown_state() {
+        Some(State::On(tier)) => larp_core::i18n::format("status.rt_on", &[&tier]),
+        Some(State::SwitchedOff) => i18n("status.rt_switched_off"),
+        Some(State::BelowTier(tier)) => larp_core::i18n::format("status.rt_below_tier", &[&tier]),
+        Some(State::Failed) => i18n("status.rt_failed"),
+        None if !WANTED.load(Ordering::Relaxed) => i18n("status.rt_switched_off"),
+        None => i18n("status.rt_not_set_up"),
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+
+    #[test]
+    fn switched_off_says_so_rather_than_blaming_the_card() {
+        assert_eq!(shown_of(true, true, 11), State::On("1.1".into()));
+        assert_eq!(shown_of(false, false, 11), State::SwitchedOff);
+        assert_eq!(shown_of(false, false, 0), State::SwitchedOff);
+        assert_eq!(shown_of(false, true, 10), State::BelowTier("1.0".into()));
+        assert_eq!(shown_of(false, true, 11), State::Failed);
+    }
 }
 
 /// [`Ready`] if it is made, without making it.

@@ -150,11 +150,23 @@ pub use host::{
 };
 pub use output_mode::{set_default_present_cap, set_present_size};
 
-/// Whether the layer's host ray tracing is on, with the device's DXR tier
-/// ("1.1"), for the menus; `None` until it is set up at the title's first
-/// structure build.
-pub fn ray_tracing() -> Option<(bool, String)> {
+pub use rt::State as RayTracing;
+
+/// How the layer's host ray tracing stands, for the menus; `None` until it
+/// is set up at the title's first structure build.
+pub fn ray_tracing() -> Option<RayTracing> {
     rt::shown_state()
+}
+
+/// Asks for the layer's host ray tracing on or off (the menu's Ray tracing
+/// option): taken at the title's first structure build, so at a start.
+pub fn ask_ray_tracing(on: bool) {
+    rt::ask(on);
+}
+
+/// The menu's status line for the Ray tracing option.
+pub fn ray_tracing_status() -> String {
+    rt::status()
 }
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;

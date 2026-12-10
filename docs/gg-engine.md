@@ -41,7 +41,7 @@ a key to bind); F10 pressed in GG Engine closes it and opens F10.
 | Tab | Rows |
 |---|---|
 | **Home** | Live frame rate with a 30-second sparkline, output size, upscaler and frame generation at a glance; frame rate, frame generation, upscaler, upscaler mode, graphics preset, first person, motion blur, the performance panel; F10 and restart. |
-| **Visuals** | Gamma, exposure, sharpening, TAA, motion blur (and its limit and scale), texture detail, graphics preset, HUD placement and scale, display mode, stretch. |
+| **Visuals** | Gamma, exposure, sharpening, TAA, motion blur (and its limit and scale), texture detail, ray tracing (on/off, from the next start), graphics preset, HUD placement and scale, display mode, stretch. |
 | **Performance** | Frame-rate cap, sync interval, frame generation and its generator / backend / FSR FG version / MFG unlocker, upscaler and mode, scaling mode, resolution, Reflex, Anti-Lag 2, swap buffers, pipeline wait, stream and card budgets, heap, console profile, host wave, released slots. |
 | **Camera & driving** | First person, vehicle auto-centre, mouse sensitivity, invert Y, wheel invert, keyboard driving. |
 | **Controller** | Controls (auto / keyboard and mouse / pad), prompts, DualSense lightbar, adaptive triggers and strength, haptics and gain. |

@@ -56,6 +56,9 @@ pub enum Target {
     /// Opt-in NVAPI CPU-Visible VRAM (CVV) for NVIDIA GPUs with Resizable BAR /
     /// expanded BAR1 (> 256 MiB) when D3D12 `GPU_UPLOAD` is unavailable: 0 off, 1 on.
     NvapiCvv,
+    /// The layer's host ray tracing (`larp_gpu::ask_ray_tracing`): 0 off,
+    /// 1 on. Taken at the title's first structure build, so at a start.
+    RayTracing,
     /// The title's first-person view (`larp_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
@@ -87,6 +90,7 @@ impl Target {
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
             Target::NvapiCvv => Some("off"),
+            Target::RayTracing => Some("on"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
         }
@@ -109,6 +113,7 @@ impl Target {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::NvapiCvv
+            | Target::RayTracing
             | Target::FirstPerson
             | Target::Language => false,
         }
@@ -483,6 +488,16 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_CVV"),
     },
     Setting {
+        key: "ray_tracing",
+        page: Page::Picture,
+        label: "Ray tracing",
+        about: "The layer's DXR 1.1 ray tracing, which the title's lighting and shadows use (cards with tier 1.1). Off frees the card's time it takes, but places lit by bounced light go dark and the ray-traced shadows go.",
+        target: Target::RayTracing,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Start("host ray tracing is set up once, at the title's first structure build"),
+        env: None,
+    },
+    Setting {
         key: "first_person",
         page: Page::Picture,
         label: "First-person view",
@@ -688,6 +703,23 @@ mod when_tests {
         // say "at once" for it.
         let s = SETTINGS.iter().find(|s| s.key == "rt_local_shadows").expect("the option is there");
         assert!(matches!(s.when, When::Start(_)), "{:?}", s.when);
+    }
+
+    #[test]
+    fn ray_tracing_switches_off_at_the_next_start_with_no_variable_of_its_own() {
+        // Host ray tracing is set up once, at the title's first structure
+        // build: the row must say "next start", default to on, and add no
+        // LARP_* variable (AGENTS.md: no env-var sprawl).
+        use super::{Page, Target};
+        let s = SETTINGS.iter().find(|s| s.key == "ray_tracing").expect("the option is there");
+        assert!(matches!(s.when, When::Start(_)), "{:?}", s.when);
+        assert_eq!(s.page, Page::Picture);
+        assert_eq!(s.target, Target::RayTracing);
+        assert_eq!(s.env, None);
+        assert_eq!(s.target.layer_default(), Some("on"));
+        assert!(!s.target.in_block());
+        let values: Vec<_> = s.choices.iter().map(|c| (c.text, c.value)).collect();
+        assert_eq!(values, [("off", 0.0), ("on", 1.0)]);
     }
 }
 
