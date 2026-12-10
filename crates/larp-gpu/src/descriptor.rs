@@ -180,9 +180,13 @@ fn shader_slot<'a>(handle: u64) -> Option<(&'a Heap, u32)> {
     Some((heap, heap.index(handle)?))
 }
 
-/// Makes the host descriptor for what the title wrote at `handle`, if it
-/// is in a shader-visible heap.
-fn mirror(handle: u64, by: host::By) {
+/// Runs `f` on the host heap and slot index of `handle`, if it is in a
+/// shader-visible heap; before that heap's host heap is made, the index
+/// waits in `pending` instead and is made from its record when the host
+/// heap is ([`Heap::host`]).
+///
+/// Ported from Androtim/MiniXS (GPL-3.0-or-later) 516617b (#471).
+fn with_host_or_pending(handle: u64, f: impl FnOnce(&host::HostHeap, u32)) {
     let Some((heap, index)) = shader_slot(handle) else {
         return;
     };
@@ -191,7 +195,7 @@ fn mirror(handle: u64, by: host::By) {
     // over the waiting writes is not taken.
     if let Some(host) = heap.host.get() {
         if let Some(host) = host {
-            host.mirror_by(index, handle, by);
+            f(host, index);
         }
         return;
     }
@@ -201,10 +205,18 @@ fn mirror(handle: u64, by: host::By) {
         Some(host) => {
             drop(pending);
             if let Some(host) = host {
-                host.mirror_by(index, handle, by);
+                f(host, index);
             }
         }
     }
+}
+
+/// Makes the host descriptor for what the title wrote at `handle`, if it
+/// is in a shader-visible heap.
+fn mirror(handle: u64, by: host::By) {
+    with_host_or_pending(handle, |host, index| {
+        host.mirror_by(index, handle, by);
+    });
 }
 
 /// Makes the host slot for the record at `handle` now, inside a
@@ -268,14 +280,12 @@ pub(crate) fn view_slot_returning(handle: u64) {
 /// Makes the host slot for the record at `handle` again, whatever it was
 /// made from (`crate::rt`: a structure view whose top level was built
 /// since; a submission's drain: a slot that shows a loaded handle whose
-/// levels it sent), as `by` makes it.
+/// levels it sent, or one a texture event wrote), as `by` makes it. Before
+/// the heap's host heap is made the slot waits for it, as a write does
+/// ([`with_host_or_pending`]): dropped here, a slot the drain makes would
+/// stay null.
 pub(crate) fn remake(handle: u64, by: host::By) {
-    let Some((heap, index)) = shader_slot(handle) else {
-        return;
-    };
-    if let Some(Some(host)) = heap.host.get() {
-        host.remake(index, handle, by);
-    }
+    with_host_or_pending(handle, |host, index| host.remake(index, handle, by));
 }
 
 /// The title address of the top level that the structure view at `handle`
@@ -2111,5 +2121,28 @@ mod tests {
         assert_eq!(norm_uav[10], uav[10]);
         assert_eq!(norm_uav[11], uav[11]);
         assert_eq!(&norm_uav[12..], &[0; 4]);
+    }
+
+    /// A slot made again before its heap's host heap exists (a slot a
+    /// texture event wrote, made at the drain, `Host::texture_drain`) waits
+    /// in the heap's pending writes as a write does, so the making of the
+    /// host heap makes it; dropped, it stayed null.
+    ///
+    /// Ported from Androtim/MiniXS (GPL-3.0-or-later) 516617b (#471).
+    #[test]
+    fn a_slot_made_again_before_its_host_heap_waits_for_it() {
+        use super::{Heap, Memory, VIEWS_KIND, host::By, increment, remake, shader_heaps_change, test_view_heap};
+        let mut heap = test_view_heap();
+        let size = u64::from(heap.desc.count) * u64::from(increment(VIEWS_KIND).unwrap());
+        let memory = Memory::zeroed(size, 64).expect("descriptor memory");
+        heap.start = memory.address();
+        heap.memory = Some(memory);
+        // (Out of the shader-visible heaps again when it is dropped, `Drop for Heap`.)
+        let (start, at) = (heap.start, std::ptr::from_ref::<Heap>(&*heap) as usize);
+        shader_heaps_change(|heaps| heaps.push((start, start + size, at)));
+        assert!(heap.host.get().is_none(), "no host heap before a draw uses the heap");
+        remake(heap.handle(3).unwrap(), By::Drain);
+        remake(heap.handle(5).unwrap(), By::Write);
+        assert_eq!(*heap.pending.lock().unwrap(), [3, 5]);
     }
 }
