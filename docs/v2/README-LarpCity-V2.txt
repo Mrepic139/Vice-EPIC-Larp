@@ -16,6 +16,15 @@ Install
    Keep cache\ and data\: your shaders, saves and settings stay.
 3. Start Larp\LarpCity.exe (not as Administrator).
 
+Started it from another folder by mistake (an unzipped copy beside or
+inside your Larp folder)? If that folder has no saves, LarpCity.exe finds
+the folder you played from and copies your saves, settings, controls,
+compiled shaders and mods over by itself, once (moved-in.txt says from
+where). It only copies: your old folder is never changed, and a save that
+is already there is never replaced. Play waits until the shaders are in.
+An update that does not change the shader translator compiles nothing
+again: the cache is keyed on the translator itself, not on larp.exe.
+
 First start
 -----------
 - Play page: Browse to the folder that holds game_scarlett_master.exe.

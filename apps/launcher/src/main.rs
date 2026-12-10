@@ -12,6 +12,7 @@ mod detect;
 mod fmt;
 mod modman;
 mod gpu;
+mod migrate;
 mod ready;
 mod run;
 mod saves;

@@ -489,7 +489,12 @@ impl App {
             egui::StrokeKind::Inside,
         );
 
-        let (title, sub) = if self.ready() {
+        let (title, sub) = if let (Some(pct), Some(m)) = (self.moving_percent(), &self.moving) {
+            (
+                "Bringing your things over",
+                format!("Compiled shaders and mods from {}: {pct}%. Play is ready when it finishes.", m.from.display()),
+            )
+        } else if self.ready() {
             (
                 "Ready when you are",
                 format!(

@@ -100,6 +100,15 @@ pub struct App {
     /// The mods found in the mods folders, and whether they have been read yet.
     mods: Vec<ModEntry>,
     mods_scanned: bool,
+    /// Moving in from the folder played from (`crate::migrate`), while its
+    /// shaders and mods are copied, and until the result is shown.
+    moving: Option<Moving>,
+}
+
+struct Moving {
+    from: std::path::PathBuf,
+    progress: Arc<crate::migrate::Progress>,
+    result: Arc<Mutex<Option<String>>>,
 }
 
 impl App {
@@ -108,6 +117,13 @@ impl App {
         style(&cc.egui_ctx);
         #[cfg(windows)]
         title_bar::dark(cc);
+        // Saves, settings and the root files of the folder played from come first,
+        // so the settings read below are the player's own (`crate::migrate`).
+        let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+        let moved = crate::migrate::source(&paths, local.as_deref()).map(|src| {
+            let first = crate::migrate::quick(&src, &paths);
+            (src, first)
+        });
         let mut settings = std::fs::read_to_string(paths.settings_file())
             .map(|t| Settings::parse(&t))
             .unwrap_or_default();
@@ -168,7 +184,11 @@ impl App {
             detect_progress: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             mods: Vec::new(),
             mods_scanned: false,
+            moving: None,
         };
+        if let Some((src, first)) = moved {
+            app.start_moving(&cc.egui_ctx, src, first);
+        }
         app.count_cache();
         // Nothing picked yet? Start sweeping the drives straight away, so a
         // suggestion is ready by the time the player looks at the Play page.
@@ -392,7 +412,76 @@ impl App {
         self.game_ok() && self.paths.larp_exe.is_file()
     }
 
+    /// Announces the first part of a move and copies the rest (shaders, mods)
+    /// on a thread.
+    fn start_moving(
+        &mut self,
+        ctx: &egui::Context,
+        src: crate::migrate::Source,
+        first: std::io::Result<crate::migrate::Brought>,
+    ) {
+        match first {
+            Ok(b) => {
+                let text = if b.titles > 0 {
+                    format!(
+                        "Your saves are here: brought over from {}. Copying your compiled shaders next.",
+                        src.shown.display()
+                    )
+                } else {
+                    format!("Copying the rest from {}", src.shown.display())
+                };
+                self.toast(ctx, Icon::Disk, GOOD, text);
+            }
+            Err(e) => {
+                self.toast(ctx, Icon::Warn, WARN, format!("Could not bring your saves over from {}: {e}", src.shown.display()));
+                return;
+            }
+        }
+        let progress = Arc::new(crate::migrate::Progress::default());
+        let result = Arc::new(Mutex::new(None));
+        let (paths, wake) = (self.paths.clone(), self.wake.clone());
+        let (p, r, from) = (Arc::clone(&progress), Arc::clone(&result), src.shown.clone());
+        let spawned = std::thread::Builder::new().name("move-in".into()).spawn(move || {
+            let text = match crate::migrate::slow(&src, &paths, &p) {
+                Ok(b) => b.describe(&src.shown),
+                Err(e) => format!("Your compiled shaders could not all be copied ({e}); the game compiles what is missing."),
+            };
+            p.finished.store(true, Ordering::Relaxed);
+            if let Ok(mut slot) = r.lock() {
+                *slot = Some(text);
+            }
+            wake();
+        });
+        if spawned.is_ok() {
+            self.moving = Some(Moving { from, progress, result });
+        }
+    }
+
+    /// Shows a finished move once, and keeps the window drawing while one runs.
+    fn poll_moving(&mut self, ctx: &egui::Context) {
+        let Some(m) = &self.moving else { return };
+        if m.progress.busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            return;
+        }
+        let text = m.result.lock().ok().and_then(|mut r| r.take());
+        self.moving = None;
+        self.count_cache();
+        if let Some(text) = text {
+            self.toast(ctx, Icon::Check, GOOD, text);
+        }
+    }
+
+    /// While a move copies shaders: how far it is.
+    fn moving_percent(&self) -> Option<u32> {
+        self.moving.as_ref().filter(|m| m.progress.busy()).map(|m| m.progress.percent())
+    }
+
     fn start_game(&mut self, ctx: &egui::Context) {
+        if let Some(pct) = self.moving_percent() {
+            self.toast(ctx, Icon::Disk, WARN, format!("One moment: still copying your compiled shaders ({pct}%)"));
+            return;
+        }
         if !self.ready() || self.game.phase().busy() {
             return;
         }
@@ -545,6 +634,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.cjk.poll(&ctx);
         self.follow_phase(&ctx);
+        self.poll_moving(&ctx);
         self.follow_tool(&ctx);
         self.poll_detect(&ctx);
         self.shortcuts(&ctx);

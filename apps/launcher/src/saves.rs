@@ -75,7 +75,7 @@ pub enum Elsewhere {
 }
 
 /// The most folders beside this Larp folder looked into for saves.
-const SIBLINGS_MAX: usize = 64;
+const SIBLINGS_MAX: usize = 256;
 
 /// Where else this player's saves may be, for when `data` has none: larp.exe's
 /// own default under `local_app_data`, the folder above `root` (a copy unzipped
