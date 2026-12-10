@@ -13,6 +13,7 @@
 //! tree; only the drive list and the real lister are Windows-specific.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::config::GAME_EXE;
 
@@ -273,6 +274,26 @@ impl Fs for DiskFs {
     }
 }
 
+/// Wraps any lister and counts the directories read through it, so the UI can
+/// show the sweep's progress ("scanned N folders") while it runs.
+pub struct CountingFs<'a> {
+    inner: &'a (dyn Fs + Sync),
+    count: &'a AtomicUsize,
+}
+
+impl<'a> CountingFs<'a> {
+    pub fn new(inner: &'a (dyn Fs + Sync), count: &'a AtomicUsize) -> Self {
+        Self { inner, count }
+    }
+}
+
+impl Fs for CountingFs<'_> {
+    fn list(&self, dir: &Path) -> Vec<Entry> {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        self.inner.list(dir)
+    }
+}
+
 /// The drive roots to sweep.
 #[cfg(windows)]
 pub fn drive_roots() -> Vec<PathBuf> {
@@ -290,9 +311,11 @@ pub fn drive_roots() -> Vec<PathBuf> {
 }
 
 /// Find the title on the real machine, best match first. Blocking; the UI runs
-/// it on a worker thread.
-pub fn find_on_disk(opts: &ScanOpts) -> Vec<Candidate> {
-    scan_all(&drive_roots(), &DiskFs, opts)
+/// it on a worker thread. `progress` is bumped once per directory read, for a
+/// live "scanned N folders" count.
+pub fn find_on_disk(opts: &ScanOpts, progress: &AtomicUsize) -> Vec<Candidate> {
+    let counting = CountingFs::new(&DiskFs, progress);
+    scan_all(&drive_roots(), &counting, opts)
 }
 
 #[cfg(test)]
@@ -450,6 +473,19 @@ mod tests {
         // Same score, same depth: lexicographically smaller path wins.
         let pick = best(vec![a, b]).unwrap();
         assert_eq!(pick.dir, PathBuf::from("C:/aaa/City"));
+    }
+
+    #[test]
+    fn counting_fs_counts_every_directory_read() {
+        let mut fs = MapFs::new();
+        fs.file(&format!("C:/Games/City/{GAME_EXE}"), BIG)
+            .dir("C:/Games/City/data")
+            .dir("C:/Games/Other");
+        let count = AtomicUsize::new(0);
+        let counting = CountingFs::new(&fs, &count);
+        let _ = scan_root(Path::new("C:/"), &counting, &ScanOpts::default());
+        // At least the roots we descended (C:/, C:/Games, C:/Games/City, …).
+        assert!(count.load(Ordering::Relaxed) >= 3, "counted {count:?}");
     }
 
     #[test]

@@ -95,6 +95,8 @@ pub struct App {
     detect_busy: Arc<AtomicBool>,
     detect_at: f64,
     detect_seen: bool,
+    /// Directories read so far by the running sweep, for a live count.
+    detect_progress: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl App {
@@ -161,6 +163,7 @@ impl App {
             detect_busy: Arc::new(AtomicBool::new(false)),
             detect_at: f64::NEG_INFINITY,
             detect_seen: false,
+            detect_progress: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         };
         app.count_cache();
         // Nothing picked yet? Start sweeping the drives straight away, so a
@@ -182,13 +185,15 @@ impl App {
             *d = None;
         }
         self.detect_seen = false;
+        self.detect_progress.store(0, Ordering::Relaxed);
         let slot = Arc::clone(&self.detected);
         let busy = Arc::clone(&self.detect_busy);
+        let progress = Arc::clone(&self.detect_progress);
         let wake = self.wake.clone();
         let _ = std::thread::Builder::new()
             .name("game-detect".into())
             .spawn(move || {
-                let found = detect::find_on_disk(&detect::ScanOpts::default());
+                let found = detect::find_on_disk(&detect::ScanOpts::default(), &progress);
                 if let Ok(mut d) = slot.lock() {
                     *d = Some(found);
                 }
@@ -199,6 +204,11 @@ impl App {
 
     fn detect_busy(&self) -> bool {
         self.detect_busy.load(Ordering::Relaxed)
+    }
+
+    /// Directories the running sweep has read so far.
+    fn detect_scanned(&self) -> usize {
+        self.detect_progress.load(Ordering::Relaxed)
     }
 
     /// The candidates from the last finished sweep (None while the first is

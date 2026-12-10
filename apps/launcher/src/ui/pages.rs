@@ -24,13 +24,15 @@ impl App {
     /// a one-click list of the installs found that are not already chosen.
     fn detect_strip(&mut self, ui: &mut egui::Ui) {
         if self.detect_busy() {
+            let scanned = self.detect_scanned();
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(15.0));
-                ui.label(
-                    RichText::new("Scanning your drives for the game…")
-                        .size(12.5)
-                        .color(WEAK),
-                );
+                let text = if scanned > 0 {
+                    format!("Scanning your drives for the game… {scanned} folders")
+                } else {
+                    "Scanning your drives for the game…".to_owned()
+                };
+                ui.label(RichText::new(text).size(12.5).color(WEAK));
             });
             ui.ctx().request_repaint();
             return;
