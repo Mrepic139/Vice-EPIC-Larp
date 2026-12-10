@@ -18,7 +18,7 @@ Opening one closes the other. The performance panel's key is **F2**.
 
 | | Keyboard | Controller |
 |---|---|---|
-| Open / close | **F11** (or Insert, Home, F6: *GG settings → Open with*) | **L3 + R3** (both sticks clicked) |
+| Open / close | **F11** (or Insert, Home, F6: *GG settings → Open with*) | **RB + D-pad Up** (or L3 + R3, or off: *GG settings → Controller: open with*) |
 | Move | ↑ ↓ | D-pad / left stick |
 | Change | ← → (Enter steps forward) | D-pad ← →, A / Cross |
 | Back to the default | Space | X / Square |
@@ -26,6 +26,10 @@ Opening one closes the other. The performance panel's key is **F2**.
 | Tabs | Q / E, Tab, Page Up / Down | LB / RB (L1 / R1) |
 | Close | Esc or the open key | B / Circle |
 | Hand over to F10 | F10 | View + Menu |
+
+Clicking both sticks (L3 + R3) is the game's Focus, so it no longer opens
+the menu unless chosen in GG settings; a kept "on" from before reads as RB +
+D-pad Up.
 
 While the menu is open the game gets no input; the keys that closed it are
 held back from the game until they are released. The open key never reaches
@@ -44,7 +48,7 @@ a key to bind); F10 pressed in GG Engine closes it and opens F10.
 | **Overlay** | Performance panel size (F2), the panel at start, the corner panel (shown, corner, scale, opacity, colour, detail), the advisor, the F10 menu's style, text size and transparency. |
 | **Favorites** | Rows pinned from any tab. |
 | **Mods** | Each registered mod with its controls, then every DLL larp loaded from the mods folders. |
-| **GG settings** | Accent colour (Sunset, Violet, Ocean, Lime, Gold, Crimson, Ice), animation (Smooth, Normal, Fast, Off), dock side (left, right, middle), size, glass opacity, FPS / GPU chips, key hints, change notices, the open key, L3 + R3, reopening on the last tab, the start hint; clear favorites, reset these preferences. |
+| **GG settings** | Accent colour (Sunset, Violet, Ocean, Lime, Gold, Crimson, Ice), animation (Smooth, Normal, Fast, Off), dock side (left, right, middle), size, glass opacity, FPS / GPU chips, key hints, change notices, the open key, the controller chord (RB + D-pad Up, L3 + R3 or off), reopening on the last tab, the start hint; clear favorites, reset these preferences. |
 
 A row shows its state the way F10 does: greyed when the setting is not used
 as things stand (or fixed by an environment variable), a **RESTART** badge

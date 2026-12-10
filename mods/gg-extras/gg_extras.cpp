@@ -1048,6 +1048,8 @@ void ggRegister() {
     g_mod = g_gg->register_mod("GG Extras", "1.1.0", "LarpCity",
                                "Player, vehicle, weapon, teleport, world and fun rows, run through Kerosene.");
     if (g_mod < 0) return;
+    // On before the rows: larp may call a row back with its kept value as soon as it is added.
+    g_live.store(true);
     auto page = [](const char* name) { g_gg->set_page(g_mod, name); };
 
     page("Player");
@@ -1127,7 +1129,6 @@ void ggRegister() {
     g_gg->set_page(g_mod, nullptr);
 
     g_ggAuto = !g_want[kAutoWaypoint].load();  // the first tick settles F3 on F9's value (unless F3's kept one comes first)
-    g_live.store(true);
     logf(KEROSENE_LOG_INFO, "GG Mod (F9) pages ready");
 }
 

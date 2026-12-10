@@ -1,4 +1,4 @@
-//! GG Engine: the in-game modding menu (F11, or both sticks clicked on a
+//! GG Engine: the in-game modding menu (F11, or RB + d-pad up on a
 //! controller). A panel of glass docked to a side of the screen, with tabs
 //! of the settings that matter while playing (each changed exactly as the
 //! F10 menu changes it: written at once, given to the game at once or at
@@ -36,11 +36,24 @@ use crate::settings::{self, gg_bridge};
 use paint::{
     Cap, Card, Chips, Control, FaceButton, Hint, Model, RowView, TabView, ToastKind, ToastView,
 };
-use tabs::{ACCENTS, Act, Entry, KEYS, PREFS, Pref, SPEEDS, TABS, TabKind};
+use tabs::{ACCENTS, Act, CHORDS, Entry, KEYS, PREFS, Pref, SPEEDS, TABS, TabKind};
 
-/// The pad buttons of the sticks' clicks (`modules::gameinput`'s bits).
+/// Pad buttons (`modules::gameinput`'s bits): d-pad up, the right bumper,
+/// the sticks' clicks.
+const DPAD_UP: u32 = 0x40;
+const RB: u32 = 0x800;
 const LEFT_STICK: u32 = 0x1000;
 const RIGHT_STICK: u32 = 0x2000;
+
+/// Whether `pads` hold the controller chord `choice` (an index of `CHORDS`).
+fn chord_held(choice: usize, pads: u32) -> bool {
+    let all = match choice {
+        0 => RB | DPAD_UP,
+        1 => LEFT_STICK | RIGHT_STICK,
+        _ => return false,
+    };
+    pads & all == all
+}
 /// A held direction repeats after this, then this often (as the F10 menu's).
 const REPEAT_AFTER: Duration = Duration::from_millis(330);
 const REPEAT_EVERY: Duration = Duration::from_millis(75);
@@ -173,6 +186,10 @@ struct Gg {
     pads: u32,
     vks: Vec<u8>,
     toggle_held: bool,
+    /// The tab before the right bumper turned the page, while it stays held:
+    /// the bumper may be the start of the chord that closes the menu, which
+    /// then goes back to that tab.
+    rb_page: Option<usize>,
     repeat: Option<(u32, Instant)>,
     swallow: Option<Swallow>,
     from_pad: bool,
@@ -254,6 +271,7 @@ impl Gg {
             pads: 0,
             vks: Vec::new(),
             toggle_held: false,
+            rb_page: None,
             repeat: None,
             swallow: None,
             from_pad: false,
@@ -293,10 +311,11 @@ impl Gg {
             .unwrap_or_default();
         if self.pref(Pref::StartHint) == 0 {
             let key = KEYS[self.pref(Pref::Key)].0;
-            let pad = if self.pref(Pref::Chord) == 0 {
-                "  ·  L3 + R3 on a controller"
+            let chord = self.pref(Pref::Chord);
+            let pad = if chord + 1 < CHORDS.len() {
+                format!("  ·  {} on a controller", CHORDS[chord])
             } else {
-                ""
+                String::new()
             };
             self.toast_at(
                 &format!("GG Engine ready: press {key}{pad}"),
@@ -382,11 +401,13 @@ impl Gg {
     /// One poll of the input: whether the title gets nothing from it.
     fn poll(&mut self, held: u32, pads: u32, vks: &[u8], now: Instant) -> bool {
         let key = vks.contains(&key_vk());
-        let chord = self.pref(Pref::Chord) == 0
-            && pads & (LEFT_STICK | RIGHT_STICK) == LEFT_STICK | RIGHT_STICK;
+        let chord = chord_held(self.pref(Pref::Chord), pads);
         let toggle = key || chord;
         let toggled = toggle && !self.toggle_held;
         self.toggle_held = toggle;
+        if pads & RB == 0 {
+            self.rb_page = None;
+        }
         let pressed = held & !self.held;
         self.held = held;
         self.pads = pads;
@@ -404,6 +425,9 @@ impl Gg {
         if toggled {
             self.version += 1;
             if self.open {
+                if let Some(tab) = self.rb_page.take().filter(|_| chord) {
+                    self.tab = tab;
+                }
                 self.close(now, true);
             } else {
                 self.open_menu(now);
@@ -439,7 +463,11 @@ impl Gg {
             _ => {}
         }
         if act != 0 {
+            let tab = self.tab;
             self.act(act, now);
+            if pressed & settings::NEXT_PAGE != 0 && pads & RB != 0 && self.tab != tab {
+                self.rb_page.get_or_insert(tab);
+            }
             self.version += 1;
         }
         true
@@ -1689,17 +1717,52 @@ mod tests {
     }
 
     #[test]
-    fn both_sticks_open_it_unless_turned_off() {
+    fn rb_and_dpad_up_open_it_and_both_sticks_stay_the_games_focus() {
         let now = Instant::now();
         let mut g = Gg::new(now);
-        assert!(!g.poll(0, LEFT_STICK, &[], now));
-        assert!(g.poll(0, LEFT_STICK | RIGHT_STICK, &[], now));
+        // Both sticks clicked is the game's Focus: it reaches the game.
+        assert!(!g.poll(0, LEFT_STICK | RIGHT_STICK, &[], now));
+        assert!(!g.open);
+        assert!(!g.poll(0, RB, &[], now));
+        assert!(g.poll(0, RB | DPAD_UP, &[], now));
         assert!(g.open);
+        // L3 + R3 when chosen; nothing when off.
         let mut g = Gg::new(now);
         g.prefs[Pref::Chord as usize] = 1;
+        assert!(!g.poll(0, RB | DPAD_UP, &[], now));
+        assert!(g.poll(0, LEFT_STICK | RIGHT_STICK, &[], now));
+        let mut g = Gg::new(now);
+        g.prefs[Pref::Chord as usize] = 2;
+        assert!(!g.poll(0, RB | DPAD_UP, &[], now));
         assert!(!g.poll(0, LEFT_STICK | RIGHT_STICK, &[], now));
         assert!(!g.open);
         OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn closing_with_the_chord_undoes_the_tab_its_bumper_turned() {
+        let now = Instant::now();
+        let mut g = Gg::new(now);
+        assert!(g.poll(0, RB | DPAD_UP, &[], now));
+        g.poll(0, 0, &[], now);
+        let tab = g.tab;
+        g.poll(settings::NEXT_PAGE, RB, &[], now);
+        assert_eq!(g.tab, (tab + 1) % TABS.len());
+        assert!(g.poll(settings::NEXT_PAGE | settings::UP, RB | DPAD_UP, &[], now));
+        assert!(!g.open);
+        assert_eq!(g.tab, tab);
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_kept_chord_from_before_the_choice_no_longer_takes_focus() {
+        // "on" meant L3 + R3: it now reads as the default, RB + d-pad up.
+        assert_eq!(Pref::Chord.parse("on"), None);
+        assert_eq!(Pref::Chord.default(), 0);
+        assert_eq!(Pref::Chord.parse("off"), Some(2));
+        assert_eq!(Pref::Chord.parse("l3 + r3"), Some(1));
+        assert_eq!(Pref::Chord.parse(&Pref::Chord.stored(0)), Some(0));
+        assert!(!Pref::Chord.switch());
     }
 
     #[test]

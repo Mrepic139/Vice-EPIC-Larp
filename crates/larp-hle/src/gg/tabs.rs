@@ -175,6 +175,13 @@ pub(super) const KEYS: [(&str, u8); 4] = [
     ("F6", 0x75),
 ];
 
+/// The controller chords that open the menu, by name (`gg_chord`). Not L3 +
+/// R3 by default: clicking both sticks is the game's Focus, which the menu
+/// would take from it. A file from before the choice says "on" (L3 + R3,
+/// then the only chord): it reads as the default, so Focus is the game's
+/// again; "off" stays off.
+pub(super) const CHORDS: [&str; 3] = ["RB + D-pad Up", "L3 + R3", "Off"];
+
 /// The animation speeds: their names and how long an animation takes against normal (0: none).
 pub(super) const SPEEDS: [(&str, f32); 4] = [
     ("Smooth", 1.4),
@@ -214,7 +221,7 @@ impl Pref {
             Pref::Hints => "Key hints",
             Pref::Toasts => "Change notices",
             Pref::Key => "Open with",
-            Pref::Chord => "Controller: L3 + R3 opens",
+            Pref::Chord => "Controller: open with",
             Pref::Remember => "Reopen on the last tab",
             Pref::StartHint => "Hint at start",
         }
@@ -238,7 +245,7 @@ impl Pref {
             }
             Pref::Key => "The key that opens and closes the menu. The game never sees it.",
             Pref::Chord => {
-                "Clicking both sticks together opens and closes the menu on a controller."
+                "The buttons that open and close the menu on a controller: the right bumper held with d-pad up, or both sticks clicked (also the game's Focus, which the menu then takes)."
             }
             Pref::Remember => "Open on the tab the menu was closed on, else on Home.",
             Pref::StartHint => {
@@ -255,12 +262,10 @@ impl Pref {
             Pref::Scale => vec!["80%", "90%", "100%", "110%", "125%", "150%"],
             Pref::Opacity => vec!["100%", "96%", "92%", "88%", "80%", "70%"],
             Pref::Key => KEYS.iter().map(|k| k.0).collect(),
-            Pref::Stats
-            | Pref::Hints
-            | Pref::Toasts
-            | Pref::Chord
-            | Pref::Remember
-            | Pref::StartHint => ON_OFF.to_vec(),
+            Pref::Chord => CHORDS.to_vec(),
+            Pref::Stats | Pref::Hints | Pref::Toasts | Pref::Remember | Pref::StartHint => {
+                ON_OFF.to_vec()
+            }
         }
     }
 

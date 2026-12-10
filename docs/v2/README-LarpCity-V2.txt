@@ -47,7 +47,7 @@ logs\frametimes.csv.
 
 GG Engine (F11)
 ---------------
-Press F11 in game (or click both sticks on a controller) for the GG Engine
+Press F11 in game (or RB + d-pad up on a controller) for the GG Engine
 menu: tabs of the settings that matter while playing (Home with a live FPS
 graph, Visuals, Performance, Camera & driving, Controller, Overlay), pinned
 Favorites (F / Y), and the Mods tab. Arrows or the d-pad move and change,

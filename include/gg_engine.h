@@ -13,7 +13,7 @@
  *     GgGetApi get = (GgGetApi)GetProcAddress(GetModuleHandleW(NULL), "gg_get_api");
  *
  * Each control a mod adds is a row of the GG Engine menu's Mods tab (F11, or
- * both sticks clicked on a controller), or, after set_page (version 2), of a
+ * RB + D-pad Up on a controller), or, after set_page (version 2), of a
  * page of the GG Mod menu (F9, or RB + D-pad Down): Player, Vehicle, Weapons,
  * Teleport, World, Fun or Missions (another name makes it the Addons page's).
  * Its value is kept in larp's

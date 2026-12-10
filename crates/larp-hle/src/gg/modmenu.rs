@@ -474,6 +474,10 @@ struct Gm {
     pads: u32,
     vks: Vec<u8>,
     toggle_held: bool,
+    /// The tab before the right bumper turned the page, while it stays held:
+    /// the bumper may be the start of the chord that closes the menu, which
+    /// then goes back to that tab.
+    rb_page: Option<usize>,
     repeat: Option<(u32, Instant)>,
     swallow: Option<Swallow>,
     from_pad: bool,
@@ -510,6 +514,7 @@ impl Gm {
             pads: 0,
             vks: Vec::new(),
             toggle_held: false,
+            rb_page: None,
             repeat: None,
             swallow: None,
             from_pad: false,
@@ -633,6 +638,9 @@ impl Gm {
         let toggle = key || chord;
         let toggled = toggle && !self.toggle_held;
         self.toggle_held = toggle;
+        if pads & RB == 0 {
+            self.rb_page = None;
+        }
         let pressed = held & !self.held;
         self.held = held;
         self.pads = pads;
@@ -650,6 +658,9 @@ impl Gm {
         if toggled {
             self.version += 1;
             if self.open {
+                if let Some(tab) = self.rb_page.take().filter(|_| chord) {
+                    self.tab = tab;
+                }
                 self.close(now, true);
             } else {
                 self.open_menu(now);
@@ -685,7 +696,11 @@ impl Gm {
             _ => {}
         }
         if act != 0 {
+            let tab = self.tab;
             self.act(act, now);
+            if pressed & settings::NEXT_PAGE != 0 && pads & RB != 0 && self.tab != tab {
+                self.rb_page.get_or_insert(tab);
+            }
             self.version += 1;
         }
         true
@@ -1257,6 +1272,31 @@ mod tests {
         off.prefs[Pref::Chord as usize] = 1;
         assert!(!off.poll(0, RB | DPAD_DOWN, &[], now));
         assert!(!off.open);
+    }
+
+    #[test]
+    fn closing_with_the_chord_undoes_the_page_its_bumper_turned() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.poll(0, 0, &[F9], now);
+        g.poll(0, 0, &[], now);
+        let tab = g.tab;
+        // The bumper turns the page; d-pad down with it closes, on the page it started from.
+        g.poll(settings::NEXT_PAGE, RB, &[], now);
+        assert_eq!(g.tab, (tab + 1) % TABS.len());
+        assert!(g.poll(settings::NEXT_PAGE | settings::DOWN, RB | DPAD_DOWN, &[], now));
+        assert!(!g.open);
+        assert_eq!(g.tab, tab);
+        // A bumper let go is a page turned for good.
+        let mut g = Gm::new(now);
+        g.poll(0, 0, &[F9], now);
+        g.poll(0, 0, &[], now);
+        g.poll(settings::NEXT_PAGE, RB, &[], now);
+        g.poll(0, 0, &[], now);
+        g.poll(0, 0, &[F9], now);
+        assert!(!g.open);
+        assert_eq!(g.tab, (tab + 1) % TABS.len());
+        OPEN.store(false, Ordering::Relaxed);
     }
 
     #[test]
