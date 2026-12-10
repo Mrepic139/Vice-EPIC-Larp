@@ -17,6 +17,7 @@ mod migrate;
 mod ready;
 mod run;
 mod runs;
+mod savefind;
 mod saves;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;

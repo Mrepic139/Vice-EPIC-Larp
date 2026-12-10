@@ -52,6 +52,15 @@ pub fn ago(then: u64, now: u64) -> String {
     }
 }
 
+/// A day as people write it, `3 Dec 2026`, for seconds since 1970 (UTC).
+pub fn date(unix_secs: u64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let stamp = crate::config::stamp(unix_secs);
+    let month: usize = stamp[4..6].parse().unwrap_or(1);
+    let day: u32 = stamp[6..8].parse().unwrap_or(1);
+    format!("{day} {} {}", MONTHS[month.clamp(1, 12) - 1], &stamp[..4])
+}
+
 /// A count with thousands apart: `75,312`.
 pub fn count(n: u64) -> String {
     let digits = n.to_string();
@@ -111,6 +120,13 @@ mod tests {
         assert_eq!(ago(now - 364 * 86_400, now), "11 months ago");
         assert_eq!(ago(now - 366 * 86_400, now), "a year ago");
         assert_eq!(ago(now - 800 * 86_400, now), "2 years ago");
+    }
+
+    #[test]
+    fn dates_as_people_write_them() {
+        assert_eq!(date(0), "1 Jan 1970");
+        assert_eq!(date(951_782_400), "29 Feb 2000");
+        assert_eq!(date(1_796_774_399), "8 Dec 2026");
     }
 
     #[test]

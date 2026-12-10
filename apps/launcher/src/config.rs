@@ -175,6 +175,15 @@ pub struct Settings {
     pub runs: Vec<crate::runs::Run>,
     /// The window's place and size, `x,y,width,height` in points.
     pub window: String,
+    /// When the last whole-disk search for saves finished (seconds since
+    /// 1970, 0: never), the data folder it was for, and the newest place it
+    /// found (empty: none). A search that found nothing is not run again by
+    /// itself within a day (`crate::savefind`).
+    pub saves_searched: u64,
+    pub saves_searched_for: String,
+    pub saves_found: String,
+    /// Places the player said hold saves that are not theirs ("Not mine").
+    pub saves_not_mine: Vec<String>,
 }
 
 impl Default for Settings {
@@ -212,6 +221,10 @@ impl Default for Settings {
             last_report: String::new(),
             runs: Vec::new(),
             window: String::new(),
+            saves_searched: 0,
+            saves_searched_for: String::new(),
+            saves_found: String::new(),
+            saves_not_mine: Vec::new(),
         }
     }
 }
@@ -310,6 +323,10 @@ impl Settings {
                 "last_report" => s.last_report = value.to_owned(),
                 "run" => s.runs.extend(crate::runs::Run::parse_line(value)),
                 "window" if parse_window(value).is_some() => s.window = value.to_owned(),
+                "last_search" => s.saves_searched = value.parse().unwrap_or(0),
+                "last_search_for" => s.saves_searched_for = value.to_owned(),
+                "last_search_found" => s.saves_found = value.to_owned(),
+                "not_mine" if !value.is_empty() => s.saves_not_mine.push(value.to_owned()),
                 _ => {}
             }
         }
@@ -390,6 +407,20 @@ impl Settings {
             out.push_str("\n[runs]\n");
             for run in &self.runs {
                 let _ = writeln!(out, "run={}", run.to_line());
+            }
+        }
+        if self.saves_searched > 0 || !self.saves_not_mine.is_empty() {
+            out.push_str("\n[saves]\n");
+            let mut put = |k: &str, v: &str| {
+                let _ = writeln!(out, "{k}={v}");
+            };
+            if self.saves_searched > 0 {
+                put("last_search", &self.saves_searched.to_string());
+                put("last_search_for", &self.saves_searched_for);
+                put("last_search_found", &self.saves_found);
+            }
+            for place in &self.saves_not_mine {
+                put("not_mine", place);
             }
         }
         out
@@ -944,6 +975,26 @@ mod tests {
         };
         assert!(!Settings::parse(&s.to_ini()).backup_saves);
         assert!(Settings::parse(&Settings::default().to_ini()).backup_saves);
+    }
+
+    #[test]
+    fn the_save_search_is_remembered_in_its_own_section() {
+        assert!(!Settings::default().to_ini().contains("[saves]"), "nothing to keep: no section");
+        let s = Settings {
+            window: "120,80,1180,780".into(),
+            saves_searched: 1_796_774_399,
+            saves_searched_for: "C:\\Larp\\data".into(),
+            saves_not_mine: vec!["E:\\Old\\data".into(), "F:\\Copy".into()],
+            ..Settings::default()
+        };
+        let text = s.to_ini();
+        assert!(
+            text.contains("\n[saves]\nlast_search=1796774399\nlast_search_for=C:\\Larp\\data\nlast_search_found=\nnot_mine=E:\\Old\\data\nnot_mine=F:\\Copy\n"),
+            "{text}"
+        );
+        assert_eq!(Settings::parse(&text), s);
+        let found = Settings { saves_found: "D:\\Games\\Larp\\data".into(), ..s };
+        assert_eq!(Settings::parse(&found.to_ini()), found);
     }
 
     #[test]

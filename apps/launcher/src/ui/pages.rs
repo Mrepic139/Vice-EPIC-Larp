@@ -279,6 +279,7 @@ impl App {
     }
 
     pub(super) fn play_page(&mut self, ui: &mut egui::Ui) {
+        self.savefind_banner(ui);
         self.hero(ui);
         ui.add_space(18.0);
         self.stats_row(ui);
@@ -1161,6 +1162,8 @@ impl App {
                 .size(12.0)
                 .color(WEAK),
             );
+            divider(ui);
+            self.find_saves_row(ui);
         });
 
         let nvidia = self.card.as_ref().is_some_and(|c| c.vendor == gpu::NVIDIA);
