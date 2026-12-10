@@ -197,26 +197,89 @@ pub fn title() -> Title {
 /// a desktop process waits in 15.6 ms ticks unless it asks for finer ones,
 /// and Windows 11 drops that request while the window is hidden unless the
 /// process opts out. Process-wide, for the whole run.
+///
+/// Also opts out of execution-speed throttling (EcoQoS: Windows may run a
+/// process it judges in the background on slower cores and clocks), and
+/// runs the process above normal priority ([`ahead_of_other_programs`]).
+/// (From the Darner fork, 9fdf432a and c6dc875d.)
 pub fn use_console_timers() {
     use windows_sys::Win32::Media::timeBeginPeriod;
+    if let Err(error) = keep_full_speed() {
+        tracing::warn!(%error, "power throttling: the opt-out failed");
+    }
+    // SAFETY: a plain process timer setting.
+    unsafe { timeBeginPeriod(1) };
+    ahead_of_other_programs();
+}
+
+/// The power-throttling controls the process opts out of, first try and
+/// fallback: Windows 10 rejects the timer-resolution control (Windows 11's)
+/// with `ERROR_INVALID_PARAMETER`, so it is asked again without it.
+fn throttling_opt_outs() -> [u32; 2] {
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+    };
+    [
+        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION | PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    ]
+}
+
+fn keep_full_speed() -> std::io::Result<()> {
+    use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_STATE,
         ProcessPowerThrottling, SetProcessInformation,
     };
-    let keep = PROCESS_POWER_THROTTLING_STATE {
-        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
-        StateMask: 0,
+    let set = |mask: u32| {
+        // Controlled and not set: the system may not throttle it.
+        let keep = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: mask,
+            StateMask: 0,
+        };
+        // SAFETY: plain process settings; `keep` outlives the call.
+        let ok = unsafe {
+            SetProcessInformation(
+                GetCurrentProcess(),
+                ProcessPowerThrottling,
+                (&raw const keep).cast(),
+                size_of_val(&keep) as u32,
+            )
+        };
+        if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
     };
-    // SAFETY: plain process settings; `keep` outlives the call.
-    unsafe {
-        SetProcessInformation(
-            GetCurrentProcess(),
-            ProcessPowerThrottling,
-            (&raw const keep).cast(),
-            size_of_val(&keep) as u32,
-        );
-        timeBeginPeriod(1);
+    let [first, fallback] = throttling_opt_outs();
+    match set(first) {
+        Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => set(fallback),
+        result => result,
+    }
+}
+
+/// The title's streaming thread runs below normal priority (on the console
+/// nobody else wants its core) and does all of the title's loading: another
+/// program keeping the processors busy at normal priority (a browser, a
+/// build, a virus scan) starved it, and loading took 40 to 60 s instead of
+/// 28 to 33 (Darner's runs). The process runs above normal as long as it
+/// runs, as many PC games do; its threads keep their relative priorities.
+fn ahead_of_other_programs() {
+    use windows_sys::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass};
+    // SAFETY: a plain process setting.
+    let set = unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) } != 0;
+    tracing::info!(set, "process priority: above normal, so other programs do not starve the title's streaming");
+}
+
+#[cfg(test)]
+mod power_tests {
+    #[test]
+    fn execution_speed_is_kept_on_windows_10_and_11() {
+        use windows_sys::Win32::System::Threading::{
+            PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        };
+        let [first, fallback] = super::throttling_opt_outs();
+        // Windows 11: both; Windows 10, which rejects the timer bit: execution speed still.
+        assert_eq!(first & PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION);
+        assert_eq!(first & PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_EXECUTION_SPEED);
+        assert_eq!(fallback, PROCESS_POWER_THROTTLING_EXECUTION_SPEED);
     }
 }
