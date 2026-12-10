@@ -46,6 +46,8 @@ shaders again (the translator itself changed), so expect that run to
 stutter while it does, as after a driver update. The launcher's Runs page
 marks it "Compile run" so it is never compared against a normal one. Play
 it to the end once; the next start finds everything cached.
+The translator also does the same work faster (its author measured about
+7% less time on a 103-shader set), so this recompile is a little shorter.
 
 What the recompile brings, from LarpCity's main line (about 150 fixes since
 the last merge): faster translated shaders (mesh shader lowering, fewer
