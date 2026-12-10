@@ -1,0 +1,568 @@
+//! The card's time by what ran, as a "Where frame time goes (one run)" run
+//! logs it (`LARP_CARD_TIMES`, `larp_gpu::cardzones::report`): the line read
+//! back from `logs\play.log` (or `play.prev.log`, the run before) so the Runs
+//! page can draw it as bars with a word on what each kind of work is.
+//!
+//! The line is long (the heaviest forty, then the draws' heaviest thirty) and
+//! the log around it can be large, so the log is scanned a line at a time and
+//! only the last such line is kept.
+
+use std::io::BufRead;
+use std::path::{Path, PathBuf};
+
+/// What the line starts with, after the log's own prefix.
+const START: &str = "the card's time by what ran (LARP_CARD_TIMES)";
+const HEAVIEST: &str =
+    "the heaviest as ms a frame (stretches a frame, the longest stretch in ms): ";
+const DRAWS: &str = "; the draws of all pipelines";
+/// The queue a stretch ran on, after its name, when it is not the graphics
+/// queue.
+const COMPUTE: &str = " (compute queue)";
+/// Lines longer than this are not the card's line (it is some kilobytes):
+/// what a log holds past it is skipped rather than kept in memory.
+const LONGEST_LINE: usize = 1 << 20;
+
+/// One kind of work: its time a frame, and how it came.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// As logged, the queue's tag included.
+    pub name: String,
+    pub ms: f64,
+    /// Stretches a frame, and the longest stretch in ms (none when the
+    /// line was cut there).
+    pub stretches: Option<f64>,
+    pub longest_ms: Option<f64>,
+}
+
+impl Entry {
+    /// The name without the queue's tag, and whether it ran on the compute
+    /// queue.
+    pub fn plain_name(&self) -> (&str, bool) {
+        match self.name.strip_suffix(COMPUTE) {
+            Some(name) => (name, true),
+            None => (&self.name, false),
+        }
+    }
+}
+
+/// One report of the card's time, per frame over its frames.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CardTimes {
+    pub frames: Option<f64>,
+    /// Each queue's time a frame and the kinds of work it ran.
+    pub graphics: Option<(f64, u32)>,
+    pub compute: Option<(f64, u32)>,
+    /// The heaviest first, as logged.
+    pub heaviest: Vec<Entry>,
+}
+
+/// The number at the start of `text` (digits and a point).
+fn leading_number(text: &str) -> Option<f64> {
+    let end = text
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(text.len());
+    text[..end].parse().ok().filter(|v: &f64| v.is_finite())
+}
+
+/// `<queue> X ms in K kinds`, after `key`.
+fn queue(line: &str, key: &str) -> Option<(f64, u32)> {
+    let rest = &line[line.find(key)? + key.len()..];
+    let ms = leading_number(rest)?;
+    let kinds = rest
+        .find(" ms in ")
+        .and_then(|at| leading_number(&rest[at + " ms in ".len()..]))
+        .unwrap_or(0.0);
+    Some((ms, kinds as u32))
+}
+
+/// `name ms (stretches, longest)`. An entry cut inside its brackets keeps
+/// its time; one cut before them is none, as its time may be cut too.
+fn entry(text: &str) -> Option<Entry> {
+    let (head, inner) = text.trim().rsplit_once(" (")?;
+    let (name, ms) = head.rsplit_once(' ')?;
+    let ms = leading_number(ms).filter(|_| ms.bytes().all(|b| b.is_ascii_digit() || b == b'.'))?;
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let (stretches, longest_ms) = match inner.strip_suffix(')') {
+        Some(whole) => whole.split_once(", ").map_or((None, None), |(n, l)| {
+            (leading_number(n), leading_number(l))
+        }),
+        // Cut: the stretches only if the longest followed them.
+        None => (
+            inner.split_once(", ").and_then(|(n, _)| leading_number(n)),
+            None,
+        ),
+    };
+    Some(Entry {
+        name: name.to_owned(),
+        ms,
+        stretches,
+        longest_ms,
+    })
+}
+
+/// The figures of the card's line, if `line` is one (with or without the
+/// log's own prefix). A line cut short gives what it holds.
+pub fn parse(line: &str) -> Option<CardTimes> {
+    let line = &line[line.find(START)?..];
+    let mut times = CardTimes {
+        frames: line
+            .find("per frame over ")
+            .and_then(|at| leading_number(&line[at + "per frame over ".len()..])),
+        graphics: queue(line, "graphics queue "),
+        compute: queue(line, "compute queue "),
+        heaviest: Vec::new(),
+    };
+    if let Some(at) = line.find(HEAVIEST) {
+        let rest = &line[at + HEAVIEST.len()..];
+        let rest = rest.find(DRAWS).map_or(rest, |end| &rest[..end]);
+        times.heaviest = rest.split("; ").filter_map(entry).collect();
+    }
+    (times.graphics.is_some() || !times.heaviest.is_empty()).then_some(times)
+}
+
+/// What a kind of work is, as far as its name says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The card with nothing to run: time no timestamp accounts for.
+    Idle,
+    FrameGeneration,
+    Upscaling,
+    /// Uploads, streaming, and the layer's copies of the game's memory.
+    Copies,
+    RayTracing,
+    /// The game's own drawing and compute work.
+    Game,
+    Other,
+}
+
+pub fn kind(name: &str) -> Kind {
+    let name = name.strip_suffix(COMPUTE).unwrap_or(name);
+    if name.starts_with("between lists") {
+        Kind::Idle
+    } else if name.contains("frame generation") {
+        Kind::FrameGeneration
+    } else if name.contains("upscal") || name.contains("sharpening") {
+        Kind::Upscaling
+    } else if name.contains("ray-tracing") || name.contains("for the builds") {
+        Kind::RayTracing
+    } else if name.starts_with("layer: ")
+        && ["cop", "upload", "readback", "twins"]
+            .iter()
+            .any(|w| name.contains(w))
+    {
+        Kind::Copies
+    } else if name.starts_with("draws") || name.starts_with("compute ") || name == "dispatches" {
+        Kind::Game
+    } else {
+        Kind::Other
+    }
+}
+
+/// A line on what the work of that name is, in plain words, where the
+/// layer's code says (`larp_gpu::cardzones` and the marks it is given);
+/// none for a name that is not one of those.
+pub fn explain(name: &str) -> Option<&'static str> {
+    let name = name.strip_suffix(COMPUTE).unwrap_or(name);
+    // The most particular first: every idle kind starts with the plain one.
+    const KNOWN: &[(&str, &str)] = &[
+        (
+            "between lists: a submission not yet sent",
+            "The card waited for work that had not been sent yet: the CPU side (the game's or the layer's sending) set the pace, not the card.",
+        ),
+        (
+            "between lists: a submission sent and not begun, behind a wait for the copy queue",
+            "Work was there but waited for copies (uploads, streaming) to finish first.",
+        ),
+        (
+            "between lists: a submission sent and not begun, behind a wait for the other queue",
+            "Work was there but waited for the other queue (graphics and compute waiting on each other).",
+        ),
+        (
+            "between lists: a submission sent and not begun, behind a wait for the relay's fetch",
+            "Work was there but waited for the layer to fetch pieces of the game's memory onto the card.",
+        ),
+        (
+            "between lists: a submission sent and not begun",
+            "Work was sent but not begun yet: it waited behind other work put ahead of it.",
+        ),
+        (
+            "between lists: lists of one submission",
+            "Small gaps between lists sent together: the layer's step from one list to the next.",
+        ),
+        (
+            "between lists: the lists' read-backs of their timestamps",
+            "What this measuring itself costs.",
+        ),
+        (
+            "between lists: a list the queue had and not begun",
+            "The card had the next list and had not begun it yet, after the work named.",
+        ),
+        (
+            "between lists",
+            "The card idle between lists, waiting for work: a CPU or sending limit, not the card's.",
+        ),
+        (
+            "list start, before a draw or dispatch",
+            "The game's clears, copies and barriers at the start of a list, before it draws.",
+        ),
+        (
+            "the title's work behind its upscaler dispatch",
+            "The game's copies, clears and barriers right after the upscaler.",
+        ),
+        (
+            "layer: frame generation's pictures into the window",
+            "Frame generation showing its pictures in the window.",
+        ),
+        (
+            "layer: frame generation's cop",
+            "Frame generation's copies of the game's picture, depth and motion.",
+        ),
+        (
+            "layer: FSR frame generation",
+            "Frame generation: FSR making the generated pictures.",
+        ),
+        (
+            "layer: DLSS frame generation",
+            "Frame generation: DLSS making the generated pictures.",
+        ),
+        (
+            "layer: MVFG frame generation",
+            "Frame generation: MVFG making the generated pictures.",
+        ),
+        (
+            "layer: FSR upscaling",
+            "Upscaling: FSR making the full-size picture.",
+        ),
+        (
+            "layer: DLSS upscaling",
+            "Upscaling: DLSS making the full-size picture.",
+        ),
+        (
+            "layer: DittoSR upscaling",
+            "Upscaling: DittoSR making the full-size picture.",
+        ),
+        ("layer: upscaler", "The layer's work around the upscaler."),
+        (
+            "layer: NIS sharpening",
+            "Sharpening of the upscaled picture.",
+        ),
+        (
+            "layer: the present's copy",
+            "Copying the finished picture into the window.",
+        ),
+        (
+            "layer: texture uploads",
+            "Copies and streaming: textures uploaded to the card as the city streams in.",
+        ),
+        (
+            "layer: uploads into texture objects",
+            "Copies and streaming: textures uploaded to the card as the city streams in.",
+        ),
+        (
+            "layer: mip handles' copies",
+            "Copies and streaming: texture levels copied into place.",
+        ),
+        (
+            "layer: readback objects' bytes up",
+            "Copies of memory the game reads back from the card.",
+        ),
+        (
+            "layer: card copies brought up to date",
+            "Copies: the layer keeping its copies of the game's memory up to date.",
+        ),
+        (
+            "layer: copies between card copies",
+            "Copies: the layer keeping its copies of the game's memory up to date.",
+        ),
+        (
+            "layer: compare of card copies",
+            "The layer checking its copies of the game's memory for changes.",
+        ),
+        (
+            "layer: copies back behind the lists",
+            "Copies: the layer's copies of the game's memory written back after its lists.",
+        ),
+        (
+            "layer: depth textures and their twins",
+            "Copies of depth textures the layer keeps a twin of.",
+        ),
+        (
+            "layer: ray-tracing structure builds",
+            "Ray tracing: building the structures rays are traced against.",
+        ),
+        (
+            "layer: position copies for the builds",
+            "Ray tracing: positions copied for those builds.",
+        ),
+        (
+            "layer: preludes",
+            "The layer's set-up at the start of the game's lists.",
+        ),
+        (
+            "layer: title's waits for earlier work, recorded again",
+            "The game's own waits for earlier work.",
+        ),
+        ("draws", "The game's own drawing, by its shader programs."),
+        (
+            "compute ",
+            "The game's own compute work (one shader program).",
+        ),
+    ];
+    KNOWN
+        .iter()
+        .find(|(start, _)| name.starts_with(start))
+        .map(|(_, words)| *words)
+}
+
+/// The last line of `log` that holds `needle`, read a line at a time; bytes
+/// that are not UTF-8 are replaced in the line returned.
+pub fn last_line_with(mut log: impl BufRead, needle: &str) -> std::io::Result<Option<String>> {
+    let mut line = Vec::new();
+    let mut skipping = false;
+    let mut last = None;
+    let mut check = |line: &[u8]| {
+        let found = match std::str::from_utf8(line) {
+            Ok(text) => text.contains(needle),
+            Err(_) => String::from_utf8_lossy(line).contains(needle),
+        };
+        if found {
+            last = Some(String::from_utf8_lossy(line).into_owned());
+        }
+    };
+    loop {
+        let buf = log.fill_buf()?;
+        if buf.is_empty() {
+            break;
+        }
+        let end = buf.iter().position(|&b| b == b'\n');
+        let part = &buf[..end.unwrap_or(buf.len())];
+        if !skipping {
+            if line.len() + part.len() > LONGEST_LINE {
+                skipping = true;
+                line.clear();
+            } else {
+                line.extend_from_slice(part);
+            }
+        }
+        let used = end.map_or(buf.len(), |e| e + 1);
+        log.consume(used);
+        if end.is_some() {
+            if !skipping {
+                check(&line);
+            }
+            line.clear();
+            skipping = false;
+        }
+    }
+    if !skipping && !line.is_empty() {
+        check(&line);
+    }
+    Ok(last)
+}
+
+/// The card's line found in the logs, and where.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub times: CardTimes,
+    pub log: PathBuf,
+    /// When the log was last written, in seconds since 1970 (0: not known).
+    pub written: u64,
+}
+
+/// The latest card's line of `play.log` in `logs`, else of `play.prev.log`
+/// (a timing run followed by a normal one).
+pub fn find(logs: &Path) -> Option<Found> {
+    ["play.log", "play.prev.log"].iter().find_map(|name| {
+        let path = logs.join(name);
+        let file = std::fs::File::open(&path).ok()?;
+        let written = file
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        let line = last_line_with(std::io::BufReader::new(file), START).ok()??;
+        let times = parse(&crate::run::strip_ansi(&line))?;
+        Some(Found {
+            times,
+            log: path,
+            written,
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As `larp_gpu::cardzones::report` writes it (change both together),
+    /// after the log's own prefix.
+    const LINE: &str = "2026-12-10T21:14:03.123456Z  INFO larp_gpu::cardzones: the card's time by what ran \
+        (LARP_CARD_TIMES), per frame over 1834 frames: graphics queue 12.41 ms in 38 kinds, compute queue 3.10 \
+        ms in 12 kinds, 0.0 marks not taken (list full); the heaviest as ms a frame (stretches a frame, the \
+        longest stretch in ms): between lists 4.210 (31.2, 18.400); between lists: a submission not yet sent \
+        2.950 (8.1, 16.200); layer: FSR frame generation (compute queue) 1.802 (1.0, 2.950); draws: vertex \
+        1a2b3c4d5e6f7a8b + pixel 9f8e7d6c5b4a3921 1.204 (12.0, 3.100); compute 77aa55bb33cc11dd 0.950 (2.0, \
+        1.200); layer: FSR upscaling 0.812 (1.0, 1.020); some name nobody knows 0.400 (1.0, 0.500); the draws \
+        of all pipelines by their last stage's program (the pixel program where there is one), the heaviest \
+        thirty of 412 as ms a frame: pixel 9f8e7d6c5b4a3921 1.204; pixel 0011223344556677 0.300";
+
+    #[test]
+    fn the_cards_line_is_read() {
+        let t = parse(LINE).unwrap();
+        assert_eq!(t.frames, Some(1834.0));
+        assert_eq!(t.graphics, Some((12.41, 38)));
+        assert_eq!(t.compute, Some((3.1, 12)));
+        let names: Vec<_> = t.heaviest.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "between lists",
+                "between lists: a submission not yet sent",
+                "layer: FSR frame generation (compute queue)",
+                "draws: vertex 1a2b3c4d5e6f7a8b + pixel 9f8e7d6c5b4a3921",
+                "compute 77aa55bb33cc11dd",
+                "layer: FSR upscaling",
+                "some name nobody knows",
+            ]
+        );
+        assert_eq!(
+            t.heaviest[0],
+            Entry {
+                name: "between lists".into(),
+                ms: 4.21,
+                stretches: Some(31.2),
+                longest_ms: Some(18.4),
+            }
+        );
+        assert_eq!(
+            t.heaviest[2].plain_name(),
+            ("layer: FSR frame generation", true)
+        );
+        assert_eq!(t.heaviest[0].plain_name(), ("between lists", false));
+    }
+
+    #[test]
+    fn a_cut_line_gives_what_it_holds_and_other_lines_nothing() {
+        // Cut inside the heaviest list: the whole entries stay, the cut one goes.
+        let cut = &LINE[..LINE.find("1.204 (12.0").unwrap() + 3];
+        let t = parse(cut).unwrap();
+        assert_eq!(t.heaviest.len(), 3);
+        assert_eq!(t.graphics, Some((12.41, 38)));
+        // Cut inside the last entry's brackets: its time stays.
+        let bracket = &LINE[..LINE.find("(31.2, 18").unwrap() + 6];
+        let t = parse(bracket).unwrap();
+        assert_eq!(t.heaviest.len(), 1);
+        assert_eq!((t.heaviest[0].ms, t.heaviest[0].stretches), (4.21, None));
+        // Cut before the queues: nothing to show.
+        assert_eq!(parse(&LINE[..LINE.find("graphics").unwrap()]), None);
+        assert_eq!(parse("125.7 fps, 8.0 ms/frame (2.0 ms preparing)"), None);
+        assert_eq!(parse(""), None);
+        // Junk in place of numbers is not a figure.
+        let junk = LINE.replace("between lists 4.210", "between lists 4.2x0");
+        assert_ne!(parse(&junk).unwrap().heaviest[0].name, "between lists");
+    }
+
+    #[test]
+    fn well_known_names_are_explained_and_the_rest_are_not() {
+        assert!(explain("between lists").unwrap().contains("CPU"));
+        assert!(
+            explain("between lists: a submission not yet sent")
+                .unwrap()
+                .contains("CPU side")
+        );
+        assert!(explain("between lists: a submission sent and not begun, behind a wait for the copy queue (compute queue)")
+            .unwrap()
+            .contains("copies"));
+        assert!(
+            explain("layer: FSR frame generation (compute queue)")
+                .unwrap()
+                .starts_with("Frame generation")
+        );
+        assert!(
+            explain("layer: texture uploads")
+                .unwrap()
+                .contains("streaming")
+        );
+        assert!(
+            explain("draws: vertex 1a + pixel 2b")
+                .unwrap()
+                .contains("drawing")
+        );
+        assert_eq!(explain("some name nobody knows"), None);
+        assert_eq!(explain("pixel 9f8e7d6c5b4a3921"), None);
+        assert_eq!(kind("between lists: lists of one submission"), Kind::Idle);
+        assert_eq!(
+            kind("layer: frame generation's copies of the title's picture"),
+            Kind::FrameGeneration
+        );
+        assert_eq!(kind("layer: FSR upscaling"), Kind::Upscaling);
+        assert_eq!(kind("layer: card copies brought up to date"), Kind::Copies);
+        assert_eq!(
+            kind("layer: ray-tracing structure builds"),
+            Kind::RayTracing
+        );
+        assert_eq!(kind("compute 77aa55bb33cc11dd (compute queue)"), Kind::Game);
+        assert_eq!(kind("some name nobody knows"), Kind::Other);
+    }
+
+    #[test]
+    fn the_last_line_is_found_in_a_log_with_junk() {
+        let older = LINE.replace("per frame over 1834", "per frame over 900");
+        let mut log = Vec::new();
+        log.extend_from_slice(b"\xff\xfe not text \xc3\x28\n");
+        log.extend_from_slice(older.as_bytes());
+        log.extend_from_slice(b"\r\nfiller\n");
+        // A line too long to be the card's is skipped, not kept.
+        log.extend(std::iter::repeat_n(b'x', LONGEST_LINE + 10));
+        log.extend_from_slice(START.as_bytes());
+        log.push(b'\n');
+        log.extend_from_slice(b"\xe9 ");
+        log.extend_from_slice(LINE.as_bytes());
+        log.extend_from_slice(b"\nlast line, no newline");
+        let found = last_line_with(std::io::Cursor::new(&log), START)
+            .unwrap()
+            .unwrap();
+        assert!(found.starts_with('\u{fffd}'), "the bad byte is replaced");
+        assert_eq!(parse(&found).unwrap().frames, Some(1834.0));
+        // Small reads, as a slow disk gives them.
+        let reader = std::io::BufReader::with_capacity(7, std::io::Cursor::new(&log));
+        assert_eq!(last_line_with(reader, START).unwrap(), Some(found));
+        assert_eq!(
+            last_line_with(std::io::Cursor::new(b"nothing\n"), START).unwrap(),
+            None
+        );
+        // The last line counts without its newline too.
+        let tail = format!("a\n{LINE}");
+        assert!(
+            last_line_with(std::io::Cursor::new(tail.as_bytes()), START)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn the_newest_log_with_the_line_is_used() {
+        let dir = std::env::temp_dir().join(format!("larpcity-cardtimes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(find(&dir), None);
+        // The timing run is the one before: play.log has none.
+        std::fs::write(dir.join("play.log"), "a normal run\n").unwrap();
+        std::fs::write(dir.join("play.prev.log"), format!("{LINE}\n")).unwrap();
+        let found = find(&dir).unwrap();
+        assert_eq!(found.log, dir.join("play.prev.log"));
+        // The timing run is the last: play.log's line wins.
+        let newer = LINE.replace("per frame over 1834", "per frame over 2000");
+        std::fs::write(dir.join("play.log"), format!("{newer}\nmore\n")).unwrap();
+        let found = find(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            (found.log.file_name().unwrap(), found.times.frames),
+            ("play.log".as_ref(), Some(2000.0))
+        );
+    }
+}

@@ -1,4 +1,5 @@
-//! The launcher's pages: Play, Graphics, Controls, Tools and About.
+//! The launcher's pages: Play, Graphics, Controls, Tools and About (Runs is
+//! in `runspage`).
 
 use std::sync::Arc;
 
@@ -281,11 +282,7 @@ impl App {
         self.hero(ui);
         ui.add_space(18.0);
         self.stats_row(ui);
-        if !self.settings.last_report.is_empty() {
-            ui.add_space(10.0);
-            let text = format!("Last run: {}", self.settings.last_report);
-            widgets::icon_line(ui, Icon::Gauge, &text, ACCENT);
-        }
+        self.last_run_strip(ui);
         ui.add_space(18.0);
 
         card(ui, Icon::Folder, "Game folder", |ui| {
@@ -829,7 +826,7 @@ impl App {
             setting(
                 ui,
                 "Where frame time goes (one run)",
-                "For finding stutter, not for measuring fps: the next run logs the card's time by kind of work in logs\\play.log, costing a few fps, and this turns itself off when the game closes.",
+                "For finding stutter, not for measuring fps: the next run logs the card's time by kind of work (shown on the Runs page), costing a few fps, and this turns itself off when the game closes.",
                 |ui| {
                     toggle(ui, &mut self.settings.card_times);
                 },
@@ -1391,7 +1388,7 @@ impl App {
 }
 
 /// A page's title and what it is for.
-fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
+pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
     ui.label(RichText::new(title).font(bold(30.0)).color(TEXT));
     ui.add(egui::Label::new(RichText::new(sub).size(14.0).color(WEAK)).wrap());
     ui.add_space(18.0);
