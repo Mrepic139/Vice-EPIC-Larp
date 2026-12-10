@@ -45,12 +45,12 @@
 //! later, behind the mapping in the graphics queue's order or by the compute queue's wait for
 //! the sends.
 //!
-//! The pieces' buffers ([`Class::Geometry`]) are written from the copy queue (a piece's bytes
-//! going up, `Host::pieces_send`), which nothing above orders against the graphics queue. So
-//! every send that maps a chunk of theirs is followed by a signal of a fence of its own on the
-//! graphics queue (`Host::geometry_tiles_sent`), and the copy queue waits for it before the
-//! copies of that submission or any later one (`Host::copies_behind_tiles`): a copy into a
-//! piece runs with the piece's chunks mapped. An unmapping needs no such wait: a chunk is
+//! The pieces' buffers ([`Class::Geometry`]) are written on the graphics queue (a piece's bytes
+//! going up, `Host::pieces_up`), right behind the send that maps their chunks: a copy into a
+//! piece runs with the piece's chunks mapped, and no queue waits for another for it. No other
+//! queue's copies write them (the copy queue carries the fed heap's, buffer objects' and taken
+//! buffers' bytes, none of them in a reserved buffer), so a mapping of theirs has no copy-queue
+//! write in the air beside it. An unmapping needs no wait for them either: a chunk is
 //! unmapped only when no piece holds it, and one a piece takes after that is mapped anew, behind
 //! the unmapping on the same queue. A copy queued for a piece released since
 //! may run with its chunk unmapped, and is dropped there: such a buffer is reserved only from
@@ -315,10 +315,10 @@ impl Sparse {
     pub(crate) fn new(size: u64, chunk: u64, state: D3D12_RESOURCE_STATES, class: Class) -> Option<Arc<Sparse>> {
         let host = crate::host::host()?;
         // Streamed geometry on a card with >= 14 GiB dedicated VRAM: commit
-        // whole in VRAM instead of tile-mapping. Each `UpdateTileMappings` on
-        // the graphics queue stalls the copy queue (`Host::copies_behind_tiles`),
-        // causing streaming hitches; `pieces` commits a DEFAULT VRAM buffer
-        // whole when `None` is returned (zero system RAM commit).
+        // whole in VRAM instead of tile-mapping, with no `UpdateTileMappings`
+        // on the graphics queue ahead of the pieces' bytes; `pieces` commits
+        // a DEFAULT VRAM buffer whole when `None` is returned (zero system
+        // RAM commit).
         if class == Class::Geometry {
             let vram = host.adapter_memory();
             if geometry_whole_fits(vram) {
@@ -514,8 +514,6 @@ pub(crate) fn send(host: &crate::host::Host) {
     }
     let now = crate::host::now_us();
     let (mut maps, mut unmaps) = (Vec::new(), Vec::new());
-    // Whether a chunk of the pieces' buffers is among those mapped (module comment).
-    let mut geometry = false;
     let mut back: Vec<crate::heaps::Tiles> = Vec::new();
     let mut ended: Vec<ID3D12Resource> = Vec::new();
     {
@@ -528,7 +526,6 @@ pub(crate) fn send(host: &crate::host::Host) {
                 continue;
             }
             k.mapped = true;
-            geometry |= e.class == Class::Geometry;
             let tiles = (e.chunk / TILE) as u32;
             maps.push(Op {
                 resource: e.resource.clone(),
@@ -576,33 +573,13 @@ pub(crate) fn send(host: &crate::host::Host) {
     if !unmaps.is_empty() {
         host.tiles_send(true, |queue| update(queue, &mut unmaps));
     }
-    // The copy queue writes other chunks of the pieces' buffers while the graphics queue maps
-    // theirs. D3D12's debug layer calls a mapping of a resource while another queue has writes
-    // to it in the air a race (message 1047; larp-amd issue 698 saw 41 of them before a page
-    // fault on an RX 9070 XT): new mappings of them go behind the copies sent so far, as
-    // unmaps do (`Host::tiles_send`). The copy queue only waits for mappings signalled before
-    // this ([`Host::geometry_tiles_sent`]), so neither queue waits for the other.
-    // `LARP_TILES_AFTER_COPIES=0` leaves it out.
-    if geometry && !maps.is_empty() && tiles_after_copies() {
-        host.tiles_behind_copies();
-    }
     if !maps.is_empty() {
         host.tiles_send(false, |queue| update(queue, &mut maps));
-    }
-    if geometry {
-        host.geometry_tiles_sent();
     }
     // The buffers before their pieces: no buffer left maps a piece given back.
     if !back.is_empty() || !ended.is_empty() {
         crate::host::retire((ended, back));
     }
-}
-
-/// Whether new mappings of the pieces' buffers go behind the copy queue's writes ([`send`]): on
-/// unless `LARP_TILES_AFTER_COPIES=0`.
-fn tiles_after_copies() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_TILES_AFTER_COPIES").map_or(true, |v| v.trim() != "0"))
 }
 
 /// `ops` on `queue`: one `UpdateTileMappings` a buffer and heap (to NULL: a buffer).

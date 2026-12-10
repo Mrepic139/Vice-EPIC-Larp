@@ -7,12 +7,13 @@
 //!
 //! The copies into buffers in the card's memory that a title event says
 //! are final and that no list still to run depends on as they were (the
-//! fed graphics heap, buffer objects, taken buffers, the pieces' bytes)
-//! go to the copy queue (`crate::host::Host::copy_send`, `pieces_send`);
-//! every submission's
+//! fed graphics heap, buffer objects, taken buffers) go to the copy queue
+//! (`crate::host::Host::copy_send`, some ahead of a submission:
+//! `crate::host::heap_early`); every submission's
 //! queue goes behind its fence, and neither host queue waits for the other
 //! on their account. Everything else of the layer's own that goes to the
-//! card ahead of a submission's lists (the readback objects' bytes,
+//! card ahead of a submission's lists (the pieces' bytes, behind their
+//! chunks' mappings, `pieces_up`; the readback objects' bytes,
 //! textures, the sends to copies in the card's memory, the card copies
 //! between host copies) goes to [`GRAPHICS`],
 //! whichever queue the lists run on: those sends are numbered and ordered
