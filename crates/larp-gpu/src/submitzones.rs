@@ -220,14 +220,21 @@ pub(crate) const TEXTURE_MIPS_DROP: usize = 7;
 pub(crate) const TEXTURE_MIPS_REMAKE: usize = 8;
 /// Of recording the mip handles' list: its close and `ExecuteCommandLists`.
 pub(crate) const TEXTURE_MIPS_EXECUTE: usize = 9;
-/// Of recording the mip handles' list: working out its commands (the
-/// textures' states, and the host textures not made yet).
+/// Of recording the mip handles' list: recording the ops the recorder had
+/// not taken yet (with the host textures made for them), and working out the
+/// textures' states ahead of and behind the list.
 pub(crate) const TEXTURE_MIPS_PLAN: usize = 10;
 const TEXTURE_PARTS: usize = 11;
 
 /// The mip handles' copies recorded since the last line (`Host::mips_send`).
 pub(crate) static MIPS_COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// The host textures the mip handles' list made, not made before it.
+/// Of them, the card copies of levels a change keeps.
+pub(crate) static MIPS_CARD_COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Of them, the copies the recorder had recorded ahead of the submission
+/// (`crate::host`'s `larp-mip-recorder`).
+pub(crate) static MIPS_AHEAD_COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The host textures the mip handles' list made, not made before it (on the
+/// recorder's thread too).
 pub(crate) static MIPS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The texture events' drain: the host textures it made, not made before it,
 /// and its copies.
@@ -262,10 +269,10 @@ pub(crate) fn texture_report(frames: f64) {
     tracing::info!(
         "texture_send by part (LARP_CARD_TIMES), ms per frame: the mip handles' copies {:.2} (of it the store's look \
          {:.2}; the sends ahead {:.2}, recording {:.2} (working out its commands {:.2} with {:.1} host textures \
-         made, its close and execute {:.2}, {:.0} copies a frame), letting go {:.2}, slots made again {:.2}), the \
-         texture events' drain {:.2} ({:.1} host textures made, {:.0} copies a frame; {:.0} slots kept on released \
-         textures, {:.2} ms; {:.0} slots made again from its events' records, {:.2} ms), slots made again that were \
-         due {:.2}, slots of released textures made null {:.2}",
+         made, its close and execute {:.2}, {:.0} copies a frame, {:.0} of them card copies, {:.0} recorded ahead), \
+         letting go {:.2}, slots made again {:.2}), the texture events' drain {:.2} ({:.1} host textures made, {:.0} \
+         copies a frame; {:.0} slots kept on released textures, {:.2} ms; {:.0} slots made again from its events' \
+         records, {:.2} ms), slots made again that were due {:.2}, slots of released textures made null {:.2}",
         t[TEXTURE_MIPS],
         t[TEXTURE_LOOK],
         t[TEXTURE_MIPS_AHEAD],
@@ -274,6 +281,8 @@ pub(crate) fn texture_report(frames: f64) {
         MIPS_MADE.swap(0, Relaxed) as f64 / frames,
         t[TEXTURE_MIPS_EXECUTE],
         MIPS_COPIES.swap(0, Relaxed) as f64 / frames,
+        MIPS_CARD_COPIES.swap(0, Relaxed) as f64 / frames,
+        MIPS_AHEAD_COPIES.swap(0, Relaxed) as f64 / frames,
         t[TEXTURE_MIPS_DROP],
         t[TEXTURE_MIPS_REMAKE],
         t[TEXTURE_DRAIN],
