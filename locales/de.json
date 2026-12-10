@@ -184,6 +184,8 @@
         "look.start.stream_budget.label": "Streaming-Budget",
         "look.start.stretch.about": "Füllt das ganze Fenster mit dem Bild, statt das Seitenverhältnis mit Balken zu halten.",
         "look.start.stretch.label": "An Fenster strecken",
+        "look.start.submit_ahead.about": "Schickt die Zeichenlisten des Spiels von einem eigenen Thread an die Grafikkarte, damit der Spiel-Thread früher mit dem nächsten Bild beginnt. Upstream maß rund 2 Prozent mehr Bilder und ein Viertel weniger Bilder über 35 ms, wo der Prozessor begrenzt (NVIDIA-Karte, Bildgenerierung aus). Aus, bis du es einschaltest; mit Bildgenerierung und auf AMD noch nicht erprobt. Wirkt beim nächsten Start.",
+        "look.start.submit_ahead.label": "Vorab einreichen",
         "look.start.swap_buffers.about": "Bilder in der Warteschlange zum Bildschirm. auto: 3 bei aktiver Bildgenerierung, sonst 2. 3 glättet die Bildgenerierung; 2 spart ein Bild Eingabelatenz, wenn die Grafikkarte limitiert.",
         "look.start.swap_buffers.label": "Swap-Chain-Puffer",
         "look.start.vehicle_auto_center.about": "Die Kamera dreht nach Mausbewegung zurück hinter das Fahrzeug.",

@@ -234,6 +234,9 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("0", "menu.choice.off"), ("1", "menu.choice.on")],
         first: Some("LARP_FG_ASYNC"),
     },
+    // The title's submissions sent on a thread of their own: off unless turned on, until it
+    // has been seen working with frame generation on players' cards (`larp_gpu::submitahead`).
+    Start { key: "submit_ahead", store: Store::Menu, values: OFF_ON, first: Some("LARP_SUBMIT_AHEAD") },
 ];
 
 /// Start options whose switch acts on an AMD card only: hidden on another, where the row

@@ -182,6 +182,8 @@
         "look.start.stream_budget.label": "Presupuesto de streaming",
         "look.start.stretch.about": "Llena toda la ventana con la imagen en lugar de mantener su proporción con bandas.",
         "look.start.stretch.label": "Estirar a la ventana",
+        "look.start.submit_ahead.about": "Envía las listas de dibujo del juego a la tarjeta gráfica desde un hilo propio, para que el hilo del juego empiece antes su siguiente fotograma. Upstream midió un 2 por ciento más de fotogramas y una cuarta parte menos de fotogramas de más de 35 ms cuando el procesador limita (tarjeta NVIDIA, sin generación de fotogramas). Desactivado salvo que lo actives; aún sin probar con generación de fotogramas ni en AMD. Se aplica en el siguiente inicio.",
+        "look.start.submit_ahead.label": "Envío anticipado",
         "look.start.swap_buffers.about": "Imágenes en cola hacia la pantalla. auto: 3 con la generación de fotogramas activa, si no 2. 3 suaviza la generación de fotogramas; 2 ahorra un fotograma de latencia cuando la tarjeta gráfica es el límite.",
         "look.start.swap_buffers.label": "Búferes de la swap chain",
         "look.start.vehicle_auto_center.about": "La cámara vuelve detrás del vehículo después de moverla con el ratón.",

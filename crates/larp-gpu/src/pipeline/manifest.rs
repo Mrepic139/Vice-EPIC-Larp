@@ -48,11 +48,12 @@ const RECORD: usize = 32;
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, this switch
-/// itself, and the input, window, pacing and language switches a launcher
-/// sets (none is read by the translator or a pipeline's description), so
-/// changing controls or the frame-rate cap does not make the next start
-/// translate every listed pipeline again.
-const RUNTIME_ONLY: [&str; 36] = [
+/// itself, the input, window, pacing and language switches a launcher
+/// sets, and the start options of submission and frame generation (none is
+/// read by the translator or a pipeline's description), so changing
+/// controls, the frame-rate cap or one of those options does not make the
+/// next start translate every listed pipeline again.
+const RUNTIME_ONLY: [&str; 39] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -89,6 +90,9 @@ const RUNTIME_ONLY: [&str; 36] = [
     "LARP_STACKS",
     "LARP_STACKS_AT_KILL",
     "LARP_TITLE_WATCHDOG",
+    "LARP_SUBMIT_AHEAD",
+    "LARP_FSR_FG_PROXY",
+    "LARP_FG_ASYNC",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
@@ -780,6 +784,9 @@ mod tests {
             ("LARP_STACKS", "10,60"),
             ("LARP_STACKS_AT_KILL", "1"),
             ("LARP_TITLE_WATCHDOG", "0"),
+            ("LARP_SUBMIT_AHEAD", "1"),
+            ("LARP_FSR_FG_PROXY", "1"),
+            ("LARP_FG_ASYNC", "1"),
         ] {
             assert_eq!(with(Some((key, value))), base, "{key}={value} changed the identity");
         }

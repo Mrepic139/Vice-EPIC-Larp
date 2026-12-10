@@ -1071,6 +1071,8 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             "0" => Some("0"),
             _ => None,
         }),
+        // Off sets nothing: the layer's default is off (`larp_gpu::submitahead`).
+        ("submit_ahead", "LARP_SUBMIT_AHEAD", |v| (v == "1").then_some("1")),
     ];
     for (key, var, to) in vars {
         // (`LARP_HOST_WAVE` is the older name the host reads after `LARP_HOST_MAX_WAVE`: set by

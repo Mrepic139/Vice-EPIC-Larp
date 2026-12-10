@@ -180,6 +180,8 @@
         "look.start.stream_budget.label": "Budżet strumieniowania",
         "look.start.stretch.about": "Wypełnia obrazem całe okno zamiast zachowywać proporcje z czarnymi pasami.",
         "look.start.stretch.label": "Rozciągnij do okna",
+        "look.start.submit_ahead.about": "Wysyła listy rysowania gry do karty graficznej z osobnego wątku, aby wątek gry wcześniej zaczynał następną klatkę. Upstream zmierzył około 2 procent więcej klatek i o jedną czwartą mniej klatek powyżej 35 ms, gdy ogranicza procesor (karta NVIDIA, generowanie klatek wyłączone). Wyłączone, dopóki go nie włączysz; jeszcze nie sprawdzone z generowaniem klatek ani na AMD. Działa od następnego uruchomienia.",
+        "look.start.submit_ahead.label": "Wysyłanie z wyprzedzeniem",
         "look.start.swap_buffers.about": "Obrazy w kolejce do ekranu. auto: 3 przy włączonym generowaniu klatek, inaczej 2. 3 wygładza generowanie klatek; 2 oszczędza klatkę opóźnienia, gdy ogranicza karta graficzna.",
         "look.start.swap_buffers.label": "Bufory swap chain",
         "look.start.vehicle_auto_center.about": "Kamera wraca za pojazd po obróceniu jej myszą.",

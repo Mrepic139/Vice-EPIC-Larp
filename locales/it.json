@@ -181,6 +181,8 @@
         "look.start.stream_budget.label": "Budget di streaming",
         "look.start.stretch.about": "Riempie tutta la finestra con l'immagine invece di mantenerne le proporzioni con delle barre.",
         "look.start.stretch.label": "Adatta alla finestra",
+        "look.start.submit_ahead.about": "Invia le liste di disegno del gioco alla scheda video da un thread dedicato, così il thread del gioco inizia prima il fotogramma successivo. Upstream ha misurato circa il 2 percento di fotogrammi in più e un quarto di fotogrammi oltre 35 ms in meno quando il processore è il limite (scheda NVIDIA, generazione fotogrammi spenta). Spento finché non lo attivi; non ancora provato con la generazione fotogrammi né su AMD. Ha effetto al prossimo avvio.",
+        "look.start.submit_ahead.label": "Invio anticipato",
         "look.start.swap_buffers.about": "Immagini in coda verso lo schermo. auto: 3 con la generazione di frame attiva, altrimenti 2. 3 rende più fluida la generazione di frame; 2 risparmia un frame di latenza quando il limite è la scheda video.",
         "look.start.swap_buffers.label": "Buffer della swap chain",
         "look.start.vehicle_auto_center.about": "La telecamera torna dietro al veicolo dopo che il mouse l'ha spostata.",

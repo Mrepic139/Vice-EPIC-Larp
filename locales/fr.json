@@ -184,6 +184,8 @@
         "look.start.stream_budget.label": "Budget de streaming",
         "look.start.stretch.about": "Remplit toute la fenêtre au lieu de garder les proportions avec des bandes.",
         "look.start.stretch.label": "Étirer à la fenêtre",
+        "look.start.submit_ahead.about": "Envoie les listes de dessin du jeu à la carte graphique depuis un thread dédié, pour que le thread du jeu commence plus tôt l’image suivante. En amont, on a mesuré environ 2 % d’images en plus et un quart d’images de plus de 35 ms en moins quand le processeur limite (carte NVIDIA, génération d’images désactivée). Désactivé sauf si vous l’activez ; pas encore essayé avec la génération d’images ni sur AMD. Prend effet au prochain démarrage.",
+        "look.start.submit_ahead.label": "Soumission anticipée",
         "look.start.swap_buffers.about": "Images en file d’attente vers l’écran. auto : 3 avec la génération d’images, sinon 2. 3 fluidifie la génération d’images ; 2 économise une image de latence quand la carte graphique est la limite.",
         "look.start.swap_buffers.label": "Tampons de la swap chain",
         "look.start.vehicle_auto_center.about": "La caméra revient derrière le véhicule après un mouvement de souris.",

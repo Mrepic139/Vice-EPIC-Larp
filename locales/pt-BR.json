@@ -180,6 +180,8 @@
         "look.start.stream_budget.label": "Limite de streaming",
         "look.start.stretch.about": "Preenche toda a janela com a imagem em vez de manter a proporção com barras.",
         "look.start.stretch.label": "Esticar para a janela",
+        "look.start.submit_ahead.about": "Envia as listas de desenho do jogo para a placa de vídeo a partir de uma thread própria, para que a thread do jogo comece o próximo quadro mais cedo. O upstream mediu cerca de 2 por cento mais quadros e um quarto a menos de quadros acima de 35 ms quando o processador é o limite (placa NVIDIA, geração de quadros desligada). Desligado até você ligar; ainda não testado com geração de quadros nem em AMD. Vale a partir do próximo início.",
+        "look.start.submit_ahead.label": "Envio antecipado",
         "look.start.swap_buffers.about": "Imagens na fila para a tela. automático: 3 com a geração de quadros ligada, senão 2. 3 suaviza a geração de quadros; 2 economiza um quadro de latência quando a placa de vídeo é o limite.",
         "look.start.swap_buffers.label": "Buffers da swap chain",
         "look.start.vehicle_auto_center.about": "A câmera volta para trás do veículo depois que o mouse a move.",

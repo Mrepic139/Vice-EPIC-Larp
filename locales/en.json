@@ -181,6 +181,8 @@
         "look.start.stream_budget.label": "Streaming budget",
         "look.start.stretch.about": "Fills the whole window with the picture instead of keeping its shape with bars.",
         "look.start.stretch.label": "Stretch to the window",
+        "look.start.submit_ahead.about": "Sends the game's draw lists to the graphics card from a thread of their own, so the game's thread starts its next frame sooner. Upstream measured some 2 percent more frames and a quarter fewer frames over 35 ms where the processor is the limit (an NVIDIA card, frame generation off). Off unless you turn it on; not yet tried with frame generation or on AMD. Takes effect at the next start.",
+        "look.start.submit_ahead.label": "Submit ahead",
         "look.start.swap_buffers.about": "Pictures queued for the screen. auto: 3 while frame generation is on, else 2. 3 smooths frame generation; 2 saves a frame of input latency when the graphics card is the limit.",
         "look.start.swap_buffers.label": "Swap chain buffers",
         "look.start.vehicle_auto_center.about": "The camera turns back behind the vehicle after the mouse moves it.",

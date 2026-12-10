@@ -181,6 +181,8 @@
         "look.start.stream_budget.label": "Akış bütçesi",
         "look.start.stretch.about": "Oranını şeritlerle korumak yerine tüm pencereyi görüntüyle doldurur.",
         "look.start.stretch.label": "Pencereye uzat",
+        "look.start.submit_ahead.about": "Oyunun çizim listelerini ekran kartına kendi iş parçacığından gönderir, böylece oyunun iş parçacığı sonraki kareye daha erken başlar. Upstream, işlemcinin sınır olduğu yerde yaklaşık yüzde 2 daha fazla kare ve 35 ms'yi aşan karelerde dörtte bir azalma ölçtü (NVIDIA kart, kare oluşturma kapalı). Siz açmadıkça kapalı; kare oluşturmayla ve AMD'de henüz denenmedi. Bir sonraki başlatmada etkili olur.",
+        "look.start.submit_ahead.label": "Önden gönderim",
         "look.start.swap_buffers.about": "Ekrana gitmek için sıradaki görüntüler. oto: kare üretimi açıkken 3, değilse 2. 3 kare üretimini akıcılaştırır; 2, sınır ekran kartı olduğunda bir karelik giriş gecikmesi kazandırır.",
         "look.start.swap_buffers.label": "Swap chain arabellekleri",
         "look.start.vehicle_auto_center.about": "Fareyle hareket ettirildikten sonra kamera aracın arkasına döner.",
