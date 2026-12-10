@@ -229,6 +229,15 @@ const TEXTURE_PARTS: usize = 11;
 pub(crate) static MIPS_COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The host textures the mip handles' list made, not made before it.
 pub(crate) static MIPS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The texture events' drain: the host textures it made, not made before it,
+/// and its copies.
+pub(crate) static DRAIN_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static DRAIN_COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The drain's slots kept on released textures (lingering), and its slots
+/// made again from the records its events wrote: each counted, and
+/// microseconds.
+pub(crate) static DRAIN_LINGER: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+pub(crate) static DRAIN_MIRRORS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// Microseconds in each part of `texture_send` since the last line.
 static TEXTURE_US: [std::sync::atomic::AtomicU64; TEXTURE_PARTS] =
@@ -252,9 +261,11 @@ pub(crate) fn texture_report(frames: f64) {
     let t: [f64; TEXTURE_PARTS] = std::array::from_fn(|i| TEXTURE_US[i].swap(0, Relaxed) as f64 / 1e3 / frames);
     tracing::info!(
         "texture_send by part (LARP_CARD_TIMES), ms per frame: the mip handles' copies {:.2} (of it the store's look \
-         {:.2}; the sends ahead {:.2}, recording {:.2} (working out its commands {:.2} with {:.1} host textures made, its \
-         close and execute {:.2}, {:.0} copies a frame), letting go {:.2}, slots made again {:.2}), the texture events' drain {:.2}, slots made \
-         again that were due {:.2}, slots of released textures made null {:.2}",
+         {:.2}; the sends ahead {:.2}, recording {:.2} (working out its commands {:.2} with {:.1} host textures \
+         made, its close and execute {:.2}, {:.0} copies a frame), letting go {:.2}, slots made again {:.2}), the \
+         texture events' drain {:.2} ({:.1} host textures made, {:.0} copies a frame; {:.0} slots kept on released \
+         textures, {:.2} ms; {:.0} slots made again from its events' records, {:.2} ms), slots made again that were \
+         due {:.2}, slots of released textures made null {:.2}",
         t[TEXTURE_MIPS],
         t[TEXTURE_LOOK],
         t[TEXTURE_MIPS_AHEAD],
@@ -266,6 +277,12 @@ pub(crate) fn texture_report(frames: f64) {
         t[TEXTURE_MIPS_DROP],
         t[TEXTURE_MIPS_REMAKE],
         t[TEXTURE_DRAIN],
+        DRAIN_MADE.swap(0, Relaxed) as f64 / frames,
+        DRAIN_COPIES.swap(0, Relaxed) as f64 / frames,
+        DRAIN_LINGER[0].swap(0, Relaxed) as f64 / frames,
+        DRAIN_LINGER[1].swap(0, Relaxed) as f64 / 1e3 / frames,
+        DRAIN_MIRRORS[0].swap(0, Relaxed) as f64 / frames,
+        DRAIN_MIRRORS[1].swap(0, Relaxed) as f64 / 1e3 / frames,
         t[TEXTURE_DUE],
         t[TEXTURE_LINGERED]
     );
