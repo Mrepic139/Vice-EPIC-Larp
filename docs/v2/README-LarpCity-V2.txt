@@ -84,6 +84,12 @@ Also new:
   every held range, table words take 4 bytes of scratch memory instead of
   256, and the audio convolution uses AVX2 where the CPU has it. None of
   them changes the shaders, so there is no extra recompile.
+- AMD cards: the start no longer compiles every pipeline the game might
+  draw just to keep it in AMD's shader cache (that overfilled the cache).
+  Instead the pipelines the game usually needs next, the ones it creates
+  right after ones you have drawn, are compiled in the background, so they
+  no longer hitch at their first draw. The first session after this update
+  fills the driver's cache with them; later sessions start from it.
 
 Over 60 fps
 -----------
