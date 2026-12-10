@@ -65,6 +65,10 @@ pub(crate) struct Lowered {
     /// (constant row, the value added to it if any; see `bitcode::Module::cbuffer_rows`).
     #[cfg(test)]
     pub(super) user_rows: Vec<(i64, Option<V>)>,
+    /// For tests: the arguments of each `wavePrefixOp` of the lowered IR, before clean-up, as
+    /// their integer constants (the DXIL opcode first; see `bitcode::Module::call_int_args`).
+    #[cfg(test)]
+    pub(super) wave_prefixes: Vec<Vec<Option<i64>>>,
     /// Bit n: immediate sampler n is used for comparisons.
     pub cmp_samplers: u64,
     pub root_cbvs: Vec<u8>,
@@ -880,6 +884,9 @@ enum MaskData {
     /// a wave32 program counts 0 to 31, and the host may run it in waves of 64
     /// (RADV does with pixel programs, and neither a pixel nor a vertex
     /// program can declare its wave size), which are then two of its waves.
+    /// A wave32 program's masks are one dword but its ballots of such a wave
+    /// two: the counts, the first lane, the count below a lane and equality
+    /// read both ([`Lower::wide_ballot`]).
     Host,
     /// Mesh programs: their lanes and waves (LDS per console wave) are the
     /// console's but no host wave size can be declared.
@@ -2702,6 +2709,18 @@ pub(super) fn host_runs_wave64() -> bool {
     HOST_MAX_WAVE.load(std::sync::atomic::Ordering::Relaxed) == 64
 }
 
+/// Whether a pixel or vertex program, which cannot declare its wave size, may run in host
+/// waves of 64 lanes (AMD RDNA drivers and RADV run pixel programs in waves of 64): a wave32
+/// program's ballots then have lanes in a second dword ([`Lower::wide_ballot`]). Not on a
+/// host of 32-lane waves (NVIDIA), whose ballots have one dword.
+fn host_pixel_waves_may_be_64() -> bool {
+    #[cfg(test)]
+    if let Some(wave32) = TEST_HOST_WAVE32.get() {
+        return !wave32;
+    }
+    host_runs_wave64() || host_is_amd()
+}
+
 /// Runs `f` (one program's translation) with the forms for a host of 32-lane waves, on a
 /// host whose widest waves are 64 lanes: for a program that does not translate for 64
 /// lanes. What it makes declares its wave size (`WaveSize(32)`, or 64 where it still needs
@@ -3669,14 +3688,15 @@ impl<'a> Lower<'a> {
         let sfx = if float { "f32" } else { "i32" };
         let r = match (op, prefix) {
             (Op::AddU | Op::AddF, Some(inclusive)) => {
-                let (k0, k1) = (self.s.m.i8(0), self.s.m.i8(1));
+                // (sum; unsigned for integers only, as `waveActiveOp` and DXC have it)
+                let (k0, unsigned) = (self.s.m.i8(0), self.s.m.i8(u8::from(!float)));
                 let r = self.s.op(
                     c,
                     &format!("wavePrefixOp.{sfx}"),
                     Attr::NoUnwind,
                     ty,
                     121,
-                    &[arg, k0, k1],
+                    &[arg, k0, unsigned],
                 );
                 if inclusive {
                     self.s.m.bin(c, Bin::Add, r, arg)
@@ -4147,6 +4167,8 @@ impl<'a> Lower<'a> {
             .collect();
         #[cfg(test)]
         let user_rows = self.user_data.map_or_else(Vec::new, |h| self.s.m.cbuffer_rows(h));
+        #[cfg(test)]
+        let wave_prefixes = self.s.m.call_int_args("dx.op.wavePrefixOp.");
         let dxil = {
             let _zone = larp_tracy::zone!("shader: write DXIL");
             self.s.finish()
@@ -4156,6 +4178,8 @@ impl<'a> Lower<'a> {
             typed_buffer_accesses,
             #[cfg(test)]
             user_rows,
+            #[cfg(test)]
+            wave_prefixes,
             wave_size,
             cmp_samplers,
             root_cbvs,
@@ -5167,6 +5191,82 @@ impl<'a> Lower<'a> {
             }
         };
         Ok(if high { y } else { x })
+    }
+
+    /// The mask `op` reads, if the program is wave32 and takes it as a ballot of the host's
+    /// wave ([`MaskData::Host`]) on a host whose waves may have 64 lanes: lanes 32 and up of
+    /// such a host wave are in a second dword the console's wave32 mask does not have
+    /// ([`Self::upper_lanes`]), which `s_bcnt1_i32_b32`, `s_ff1_i32_b32`,
+    /// `s_cmp_eq_u32` / `s_cmp_lg_u32` and `v_mbcnt_lo_u32_b32` of the mask read as well.
+    ///
+    /// Ported from Androtim/MiniXS (GPL-3.0-or-later, commit `b9545db`, #412), itself from
+    /// lobomfz/VIctory-xmem (GPL-3.0, commit `e5243e48bfeca53a017e276749c1febd56eddc5a`).
+    fn wide_ballot(&self, inst: &Inst, op: &Operand) -> Option<Value> {
+        let &Operand::Scalar { code, .. } = op else {
+            return None;
+        };
+        if self.mask_data != MaskData::Host
+            || self.x.native.wave64
+            || !self.mask_ok
+            || self.exchange.is_some()
+            || !host_pixel_waves_may_be_64()
+        {
+            return None;
+        }
+        // As `get`: a mask some path holds as a number is read as that number.
+        let v = inst.read(Reg::S(code))?;
+        let number = matches!(self.vals.get(&v), Some(Val::I32(_) | Val::Bit(_)))
+            || self.free_on && self.free.contains_key(&v);
+        (self.x.st.masks.contains_key(&v) && !number).then_some(v)
+    }
+
+    /// Lanes 32 and up of a ballot ([`Self::wide_ballot`]): zero in a host wave of 32.
+    fn upper_lanes(&mut self, mask: Value) -> Result<V, Why> {
+        self.mask_dword(mask)?;
+        Ok(self.ballots[&mask].1)
+    }
+
+    /// The upper dword `op` is compared with, where the other operand (`against`) or `op`
+    /// is a ballot ([`Self::wide_ballot`]): a ballot's own lanes 32 and up. Of numbers, 0 is
+    /// "no lane" and all ones "every lane" of a wave of any size, so their upper dword is
+    /// the same; any other number names lanes of the console's 32 alone and is compared
+    /// with the ballot's upper lanes as they are (equal in the upper half). In a host wave
+    /// of 32 there is no upper half: 0.
+    fn upper_compared(
+        &mut self,
+        inst: &Inst,
+        op: &Operand,
+        against: Option<&Operand>,
+    ) -> Result<V, Why> {
+        if let Some(mask) = self.wide_ballot(inst, op) {
+            return self.upper_lanes(mask);
+        }
+        let x = self.operand(inst, op)?;
+        let z = self.s.m.i32(0);
+        if x == z {
+            return Ok(z);
+        }
+        let ones = self.s.m.i32(u32::MAX);
+        let mut whole = x;
+        if x != ones {
+            let other = against
+                .and_then(|op| self.wide_ballot(inst, op))
+                .ok_or(LANE_MASK)?;
+            let upper = self.upper_lanes(other)?;
+            let c = self.cur;
+            let none = self.s.m.cmp(c, pred::EQ, x, z);
+            let every = self.s.m.cmp(c, pred::EQ, x, ones);
+            let rest = self.s.m.select(c, every, x, upper);
+            whole = self.s.m.select(c, none, x, rest);
+        }
+        let (c, i32t) = (self.cur, self.s.t.i32);
+        let lanes = self
+            .s
+            .op(c, "waveGetLaneCount", Attr::ReadNone, i32t, 112, &[]);
+        self.s.flags |= flags::WAVE_OPS;
+        let k32 = self.s.m.i32(32);
+        let two = self.s.m.cmp(c, pred::IUGT, lanes, k32);
+        Ok(self.s.m.select(c, two, whole, z))
     }
 
     // ---- operands ----
@@ -8181,7 +8281,17 @@ impl<'a> Lower<'a> {
         let Fields::Sop { dst, src, imm } = &inst.fields else {
             unreachable!()
         };
-        let name = inst.name();
+        // A wave32 program's ballot of a host wave that may have 64 lanes is read whole: its
+        // operations take the 64-bit form ([`Self::wide_ballot`]).
+        let wide_form = match inst.name() {
+            "s_bcnt1_i32_b32" => Some("s_bcnt1_i32_b64"),
+            "s_ff1_i32_b32" => Some("s_ff1_i32_b64"),
+            "s_cmp_eq_u32" => Some("s_cmp_eq_u64"),
+            "s_cmp_lg_u32" => Some("s_cmp_lg_u64"),
+            _ => None,
+        }
+        .filter(|_| src.iter().any(|op| self.wide_ballot(inst, op).is_some()));
+        let name = wide_form.unwrap_or(inst.name());
         let scc = inst.write(Reg::Scc);
         let dst_code = match dst {
             Some(Operand::Scalar { code, .. }) => Some(*code),
@@ -8228,6 +8338,9 @@ impl<'a> Lower<'a> {
         // Dword `h` of 64-bit source `k` (inline constants sign-extend).
         let half = |l: &mut Self, k: usize, h: u8| -> Result<V, Why> {
             match src.get(k) {
+                Some(op) if h == 1 && wide_form.is_some() => {
+                    l.upper_compared(inst, op, src.get(k ^ 1))
+                }
                 Some(&Operand::Scalar { code, .. }) if code != NULL => {
                     let v = inst.read(Reg::S(code + h)).ok_or("an unread operand")?;
                     l.i32_of(v)
@@ -12793,6 +12906,8 @@ impl<'a> Lower<'a> {
                 // Mesh lanes are the console's by construction; pixel and
                 // vertex lanes are the host's, as their masks are.
                 let mut every_lane = false;
+                // A wave32 program's ballot of a host wave of 64: counted over that wave.
+                let mut ballot = None;
                 if self.mask_data == MaskData::Host {
                     // Host lanes: the mask must be one (a ballot) or all lanes.
                     let Fields::Valu(v) = &inst.fields else {
@@ -12803,7 +12918,10 @@ impl<'a> Lower<'a> {
                             every_lane = true;
                             true
                         }
-                        Some(&Operand::Scalar { code, .. }) => {
+                        Some(op @ &Operand::Scalar { code, .. }) => {
+                            if name == "v_mbcnt_lo_u32_b32" {
+                                ballot = self.wide_ballot(inst, op);
+                            }
                             inst.read(Reg::S(code)).is_some_and(|m| {
                                 self.x.st.masks.contains_key(&m) || self.x.st.highs.contains_key(&m)
                             })
@@ -12849,9 +12967,26 @@ impl<'a> Lower<'a> {
                 let full = self.s.m.cmp(c, pred::IUGE, below, k32);
                 let m = self.s.m.select(c, full, ones, m);
                 let x = self.s.m.bin(c, Bin::And, a, m);
-                let n = self
+                let mut n = self
                     .s
                     .op(c, "unaryBits.i32", Attr::ReadNone, self.s.t.i32, 31, &[x]);
+                if let Some(mask) = ballot {
+                    // Lanes 32 and up of the host wave (`lane` is the host's: the ballot's
+                    // lanes are), below this one: none in the lower half.
+                    let upper = self.upper_lanes(mask)?;
+                    let (one, k32, z) = (k(self, 1), k(self, 32), k(self, 0));
+                    let t = self.s.m.bin(c, Bin::Sub, lane, k32);
+                    let low = self.s.m.cmp(c, pred::IULT, lane, k32);
+                    let past = self.s.m.select(c, low, z, t);
+                    let sh = m31(self, past);
+                    let m = self.s.m.bin(c, Bin::Shl, one, sh);
+                    let m = self.s.m.bin(c, Bin::Sub, m, one);
+                    let x = self.s.m.bin(c, Bin::And, upper, m);
+                    let nu = self
+                        .s
+                        .op(c, "unaryBits.i32", Attr::ReadNone, self.s.t.i32, 31, &[x]);
+                    n = self.s.m.bin(c, Bin::Add, n, nu);
+                }
                 self.s.m.bin(c, Bin::Add, n, b)
             }
             _ => return Err(name),
@@ -16325,6 +16460,12 @@ mod int_image_load_tests {
     }
 
     fn lower_image_load_cs_with(load: [u32; 2], body: &[u32]) -> super::Lowered {
+        lower_cs_with(&load, body, [1, 1, 1])
+    }
+
+    /// The wave32 compute program of [`lower_image_load_cs_with`], with `load` (none, or an
+    /// image load) and a group of `threads`.
+    fn lower_cs_with(load: &[u32], body: &[u32], threads: [u32; 3]) -> super::Lowered {
         // s0..s3: root constants -> v1..v4 (v1,v2 = 2D coords, v3 = mip/aux, v4 = aux2)
         // s4: UAV output table -> s[8:11]
         // s6: SRV image table  -> s[16:23]
@@ -16334,7 +16475,7 @@ mod int_image_load_tests {
         for i in 0..4u8 {
             words.push(vop1(0x001, i + 1, i as u16));
         }
-        words.extend_from_slice(&load);
+        words.extend_from_slice(load);
         words.extend_from_slice(body);
         words.extend_from_slice(&buffer_store_dword(0, 8, 0));
         words.push(S_ENDPGM);
@@ -16393,7 +16534,7 @@ mod int_image_load_tests {
             ],
             io: StageIo::Cs(ComputeIo {
                 rsrc2: 7 << 1,
-                threads: [1, 1, 1],
+                threads,
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
         };
@@ -16438,6 +16579,40 @@ mod int_image_load_tests {
         let (user_data, dxil) = lower_with_user_zero(false);
         assert!(user_data.iter().all(|u| u.root != zero), "{user_data:?}");
         assert_eq!(dxil, emit_image_load_cs_with(image_load_2d(5, 1, 16, 1), &[vop1(0x006, 0, 256 + 5)]));
+    }
+
+    #[test]
+    fn a_float_wave_prefix_sum_is_signed() {
+        // The console compiler's inclusive prefix sum of floats over a wave of 32 (DPP row
+        // shifts, then the upper rows add lane 15) is `wavePrefixOp.f32` (Sum) plus the
+        // lane's own value. Its signedness operand is 0 for floats, as DXC emits it and as
+        // `waveActiveOp.f32` here has it; it was 1 (unsigned).
+        let sop1 = |op: u32, sdst: u32, src: u32| 0xBE80_0000 | sdst << 16 | op << 8 | src;
+        let v_add_f32 = |vsrc1: u8, src0: u16| vop2(0x03, 1, vsrc1, src0); // v1 = src0 + vsrc1
+        let mut body = vec![vop1(0x006, 0, 256)]; // v_cvt_f32_u32 v0, v0
+        body.push(sop1(0x3D, 12, 193)); // s_or_saveexec_b32 s12, -1
+        body.extend_from_slice(&vop3(0x101, 1, 128, 256, 12)); // v_cndmask_b32 v1, 0, v0, s12
+        for shift in [1, 2, 4, 8] {
+            // v_add_f32_dpp v1, v1, v1 row_shr:shift
+            body.extend_from_slice(&[v_add_f32(1, 0xFA), 0xFF00_0000 | (0x110 + shift) << 8 | 1]);
+        }
+        body.extend_from_slice(&vop3(0x360, 13, 257, 128 + 15, 0)); // v_readlane_b32 s13, v1, 15
+        body.extend_from_slice(&[sop1(0x03, 126, 255), 0xFFFF_0000]); // s_mov_b32 exec_lo, lit
+        body.push(v_add_f32(1, 13)); // v_add_f32 v1, s13, v1
+        body.push(sop1(0x03, 126, 12)); // s_mov_b32 exec_lo, s12
+        body.push(vop1(0x001, 0, 257)); // v_mov_b32 v0, v1
+        let was = super::TEST_HOST_WAVE32.replace(Some(true));
+        let lowered = lower_cs_with(&[], &body, [32, 1, 1]);
+        super::TEST_HOST_WAVE32.set(was);
+        // (opcode 121, the value, Sum, signedness)
+        let prefixes = lowered.wave_prefixes;
+        assert_eq!(prefixes.len(), 1, "the scan is no prefix sum: {prefixes:?}");
+        assert_eq!(prefixes[0][0], Some(121), "{prefixes:?}");
+        assert_eq!(
+            prefixes[0][2..],
+            [Some(0), Some(0)],
+            "a float prefix sum: {prefixes:?}"
+        );
     }
 
     /// A pixel program that reads its four root constants (user data 0 to 3, `s0..s3`) and
@@ -16741,6 +16916,12 @@ mod int_image_load_tests {
             words.extend_from_slice(&vop3(0x366, 4, 193, if lo { 256 + 4 } else { 128 }, 128));
         }
         words.extend_from_slice(&[vop1(0x006, 4, 256 + 4), 0xF800_180F, 0x0404_0404, S_ENDPGM]);
+        emit_target_ps(wave64, &words)
+    }
+
+    /// A pixel program of `words` (which export v4 to the one target), as a console wave of
+    /// 32 or of 64 lanes.
+    fn emit_target_ps(wave64: bool, words: &[u32]) -> Vec<u8> {
         let native = NativeProgram {
             stage: HwStage::Ps,
             wave64,
@@ -16809,6 +16990,92 @@ mod int_image_load_tests {
         // `and` more for the two of them.
         let (wave32, wave64) = (ands(false, true, true), ands(true, true, true));
         assert_eq!(wave32, wave64 + 1, "`and`s, the pair: wave32 {wave32}, wave64 {wave64}");
+    }
+
+    /// A pixel program that reads EXEC as a number with `body` (into v4), converts v4 to a
+    /// float and writes it to its target, lowered for a host whose widest waves are 32 lanes
+    /// (`host_wave32`) or 64.
+    fn emit_exec_number_ps(wave64: bool, host_wave32: bool, body: &[u32]) -> Vec<u8> {
+        let mut words = body.to_vec();
+        words.extend_from_slice(&[vop1(0x006, 4, 256 + 4), 0xF800_180F, 0x0404_0404, S_ENDPGM]);
+        let was = super::TEST_HOST_WAVE32.replace(Some(host_wave32));
+        let dxil = emit_target_ps(wave64, &words);
+        super::TEST_HOST_WAVE32.set(was);
+        dxil
+    }
+
+    #[test]
+    fn wave32_pixel_ballots_count_a_64_lane_host_wave_whole() {
+        // A wave32 pixel program's masks are one dword, but a host that runs it in waves of
+        // 64 lanes (AMD RDNA, RADV) holds lanes 32 to 63 in the ballot's second dword. Read
+        // as the low dword alone, `WaveActiveCountBits` and the like (`s_bcnt1_i32_b32`,
+        // `s_ff1_i32_b32`, `s_cmp_eq_u32` / `s_cmp_lg_u32` of a mask, `v_mbcnt_lo` of it)
+        // never saw the upper half. On a host of 32-lane waves (NVIDIA) nothing changes.
+        const EXEC_LO: u32 = 126;
+        // SOP1 `op` sdst, exec_lo; SOPC `op` exec_lo, src1
+        let sop1 = |op: u32, sdst: u32| 0xBE80_0000 | sdst << 16 | op << 8 | EXEC_LO;
+        let sopc = |op: u32, src1: u32| 0xBF00_0000 | op << 16 | src1 << 8 | EXEC_LO;
+        let ps = |wave64, host_wave32, body: &[u32]| emit_exec_number_ps(wave64, host_wave32, body);
+        // (calls on a host of 32-lane waves, calls on one of 64)
+        let calls = |body: &[u32]| {
+            (
+                dxil_calls(&ps(false, true, body)),
+                dxil_calls(&ps(false, false, body)),
+            )
+        };
+        let to_v4 = vop1(0x001, 4, 0); // v_mov_b32 v4, s0
+        // s_bcnt1_i32_b32 s0, exec_lo: both dwords counted on a host of 64-lane waves, as
+        // the wave64 form (s_bcnt1_i32_b64 s0, exec) counts them.
+        let count32 = [sop1(0x0f, 0), to_v4];
+        let count64 = [sop1(0x10, 0), to_v4];
+        let (narrow, wide) = calls(&count32);
+        assert_eq!(
+            wide,
+            narrow + 1,
+            "s_bcnt1_i32_b32 of a ballot: {wide} calls vs {narrow}"
+        );
+        let whole = dxil_calls(&ps(true, false, &count64));
+        assert_eq!(
+            wide, whole,
+            "s_bcnt1_i32_b32 of a wave32 ballot vs s_bcnt1_i32_b64"
+        );
+        let same = ps(true, true, &count64) == ps(true, false, &count64);
+        assert!(same, "a wave64 program's ballots differ between hosts");
+        // s_ff1_i32_b32 s0, exec_lo: the first lane of either dword.
+        let (narrow, wide) = calls(&[sop1(0x13, 0), to_v4]);
+        assert_eq!(
+            wide,
+            narrow + 1,
+            "s_ff1_i32_b32 of a ballot: {wide} calls vs {narrow}"
+        );
+        // v_mbcnt_lo_u32_b32 v4, exec_lo, 0: the lanes below this one in both dwords.
+        let (narrow, wide) = calls(&vop3(0x365, 4, EXEC_LO as u16, 128, 128));
+        assert_eq!(
+            wide,
+            narrow + 1,
+            "v_mbcnt_lo of a ballot: {wide} calls vs {narrow}"
+        );
+        // s_cmp_eq_u32 exec_lo, -1; s_cselect_b32 s0, 1, 0: every lane of the wave, whose
+        // upper dword is all ones too where the host wave has 64 lanes (it asks the lane
+        // count); s_cmp_lg_u32 exec_lo, 0: no lane, upper dword 0 on either host.
+        let select = 0x8000_0000 | 0x0a << 23 | 128 << 8 | 129;
+        let (narrow, wide) = calls(&[sopc(0x06, 193), select, to_v4]);
+        assert_eq!(
+            wide,
+            narrow + 1,
+            "s_cmp_eq_u32 of a ballot and -1: {wide} calls vs {narrow}"
+        );
+        let any = [sopc(0x07, 128), select, to_v4];
+        let (narrow, wide) = (ps(false, true, &any), ps(false, false, &any));
+        assert_ne!(
+            narrow, wide,
+            "s_cmp_lg_u32 of a ballot and 0: the upper dword unread"
+        );
+        assert_eq!(
+            dxil_calls(&narrow),
+            dxil_calls(&wide),
+            "s_cmp_lg_u32 of a ballot and 0"
+        );
     }
 
     /// A pixel program that interpolates a 16-bit input (attribute 0's x, at the

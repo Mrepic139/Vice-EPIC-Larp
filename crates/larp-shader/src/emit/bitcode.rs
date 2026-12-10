@@ -476,6 +476,22 @@ impl Module {
         })
     }
 
+    /// The arguments of each call of a function whose name starts with `prefix`, as their
+    /// integer constants (`None` for any other value), before any clean-up.
+    #[cfg(test)]
+    pub(super) fn call_int_args(&self, prefix: &str) -> Vec<Vec<Option<i64>>> {
+        self.insts
+            .iter()
+            .filter_map(|inst| {
+                let Op::Call(func, args) = &inst.op else {
+                    return None;
+                };
+                let named = self.funcs[*func as usize].name.starts_with(prefix);
+                named.then(|| args.iter().map(|&a| self.int_value(a)).collect())
+            })
+            .collect()
+    }
+
     /// Each `cbufferLoadLegacy` on `handle`, before any clean-up: its constant row, and the
     /// value added to that row if the row is `row + value` (`None` for a constant row).
     #[cfg(test)]
