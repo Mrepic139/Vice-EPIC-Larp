@@ -3253,6 +3253,25 @@ fn pace_from_made() -> bool {
     *ON.get_or_init(|| std::env::var("LARP_FG_PACE_MADE").map_or(true, |v| v.trim() != "0"))
 }
 
+/// How far [`pacer`] moves the pictures that wait once the first generated
+/// one is made `took` after the title's present, or once it has waited
+/// `took` for it, at `step` between shown pictures: by `took`, at most half
+/// a step.
+///
+/// Made within half a step, the card's queue is shallow: the pictures move
+/// by the time it took, so each follows the one before by a whole step.
+/// Past half a step the queue is deep (GPU-bound): the card makes that
+/// picture behind a frame or more of work. Moved by that much (up to
+/// `anchor_wait_cap`, a step less a margin), the title's own picture
+/// (`Kept`) came as little as a millisecond before the next frame's first
+/// one whenever that one was made sooner, the two in one refresh. Moved by
+/// half a step at most, the pictures keep their whole steps while the queue
+/// stays deep, and `Kept` stays at least half a step ahead of the next
+/// frame's first picture whatever either frame's wait.
+fn made_shift(took: Duration, step: Duration) -> Duration {
+    took.min(step / 2)
+}
+
 /// Clamps a measured title frame step before smoothing into `Presenting::interval`.
 fn clamp_step(step: Duration) -> Duration {
     step.clamp(Duration::from_millis(4), Duration::from_millis(160))
@@ -3284,7 +3303,8 @@ struct ShownMeter {
     into_kept: Vec<u32>,
     skipped: u64,
     /// Microseconds from the title's present until the card had made the first generated
-    /// picture ([`pacer`]'s anchor), and how many waits for it ended at the cap instead.
+    /// picture ([`pacer`]'s anchor), and how many waits for it ended at half a step instead
+    /// ([`made_shift`]).
     made_after: Vec<u32>,
     capped: u32,
 }
@@ -3305,11 +3325,11 @@ impl ShownMeter {
     }
 
     /// [`pacer`]'s wait for the first generated picture, from the title's present at `since`,
-    /// ended after `took`: made, or at the cap. That picture's Present call was made at the
-    /// title's present, but it can reach the screen only once made: it is counted as shown
-    /// then (at the cap, when the wait gave up), not at its call. Taken at its call instead,
-    /// it looks shown right after the title's picture before it, and the title's picture
-    /// long after it, however evenly the screen shows them.
+    /// ended after `took`: made, or at half a step ([`made_shift`]). That picture can reach
+    /// the screen only once made: it is counted as shown then (at half a step, when the wait
+    /// gave up), not at its Present call. Taken at the title's present instead, it looks shown
+    /// right after the title's picture before it, and the title's picture long after it,
+    /// however evenly the screen shows them.
     fn anchored(&mut self, made: bool, since: Instant, took: Duration) {
         if made {
             self.made_after.push(took.as_micros().min(u128::from(u32::MAX)) as u32);
@@ -3361,7 +3381,7 @@ impl ShownMeter {
         } else {
             format!(
                 "; the first generated picture made {:.1} ms after the title's present (median), {} of {waits} waits for it \
-                 ended at the cap",
+                 ended at half a step, not made by then",
                 percentile(&mut self.made_after, 0.5),
                 self.capped
             )
@@ -3446,6 +3466,7 @@ fn present_on(host: &Host, swap_chain: &IDXGISwapChain3) {
     // (`Host::graphics_queue_lock`) to avoid driver-internal queue races
     // (`nvwgf2umx.dll` crash #4785 / #2568).
     let called = Instant::now();
+    crate::submitzones::present_called(called);
     crate::host::presented(host.present_swap_chain(swap_chain));
     let part = if ON_PACER.with(std::cell::Cell::get) {
         crate::submitzones::PRESENT_PACER
@@ -3542,13 +3563,13 @@ fn pacer() {
             p.land();
         }
         // The first generated picture not yet made: once the card has made
-        // it, the pictures that wait move by the time that took, so that
-        // each follows the one before by a whole step. Looked at every
-        // quarter millisecond; waited for and shifted by at most
-        // `anchor_wait_cap` (`interval / (each + 1) - margin`), so the
-        // title's own picture (`Kept`, queued at `interval * each / (each +
-        // 1)`) always stays strictly ahead of its next present across 2x,
-        // 3x, and 4x.
+        // it, the pictures that wait (that one first) move by the time that
+        // took, so that each follows the one before by a whole step. Looked
+        // at every quarter millisecond; waited for and moved by at most half
+        // a step ([`made_shift`]), so the title's own picture (`Kept`, queued
+        // at `interval * each / (each + 1)`) stays at least half a step ahead
+        // of the next frame's first picture across 2x, 3x and 4x, and never
+        // past `anchor_wait_cap`.
         if let Some(p) = presenting.as_mut()
             && let Some((value, since)) = p.anchor
         {
@@ -3557,10 +3578,11 @@ fn pacer() {
             let took = since.elapsed();
             let each = (p.waiting.len() as u32).max(generated_each()).max(1);
             let most = anchor_wait_cap(p.interval, each);
-            if made || took >= most {
+            let step = p.interval / (each + 1);
+            if made || took >= most || took >= step / 2 {
                 p.anchor = None;
                 p.meter.anchored(made, since, took);
-                let shift = took.min(most);
+                let shift = made_shift(took, step).min(most);
                 for (at, _) in p.waiting.iter_mut() {
                     *at += shift;
                 }
@@ -4101,7 +4123,49 @@ mod streamline_camera_tests {
 
 #[cfg(test)]
 mod pacing_tests {
-    use super::{Duration, anchor_wait_cap, clamp_step};
+    use super::{Duration, anchor_wait_cap, clamp_step, made_shift};
+
+    #[test]
+    fn made_shift_keeps_the_title_picture_half_a_step_from_the_next_frame() {
+        let ms = Duration::from_millis;
+        // Shallow queue: moved by the time the first generated picture took.
+        assert_eq!(made_shift(ms(3), ms(16)), ms(3));
+        assert_eq!(made_shift(ms(7), ms(16)), ms(7));
+        // Deep queue (made late, or still not made): half a step.
+        assert_eq!(made_shift(ms(8), ms(16)), ms(8));
+        assert_eq!(made_shift(ms(15), ms(16)), ms(8));
+        assert_eq!(made_shift(ms(40), ms(16)), ms(8));
+        // Whatever this frame's wait and the next one's took, at 2x-4x and
+        // 15-60 fps: no move passes the cap, the title's own picture
+        // (`Kept`, queued at `step * each` and moved with the rest) stays at
+        // least half a step ahead of the next frame's first picture (queued
+        // at `interval` and moved by the next wait), so the two never share
+        // a refresh, and with equal waits the two are a whole step apart.
+        for interval in [16_667u64, 33_333, 66_667].map(Duration::from_micros) {
+            for each in 1..=3u32 {
+                let step = interval / (each + 1);
+                let most = anchor_wait_cap(interval, each);
+                let tooks: Vec<Duration> =
+                    (0..=interval.as_micros() as u64).step_by(250).map(Duration::from_micros).collect();
+                for &took in &tooks {
+                    let shift = made_shift(took, step).min(most);
+                    assert!(shift <= most && shift <= step / 2);
+                    let kept = step * each + shift;
+                    assert!(kept + step / 2 <= interval, "each={each} interval={interval:?} took={took:?}: kept={kept:?}");
+                    for &next in &tooks {
+                        let first = interval + made_shift(next, step).min(most);
+                        assert!(
+                            kept + step / 2 <= first,
+                            "each={each} interval={interval:?} took={took:?} next={next:?}: kept={kept:?} first={first:?}"
+                        );
+                        if next == took {
+                            assert_eq!(first - kept, interval - step * each);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn clamp_step_bounds_low_fps_and_spikes() {
