@@ -219,12 +219,28 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("newest", "look.fsr_fg_version.newest"), ("3.1", "3.1")],
         first: Some("LARP_FSR_FG_VERSION"),
     },
+    // FSR frame generation through AMD's own frame generation swap chain, and on a compute
+    // queue of its own: `auto` is on for AMD cards under Windows (`larp_gpu::fsrfg`,
+    // `larp_gpu::dlssfg`).
+    Start {
+        key: "fsr_fg_swap_chain",
+        store: Store::Menu,
+        values: &[("auto", "menu.choice.auto"), ("1", "menu.choice.on"), ("0", "menu.choice.off")],
+        first: Some("LARP_FSR_FG_PROXY"),
+    },
+    Start {
+        key: "fg_async",
+        store: Store::Menu,
+        values: &[("auto", "menu.choice.auto"), ("1", "menu.choice.on"), ("0", "menu.choice.off")],
+        first: Some("LARP_FG_ASYNC"),
+    },
 ];
 
 /// Start options whose switch acts on an AMD card only: hidden on another, where the row
 /// would change nothing (NVIDIA's and Intel's waves are 32 lanes whatever
-/// `LARP_HOST_MAX_WAVE` asks).
-const AMD_ONLY: &[&str] = &["host_wave"];
+/// `LARP_HOST_MAX_WAVE` asks) or is made for AMD's cards (AMD's frame generation swap chain,
+/// frame generation on a compute queue of its own: `auto` is off on every other card).
+const AMD_ONLY: &[&str] = &["host_wave", "fsr_fg_swap_chain", "fg_async"];
 
 pub(super) fn start(key: &str) -> Option<usize> {
     STARTS.iter().position(|s| s.key == key)
@@ -896,11 +912,14 @@ mod tests {
         assert_eq!(controls_value_in(text, "vehicle_auto_center"), None);
     }
 
-    /// The wave width row shows on an AMD card only; the Problems tab's other rows everywhere.
+    /// The wave width row and AMD's frame generation rows show on an AMD card only; the
+    /// Problems tab's other rows everywhere.
     #[test]
     fn amd_only_rows_hide_on_other_cards() {
-        assert!(shown_on("host_wave", true));
-        assert!(!shown_on("host_wave", false));
+        for key in ["host_wave", "fsr_fg_swap_chain", "fg_async"] {
+            assert!(shown_on(key, true), "{key}");
+            assert!(!shown_on(key, false), "{key}");
+        }
         for key in ["released_slots", "pipeline_wait", "swap_buffers", "fsr_fg_version"] {
             assert!(start(key).is_some(), "{key}");
             assert!(shown_on(key, false), "{key}");
@@ -949,6 +968,21 @@ mod tests {
         assert_eq!(val("panel_corner", "top_right"), Some("top-right"));
         assert_eq!(val("sensitivity", "1.0"), Some("1"));
         assert_eq!(val("stream_budget", "4000"), Some("4000"));
+
+        // AMD's frame generation swap chain and the compute queue of its own: auto, on, off,
+        // as `larp_gpu::fsrfg::Switch` reads them.
+        for key in ["fsr_fg_swap_chain", "fg_async"] {
+            assert_eq!(by_key(key).values[0].0, "auto", "{key}: auto first");
+            assert_eq!(val(key, "auto"), Some("auto"), "{key}");
+            assert_eq!(val(key, " AUTO "), Some("auto"), "{key}");
+            for on in ["1", "on", "true", "yes"] {
+                assert_eq!(val(key, on), Some("1"), "{key} {on}");
+            }
+            for off in ["0", "off", "false", "no"] {
+                assert_eq!(val(key, off), Some("0"), "{key} {off}");
+            }
+            assert_eq!(val(key, "maybe"), None, "{key}");
+        }
 
         let args = |s: &[&str]| s.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
         assert_eq!(

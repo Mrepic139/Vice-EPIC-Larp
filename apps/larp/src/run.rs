@@ -949,7 +949,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
     let Ok(storage) = cfg.data_subdir(&format!("{:08X}/storage", title.id)) else { return (stream, card) };
     let settings = storage.with_file_name("settings.ini");
     let value = |key: &str| larp_hle::settings::menu_value(&settings, key);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 23] = [
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 25] = [
         ("controls", "LARP_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
@@ -1060,6 +1060,17 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             _ => None,
         }),
         ("fsr_fg_version", "LARP_FSR_FG_VERSION", |v| (v == "3.1").then_some("3.1")),
+        // `auto` sets nothing: the layer decides by the card (`larp_gpu::fsrfg::Switch`).
+        ("fsr_fg_swap_chain", "LARP_FSR_FG_PROXY", |v| match v {
+            "1" => Some("1"),
+            "0" => Some("0"),
+            _ => None,
+        }),
+        ("fg_async", "LARP_FG_ASYNC", |v| match v {
+            "1" => Some("1"),
+            "0" => Some("0"),
+            _ => None,
+        }),
     ];
     for (key, var, to) in vars {
         // (`LARP_HOST_WAVE` is the older name the host reads after `LARP_HOST_MAX_WAVE`: set by
