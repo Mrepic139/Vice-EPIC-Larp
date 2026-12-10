@@ -32,6 +32,7 @@ pub mod firstperson;
 pub mod gg;
 mod host;
 pub mod mousehook;
+pub mod screenfx;
 pub mod modules;
 pub mod inputnames;
 mod registry;
