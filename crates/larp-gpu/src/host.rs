@@ -16153,6 +16153,7 @@ impl Meter {
             larp_core::frametimes::card_busy_second(busy);
         }
         crate::hostmem::second();
+        crate::sessionwatch::second(elapsed.as_secs_f64(), fps, gpu, draws);
         crate::heapfeed::line(frames);
         copy_line(frames);
         presents_ahead_line();
