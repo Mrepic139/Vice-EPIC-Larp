@@ -51,11 +51,12 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, this switch
 /// itself, the input, window, pacing and language switches a launcher
-/// sets, and the start options of submission and frame generation (none is
+/// sets, the start options of submission and frame generation, and the
+/// weather fix's switch (a hook on the title's weather update; none is
 /// read by the translator or a pipeline's description), so changing
 /// controls, the frame-rate cap or one of those options does not make the
 /// next start translate every listed pipeline again.
-const RUNTIME_ONLY: [&str; 39] = [
+const RUNTIME_ONLY: [&str; 40] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -95,6 +96,7 @@ const RUNTIME_ONLY: [&str; 39] = [
     "LARP_SUBMIT_AHEAD",
     "LARP_FSR_FG_PROXY",
     "LARP_FG_ASYNC",
+    "LARP_WEATHER_FIX",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
@@ -818,6 +820,7 @@ mod tests {
             ("LARP_SUBMIT_AHEAD", "1"),
             ("LARP_FSR_FG_PROXY", "1"),
             ("LARP_FG_ASYNC", "1"),
+            ("LARP_WEATHER_FIX", "1"),
         ] {
             assert_eq!(with(Some((key, value))), base, "{key}={value} changed the identity");
         }
