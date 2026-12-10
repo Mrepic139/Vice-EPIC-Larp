@@ -496,7 +496,9 @@ static MADE_UNLIKE: AtomicU64 = AtomicU64::new(0);
 pub(crate) enum Maker {
     /// The texture thread, before it reads the levels' bytes; or the
     /// thread that detiled a mip handle's levels (`crate::mips`: a storage
-    /// worker, or the detile thread for a loaded texture).
+    /// worker, or the detile thread for a loaded texture); or a thread that
+    /// makes the mip handles' textures ahead of their copies (`crate::mips`
+    /// larp-mip-textures, `crate::host` larp-mip-recorder).
     Thread = 0,
     /// A drain: its upload, or the read the texture thread had not
     /// reached.
