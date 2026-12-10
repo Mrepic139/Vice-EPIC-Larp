@@ -81,6 +81,15 @@ in the middle of a frame, and streaming memory the game gives back is kept
 ready (up to 256 MB) instead of being returned to Windows and zeroed again
 a moment later.
 
+Faster shaders on AMD (one recompile): on Radeon cards under Windows, the
+shader translator now drops buffer checks it can prove change nothing,
+simplifies selects where only one side counts, and uses RDNA's own
+max/min, median and fraction instructions where they give the same bits.
+The fork these come from measured about +6% fps on an RX 9070 XT (4K,
+FSR balanced). The first start after this update recompiles your shaders
+once (the same wait as after a driver update); NVIDIA cards keep their
+shaders and caches exactly as they were.
+
 Farther detail: F10 -> Textures tab -> Object detail distance (1.5 or 2) now
 sticks. Before, the game put it back to 1.0 at every start, so far
 buildings kept the default detail whatever the menu said. Higher values
