@@ -181,6 +181,37 @@ fn grid_start(offset: u64, element: u64, lead: u64) -> Option<u64> {
     above.chain(below).find(|&from| from <= at && (at - from).is_multiple_of(element))
 }
 
+/// How a host copy's buffer was made ([`made_in_order`]), for the counts of
+/// memory made ahead (`crate::ahead`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MadeBy {
+    /// Placed with other copies (`crate::ownedslab`).
+    Slab,
+    /// Packed with other small copies, on a card short of memory
+    /// (`crate::copyheaps`).
+    Packed,
+    /// Committed on its own.
+    Committed,
+}
+
+/// A copy's buffer (owned or a buffer object's), from the first of these
+/// that gives one: placed with other copies (`crate::ownedslab`), packed with
+/// other small copies (`crate::copyheaps`), committed. Each is asked only
+/// where those before it gave none.
+fn made_in_order<B>(
+    slab: impl FnOnce() -> Option<B>,
+    packed: impl FnOnce() -> Option<B>,
+    committed: impl FnOnce() -> Option<B>,
+) -> Option<(B, MadeBy)> {
+    if let Some(b) = slab() {
+        return Some((b, MadeBy::Slab));
+    }
+    if let Some(b) = packed() {
+        return Some((b, MadeBy::Packed));
+    }
+    committed().map(|b| (b, MadeBy::Committed))
+}
+
 /// What a copy in the card's memory ([`cards`]) has beside the buffer
 /// shaders see.
 struct Card {
@@ -342,6 +373,8 @@ fn card_for(size: u64) -> Option<ID3D12Resource> {
     let buffer = host.uav_buffer(crate::hostmem::Pool::Copies, size);
     if buffer.is_none() {
         CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
+    } else {
+        crate::ahead::count(crate::ahead::counter::CARD_COPY);
     }
     buffer
 }
@@ -2206,20 +2239,31 @@ impl Shadow {
             buffer
         });
         // Else placed with other copies (`crate::ownedslab`), zeroed as a
-        // committed buffer is.
+        // committed buffer is; else packed with other small copies where the
+        // card is short of memory (`crate::copyheaps`); else committed.
         let mut slab = None;
-        let pooled = pooled.or_else(|| {
-            let (heap, offset, placed) = crate::ownedslab::place(size)?;
-            let buffer = host()?
-                .owned_title_buffer(size, Some((&heap, offset)))
-                .filter(|buffer| crate::poolheap::hold(buffer, &heap))?;
-            slab = Some(placed);
-            Some(buffer)
-        });
         let buffer = match pooled {
             Some(buffer) => buffer,
-            None => crate::copyheaps::buffer(size, |heap, offset| host()?.owned_title_buffer(size, Some((heap, offset))))
-                .or_else(|| host()?.owned_title_buffer(size, None))?,
+            None => {
+                let (buffer, by) = made_in_order(
+                    || {
+                        let (heap, offset, placed) = crate::ownedslab::place(size, crate::ownedslab::CopyKind::Owned)?;
+                        let buffer = host()?
+                            .owned_title_buffer(size, Some((&heap, offset)))
+                            .filter(|buffer| crate::poolheap::hold(buffer, &heap))?;
+                        slab = Some(placed);
+                        Some(buffer)
+                    },
+                    || crate::copyheaps::buffer(size, |heap, offset| host()?.owned_title_buffer(size, Some((heap, offset)))),
+                    || host()?.owned_title_buffer(size, None),
+                )?;
+                match by {
+                    MadeBy::Slab => crate::ahead::count(crate::ahead::counter::OWNED_PLACED),
+                    MadeBy::Packed => {}
+                    MadeBy::Committed => crate::ahead::count(crate::ahead::counter::OWNED_COMMITTED),
+                }
+                buffer
+            }
         };
         crate::host::name(&buffer, || format!("title memory {start:#x}+{len:#x}, the GPU's"));
         // SAFETY: a live buffer.
@@ -2381,11 +2425,47 @@ impl Shadow {
     /// [`Shadow::owned_copy`]'s, a buffer in the card's memory of the
     /// object's size on 64 KiB, made zeroed, that no CPU maps; counted
     /// apart from the copies of memory the GPU owns.
+    ///
+    /// With `LARP_COPIES_PLACED` (and the thread that makes their heaps
+    /// ahead) it is placed with other copies (`crate::ownedslab`), in a range
+    /// never placed before, so zeroed as a committed buffer is, and with the
+    /// same description and state (`Host::uav_buffer_from`); else, or where
+    /// there is no room, it is packed with other small copies where the card
+    /// is short of memory (`crate::copyheaps`), or committed, as before
+    /// ([`made_in_order`]).
     fn uploaded_copy(object: Arc<crate::bufobj::Object>) -> Option<Shadow> {
+        use crate::ahead::counter::{BO_COMMITTED, BO_FALLBACK, BO_LARGE, BO_PLACED};
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
-        let buffer = crate::copyheaps::buffer(size, |heap, offset| host()?.uav_buffer_from(heap, offset, size))
-            .or_else(|| host()?.uav_buffer(crate::hostmem::Pool::Copies, size))?;
+        let host = host()?;
+        let mut slab = None;
+        let (buffer, by) = made_in_order(
+            || {
+                if !(crate::perf_flags::copies_placed() && crate::ahead::running()) {
+                    return None;
+                }
+                let (heap, offset, place) = crate::ownedslab::place(size, crate::ownedslab::CopyKind::Uploaded)?;
+                let buffer = host.uav_buffer_from(&heap, offset, size).filter(|b| crate::poolheap::hold(b, &heap))?;
+                slab = Some(place);
+                Some(buffer)
+            },
+            || crate::copyheaps::buffer(size, |heap, offset| host.uav_buffer_from(heap, offset, size)),
+            || host.uav_buffer(crate::hostmem::Pool::Copies, size),
+        )?;
+        match by {
+            MadeBy::Slab => crate::ahead::count(BO_PLACED),
+            MadeBy::Packed => {}
+            MadeBy::Committed => {
+                crate::ahead::count(BO_COMMITTED);
+                if size > 1 << 20 {
+                    crate::ahead::count(BO_LARGE);
+                } else if crate::perf_flags::copies_placed() {
+                    // A copy that could have been placed: no room ahead, no thread, or a placement
+                    // the host refused.
+                    crate::ahead::count(BO_FALLBACK);
+                }
+            }
+        }
         crate::host::name(&buffer, || format!("buffer object {start:#x}+{len:#x}, uploaded"));
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
@@ -2393,6 +2473,7 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
         shadow.uploaded = Some(object);
+        shadow.slab = slab;
         UPLOADED_LIVE[0].fetch_add(1, Ordering::Relaxed);
         UPLOADED_LIVE[1].fetch_add(size, Ordering::Relaxed);
         Some(shadow)
@@ -5204,6 +5285,32 @@ pub(crate) fn near(va: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A copy is placed with other copies (`LARP_COPIES_PLACED` for a buffer object's, the owned
+    /// slab for an owned one) before it is packed (`crate::copyheaps`, a card short of memory),
+    /// and packed before it is committed; nothing after the first that gives a buffer is asked.
+    #[test]
+    fn a_copy_is_placed_then_packed_then_committed() {
+        let never = || -> Option<u8> { unreachable!("asked after a buffer was given") };
+        assert_eq!(made_in_order(|| Some(1), never, never), Some((1, MadeBy::Slab)));
+        assert_eq!(made_in_order(|| None, || Some(2), never), Some((2, MadeBy::Packed)));
+        assert_eq!(made_in_order(|| None, || None, || Some(3)), Some((3, MadeBy::Committed)));
+        assert_eq!(made_in_order::<u8>(|| None, || None, || None), None);
+        // Each is asked once, in order.
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ask = |what: &'static str, gives: bool| {
+            let asked = &asked;
+            move || {
+                asked.borrow_mut().push(what);
+                gives.then_some(what)
+            }
+        };
+        assert_eq!(
+            made_in_order(ask("slab", false), ask("packed", false), ask("committed", true)),
+            Some(("committed", MadeBy::Committed))
+        );
+        assert_eq!(*asked.borrow(), ["slab", "packed", "committed"]);
+    }
 
     #[test]
     fn snapshot_pool_caps_at_kept_and_rejects_oversized_single_buffers() {
