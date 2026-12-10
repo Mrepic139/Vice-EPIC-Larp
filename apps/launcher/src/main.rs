@@ -18,6 +18,18 @@ mod saves;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
 
+/// The build's version as it is shown and logged: `LARP_BUILD` where the
+/// build sets it (the release build does, as `bin\larp.exe`'s log header
+/// takes it), else the crate's own.
+pub(crate) const VERSION: &str = version_of(option_env!("LARP_BUILD"));
+
+const fn version_of(build: Option<&'static str>) -> &'static str {
+    match build {
+        Some(v) if !v.is_empty() => v,
+        _ => env!("CARGO_PKG_VERSION"),
+    }
+}
+
 #[cfg(any(windows, feature = "preview"))]
 fn main() -> eframe::Result {
     use eframe::egui;
@@ -89,4 +101,16 @@ fn on_screen(_: [f32; 4]) -> bool {
 #[cfg(not(any(windows, feature = "preview")))]
 fn main() {
     eprintln!("The LarpCity launcher runs on Windows; on Linux, start larp through linux/run.sh.");
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::version_of;
+
+    #[test]
+    fn the_release_build_shows_its_build_version_not_the_crates() {
+        assert_eq!(version_of(Some("2.0.0-amd")), "2.0.0-amd");
+        assert_eq!(version_of(Some("")), env!("CARGO_PKG_VERSION"));
+        assert_eq!(version_of(None), env!("CARGO_PKG_VERSION"));
+    }
 }

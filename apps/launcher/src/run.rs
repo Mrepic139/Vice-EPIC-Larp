@@ -216,7 +216,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     let env = settings.environment(layout);
     game.push(format!(
         "[launcher] LarpCity V2 launcher {}",
-        env!("CARGO_PKG_VERSION")
+        crate::VERSION
     ));
     game.push(format!("[launcher] game: {}", exe.display()));
     for (k, v) in &env {
@@ -268,7 +268,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
         let _ = writeln!(
             lock(log),
             "[launcher] LarpCity V2 launcher {}, started {} UTC",
-            env!("CARGO_PKG_VERSION"),
+            crate::VERSION,
             now_stamp()
         );
     }
