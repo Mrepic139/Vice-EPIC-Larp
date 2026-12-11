@@ -348,6 +348,7 @@ impl App {
     pub(super) fn play_page(&mut self, ui: &mut egui::Ui) {
         self.savefind_banner(ui);
         self.ended_notice(ui);
+        self.autopilot_notice(ui);
         self.hero(ui);
         self.firstrun_card(ui);
         self.last_run_strip(ui);
@@ -1473,6 +1474,8 @@ impl App {
                 },
             );
         });
+
+        self.autopilot_card(ui);
 
         card(ui, Icon::Tools, "Launcher", |ui| {
             setting(

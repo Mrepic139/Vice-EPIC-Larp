@@ -5,6 +5,7 @@
 //! with the game's state and the Play button.
 
 mod anim;
+mod autopilot;
 mod firstrun;
 mod pages;
 mod profiles;
@@ -134,6 +135,8 @@ pub struct App {
     profiles_view: profiles::ProfilesView,
     /// The first start's "Getting ready" card (`firstrun`).
     firstrun: firstrun::FirstRunView,
+    /// Autopilot's notice after a run (`autopilot`).
+    autopilot: autopilot::AutopilotView,
 }
 
 struct Moving {
@@ -228,6 +231,7 @@ impl App {
             profiles,
             profiles_view: profiles::ProfilesView::default(),
             firstrun: firstrun::FirstRunView::default(),
+            autopilot: autopilot::AutopilotView::default(),
         };
         #[cfg(feature = "preview")]
         if let Some(phase) = preview::phase() {
@@ -660,6 +664,7 @@ impl App {
             // whole with the switches it started with for the Runs page.
             let figures = self.game.report();
             let switches = self.run_switches.take().unwrap_or_default();
+            let autopilot_switches = switches.clone();
             if let Some(report) = figures {
                 runs::keep(
                     &mut self.settings.runs,
@@ -681,6 +686,7 @@ impl App {
             // the next start is a normal one again.
             let timed = std::mem::take(&mut self.settings.card_times);
             self.read_card_times();
+            self.autopilot_after_run(ctx, &phase, played, figures.is_some(), &autopilot_switches);
             match &phase {
                 Phase::Ended { code: Some(0), .. } if timed => self.toast(
                     ctx,

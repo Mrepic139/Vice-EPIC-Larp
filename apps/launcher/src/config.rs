@@ -188,6 +188,13 @@ pub struct Settings {
     pub saves_found: String,
     /// Places the player said hold saves that are not theirs ("Not mine").
     pub saves_not_mine: Vec<String>,
+    /// Autopilot (`crate::autopilot`) makes its one change a run by itself.
+    /// Off by default: it then offers the change, made only by a click.
+    pub autopilot_apply: bool,
+    /// The larp build and driver of the last run that ended well (empty:
+    /// none seen yet), and the changes Autopilot made, the oldest first.
+    pub autopilot_clean: String,
+    pub autopilot_fixes: Vec<crate::autopilot::Fix>,
 }
 
 impl Default for Settings {
@@ -230,6 +237,9 @@ impl Default for Settings {
             saves_searched_for: String::new(),
             saves_found: String::new(),
             saves_not_mine: Vec::new(),
+            autopilot_apply: false,
+            autopilot_clean: String::new(),
+            autopilot_fixes: Vec::new(),
         }
     }
 }
@@ -333,12 +343,22 @@ impl Settings {
                 "last_search_for" => s.saves_searched_for = value.to_owned(),
                 "last_search_found" => s.saves_found = value.to_owned(),
                 "not_mine" if !value.is_empty() => s.saves_not_mine.push(value.to_owned()),
+                "autopilot_apply" => toggle(&mut s.autopilot_apply),
+                "autopilot_clean" => s.autopilot_clean = value.to_owned(),
+                "autopilot_fix" => s
+                    .autopilot_fixes
+                    .extend(crate::autopilot::Fix::parse_line(value)),
                 _ => {}
             }
         }
         s.extra_env = extra.join("\n");
         let extra = s.runs.len().saturating_sub(crate::runs::KEPT);
         s.runs.drain(..extra);
+        let extra = s
+            .autopilot_fixes
+            .len()
+            .saturating_sub(crate::autopilot::KEPT);
+        s.autopilot_fixes.drain(..extra);
         // A file from before the runs were kept has the last one's line
         // alone: its figures become the first run kept (its switches were
         // not), so the next run has one to be compared with.
@@ -428,6 +448,21 @@ impl Settings {
             }
             for place in &self.saves_not_mine {
                 put("not_mine", place);
+            }
+        }
+        if self.autopilot_apply
+            || !self.autopilot_clean.is_empty()
+            || !self.autopilot_fixes.is_empty()
+        {
+            out.push_str("\n[autopilot]\n");
+            if self.autopilot_apply {
+                out.push_str("autopilot_apply=1\n");
+            }
+            if !self.autopilot_clean.is_empty() {
+                let _ = writeln!(out, "autopilot_clean={}", self.autopilot_clean);
+            }
+            for fix in &self.autopilot_fixes {
+                let _ = writeln!(out, "autopilot_fix={}", fix.to_line());
             }
         }
         out

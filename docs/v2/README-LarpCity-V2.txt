@@ -136,6 +136,15 @@ Also new:
 - Save finder: if copying the saves in stops partway, the notice now names
   the file it stopped at, says how many files were already copied, and
   where your previous saves were backed up, so you can put them back.
+- Autopilot: when a run crashes or runs slow, the Play page names the
+  cause in plain words and offers one setting change for the next start,
+  for example Series S after the card stopped responding on a Radeon,
+  fewer shader compile threads after AMD's compiler crashed, or the shader
+  cache set aside (renamed, never deleted) after a crash in the first run
+  on a new driver. Nothing changes until you click Apply, and every change
+  has Undo. If the same cause comes back, it offers the next change; when
+  it has none left it says so. Tools -> Autopilot lists the last changes
+  and has a switch to make them without asking (off by default).
 
 Over 60 fps
 -----------
