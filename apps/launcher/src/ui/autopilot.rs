@@ -5,6 +5,7 @@
 //! changes.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use eframe::egui::{self, RichText};
 
@@ -22,6 +23,11 @@ use crate::run::Phase;
 /// Changes the Tools page lists, newest first.
 const LISTED: usize = 5;
 
+/// Seconds a look for the cache's copy aside is trusted while a page shows
+/// it (the game and the shader prep never touch it; only Autopilot, or the
+/// player by hand).
+const ASIDE_EVERY: f64 = 5.0;
+
 /// The notice after the last run.
 #[derive(Default)]
 pub(super) struct AutopilotView {
@@ -29,6 +35,9 @@ pub(super) struct AutopilotView {
     /// Offers for a clean run's cause the player said "Not now" to: not
     /// offered again until the launcher is closed.
     declined: Vec<(Cause, Step)>,
+    /// Whether the cache has a copy aside, and when that was looked for
+    /// (`App::autopilot_aside`); none: look again.
+    aside: Option<(bool, f64)>,
     #[cfg(feature = "preview")]
     previewed: bool,
 }
@@ -41,6 +50,10 @@ struct Shown {
     /// started with, and its larp build and driver.
     switches: Vec<(String, String)>,
     versions: Option<String>,
+    /// The F10 menu's Texture detail for the next start, as read then.
+    f10_texture: Option<String>,
+    /// Potato mode held back a change for this ([`autopilot::held_by_potato`]).
+    potato_held: bool,
 }
 
 /// Where an offered change stands.
@@ -65,14 +78,56 @@ enum Act {
     Hide,
 }
 
+/// The processors and the PC's memory, read once: they do not change while
+/// the launcher runs.
+fn machine() -> (usize, Option<u64>) {
+    static MACHINE: OnceLock<(usize, Option<u64>)> = OnceLock::new();
+    *MACHINE.get_or_init(|| {
+        (
+            std::thread::available_parallelism().map_or(4, |n| n.get()),
+            gpu::ram_gib(),
+        )
+    })
+}
+
 impl App {
     /// The PC, as the rungs need it.
     fn autopilot_pc(&self) -> Pc {
+        let (logical, ram_gib) = machine();
         Pc {
             amd: self.card.as_ref().is_some_and(|c| c.vendor == gpu::AMD),
             vendor: self.card.as_ref().map(|c| c.vendor),
             vram_mb: self.card.as_ref().map(|c| c.vram_mb),
-            logical: std::thread::available_parallelism().map_or(4, |n| n.get()),
+            logical,
+            ram_gib,
+        }
+    }
+
+    /// At the launcher's start: older copies of the cache that were being
+    /// deleted when it closed ([`autopilot::leftovers`]) are deleted on a
+    /// thread of their own.
+    pub(super) fn autopilot_at_start(&self) {
+        let cache = self.autopilot_cache();
+        let _ = std::thread::Builder::new()
+            .name("cache-aside-old".into())
+            .spawn(move || {
+                for old in autopilot::leftovers(&cache) {
+                    let _ = std::fs::remove_dir_all(old);
+                }
+            });
+    }
+
+    /// Whether the cache has a copy aside, as last looked for: again when
+    /// the page was opened since, after Autopilot moved the cache (made or
+    /// undone), and every few seconds besides; never on each frame.
+    fn autopilot_aside(&mut self, now: f64) -> bool {
+        match self.autopilot.aside {
+            Some((there, at)) if at >= self.page_since && now - at < ASIDE_EVERY => there,
+            _ => {
+                let there = autopilot::aside_of(&self.autopilot_cache()).is_dir();
+                self.autopilot.aside = Some((there, now));
+                there
+            }
         }
     }
 
@@ -146,18 +201,18 @@ impl App {
             return;
         };
         let cache = self.autopilot_cache();
-        let outcome = autopilot::decide(
-            &reading,
-            &self.settings.autopilot_fixes,
-            &autopilot::Context {
-                settings: &self.settings,
-                switches,
-                pc: self.autopilot_pc(),
-                cache_present: has_entries(&cache),
-                versions: versions.as_deref(),
-            },
-            fmt::now(),
-        );
+        let f10_texture = crate::runs::f10_value(&self.settings, &self.paths, "texture_detail");
+        let cx = autopilot::Context {
+            settings: &self.settings,
+            switches,
+            pc: self.autopilot_pc(),
+            cache_present: has_entries(&cache),
+            versions: versions.as_deref(),
+            f10_texture: f10_texture.as_deref(),
+        };
+        let fixes = &self.settings.autopilot_fixes;
+        let outcome = autopilot::decide(&reading, fixes, &cx, fmt::now());
+        let potato_held = autopilot::held_by_potato(&reading, fixes, &cx);
         if outcome == Outcome::Quiet {
             return;
         }
@@ -174,6 +229,8 @@ impl App {
             state: State::Offered,
             switches: switches.to_vec(),
             versions,
+            f10_texture,
+            potato_held,
         });
         if change && self.settings.autopilot_apply {
             self.autopilot_apply(ctx);
@@ -199,6 +256,7 @@ impl App {
                 pc: self.autopilot_pc(),
                 cache_present: has_entries(&cache),
                 versions: shown.versions.as_deref(),
+                f10_texture: shown.f10_texture.as_deref(),
             },
             fmt::now(),
         );
@@ -233,7 +291,9 @@ impl App {
         if self.autopilot_busy() {
             return Err("The game or a shader prep is using the cache, so nothing changed.".into());
         }
-        let old = autopilot::set_aside(cache, fix.at).map_err(|e| {
+        let set = autopilot::set_aside(cache, fix.at);
+        self.autopilot.aside = None;
+        let old = set.map_err(|e| {
             format!("The shader cache could not be set aside ({e}), so nothing changed.")
         })?;
         if let Some(old) = old {
@@ -247,6 +307,7 @@ impl App {
     }
 
     /// Undoes the fix at `i` of the kept ones: the exact value before it.
+    /// For the cache, what it says is what is where afterwards.
     fn autopilot_undo(&mut self, i: usize) -> Result<String, String> {
         let fix = self
             .settings
@@ -254,19 +315,25 @@ impl App {
             .get(i)
             .cloned()
             .ok_or("That change is no longer kept.")?;
+        let mut words = fix.undone_words();
         if fix.knob == Knob::Cache {
             if self.autopilot_busy() {
                 return Err("Close the game, or wait for the shader prep: they use the cache.".into());
             }
-            autopilot::put_back(&self.autopilot_cache(), fmt::now())
-                .map_err(|e| format!("The cache from before could not be put back: {e}"))?;
+            let back = autopilot::put_back(&self.autopilot_cache(), fmt::now());
+            self.autopilot.aside = None;
+            // The copy from before is in place: the undo is made, whatever
+            // became of the cache made since.
+            if let Some(note) = back.map_err(|e| e.words())?.note() {
+                words = format!("{words} {note}");
+            }
         } else {
             fix.undo(&mut self.settings);
         }
         if let Some(kept) = self.settings.autopilot_fixes.get_mut(i) {
             kept.undone = true;
         }
-        Ok(fix.undone_words())
+        Ok(words)
     }
 
     /// Whether the kept fix at `i` has an Undo now.
@@ -294,7 +361,13 @@ impl App {
                 .rposition(|f| f.at == fix.at && f.step == fix.step && f.cause == fix.cause),
             _ => None,
         };
-        let aside = autopilot::aside_of(&self.autopilot_cache()).is_dir();
+        // Looked for only when this notice's Undo depends on it.
+        let cache_made =
+            made.is_some() && matches!(&shown.state, State::Made(f) if f.knob == Knob::Cache);
+        let aside = cache_made && self.autopilot_aside(ui.ctx().input(|i| i.time));
+        let Some(shown) = &self.autopilot.shown else {
+            return;
+        };
         let can_undo = made.is_some_and(|i| self.autopilot_undoable(i, aside));
         let offered = match (&shown.outcome, &shown.state) {
             (Outcome::Change(fix), State::Offered) => Some(fix),
@@ -365,12 +438,22 @@ impl App {
                                 WEAK,
                             );
                         }
-                        plain(
-                            ui,
-                            &format!("Nothing more to change. What helps next: {help}"),
-                            TEXT,
-                        );
+                        let more = if shown.potato_held {
+                            "Nothing more to change while potato mode is on: the next change would take \
+                             back what it lowered."
+                        } else {
+                            "Nothing more to change."
+                        };
+                        plain(ui, &format!("{more} What helps next: {help}"), TEXT);
                     }
+                    _ if shown.potato_held => plain(
+                        ui,
+                        &format!(
+                            "Potato mode is on, and the change Autopilot has for this would take back \
+                             what it lowered, so it is not offered. {help}"
+                        ),
+                        TEXT,
+                    ),
                     _ if crash => plain(
                         ui,
                         &format!("No setting is known to fix this. {help}"),
@@ -472,7 +555,13 @@ impl App {
     pub(super) fn autopilot_card(&mut self, ui: &mut egui::Ui) {
         #[cfg(feature = "preview")]
         self.autopilot_preview(&ui.ctx().clone());
-        let aside = autopilot::aside_of(&self.autopilot_cache()).is_dir();
+        // Looked for only when a cache fix's Undo depends on it.
+        let aside = self
+            .settings
+            .autopilot_fixes
+            .iter()
+            .any(|f| f.knob == Knob::Cache && !f.undone)
+            && self.autopilot_aside(ui.ctx().input(|i| i.time));
         let now = fmt::now();
         let mut act = None;
         card(ui, Icon::Spark, "Autopilot", |ui| {

@@ -470,6 +470,13 @@ pub fn switches_at_start(
     switches_from(settings, var, &f10, &menu)
 }
 
+/// What the F10 menu's settings file keeps for `key` for the next start
+/// with `settings` (none: not set, or no file yet).
+pub(crate) fn f10_value(settings: &Settings, layout: &Layout, key: &str) -> Option<String> {
+    let folder = title_folder_at_start(settings, layout)?;
+    ini_values(&read_text(&folder.join("settings.ini"))).remove(key)
+}
+
 /// The title's folder in the data folder the next start with `settings`
 /// uses (where the F10 menu keeps its files), if there is one yet.
 pub(crate) fn title_folder_at_start(settings: &Settings, layout: &Layout) -> Option<PathBuf> {

@@ -234,6 +234,9 @@ pub struct Settings {
     /// none seen yet), and the changes Autopilot made, the oldest first.
     pub autopilot_clean: String,
     pub autopilot_fixes: Vec<crate::autopilot::Fix>,
+    /// Lines of Autopilot's history this build cannot read (another
+    /// launcher's), written back as they were.
+    pub autopilot_unread: Vec<crate::autopilot::Unread>,
 }
 
 impl Default for Settings {
@@ -290,6 +293,7 @@ impl Default for Settings {
             autopilot_apply: false,
             autopilot_clean: String::new(),
             autopilot_fixes: Vec::new(),
+            autopilot_unread: Vec::new(),
         }
     }
 }
@@ -338,6 +342,9 @@ impl Settings {
         let mut s = Self::default();
         let mut extra = Vec::new();
         let mut text_kept: Vec<(String, String)> = Vec::new();
+        // The time of the last history line read, for a line after it that
+        // has none of its own.
+        let mut history_at = 0;
         for line in text.lines() {
             let line = line.trim_start_matches('\u{feff}').trim();
             if line.is_empty()
@@ -412,9 +419,19 @@ impl Settings {
                 "not_mine" if !value.is_empty() => s.saves_not_mine.push(value.to_owned()),
                 "autopilot_apply" => toggle(&mut s.autopilot_apply),
                 "autopilot_clean" => s.autopilot_clean = value.to_owned(),
-                "autopilot_fix" => s
-                    .autopilot_fixes
-                    .extend(crate::autopilot::Fix::parse_line(value)),
+                "autopilot_fix" if !value.is_empty() => {
+                    match crate::autopilot::Fix::parse_line(value) {
+                        Some(fix) => {
+                            history_at = fix.at;
+                            s.autopilot_fixes.push(fix);
+                        }
+                        None => {
+                            let unread = crate::autopilot::Unread::new(value, history_at);
+                            history_at = unread.at;
+                            s.autopilot_unread.push(unread);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -424,11 +441,12 @@ impl Settings {
         });
         let extra = s.runs.len().saturating_sub(crate::runs::KEPT);
         s.runs.drain(..extra);
+        crate::autopilot::trim(&mut s.autopilot_fixes);
         let extra = s
-            .autopilot_fixes
+            .autopilot_unread
             .len()
-            .saturating_sub(crate::autopilot::KEPT);
-        s.autopilot_fixes.drain(..extra);
+            .saturating_sub(crate::autopilot::UNREAD_KEPT);
+        s.autopilot_unread.drain(..extra);
         // A file from before the runs were kept has the last one's line
         // alone: its figures become the first run kept (its switches were
         // not), so the next run has one to be compared with.
@@ -541,6 +559,7 @@ impl Settings {
         if self.autopilot_apply
             || !self.autopilot_clean.is_empty()
             || !self.autopilot_fixes.is_empty()
+            || !self.autopilot_unread.is_empty()
         {
             out.push_str("\n[autopilot]\n");
             if self.autopilot_apply {
@@ -549,8 +568,10 @@ impl Settings {
             if !self.autopilot_clean.is_empty() {
                 let _ = writeln!(out, "autopilot_clean={}", self.autopilot_clean);
             }
-            for fix in &self.autopilot_fixes {
-                let _ = writeln!(out, "autopilot_fix={}", fix.to_line());
+            for line in
+                crate::autopilot::history_lines(&self.autopilot_fixes, &self.autopilot_unread)
+            {
+                let _ = writeln!(out, "autopilot_fix={line}");
             }
         }
         out

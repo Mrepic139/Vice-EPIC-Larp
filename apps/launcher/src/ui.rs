@@ -308,6 +308,8 @@ impl App {
             );
         }
         app.count_cache();
+        // Older copies of the cache Autopilot was deleting when it closed.
+        app.autopilot_at_start();
         app.read_card_times();
         // The mod library's copy, asked for again when it is a day old.
         app.modlib_at_start();

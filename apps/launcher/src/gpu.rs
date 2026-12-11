@@ -149,6 +149,27 @@ pub fn detect() -> (Option<Card>, Option<u32>) {
     (Some(card), Some(165))
 }
 
+/// The PC's own memory in GiB, rounded down as `larp.exe` counts it for its
+/// compile workers (`larp_gpu::pipeline::make::total_ram_gib`); none when
+/// Windows does not say.
+#[cfg(windows)]
+pub fn ram_gib() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a sized MEMORYSTATUSEX the call fills in.
+    unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
+    (status.ullTotalPhys > 0).then_some(status.ullTotalPhys >> 30)
+}
+
+/// Not known off Windows (the preview).
+#[cfg(not(windows))]
+pub fn ram_gib() -> Option<u64> {
+    None
+}
+
 #[cfg(windows)]
 fn first_card() -> Option<Card> {
     use windows::Win32::Graphics::Dxgi::{
