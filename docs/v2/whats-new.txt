@@ -17,6 +17,9 @@
   with, a DirectStorage read's range is checked before its buffer is
   made, the relaunch handle is closed, and closing a window ends the
   game only when it is the game's own window.
+- Because the shader translation changed, the first start after this
+  update makes the game's shaders again: one longer wait at the menu,
+  then starts are quick again.
 [Faster]
 - The pipeline catalogs are mapped from disk instead of copied at start.
 - The warm pipeline list is kept when only the audio reverb switch or
