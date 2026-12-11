@@ -267,6 +267,9 @@ pub struct Settings {
     pub runs: Vec<crate::runs::Run>,
     /// The window's place and size, `x,y,width,height` in points.
     pub window: String,
+    /// "Test my PC" (`crate::testpc`): the test whose game runs or ran, or
+    /// its result, as `testpc::State::to_line` keeps it (empty: none).
+    pub pc_test: String,
     /// When the last whole-disk search for saves finished (seconds since
     /// 1970, 0: never), the data folder it was for, and the newest place it
     /// found (empty: none). A search that found nothing is not run again by
@@ -347,6 +350,7 @@ impl Default for Settings {
             last_report: String::new(),
             runs: Vec::new(),
             window: String::new(),
+            pc_test: String::new(),
             saves_searched: 0,
             saves_searched_for: String::new(),
             saves_found: String::new(),
@@ -440,6 +444,7 @@ const KNOWN_KEYS: &[&str] = &[
     "no_tearing",
     "not_mine",
     "offer_resume",
+    "pc_test",
     "phone_map",
     "play_seconds",
     "potato",
@@ -562,6 +567,7 @@ impl Settings {
                 "last_report" => s.last_report = value.to_owned(),
                 "run" => s.runs.extend(crate::runs::Run::parse_line(value)),
                 "window" if parse_window(value).is_some() => s.window = value.to_owned(),
+                "pc_test" => s.pc_test = value.to_owned(),
                 "last_search" => s.saves_searched = value.parse().unwrap_or(0),
                 "last_search_for" => s.saves_searched_for = value.to_owned(),
                 "last_search_found" => s.saves_found = value.to_owned(),
@@ -704,6 +710,9 @@ impl Settings {
         }
         if !self.window.is_empty() {
             put("window", &self.window);
+        }
+        if !self.pc_test.is_empty() {
+            put("pc_test", &one_line(&self.pc_test));
         }
         if !self.runs.is_empty() {
             out.push_str("\n[runs]\n");
@@ -1544,6 +1553,30 @@ mod tests {
         assert_eq!(get(&s.environment(&layout()), "LARP_CARD_TIMES"), Some("1"));
         assert!(Settings::parse(&s.to_ini()).card_times);
         assert!(!Settings::parse(&Settings::default().to_ini()).card_times);
+    }
+
+    #[test]
+    fn a_pc_test_is_kept_under_stats_and_none_writes_nothing() {
+        assert!(!Settings::default().to_ini().contains("pc_test"));
+        let line = "running|launched=1796774399|card_times=0|key=F9|chord=1|menu=1|shaders=Not checked.|sw.frame_rate=120";
+        let s = Settings {
+            pc_test: line.into(),
+            ..Settings::default()
+        };
+        let ini = s.to_ini();
+        let stats = ini.split("[stats]").nth(1).unwrap_or_default();
+        assert!(stats.contains(&format!("\npc_test={line}\n")), "{ini}");
+        let back = Settings::parse(&ini);
+        assert_eq!(back.pc_test, line);
+        assert!(back.unknown.is_empty(), "a key of its own, not kept as unknown");
+        // Written on one line, whatever it held.
+        let s = Settings {
+            pc_test: "done|file=vicelarp-test-1.txt\r\n[launcher]\ngame_dir=X".into(),
+            ..Settings::default()
+        };
+        let back = Settings::parse(&s.to_ini());
+        assert_eq!(back.pc_test, "done|file=vicelarp-test-1.txt [launcher] game_dir=X");
+        assert_eq!(back.game_dir, "");
     }
 
     #[test]
