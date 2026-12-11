@@ -299,7 +299,9 @@ impl App {
                 );
             } else {
                 for (i, m) in mods.iter().enumerate() {
-                    ui.horizontal(|ui| {
+                    // Keyed by the mod, not its place: a mod added above
+                    // does not hand its switch's motion to the next row.
+                    ui.push_id(m.display.to_ascii_lowercase(), |ui| ui.horizontal(|ui| {
                         let mut en = m.enabled;
                         if toggle(ui, &mut en).changed() {
                             toggle_mod = Some((i, en));
@@ -307,12 +309,16 @@ impl App {
                         let colour = if m.enabled { TEXT } else { WEAK };
                         ui.add_space(4.0);
                         let suffix = if m.enabled { "" } else { "   (off)" };
-                        ui.label(
-                            RichText::new(format!("{}{suffix}", m.display))
-                                .size(13.0)
-                                .color(colour),
-                        );
-                    });
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("{}{suffix}", m.display))
+                                    .size(13.0)
+                                    .color(colour),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(m.path.display().to_string());
+                    }));
                 }
             }
         });

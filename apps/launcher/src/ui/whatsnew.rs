@@ -287,7 +287,8 @@ fn paint_frame(ui: &egui::Ui, rect: Rect, age: f32, reduced: bool) {
     } else if age < 1.4 {
         Some(motion::ease_in_out(motion::progress(age - 0.25, 1.0)))
     } else {
-        anim::ambient_phase(ui.ctx(), 5.0).map(|t| (t * 2.5).min(1.0))
+        // A sweep over the first 2 s of every 5, then rest.
+        anim::ambient_burst(ui.ctx(), 5.0, 0.4).map(|t| (t * 2.5).min(1.0))
     };
     if let Some(t) = run.filter(|t| *t > 0.0 && *t < 1.0) {
         let x = rect.left() + rect.width() * t;

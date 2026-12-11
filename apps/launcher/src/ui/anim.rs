@@ -144,14 +144,37 @@ pub fn toward(ctx: &Context, id: Id, on: bool, secs: f32) -> f32 {
     motion::ease_out(t)
 }
 
-/// A loop's phase, 0 to 1 over `period` seconds, while loops may run (then
-/// at about 30 frames a second); `None` when they may not.
+/// How often a loop draws: about 60 frames a second while the window has
+/// the keyboard (it is being looked at), 30 behind the game.
+fn ambient_step(ctx: &Context) -> std::time::Duration {
+    let ms = if ctx.input(|i| i.focused) { 16 } else { 33 };
+    std::time::Duration::from_millis(ms)
+}
+
+/// A loop's phase, 0 to 1 over `period` seconds, while loops may run;
+/// `None` when they may not.
 pub fn ambient_phase(ctx: &Context, period: f64) -> Option<f32> {
     if !ambient(ctx) {
         return None;
     }
-    ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    ctx.request_repaint_after(ambient_step(ctx));
     Some((now(ctx) / period).fract() as f32)
+}
+
+/// [`ambient_phase`] for a loop that moves only in the first `moving` part
+/// of each period (a sweep, then a rest): during the rest the window draws
+/// nothing until the next sweep starts.
+pub fn ambient_burst(ctx: &Context, period: f64, moving: f64) -> Option<f32> {
+    if !ambient(ctx) {
+        return None;
+    }
+    let phase = (now(ctx) / period).fract();
+    if phase < moving {
+        ctx.request_repaint_after(ambient_step(ctx));
+    } else {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((1.0 - phase) * period));
+    }
+    Some(phase as f32)
 }
 
 /// Since when `id` has been on show without a break: its first frame after

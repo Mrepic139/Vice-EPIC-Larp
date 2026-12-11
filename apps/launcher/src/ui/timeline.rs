@@ -107,7 +107,9 @@ impl App {
         let mut open: Option<PathBuf> = None;
         for entry in &view.entries[..shown] {
             let asking = view.asking.as_deref() == Some(entry.dir.as_path());
-            egui::Frame::new()
+            // Keyed by the backup, not its place: a new one on top does not
+            // hand its buttons' motion to the row below.
+            ui.push_id(&entry.dir, |ui| egui::Frame::new()
                 .fill(if asking { RAISED } else { WELL })
                 .stroke(egui::Stroke::new(1.0, if asking { ACCENT } else { HAIRLINE }))
                 .corner_radius(6.0)
@@ -163,7 +165,7 @@ impl App {
                             .color(SOFT),
                         );
                     }
-                });
+                }));
             ui.add_space(3.0);
         }
         if view.entries.len() > FIRST {

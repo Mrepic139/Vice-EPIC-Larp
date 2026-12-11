@@ -329,11 +329,15 @@ impl Tween {
 
     /// Glides to `to` from wherever it is now, over `secs` (none: jumps).
     pub fn set(&mut self, to: f32, now: f64, secs: f32) {
-        self.secs = secs;
         if (to - self.to).abs() > f32::EPSILON {
+            // Where it is now by the glide under way, before the new one's
+            // length is taken: else it jumps.
             self.from = self.value(now);
             self.to = to;
             self.start = now;
+            self.secs = secs;
+        } else if !self.moving(now) {
+            self.secs = secs;
         }
         if secs <= 0.0 {
             self.snap(to);
@@ -432,5 +436,30 @@ impl LateFont {
             FontData::from_owned(bytes),
             families,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn linear(t: f32) -> f32 {
+        t
+    }
+
+    #[test]
+    fn a_new_target_glides_on_from_where_the_last_glide_is() {
+        let mut t = Tween::eased(0.0, 1.0, linear);
+        t.set(10.0, 0.0, 1.0);
+        assert!((t.value(0.5) - 5.0).abs() < 1e-4);
+        // A new target with a longer glide: it starts from 5, not from
+        // where a 4 s glide would have been at 0.5 s.
+        t.set(20.0, 0.5, 4.0);
+        assert!((t.value(0.5) - 5.0).abs() < 1e-4, "{}", t.value(0.5));
+        assert!((t.value(4.5) - 20.0).abs() < 1e-4);
+        // The same target asked with another length mid-glide: unchanged.
+        let before = t.value(1.5);
+        t.set(20.0, 1.5, 0.2);
+        assert!((t.value(1.5) - before).abs() < 1e-4);
     }
 }

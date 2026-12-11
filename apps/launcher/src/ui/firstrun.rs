@@ -183,7 +183,14 @@ impl App {
             self.firstrun.ready_at.get_or_insert(now);
         } else {
             self.firstrun.ready_at = None;
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            // Spinners turn while a step works; a step waiting on the
+            // player (a folder to pick) draws nothing new until a click or
+            // a thread wakes the window.
+            if steps.iter().any(|s| matches!(s, firstrun::State::Busy(_))) {
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            } else if steps.iter().any(|s| matches!(s, firstrun::State::Wait(_))) {
+                ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            }
         }
         let since = self.firstrun.since.unwrap_or(now);
         let took = self.firstrun.ready_at.map(|at| firstrun::took(at - since));

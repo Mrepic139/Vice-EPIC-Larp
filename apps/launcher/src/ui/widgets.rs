@@ -395,13 +395,18 @@ fn tabular(
     font: &FontId,
     colour: Color32,
 ) -> (Vec<(f32, Arc<Galley>)>, egui::Vec2) {
-    let cell = (0..10)
-        .map(|d| {
-            p.layout_no_wrap(d.to_string(), font.clone(), colour)
-                .size()
-                .x
-        })
-        .fold(0.0, f32::max);
+    // The widest digit, measured once per font and kept.
+    let id = egui::Id::unique(("tabular-cell", font));
+    let cell = match p.ctx().data(|d| d.get_temp::<f32>(id)) {
+        Some(cell) => cell,
+        None => {
+            let cell = (0..10)
+                .map(|d| p.layout_no_wrap(d.to_string(), font.clone(), colour).size().x)
+                .fold(0.0, f32::max);
+            p.ctx().data_mut(|d| d.insert_temp(id, cell));
+            cell
+        }
+    };
     let mut pieces = Vec::new();
     let (mut x, mut height) = (0.0, 0.0f32);
     let mut run = String::new();
@@ -1108,7 +1113,13 @@ fn copied(ui: &Ui, response: &Response) -> f32 {
         ctx.data_mut(|d| d.remove::<f64>(id));
         return 0.0;
     }
-    ctx.request_repaint();
+    // Drawn each frame only while it turns; held, the next frame is the
+    // one where it starts back.
+    if age < turn || age >= hold {
+        ctx.request_repaint();
+    } else {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f32(hold - age));
+    }
     let t = if age < hold {
         motion::progress(age, turn)
     } else {
@@ -1229,7 +1240,14 @@ fn button_with(
 /// all half lit, when motion may not run).
 pub fn spinner(p: &egui::Painter, c: Pos2, r: f32, time: f64, colour: Color32) {
     const TICKS: usize = 12;
-    let lit = anim::ambient_phase(p.ctx(), 1.0).map(|_| ((time * TICKS as f64) as usize) % TICKS);
+    // It steps 12 times a second: the window draws again at the next step,
+    // not every frame.
+    let lit = anim::ambient(p.ctx()).then(|| {
+        let step = time * TICKS as f64;
+        let next = (step.floor() + 1.0 - step) / TICKS as f64;
+        p.ctx().request_repaint_after(std::time::Duration::from_secs_f64(next.max(0.004)));
+        (step as usize) % TICKS
+    });
     for i in 0..TICKS {
         let a = i as f32 / TICKS as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
         let dir = vec2(a.cos(), a.sin());

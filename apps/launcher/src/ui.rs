@@ -75,6 +75,9 @@ struct Toast {
     icon: Icon,
     colour: Color32,
     born: f64,
+    /// Its own number, for its place's glide: a new toast below pushes the
+    /// others up smoothly.
+    number: u64,
 }
 
 const TOAST_SECS: f64 = 3.2;
@@ -84,6 +87,14 @@ const TOAST_SECS: f64 = 3.2;
 pub struct CacheStats {
     pub bytes: u64,
     pub files: u64,
+}
+
+/// The game's exe and larp.exe, as last looked at ([`App::files_seen`]).
+struct FilesSeen {
+    at: std::time::Instant,
+    game_dir: String,
+    game: bool,
+    larp: bool,
 }
 
 pub struct App {
@@ -174,6 +185,7 @@ pub struct App {
     /// The Arabic pack's font samples on the Language page.
     font_samples: language::FontSamples,
     /// Mod profiles (`crate::profiles`) and their row on the Mods card.
+    files_seen: std::cell::RefCell<Option<FilesSeen>>,
     profiles: crate::profiles::Store,
     /// profiles.ini was there at start but could not be read: it is not
     /// written over.
@@ -333,6 +345,7 @@ impl App {
             game_text: Default::default(),
             pc_check: Default::default(),
             font_samples: Default::default(),
+            files_seen: std::cell::RefCell::new(None),
             profiles,
             profiles_unreadable,
             profiles_view: profiles::ProfilesView::default(),
@@ -611,11 +624,13 @@ impl App {
 
     fn toast(&mut self, ctx: &egui::Context, icon: Icon, colour: Color32, text: impl Into<String>) {
         let born = ctx.input(|i| i.time);
+        let number = self.toasts.last().map_or(0, |t| t.number.wrapping_add(1));
         self.toasts.push(Toast {
             text: text.into(),
             icon,
             colour,
             born,
+            number,
         });
         if self.toasts.len() > 4 {
             self.toasts.remove(0);
@@ -706,11 +721,31 @@ impl App {
     }
 
     fn game_ok(&self) -> bool {
-        self.settings.game_exe().is_some_and(|p| p.is_file())
+        self.files_seen().0
     }
 
     fn ready(&self) -> bool {
-        self.game_ok() && self.paths.larp_exe.is_file()
+        let (game, larp) = self.files_seen();
+        game && larp
+    }
+
+    /// Whether the game's exe and larp.exe are there, looked at no more
+    /// than twice a second (the frame asks many times) and again at once
+    /// when the game folder changes.
+    fn files_seen(&self) -> (bool, bool) {
+        let mut seen = self.files_seen.borrow_mut();
+        let fresh = seen.as_ref().is_some_and(|s| {
+            s.at.elapsed() < std::time::Duration::from_millis(500) && s.game_dir == self.settings.game_dir
+        });
+        if !fresh {
+            *seen = Some(FilesSeen {
+                at: std::time::Instant::now(),
+                game_dir: self.settings.game_dir.clone(),
+                game: self.settings.game_exe().is_some_and(|p| p.is_file()),
+                larp: self.paths.larp_exe.is_file(),
+            });
+        }
+        seen.as_ref().map_or((false, false), |s| (s.game, s.larp))
     }
 
     /// Announces the first part of a move and copies the rest (shaders, mods)
@@ -967,6 +1002,17 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        // Escape is only looked at, not taken: an open list or card closes
+        // on it too.
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.confirm_clear = false;
+            self.potato_confirm.cancel();
+        }
+        // While a box takes typing, keys are the box's: no page change and
+        // no start with half a path typed.
+        if ctx.text_edit_focused() {
+            return;
+        }
         let pressed =
             |ctx: &egui::Context, m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
         for (i, key) in [
@@ -988,10 +1034,6 @@ impl App {
         }
         if pressed(ctx, Modifiers::NONE, Key::F5) || pressed(ctx, Modifiers::COMMAND, Key::Enter) {
             self.start_game(ctx);
-        }
-        if pressed(ctx, Modifiers::NONE, Key::Escape) {
-            self.confirm_clear = false;
-            self.potato_confirm.cancel();
         }
     }
 
@@ -1591,7 +1633,13 @@ impl App {
             let galley = p.layout_job(job);
             let size = vec2(galley.size().x + 58.0, galley.size().y + 26.0);
             let x = screen.right() - 20.0 - size.x + (1.0 - enter) * 28.0;
-            let rect = Rect::from_min_size(pos2(x, y - size.y), size);
+            // Its bottom glides to its place in the stack (a new one comes
+            // in where it belongs; the ones above move up to make room).
+            let bottom = widgets::glide(ctx, Id::unique(("toast", toast.number)), y, anim::secs(ctx, motion::MOVE));
+            if (bottom - y).abs() > 0.5 {
+                next_change = 0.0;
+            }
+            let rect = Rect::from_min_size(pos2(x, bottom - size.y), size);
             p.rect_filled(rect, 3.0, RAISED.gamma_multiply(alpha));
             p.rect_stroke(
                 rect,
