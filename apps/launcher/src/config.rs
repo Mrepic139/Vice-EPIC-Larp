@@ -202,6 +202,9 @@ pub struct Settings {
     /// build or driver, or Prepare, does.
     pub prep_failed: String,
     pub prep_failed_why: String,
+    /// The commit of a newer ViceLarp zip the player chose to skip: not
+    /// offered again (`App::newer_update`). Empty: none skipped.
+    pub update_skipped: String,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -276,6 +279,7 @@ impl Default for Settings {
             offer_resume: false,
             prep_failed: String::new(),
             prep_failed_why: String::new(),
+            update_skipped: String::new(),
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -399,6 +403,7 @@ impl Settings {
                 "offer_resume" => toggle(&mut s.offer_resume),
                 "prep_failed" => s.prep_failed = value.to_owned(),
                 "prep_failed_why" => s.prep_failed_why = value.to_owned(),
+                "update_skipped" => s.update_skipped = value.to_owned(),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -496,6 +501,9 @@ impl Settings {
         if !self.prep_failed.is_empty() {
             put("prep_failed", &self.prep_failed);
             put("prep_failed_why", &one_line(&self.prep_failed_why));
+        }
+        if !self.update_skipped.is_empty() {
+            put("update_skipped", &one_line(&self.update_skipped));
         }
         for line in self
             .extra_env
@@ -1168,6 +1176,16 @@ mod tests {
         assert_eq!(Settings::parse(&text), s);
         let found = Settings { saves_found: "D:\\Games\\Larp\\data".into(), ..s };
         assert_eq!(Settings::parse(&found.to_ini()), found);
+    }
+
+    #[test]
+    fn a_skipped_update_is_kept() {
+        assert!(Settings::default().update_skipped.is_empty());
+        let s = Settings {
+            update_skipped: "5e6f7a8b00000000000000000000000000000000".into(),
+            ..Settings::default()
+        };
+        assert_eq!(Settings::parse(&s.to_ini()), s);
     }
 
     #[test]

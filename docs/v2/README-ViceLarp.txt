@@ -24,15 +24,22 @@ delete that file. Photos and share cards still go to Pictures\LarpCity V2.
 
 Updating
 --------
-Download the newer ViceLarp zip (keep it in Downloads) and start ViceLarp:
-it finds the zip, says which build it is, and on Tools -> Updates installs it
-with two clicks. It checks every file against the zip's manifest first,
-swaps the files only while the game is closed, puts every file back if one
-cannot be replaced, and restarts itself. Your cache\, data\, saves and
-settings are never in a package, so they are never touched. A zip from
-before the updater (without build.txt and manifest.sha256) is copied over
-the folder by hand, once. There is no online check: these builds are not
-published anywhere ViceLarp could look.
+Download the newer ViceLarp zip into Downloads (or put it beside
+ViceLarp.exe) and start ViceLarp: Tools -> Updates shows this build and the
+newest zip it found (file, commit, date). "Install update..." asks once
+more ("Install <commit> now? This closes ViceLarp and restarts it"); click
+again within 6 seconds. "Choose a zip..." installs a zip from anywhere.
+It does nothing while the game or a shader prep runs. First every file is
+checked against the zip's manifest.sha256 (CRC and SHA-256); then the files
+that differ are unpacked into update-staging\ and swapped in, ViceLarp.exe
+last, each old one kept as <name>.old-update until the next start. If one
+file cannot be replaced, every file is put back and it says which and why;
+if the PC stops mid-swap, the next start puts them back (update-state.txt).
+A mod you turned off (.off) gets its update and stays off. Your cache\,
+data\, saves, logs and settings are never in a package and never touched.
+A zip from before the updater (without build.txt and manifest.sha256) is
+copied over the folder by hand, once. There is no online check: these
+builds are not published anywhere ViceLarp could look.
 
 Started it from another folder by mistake (an unzipped copy beside or
 inside your Larp folder)? If that folder has no saves, ViceLarp.exe finds

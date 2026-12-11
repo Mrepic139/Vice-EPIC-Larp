@@ -365,11 +365,22 @@ impl App {
         Ok(())
     }
 
-    /// The newest zip found that is newer than this build (none for a
-    /// local build, or before the first look has ended).
-    pub(crate) fn newer_update(&self) -> Option<&Candidate> {
+    /// The newest zip found that is newer than this build, skipped or
+    /// not (none for a local build, or before the first look has ended).
+    fn newest_found(&self) -> Option<&Candidate> {
         let look = self.updates.look.as_ref()?;
         update::newest_newer(&look.found, update::running().as_ref())
+    }
+
+    /// The newest zip found that is newer than this build and not the one
+    /// the player skipped (`Settings::update_skipped`): what a card offers.
+    pub(crate) fn newer_update(&self) -> Option<Candidate> {
+        self.newest_found()
+            .filter(|c| {
+                !c.commit
+                    .eq_ignore_ascii_case(self.settings.update_skipped.trim())
+            })
+            .cloned()
     }
 
     /// What Install installs: the zip chosen, else the newest newer one.
@@ -377,7 +388,7 @@ impl App {
         if let Some(Ok(c)) = &self.updates.chosen {
             return Some((c.clone(), c.relation(running)));
         }
-        self.newer_update().map(|c| (c.clone(), Relation::Newer))
+        self.newest_found().map(|c| (c.clone(), Relation::Newer))
     }
 
     /// "Choose a zip…": the picker, then the zip's build.txt read on a thread.
@@ -405,6 +416,9 @@ impl App {
             .as_ref()
             .map(|j| (j.candidate.short().to_owned(), j.progress.now()));
         let target = self.update_target(running.as_ref());
+        // A newer zip not skipped, or a newer one chosen.
+        let ready = self.newer_update().is_some()
+            || matches!(&self.updates.chosen, Some(Ok(c)) if c.relation(running.as_ref()) == Relation::Newer);
         let blocked = self.update_blocked();
         let installed_now = self.updates.installed_now.clone();
         card_with(
@@ -416,7 +430,7 @@ impl App {
                     chip(ui, "Installing", WARN);
                 } else if installed_now.is_some() {
                     chip(ui, "Restart", WARN);
-                } else if target.as_ref().is_some_and(|(_, r)| *r == Relation::Newer) {
+                } else if ready {
                     chip(ui, "Update ready", WARN);
                 } else if running.is_none() {
                     chip(ui, "Local build", WEAK);
