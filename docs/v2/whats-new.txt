@@ -24,10 +24,10 @@
 - The Graphics page says which FSR ran last time: FSR 4 on an RX 9000,
   FSR 4 in its INT8 form on an RX 6000 or RX 7000, and, when FSR 3 ran on
   an RX 9000, whether it was picked or the driver needs an update.
-- With the next larp.exe build: an FSR version names its first parts
-  (3.1 is 3.1.5, never 3.10), and when the version asked for cannot be
-  made on the card, larp tries the other versions, newest first, instead
-  of turning FSR off; F10 and play.log say which one it fell back to.
+- An FSR version names its first parts (3.1 is 3.1.5, never 3.10), and
+  when the version asked for cannot be made on the card, larp tries the
+  other versions, newest first, instead of turning FSR off; F10 and
+  play.log say which one it fell back to.
 
 == 2026-12-11.6 | A steadier, smoother launcher
 [Fixed]
