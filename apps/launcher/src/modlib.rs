@@ -1129,7 +1129,7 @@ pub fn same(a: &Vetted, b: &Vetted) -> bool {
 
 /// The Not tested sign's tooltip, word for word.
 pub const NOT_TESTED_TIP: &str =
-    "Not checked by LarpCity V2. Read its code and releases before running anything from it.";
+    "Not checked by ViceLarp. Read its code and releases before running anything from it.";
 
 /// The Tested sign's tooltip: what V2 checked, in its record's own words,
 /// then what the mod does and its keys.
@@ -1257,7 +1257,7 @@ $queries = @(@QUERIES@)
 $gap = @GAP@
 $max = @MAX@
 # No account, no token, nothing about the player: GitHub asks for a User-Agent.
-$headers = @{ 'User-Agent' = 'LarpCity-V2-launcher'; 'Accept' = 'application/vnd.github+json' }
+$headers = @{ 'User-Agent' = 'ViceLarp-launcher'; 'Accept' = 'application/vnd.github+json' }
 function Say([string]$s) { [Console]::Out.WriteLine($s); [Console]::Out.Flush() }
 # Not `Clean`: that is a keyword in PowerShell 7.3 and later.
 function Flat($v) { if ($null -eq $v) { return '' }; return ([string]$v -replace '[\t\r\n]+', ' ').Trim() }
@@ -2117,7 +2117,7 @@ mod tests {
             line(
                 2,
                 "maker/Kerosene",
-                "Kerosene addon, tested by LarpCity V2",
+                "Kerosene addon, tested by ViceLarp",
                 5,
                 "",
             ),
@@ -2213,7 +2213,7 @@ mod tests {
         assert!(tip.contains(k.what) && tip.contains(k.keys));
         assert_eq!(
             NOT_TESTED_TIP,
-            "Not checked by LarpCity V2. Read its code and releases before running anything from it."
+            "Not checked by ViceLarp. Read its code and releases before running anything from it."
         );
     }
 
@@ -2230,7 +2230,7 @@ mod tests {
         }
         assert!(s.contains("https://api.github.com/search/repositories?q="));
         assert!(s.contains("&per_page=100&page="));
-        assert!(s.contains("'User-Agent' = 'LarpCity-V2-launcher'"));
+        assert!(s.contains("'User-Agent' = 'ViceLarp-launcher'"));
         assert!(s.contains("'Accept' = 'application/vnd.github+json'"));
         // No account: nothing that would carry a token or the player's name.
         assert!(!s.contains("Authorization") && !s.contains("USERNAME") && !s.contains("$env:"));

@@ -434,11 +434,11 @@ pub fn layout(content: &Content, fonts: &Fonts) -> Vec<Op> {
     }
     let name = caps(30.0);
     let name_x = LEFT + 48.0;
-    text(&mut ops, name_x, head, "LarpCity", name, TEXT);
-    let v2 = caps(22.0);
-    let v2_x = name_x + fonts.width(&name, "LarpCity") + 14.0;
-    text(&mut ops, v2_x, head, "V2", v2, WEAK);
-    let mark_end = v2_x + fonts.width(&v2, "V2");
+    // ViceLarp: "Vice" in the text's colour, "Larp" in the accent.
+    text(&mut ops, name_x, head, "Vice", name, TEXT);
+    let larp_x = name_x + fonts.width(&name, "Vice") + 2.0;
+    text(&mut ops, larp_x, head, "Larp", name, ACCENT);
+    let mark_end = larp_x + fonts.width(&name, "Larp");
 
     // The tag at the right: a hairline chip with a lamp in the accent.
     let tag = caps(15.0);

@@ -1,4 +1,4 @@
-//! The mods LarpCity V2 has checked itself: the "Tested" sign in the mod
+//! The mods ViceLarp has checked itself: the "Tested" sign in the mod
 //! library. Every other mod the library lists comes from GitHub as it is and
 //! carries the "Not tested" sign.
 //!
@@ -80,7 +80,7 @@ pub const VETTED: &[Vetted] = &[
         repo: "",
         github_id: 0,
         name: "GG Extras",
-        what: "LarpCity V2's own addon for Kerosene: player, vehicle, weapon, world and fun pages, also shown in GG Mod (F9).",
+        what: "ViceLarp's own addon for Kerosene: player, vehicle, weapon, world and fun pages, also shown in GG Mod (F9).",
         commit: "this repository (mods/gg-extras)",
         source: Source::Extras(&["GG-Extras.asi"]),
         needs: Needs::Kerosene,

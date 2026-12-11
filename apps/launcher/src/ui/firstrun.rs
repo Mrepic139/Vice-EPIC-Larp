@@ -206,9 +206,9 @@ impl App {
                 let intro = if ready {
                     "Everything this PC needs is in place."
                 } else if steps_done {
-                    "All found, but bin\\larp.exe is missing: keep LarpCity.exe in the Larp folder next to bin\\."
+                    "All found, but bin\\larp.exe is missing: keep ViceLarp.exe in the Larp folder next to bin\\."
                 } else {
-                    "First start: LarpCity is setting itself up for this PC. Nothing to do unless a step asks."
+                    "First start: ViceLarp is setting itself up for this PC. Nothing to do unless a step asks."
                 };
                 ui.label(RichText::new(intro).size(13.0).color(SOFT));
                 ui.add_space(10.0);

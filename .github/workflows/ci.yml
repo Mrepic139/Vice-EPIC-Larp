@@ -210,6 +210,15 @@ jobs:
         if: steps.filter.outputs.code_changed == 'true'
         run: cargo test -p larp-shader --features diagnostics
 
+      # The build's stamp: its commit and that commit's time, which ViceLarp's
+      # updater compares to tell a newer package from an older one.
+      - name: Stamp the build
+        if: steps.filter.outputs.code_changed == 'true'
+        shell: bash
+        run: |
+          echo "LARP_BUILD_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
+          echo "LARP_BUILD_TIME=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+
       - name: Build release binary
         if: steps.filter.outputs.code_changed == 'true'
         env:
@@ -248,7 +257,7 @@ jobs:
 
       # The game looks for the compiled replacement shaders in bin\shader-replace
       # beside larp.exe, so the artifact is a bin\ folder to drop over a Larp\
-      # package, with the launcher (LarpCity.exe) for the package's root.
+      # package, with the launcher (ViceLarp.exe) for the package's root.
       - name: Stage bin folder
         if: steps.filter.outputs.code_changed == 'true' && github.event_name != 'pull_request'
         shell: bash
@@ -256,8 +265,10 @@ jobs:
           mkdir -p dist/bin
           cp target/release/larp.exe dist/bin/
           cp -r target/shader-replace dist/bin/shader-replace
-          cp target/release/larpcity.exe dist/LarpCity.exe
-          cp docs/v2/README-LarpCity-V2.txt dist/
+          cp target/release/vicelarp.exe dist/ViceLarp.exe
+          cp docs/v2/README-ViceLarp.txt dist/
+          # What the updater reads first: which build this package is.
+          printf 'product=ViceLarp\nversion=2.0.0-amd\ncommit=%s\ntime=%s\n' "$LARP_BUILD_SHA" "$LARP_BUILD_TIME" > dist/build.txt
           # Ship the mods\ folder so it exists on first run and explains itself;
           # the launcher's Mod Manager reads mods from here (and bin\mods).
           mkdir -p dist/mods
@@ -291,11 +302,22 @@ jobs:
         shell: bash
         run: bash fonts/fetch.sh dist/fonts
 
-      - name: Upload LarpCity V2 build
+      # Every file's SHA-256, for ViceLarp's updater to check the package it
+      # installs file by file. Last, so it covers everything staged above.
+      - name: Write the package manifest
+        if: steps.filter.outputs.code_changed == 'true' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          cd dist
+          find . -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum -b | sed 's| \*\./| *|' > manifest.sha256
+          head -3 manifest.sha256
+          wc -l manifest.sha256
+
+      - name: Upload ViceLarp build
         if: steps.filter.outputs.code_changed == 'true' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: larpcity-v2-${{ github.sha }}
+          name: vicelarp-${{ github.sha }}
           path: dist/
           retention-days: 30
           if-no-files-found: error

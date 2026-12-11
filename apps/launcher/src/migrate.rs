@@ -1,4 +1,4 @@
-//! Moving in: `LarpCity.exe` started in a Larp folder whose data folder has no
+//! Moving in: `ViceLarp.exe` started in a Larp folder whose data folder has no
 //! saves, with saves elsewhere (`crate::saves::saves_elsewhere`: the Larp folder
 //! played from, this one a copy unzipped beside it or inside it, or larp.exe's own
 //! default folder), brings what that place holds over by itself, once:
@@ -25,7 +25,7 @@ use std::time::SystemTime;
 use crate::config::{Layout, Settings};
 use crate::saves::{self, Elsewhere};
 
-/// Beside `LarpCity.exe`: where this folder moved in from, then `done`.
+/// Beside `ViceLarp.exe`: where this folder moved in from, then `done`.
 pub const MARK: &str = "moved-in.txt";
 
 /// The files of a Larp folder's root brought over where this folder has none.
@@ -116,7 +116,7 @@ fn read_mark(root: &Path) -> Option<(PathBuf, bool)> {
 
 fn write_mark(root: &Path, from: &Path, done: bool) -> io::Result<()> {
     let mut text = format!(
-        "; LarpCity.exe brought this folder's saves, settings, shaders and mods over from\r\n\
+        "; ViceLarp.exe brought this folder's saves, settings, shaders and mods over from\r\n\
          ; the folder below (copies; that folder was not changed). Delete this file to let\r\n\
          ; it look again the next time this folder's data folder has no saves.\r\nfrom={}\r\n",
         from.display()

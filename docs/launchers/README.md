@@ -1,6 +1,6 @@
 # Windows Launcher Templates (KB+M, Xbox, PlayStation)
 
-> **LarpCity V2:** `LarpCity.exe` (in the V2 build artifact, for the root of `Larp\`) does what these files do from one window: it picks the game folder (and writes `game-dir.txt`), the console by the card, controls and prompts, frame rate, upscaler and frame generation, runs the NVIDIA shader-heap and Defender fixes through UAC, and zips the logs when a run ends badly. Its run's output is `logs\play.log` (the run before it, `play.prev.log`). The files below keep working beside it.
+> **LarpCity V2:** `ViceLarp.exe` (the V2 launcher, called `LarpCity.exe` before; in the V2 build artifact, for the root of `Larp\`) does what these files do from one window: it picks the game folder (and writes `game-dir.txt`), the console by the card, controls and prompts, frame rate, upscaler and frame generation, runs the NVIDIA shader-heap and Defender fixes through UAC, and zips the logs when a run ends badly. Its run's output is `logs\play.log` (the run before it, `play.prev.log`). The files below keep working beside it.
 
 Ready-to-use, pure-ASCII `.bat` launchers (and one `Play.cmd`) for the root of a LarpCity `Larp\` runtime folder (next to `bin\`, `controls.ini`, `cache\`, and `data\`).
 

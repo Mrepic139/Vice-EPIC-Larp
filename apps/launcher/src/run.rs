@@ -293,7 +293,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     }
     if !layout.larp_exe.is_file() {
         return Err(format!(
-            "{} is missing. Put LarpCity.exe in the Larp folder, next to bin\\.",
+            "{} is missing. Put ViceLarp.exe in the Larp folder, next to bin\\.",
             layout.larp_exe.display()
         ));
     }
@@ -302,7 +302,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     }
     let env = settings.environment(layout);
     game.push(format!(
-        "[launcher] LarpCity V2 launcher {}",
+        "[launcher] ViceLarp launcher {}",
         crate::VERSION
     ));
     game.push(format!("[launcher] game: {}", exe.display()));
@@ -358,7 +358,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     if let Some(log) = &log {
         let _ = writeln!(
             lock(log),
-            "[launcher] LarpCity V2 launcher {}, started {} UTC",
+            "[launcher] ViceLarp launcher {}, started {} UTC",
             crate::VERSION,
             now_stamp()
         );

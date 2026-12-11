@@ -151,7 +151,7 @@ mod tests {
     use super::*;
 
     /// larp-core's file, as `larp_core::live::text` writes it.
-    const WRITTEN: &str = "# LarpCity V2: the game's frame rate now, rewritten every 5 s while it runs\nversion=1\n\
+    const WRITTEN: &str = "# ViceLarp: the game's frame rate now, rewritten every 5 s while it runs\nversion=1\n\
                            pid=4242\nseconds=5.0\ngame_fps=118.0\nfps=236.0\nframe_generation=2x\ngpu=RX 9070\n";
 
     #[test]

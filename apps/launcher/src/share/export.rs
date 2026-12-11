@@ -10,7 +10,7 @@ use super::raster::Canvas;
 /// The folder in Pictures the cards go to.
 pub const FOLDER: &str = "LarpCity V2";
 
-/// A card's file name: `LarpCity-V2-benchmark-20261211-201503.png`. `what`
+/// A card's file name: `ViceLarp-benchmark-20261211-201503.png`. `what`
 /// is kept to letters, digits and dashes.
 pub fn file_name(what: &str, unix_secs: u64) -> String {
     let what: String = what
@@ -33,7 +33,7 @@ pub fn file_name(what: &str, unix_secs: u64) -> String {
     } else {
         what
     };
-    format!("LarpCity-V2-{what}-{}.png", crate::config::stamp(unix_secs))
+    format!("ViceLarp-{what}-{}.png", crate::config::stamp(unix_secs))
 }
 
 /// `path`, or the first `name (2).png` beside it that is free.
@@ -171,15 +171,15 @@ mod tests {
     fn file_names_are_plain_and_stamped() {
         assert_eq!(
             file_name("Benchmark", 1_797_020_103),
-            "LarpCity-V2-benchmark-20261211-201503.png"
+            "ViceLarp-benchmark-20261211-201503.png"
         );
         assert_eq!(
             file_name("Run 41", 1_797_020_103),
-            "LarpCity-V2-run-41-20261211-201503.png"
+            "ViceLarp-run-41-20261211-201503.png"
         );
         assert_eq!(
             file_name(" ../\\: ", 0),
-            "LarpCity-V2-card-19700101-000000.png"
+            "ViceLarp-card-19700101-000000.png"
         );
     }
 

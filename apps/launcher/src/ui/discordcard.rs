@@ -50,7 +50,7 @@ impl App {
                 setting(
                     ui,
                     "Show what I play",
-                    "While the game runs, your Discord friends see Playing on LarpCity V2, your card and \
+                    "While the game runs, your Discord friends see Playing on ViceLarp, your card and \
                      frame rate, and the time played. It goes to the Discord app on this PC only, and goes \
                      when the game closes.",
                     |ui| {
@@ -195,7 +195,7 @@ fn steps(ui: &mut egui::Ui) {
     });
     step(ui, "2", &mut |ui| {
         ui.label(text(
-            "Click New Application, name it LarpCity V2 (the name your friends see) and create it.",
+            "Click New Application, name it ViceLarp (the name your friends see) and create it.",
         ));
     });
     step(ui, "3", &mut |ui| {

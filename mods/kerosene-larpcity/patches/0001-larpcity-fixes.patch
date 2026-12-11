@@ -232,7 +232,7 @@ index 2b516af..f91b5b4 100644
      return detected;
  }
  bool underDarner() { return layer() == Layer::Darner; }
-+// LarpCity V2: larp with LarpCity.exe (its launcher) beside it. Its F11 opens the GG Engine menu.
++// LarpCity V2: larp with its launcher (ViceLarp.exe, before that LarpCity.exe) beside it. Its F11 opens the GG Engine menu.
 +static bool larpCity() {
 +    static const bool found = [] {
 +        if (layer() != Layer::Larp) return false;
@@ -242,7 +242,7 @@ index 2b516af..f91b5b4 100644
 +        path.resize(length);
 +        const size_t slash = path.find_last_of(L"\\/");
 +        const std::wstring folder = slash == std::wstring::npos ? std::wstring() : path.substr(0, slash + 1);
-+        for (const wchar_t* name : {L"LarpCity.exe", L"..\\LarpCity.exe"}) {
++        for (const wchar_t* name : {L"ViceLarp.exe", L"..\\ViceLarp.exe", L"LarpCity.exe", L"..\\LarpCity.exe"}) {
 +            const DWORD a = GetFileAttributesW((folder + name).c_str());
 +            if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) return true;
 +        }

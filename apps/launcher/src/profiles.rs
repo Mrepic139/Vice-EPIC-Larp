@@ -183,7 +183,7 @@ impl Store {
     }
 
     pub fn to_text(&self) -> String {
-        let mut s = String::from("# LarpCity V2 mod profiles (the launcher writes this file).\n");
+        let mut s = String::from("# ViceLarp mod profiles (the launcher writes this file).\n");
         s.push_str(&format!("active={}\n", self.active));
         for p in &self.custom {
             s.push_str(&format!("\n[{}]\n", p.name));

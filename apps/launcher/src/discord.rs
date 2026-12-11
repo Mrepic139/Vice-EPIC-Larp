@@ -1,4 +1,4 @@
-//! "Playing on LarpCity V2" in Discord while the game runs: the card and the
+//! "Playing on ViceLarp" in Discord while the game runs: the card and the
 //! frame rate, and the time played, through the Discord app's own local
 //! pipe (`\\.\pipe\discord-ipc-0` to `-9`). Nothing goes over the network
 //! from here, and no library is used.
@@ -29,7 +29,7 @@ pub const EVERY: Duration = Duration::from_secs(15);
 /// Discord's pipes are numbered from 0; one per Discord app running.
 pub const PIPES: u32 = 10;
 /// The status's first line.
-pub const DETAILS: &str = "Playing on LarpCity V2";
+pub const DETAILS: &str = "Playing on ViceLarp";
 /// The picture asked for: an art asset of this name in the player's Discord
 /// application, if they uploaded one (without it Discord shows none).
 pub const LOGO: &str = "logo";
@@ -176,7 +176,7 @@ pub struct Activity {
 }
 
 /// The status for a game started at `start_ms` with `live` its frame rate
-/// now: `Playing on LarpCity V2`, `RX 9070 · 118 fps` (with frame
+/// now: `Playing on ViceLarp`, `RX 9070 · 118 fps` (with frame
 /// generation: `RX 9070 · 118 fps, 236 with frame gen`). What is not known
 /// is left out, never guessed; a title that shows nothing (paused) has no
 /// rate.
@@ -218,7 +218,7 @@ pub fn set_activity(pid: u32, activity: Option<&Activity>, nonce: u64) -> String
             }
             out.push_str(",\"assets\":{\"large_image\":");
             quote(&mut out, LOGO);
-            out.push_str(",\"large_text\":\"LarpCity V2\"}}");
+            out.push_str(",\"large_text\":\"ViceLarp\"}}");
         }
     }
     let _ = write!(out, "}},\"nonce\":\"{nonce}\"}}");
@@ -576,9 +576,9 @@ mod tests {
         };
         assert_eq!(
             set_activity(42, Some(&a), 7),
-            "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"details\":\"Playing on LarpCity V2\",\
+            "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"details\":\"Playing on ViceLarp\",\
              \"state\":\"RX 9070 · 118 fps\",\"timestamps\":{\"start\":1797020103000},\
-             \"assets\":{\"large_image\":\"logo\",\"large_text\":\"LarpCity V2\"}}},\"nonce\":\"7\"}"
+             \"assets\":{\"large_image\":\"logo\",\"large_text\":\"ViceLarp\"}}},\"nonce\":\"7\"}"
         );
         assert_eq!(
             set_activity(42, None, 8),

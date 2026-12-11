@@ -91,7 +91,7 @@ mod tests {
         let subject = Subject::Bench(Box::new(Bench::parse(SAMPLE)));
         assert_eq!(
             subject.file_name(),
-            "LarpCity-V2-benchmark-20261211-201503.png"
+            "ViceLarp-benchmark-20261211-201503.png"
         );
         let bytes = png(&subject, &font::Fonts::bundled_only());
         let (w, h, _) = png::tests::decode(&bytes).unwrap();

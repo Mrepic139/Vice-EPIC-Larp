@@ -240,7 +240,7 @@ pub fn checks(f: &Facts) -> Vec<Check> {
                 format!(
                     "No saves in {data}, but {} has saves: this launcher is not in the folder you \
                      played from. Close it, copy everything in this folder into {} (Replace), and \
-                     start LarpCity.exe there: your saves and compiled shaders are picked up as they \
+                     start ViceLarp.exe there: your saves and compiled shaders are picked up as they \
                      are. Nothing is deleted either way. Or press \"Find my saves\" (Tools > Save \
                      backups): it copies them into this folder for you, after a backup.",
                     folder.join("data").display(),
@@ -502,13 +502,13 @@ pub const KEROSENE_VERSION: &str = "0.10.1-alpha";
 pub const KEROSENE_ZIP_SHA256: &str = "EAE4D5C6810EFA65087279B0241FBA6A45CDFAA9B43CEE0549D60D37D0FEF537";
 
 /// The hotkeys written to a new `Kerosene\settings.ini`: Kerosene 0.10.1's
-/// larp defaults (F5, F8, F11) are LarpCity V2's back-on-foot, vehicle camera
+/// larp defaults (F5, F8, F11) are ViceLarp's back-on-foot, vehicle camera
 /// and GG Engine keys, so these are the free ones (not F2, the overlay, nor
 /// F9, GG Mod, either), the same as the automatic keys of LarpCity's fixed
 /// Kerosene (mods/kerosene-larpcity), whose Teleport to Waypoint key is Page
 /// Down. Never overwrites a file.
-pub const KEROSENE_SETTINGS: &str = "# Kerosene settings, first written by the LarpCity V2 launcher.\n\
-# LarpCity V2 keeps F2 (overlay), F5 (back on foot), F6 (free mouse), F7 (first person), F8 (vehicle camera),\n\
+pub const KEROSENE_SETTINGS: &str = "# Kerosene settings, first written by the ViceLarp launcher.\n\
+# ViceLarp keeps F2 (overlay), F5 (back on foot), F6 (free mouse), F7 (first person), F8 (vehicle camera),\n\
 # F9 (GG Mod), F10 (settings) and F11 (GG Engine), so Kerosene's hotkeys are moved to free keys here.\n\
 menu_key=F3\n\
 clean_key=Home\n\
@@ -520,7 +520,7 @@ waypoint_key=Page Down\n";
 /// Downloads Kerosene's larp zip from its GitHub release into a temporary
 /// file, checks it, and extracts only `mods\` (ViceHook.dll, Kerosene.asi,
 /// Kerosene\) and the licences into `-To`, the Larp `mods` folder. Never the
-/// zip's `bin\xinput1_4.dll`: LarpCity V2 loads ViceHook itself. A
+/// zip's `bin\xinput1_4.dll`: ViceLarp loads ViceHook itself. A
 /// Kerosene.asi with `Kerosene\LarpCity-fixes.txt` beside it is LarpCity's
 /// fixed build (shipped in the LarpCity zip): kept, not replaced by the
 /// release's.
@@ -592,7 +592,7 @@ if (Test-Path $ini) {
     Write-Output "  Wrote Kerosene\settings.ini: menu F3, clean mode Home, ghost F4, noclip End, first person F12, waypoint Page Down."
 }
 $loader = Join-Path (Split-Path $root.TrimEnd('\')) 'bin\xinput1_4.dll'
-if (Test-Path $loader) { Write-Output "  Note: bin\xinput1_4.dll is there. LarpCity V2 loads ViceHook itself; if that file came from a Kerosene zip, you can delete it." }
+if (Test-Path $loader) { Write-Output "  Note: bin\xinput1_4.dll is there. ViceLarp loads ViceHook itself; if that file came from a Kerosene zip, you can delete it." }
 Write-Output "Installed Kerosene $version. In game: F3 opens the menu (Addons > GG Extras if you added it)."
 "#;
 
@@ -644,7 +644,7 @@ The achievement images belong to the game's rights holders and are not
 covered by this licence.
 
 Source: https://github.com/iamdopamine/Meritline (tag v1.1.0, commit
-d33af30a997427f66673c0508d158834da350a14). Installed by the LarpCity V2
+d33af30a997427f66673c0508d158834da350a14). Installed by the ViceLarp
 launcher from the author's release.
 ";
 
@@ -1025,7 +1025,7 @@ mod tests {
             assert!(!MERITLINE_LICENSE.contains(word), "{word} in the licence text");
         }
         // The licence sits inside a here-string whose closing line is intact.
-        assert!(s.contains("Installed by the LarpCity V2\nlauncher from the author's release.\n'@\n"));
+        assert!(s.contains("Installed by the ViceLarp\nlauncher from the author's release.\n'@\n"));
         assert!(!MERITLINE_LICENSE.contains("\n'@"));
         assert_eq!(crate::modman::MERITLINE, "Achievements.dll");
     }

@@ -2,7 +2,7 @@ Mods folder
 ===========
 
 Drop mods here. A mod is a native plugin: a .dll or .asi file. When you
-start the game through LarpCity.exe (with the Mod Menu switch on), every
+start the game through ViceLarp.exe (with the Mod Menu switch on), every
 mod in this folder is loaded.
 
 The launcher reads mods from three places and merges them:
@@ -12,7 +12,7 @@ The launcher reads mods from three places and merges them:
 
 Managing mods
 -------------
-Open LarpCity.exe -> Play page -> the "Mod Manager" card:
+Open ViceLarp.exe -> Play page -> the "Mod Manager" card:
   - Every mod found in the three folders is listed once.
   - The switch beside each one turns it on or off. "Off" just renames the
     file to <name>.off so the loader skips it; flip it back on any time.

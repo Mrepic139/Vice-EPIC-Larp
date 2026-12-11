@@ -1,6 +1,6 @@
 //! The Mods page: the mod library ([`crate::modlib`]). Its head says how
 //! many mods GitHub's search found and when, with Refresh; then the shelf
-//! of mods LarpCity V2 checked itself, which install, switch and reinstall
+//! of mods ViceLarp checked itself, which install, switch and reinstall
 //! from here; then every other mod, found by search, category, order and
 //! "Tested only", each with its sign and a link to its page.
 //!
@@ -186,7 +186,7 @@ impl<'a> Row<'a> {
     /// A tested mod on the shelf: in V2's words, with what the search
     /// found of it when it found it.
     fn shelf(v: &'static Vetted, found: Option<&'a Entry>) -> Self {
-        let owner = v.repo.split_once('/').map_or("LarpCity V2", |(o, _)| o);
+        let owner = v.repo.split_once('/').map_or("ViceLarp", |(o, _)| o);
         let mut row = match found {
             Some(e) => Row::of(e),
             None => Row {
@@ -300,7 +300,7 @@ impl App {
         };
         let sub = match self.modlib.written {
             Some(t) if n > 0 => format!(
-                "Updated {}. {tested} checked by LarpCity V2 install from here; every other mod links to its page.",
+                "Updated {}. {tested} checked by ViceLarp install from here; every other mod links to its page.",
                 fmt::ago(t, now)
             ),
             Some(_) => "The last search found no mods. Refresh to ask GitHub again.".to_owned(),
@@ -378,7 +378,7 @@ impl App {
                 ui.add(
                     Label::new(
                         RichText::new(
-                            "Read and built by LarpCity V2 itself, and the only mods that install from here. \
+                            "Read and built by ViceLarp itself, and the only mods that install from here. \
                              Hover the sign for exactly what was checked.",
                         )
                         .size(13.0)
@@ -479,7 +479,7 @@ impl App {
                         };
                     }
                     toggle(ui, &mut lib_state.query.tested_only)
-                        .on_hover_text("Only the mods LarpCity V2 checked itself");
+                        .on_hover_text("Only the mods ViceLarp checked itself");
                     ui.label(RichText::new("Tested only").size(13.0).color(SOFT));
                 });
                 ui.add_space(6.0);
@@ -791,7 +791,7 @@ impl RowState {
                 (
                     busy.then(|| "Wait for the game or the tool under way to finish".to_owned()),
                     format!(
-                        "Downloads {} as LarpCity V2 checked it ({}), into mods\\",
+                        "Downloads {} as ViceLarp checked it ({}), into mods\\",
                         v.name, v.commit
                     ),
                     now,
@@ -808,7 +808,7 @@ impl RowState {
                 };
                 (
                     missing
-                        .map(|p| format!("Not in this copy of LarpCity V2: {} is missing", rel(p))),
+                        .map(|p| format!("Not in this copy of ViceLarp: {} is missing", rel(p))),
                     format!(
                         "Copies {} into mods\\",
                         srcs.iter().map(|p| rel(p)).collect::<Vec<_>>().join(", ")

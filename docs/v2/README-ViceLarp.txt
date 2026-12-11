@@ -1,23 +1,41 @@
-LarpCity V2 (AMD edition)
-=========================
+ViceLarp - LarpCity V2 (AMD edition)
+====================================
 
 An unofficial build of LarpCity (github.com/larpcity/larp) with the RDNA 4
 fixes of iceboerg00/larp-amd, graphics-fidelity fixes from Androtim/MiniXS,
-an uncapped frame rate, faster starts and a launcher. GPL-3.0-or-later. You need your own copy of the game.
+an uncapped frame rate, faster starts and a launcher, ViceLarp.exe.
+GPL-3.0-or-later. You need your own copy of the game.
 
 Install
 -------
 1. Start from a working LarpCity "AMD FULL" package (the Larp\ folder that
    holds bin\, cache\, data\, controls.ini and the .bat launchers).
 2. Copy everything from this download over it:
-     LarpCity.exe          -> Larp\LarpCity.exe        (the launcher)
+     ViceLarp.exe          -> Larp\ViceLarp.exe        (the launcher)
      bin\larp.exe          -> Larp\bin\larp.exe        (replace)
      bin\shader-replace\   -> Larp\bin\shader-replace\ (replace)
    Keep cache\ and data\: your shaders, saves and settings stay.
-3. Start Larp\LarpCity.exe (not as Administrator).
+3. Start Larp\ViceLarp.exe (not as Administrator).
+
+ViceLarp.exe is the launcher that was called LarpCity.exe: same settings,
+same launcher.ini. The first time it starts it moves an old LarpCity.exe
+beside it to LarpCity.exe.old, so the two never share launcher.ini; you can
+delete that file. Photos and share cards still go to Pictures\LarpCity V2.
+
+Updating
+--------
+Download the newer ViceLarp zip (keep it in Downloads) and start ViceLarp:
+it finds the zip, says which build it is, and on Tools -> Updates installs it
+with two clicks. It checks every file against the zip's manifest first,
+swaps the files only while the game is closed, puts every file back if one
+cannot be replaced, and restarts itself. Your cache\, data\, saves and
+settings are never in a package, so they are never touched. A zip from
+before the updater (without build.txt and manifest.sha256) is copied over
+the folder by hand, once. There is no online check: these builds are not
+published anywhere ViceLarp could look.
 
 Started it from another folder by mistake (an unzipped copy beside or
-inside your Larp folder)? If that folder has no saves, LarpCity.exe finds
+inside your Larp folder)? If that folder has no saves, ViceLarp.exe finds
 the folder you played from and copies your saves, settings, controls,
 compiled shaders and mods over by itself, once (moved-in.txt says from
 where). It only copies: your old folder is never changed, and a save that
@@ -177,7 +195,7 @@ Also new:
   has a Share button that makes a picture of its own figures, to save to
   Pictures\LarpCity V2 or copy into a chat (see "Sharing a run" below).
 - Discord status: while the game runs, Discord can show "Playing on
-  LarpCity V2" with your card, frame rate and time played. It needs your
+  ViceLarp" with your card, frame rate and time played. It needs your
   own Discord Application ID once (Tools page). The Play page shows the
   frame rate now while the game runs.
 - Shaders card (Play page): prepares the shaders before you play after an
@@ -343,11 +361,11 @@ logs\.
 
 Discord status (Tools page): Discord shows a status only for an app you
 register, once: open discord.com/developers/applications, click New
-Application, name it LarpCity V2 and create it, then copy its Application
+Application, name it ViceLarp and create it, then copy its Application
 ID (General Information) into the launcher. The ID is not a secret. To
 show a picture beside the status, upload one named logo under Rich
 Presence, Art Assets. While the game runs the launcher tells the Discord
-app on your PC "Playing on LarpCity V2", your card and the game's frame
+app on your PC "Playing on ViceLarp", your card and the game's frame
 rate (with frame generation, also what reaches the screen), and the time
 played, at most every 15 seconds, and clears it when the game closes.
 Nothing is sent when the ID is empty or the switch is off, and nothing
@@ -580,7 +598,7 @@ only keeps the play time going. Tools > Launcher > "Reduce motion" turns the
 animations off. It is kept in launcher.ini ([launcher], reduce_motion) and
 only changes the launcher's window, not the game.
 
-The old .bat launchers keep working: LarpCity.exe writes game-dir.txt too.
+The old .bat launchers keep working: ViceLarp.exe writes game-dir.txt too.
 In game: F11 GG Engine, F9 GG Mod, F10 settings, F2 overlay, F7 first person,
 Alt+Enter fullscreen.
 

@@ -1,4 +1,4 @@
-//! LarpCity V2's launcher (`LarpCity.exe`): one window to pick the game
+//! ViceLarp's launcher (`ViceLarp.exe`): one window to pick the game
 //! folder, see the card and its recommended console, choose graphics,
 //! frame rate and controls, run fixes, and start `bin\larp.exe` with all of
 //! it, its output kept in `logs\` and zipped for a report when a run ends
@@ -25,6 +25,7 @@ mod live;
 mod holdswitch;
 mod migrate;
 mod motion;
+mod oldname;
 mod profiles;
 mod palette;
 mod phonemap;
@@ -74,7 +75,7 @@ fn main() -> eframe::Result {
         .and_then(|t| config::Settings::parse(&t).window_rect())
         .filter(|&r| on_screen(r));
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("LarpCity V2")
+        .with_title("ViceLarp")
         .with_inner_size([1180.0, 780.0])
         .with_min_inner_size([960.0, 640.0])
         .with_icon(std::sync::Arc::new(ui::icon()));
@@ -87,7 +88,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "LarpCity V2",
+        "ViceLarp",
         options,
         Box::new(move |cc| Ok(Box::new(ui::App::new(cc, paths)))),
     )

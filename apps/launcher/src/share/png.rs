@@ -122,7 +122,7 @@ pub fn encode(canvas: &Canvas) -> Vec<u8> {
     // sRGB, perceptual: the card's colours are the launcher's sRGB ones.
     chunk(&mut out, b"sRGB", &[0]);
     let mut text = b"Software\0".to_vec();
-    text.extend_from_slice(b"LarpCity V2 launcher");
+    text.extend_from_slice(b"ViceLarp launcher");
     chunk(&mut out, b"tEXt", &text);
     let packed = miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6);
     chunk(&mut out, b"IDAT", &packed);

@@ -137,7 +137,7 @@ impl App {
                 "Browse mods  →".to_owned()
             };
             if button(ui, None, &words, false, true)
-                .on_hover_text("The mod library: mods for larp on GitHub, and the ones LarpCity V2 checked (Ctrl+2)")
+                .on_hover_text("The mod library: mods for larp on GitHub, and the ones ViceLarp checked (Ctrl+2)")
                 .clicked()
             {
                 browse = true;
@@ -453,7 +453,7 @@ impl App {
                 bad_line(
                     ui,
                     &format!(
-                        "{} is missing: keep LarpCity.exe in the Larp folder next to bin\\",
+                        "{} is missing: keep ViceLarp.exe in the Larp folder next to bin\\",
                         self.paths.larp_exe.display()
                     ),
                 );
@@ -605,12 +605,12 @@ impl App {
         } else if !self.game_ok() {
             (
                 "Let's find your game",
-                "Point LarpCity at the folder with game_scarlett_master.exe below.".to_owned(),
+                "Point ViceLarp at the folder with game_scarlett_master.exe below.".to_owned(),
             )
         } else {
             (
                 "Almost there",
-                "bin\\larp.exe is missing: keep LarpCity.exe in the Larp folder.".to_owned(),
+                "bin\\larp.exe is missing: keep ViceLarp.exe in the Larp folder.".to_owned(),
             )
         };
         let moving = self.moving_percent();
@@ -649,7 +649,7 @@ impl App {
                         ui.set_width(left_w);
                         ui.spacing_mut().item_spacing.y = 6.0;
                         ui.label(widgets::caps_job(
-                            "LarpCity V2  ·  AMD edition",
+                            "ViceLarp  ·  AMD edition",
                             display_strong(11.0),
                             ACCENT,
                         ));
@@ -1671,7 +1671,7 @@ impl App {
         header(
             ui,
             "About",
-            "LarpCity V2: LarpCity, tuned for AMD Radeon, with this launcher and the GG Engine menu.",
+            "ViceLarp: LarpCity, tuned for AMD Radeon, with this launcher and the GG Engine menu.",
         );
         card(ui, Icon::Spark, "What V2 adds", |ui| {
             for (i, (title, line)) in [

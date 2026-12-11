@@ -176,7 +176,7 @@ pub struct Settings {
     /// The player's own values potato mode changed, `key:value` apart by
     /// `|`, put back when it is turned off (empty while it is off).
     pub potato_backup: String,
-    /// "Playing on LarpCity V2" in Discord while the game runs, under the
+    /// "Playing on ViceLarp" in Discord while the game runs, under the
     /// player's own Discord application (`crate::discord`). A launcher
     /// setting only. On by default; it does nothing until an ID is set.
     pub discord_status: bool,
@@ -433,7 +433,7 @@ impl Settings {
     /// The text `launcher.ini` keeps.
     pub fn to_ini(&self) -> String {
         let mut out =
-            String::from("; LarpCity V2 launcher settings (written by LarpCity.exe)\n[launcher]\n");
+            String::from("; ViceLarp launcher settings (written by ViceLarp.exe)\n[launcher]\n");
         let mut put = |k: &str, v: &str| {
             let _ = writeln!(out, "{k}={v}");
         };

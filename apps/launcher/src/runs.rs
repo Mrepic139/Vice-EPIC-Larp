@@ -860,7 +860,7 @@ pub fn report(
     old: Option<&Run>,
     times: Option<(&CardTimes, &str)>,
 ) -> String {
-    let mut out = format!("LarpCity V2 launcher {version}: run report\n");
+    let mut out = format!("ViceLarp launcher {version}: run report\n");
     if let Some(card) = card {
         let _ = writeln!(out, "Card: {card}");
     }
@@ -1326,7 +1326,7 @@ mod tests {
         );
         assert!(
             text.starts_with(
-                "LarpCity V2 launcher 2.0.0-amd: run report\nCard: AMD Radeon RX 9070\n"
+                "ViceLarp launcher 2.0.0-amd: run report\nCard: AMD Radeon RX 9070\n"
             ),
             "{text}"
         );

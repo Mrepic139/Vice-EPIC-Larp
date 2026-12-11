@@ -294,6 +294,19 @@ impl App {
         if let Some((src, first)) = moved {
             app.start_moving(&cc.egui_ctx, src, first);
         }
+        // LarpCity.exe is ViceLarp.exe now: an old one beside it would save
+        // launcher.ini without the keys it does not know (`crate::oldname`).
+        if let Ok(me) = std::env::current_exe()
+            && let (Some(dir), Some(name)) = (me.parent(), me.file_name().and_then(|n| n.to_str()))
+            && crate::oldname::retire(dir, name)
+        {
+            app.toast(
+                &cc.egui_ctx,
+                Icon::Check,
+                GOOD,
+                "The launcher is ViceLarp.exe now: the old LarpCity.exe is LarpCity.exe.old",
+            );
+        }
         app.count_cache();
         app.read_card_times();
         // The mod library's copy, asked for again when it is a day old.
@@ -1018,24 +1031,25 @@ impl App {
                 ACCENT,
             );
         }
+        // ViceLarp: "Vice" in the text's colour, "Larp" in the accent.
         let word = widgets::paint_caps(
             &p,
             pos2(bar.left() + 24.0, cy),
             Align2::LEFT_CENTER,
-            "LarpCity",
+            "Vice",
             15.0,
             TEXT,
         );
         let v2 = widgets::paint_caps(
             &p,
-            pos2(word.right() + 7.0, cy),
+            pos2(word.right() + 1.0, cy),
             Align2::LEFT_CENTER,
-            "V2",
-            11.0,
-            WEAK,
+            "Larp",
+            15.0,
+            ACCENT,
         );
         ui.interact(word.union(v2), Id::unique("wordmark"), Sense::hover())
-            .on_hover_text(format!("LarpCity V2, launcher {}", crate::VERSION));
+            .on_hover_text(format!("ViceLarp, launcher {}", crate::VERSION));
 
         // The pages, laid out first so the indicator can slide under them.
         let pad = 14.0;
@@ -1228,7 +1242,7 @@ impl App {
             Phase::Ended { zip: Some(zip), .. } => format!("Logs zipped: {}", zip.display()),
             Phase::Failed(e) => e.clone(),
             _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),
-            _ if !self.paths.larp_exe.is_file() => "bin\\larp.exe is missing next to LarpCity.exe.".into(),
+            _ if !self.paths.larp_exe.is_file() => "bin\\larp.exe is missing next to ViceLarp.exe.".into(),
             _ => format!(
                 "{}  ·  {}  ·  {}",
                 short_console(&self.settings.console),

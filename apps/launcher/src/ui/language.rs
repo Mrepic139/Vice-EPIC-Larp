@@ -34,7 +34,7 @@ use crate::textstyle;
 /// The example every family is shown with.
 const WELCOME: &str = "مرحبًا بك في لارب سيتي — اضغط F10";
 /// The Latin under it, in the same family.
-const LATIN: &str = "LarpCity V2 · 120 fps";
+const LATIN: &str = "ViceLarp · 120 fps";
 /// Arabic, in Arabic.
 const ARABIC: &str = "العربية";
 /// What Arabic covers, in both languages: one line each.
