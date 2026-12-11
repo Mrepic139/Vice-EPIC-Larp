@@ -294,7 +294,7 @@ impl App {
 
     /// Starts a prep; false (and a toast) when it can't.
     fn start_prep(&mut self, ctx: &egui::Context) -> bool {
-        if self.game.phase().busy() {
+        if self.game.phase().busy() || self.update_holds_play(ctx) {
             return false;
         }
         if let Some(pct) = self.moving_percent() {

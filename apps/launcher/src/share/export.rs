@@ -97,17 +97,24 @@ pub fn save(png: &[u8], name: &str) -> Result<PathBuf, String> {
 /// The Pictures folder, as Windows keeps it.
 #[cfg(windows)]
 fn pictures() -> Result<PathBuf, String> {
+    known_folder(&windows::Win32::UI::Shell::FOLDERID_Pictures, "Pictures")
+}
+
+/// A folder Windows keeps for the player (`FOLDERID_*`): Pictures,
+/// Downloads. `what` names it in the error.
+#[cfg(windows)]
+pub(crate) fn known_folder(id: &windows::core::GUID, what: &str) -> Result<PathBuf, String> {
     use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     // SAFETY: the path Windows hands back is read once and freed with the
     // allocator it came from.
     unsafe {
-        let path = SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None)
-            .map_err(|e| format!("the Pictures folder was not found: {e}"))?;
+        let path = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None)
+            .map_err(|e| format!("the {what} folder was not found: {e}"))?;
         let text = path.to_string();
         CoTaskMemFree(Some(path.0 as *const _));
         text.map(PathBuf::from)
-            .map_err(|e| format!("the Pictures folder's name could not be read: {e}"))
+            .map_err(|e| format!("the {what} folder's name could not be read: {e}"))
     }
 }
 

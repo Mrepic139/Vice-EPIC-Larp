@@ -1313,8 +1313,9 @@ impl App {
     }
 
     pub(super) fn tools_page(&mut self, ui: &mut egui::Ui) {
-        header(ui, "Tools", "Checks, fixes and logs for a report.");
+        header(ui, "Tools", "Updates, checks, fixes and logs for a report.");
         self.cjk.request(ui.ctx());
+        self.updates_card(ui);
         let wake = self.wake.clone();
         let paths = self.paths.clone();
         let env = self.settings.environment(&self.paths);

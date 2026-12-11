@@ -13,6 +13,7 @@ mod bench;
 mod cachefind;
 mod cardtimes;
 mod config;
+mod crc32;
 mod detect;
 mod firstrun;
 mod discord;
@@ -43,6 +44,7 @@ mod share;
 mod textstyle;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
+mod update;
 // Its `Source::ExtrasMods` and `Needs::ViceHook` wait for the first entry
 // that uses them; the mod library reads every variant.
 #[allow(dead_code)]
@@ -57,6 +59,20 @@ const fn version_of(build: Option<&'static str>) -> &'static str {
     match build {
         Some(v) if !v.is_empty() => v,
         _ => env!("CARGO_PKG_VERSION"),
+    }
+}
+
+/// The commit the release build was made from and that commit's time
+/// (seconds since 1970), as CI stamps them (`LARP_BUILD_SHA`,
+/// `LARP_BUILD_TIME`). A local build has neither: the updater then cannot
+/// tell whether a zip is newer (`crate::update::running`).
+pub(crate) const BUILD_SHA: Option<&str> = stamp_of(option_env!("LARP_BUILD_SHA"));
+pub(crate) const BUILD_TIME: Option<&str> = stamp_of(option_env!("LARP_BUILD_TIME"));
+
+const fn stamp_of(value: Option<&'static str>) -> Option<&'static str> {
+    match value {
+        Some(v) if !v.is_empty() => Some(v),
+        _ => None,
     }
 }
 
@@ -136,6 +152,13 @@ fn main() {
 #[cfg(test)]
 mod version_tests {
     use super::version_of;
+
+    #[test]
+    fn an_empty_stamp_is_no_stamp() {
+        assert_eq!(super::stamp_of(Some("")), None);
+        assert_eq!(super::stamp_of(None), None);
+        assert_eq!(super::stamp_of(Some("1700000000")), Some("1700000000"));
+    }
 
     #[test]
     fn the_release_build_shows_its_build_version_not_the_crates() {
