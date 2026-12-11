@@ -1882,6 +1882,7 @@ dependencies = [
  "epaint_default_fonts",
  "larp-core",
  "miniz_oxide 0.8.9",
+ "png",
  "raw-window-handle",
  "rfd",
  "skrifa",

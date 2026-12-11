@@ -66,10 +66,10 @@ impl App {
         header(
             ui,
             "Language",
-            "The language and the font of ViceLarp's menus and panels in game. Changes here take effect at the next start; F10 changes them in game at once.",
+            "The game's own subtitles and menus in Arabic, and the language and font of ViceLarp's menus and panels. Changes here take effect at the next start; F10 changes them in game at once.",
         );
-        card(ui, Icon::Globe, "Language", |ui| self.language_choice(ui));
         card(ui, Icon::Display, "Game text", |ui| self.game_text_card(ui));
+        card(ui, Icon::Globe, "Language", |ui| self.language_choice(ui));
         let mut back_to_default = false;
         let picked = self.settings.text.family.is_some();
         card_with(
@@ -187,7 +187,6 @@ impl App {
     /// The game's own text: English, or Arabic from Tetn_5's pack in one of
     /// its fonts (the F10 menu's `game_text`), and the pack itself.
     fn game_text_card(&mut self, ui: &mut egui::Ui) {
-        use crate::gametext::CHOICES;
         self.game_text.refresh(&self.settings, &self.paths);
         let dir = crate::ready::arabic_dir(&self.paths.root);
         let have = crate::ready::arabic_installed(&dir);
@@ -197,36 +196,55 @@ impl App {
             (Some(error), _) => error.to_owned(),
             (None, None) => "Start the game once first: this is kept in its F10 settings, which the first start makes.".to_owned(),
             (None, Some(_)) if running => "While the game runs, pick it in F10 (Display, Language). It takes effect at the next start.".to_owned(),
-            (None, Some(_)) => "The story's subtitles, the menus and the phone, in the font you pick. From the next start; game build 1.0.2.1.".to_owned(),
+            (None, Some(_)) => "The story's subtitles, the menus and the phone. From the next start; game build 1.0.2.1.".to_owned(),
         };
         let can = self.game_text.file().is_some() && !running;
+        let choice = self.game_text.choice();
         let mut get = false;
         setting(ui, "Subtitles and menus", &about, |ui| {
-            let mut value = CHOICES[self.game_text.choice()].0.to_owned();
+            let mut value = if choice == 0 { "english" } else { "arabic" }.to_owned();
             ui.add_enabled_ui(can, |ui| {
-                if combo(ui, "game-text", &mut value, &CHOICES, COMBO_W).changed()
-                    && let Some(i) = CHOICES.iter().position(|(word, _)| *word == value)
+                if segmented(
+                    ui,
+                    "game-text",
+                    &mut value,
+                    &[("english", "English", None), ("arabic", "Arabic", None)],
+                )
+                .changed()
                 {
+                    let i = if value == "arabic" { self.game_text.last_arabic() } else { 0 };
                     self.game_text.set(i);
                     // Arabic picked without its pack: get the pack too.
                     get = i > 0 && !have;
                 }
             });
         });
+        ui.add_space(12.0);
+        let samples = self.font_samples.get(ui.ctx(), &dir, &self.wake);
+        if let Some(i) = font_list(ui, choice, can, &samples) {
+            self.game_text.set(i);
+            get = !have;
+        }
         divider(ui);
         let pack_about = if have {
-            "Installed in arabic\\. Translation, shaping and fonts by Tetn_5 (github.com/Tetn5/GTA6-Arabic); larp reads it as the game streams its text."
+            "Installed in arabic\\. Translation, shaping, fonts and the samples above by Tetn_5 (github.com/Tetn5/GTA6-Arabic); larp reads it as the game streams its text."
         } else {
-            "Tetn_5's Arabic localization, v0.5: about 19 MB from its GitHub release, every file checked by SHA-256, into arabic\\. Only its text and fonts; never its scripts."
+            "Tetn_5's Arabic localization, v0.5: about 19 MB from its GitHub release, every file checked by SHA-256, into arabic\\. Only its text, fonts and font samples; never its scripts."
         };
         setting(ui, "Arabic pack", pack_about, |ui| {
-            if have {
+            if have && samples.is_empty() && !dir.join(crate::fontpreview::FILE).is_file() {
+                // A pack fetched before the samples were part of it.
+                if button(ui, None, if fetching { "Getting it…" } else { "Get the font samples" }, false, !fetching).clicked() {
+                    get = true;
+                }
+            } else if have {
                 widgets::icon_line(ui, Icon::Check, "Installed", GOOD);
             } else if button(ui, None, if fetching { "Getting it…" } else { "Get the Arabic pack" }, true, !fetching).clicked() {
                 get = true;
             }
         });
         if get && !fetching {
+            self.font_samples.forget();
             self.fetch_runtime(crate::ready::Fetch::Arabic);
         }
     }
@@ -667,5 +685,134 @@ mod tests {
         assert!(sample(&file("P5\n3 2\n255\n", &[0; 6]), 12).is_none());
         assert!(sample(&file("P6\n# larp 2 9 5\n3 2\n255\n", &[0; 6]), 12).is_none());
         assert!(sample(b"", 12).is_none());
+    }
+}
+
+/// The Arabic pack's fonts as the Game text card lists them, in the order
+/// of `crate::gametext::CHOICES` after English.
+const ARABIC_FONTS: [(&str, &str); 4] = [
+    ("IBM Plex Arabic", "Clear and modern: the pack's default, easy on long dialogue."),
+    ("Thmanyah Sans", "Elegant and geometric, smooth to read."),
+    ("Thmanyah Serif", "Classic with character, made for cinematic subtitles."),
+    ("Tahoma", "Compact and sharp, like the type of classic games."),
+];
+
+/// The pack's four fonts as rows to pick from, each with its own sample
+/// lines (a menu line, a subtitle line) cut from the pack's picture; the
+/// font clicked, as its `CHOICES` index.
+fn font_list(ui: &mut egui::Ui, choice: usize, can: bool, samples: &[TextureHandle]) -> Option<usize> {
+    let mut picked = None;
+    anim::entering(ui, |ui, _| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        for (i, (name, about)) in ARABIC_FONTS.iter().enumerate() {
+            let index = i + 1;
+            let sample = samples.get(i);
+            let width = ui.available_width();
+            let text_w = (width * 0.34).clamp(170.0, 260.0);
+            let image_w = (width - text_w - 52.0).max(0.0);
+            let scale = sample.map_or(0.0, |t| (image_w / t.resolution_vec2().x).min(0.9));
+            let height = sample.map_or(58.0, |t| (t.resolution_vec2().y * scale + 18.0).max(64.0));
+            let sense = if can { Sense::click() } else { Sense::hover() };
+            let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
+            if !ui.is_rect_visible(rect) {
+                continue;
+            }
+            let id = Id::unique(("arabic-font", index));
+            let on = anim::toward(ui.ctx(), id.with("on"), choice == index, crate::motion::QUICK);
+            let hover = anim::toward(ui.ctx(), id.with("hover"), can && response.hovered(), crate::motion::FAST);
+            let p = ui.painter();
+            let fill = PANEL.lerp_to_gamma(RAISED, (on * 0.85).max(hover * 0.6));
+            p.rect_filled(rect, 4.0, fill);
+            p.rect_stroke(rect, 4.0, Stroke::new(1.0, EDGE.lerp_to_gamma(ACCENT, on)), StrokeKind::Inside);
+            // The chosen row's mark grows from its middle.
+            if on > 0.01 {
+                let bar = Rect::from_center_size(
+                    pos2(rect.left() + 1.5, rect.center().y),
+                    vec2(3.0, (rect.height() - 10.0) * on),
+                );
+                p.rect_filled(bar, 1.5, ACCENT);
+            }
+            // A ring, filled when chosen.
+            let dot = pos2(rect.left() + 20.0, rect.top() + 22.0);
+            p.circle_stroke(dot, 6.5, Stroke::new(1.3, WEAK.lerp_to_gamma(ACCENT, on)));
+            if on > 0.01 {
+                p.circle_filled(dot, 3.6 * on, ACCENT);
+            }
+            let ink = if can { TEXT } else { WEAK };
+            let title = p.layout_no_wrap((*name).to_owned(), semibold(14.0), ink);
+            p.galley(pos2(rect.left() + 36.0, rect.top() + 13.0), title, ink);
+            let about = p.layout((*about).to_owned(), egui::FontId::proportional(12.0), WEAK, text_w - 40.0);
+            p.galley(pos2(rect.left() + 36.0, rect.top() + 33.0), about, WEAK);
+            if let Some(texture) = sample {
+                let size = texture.resolution_vec2() * scale;
+                // Arabic reads from the right: the samples keep to it.
+                let image = Rect::from_min_size(
+                    pos2(rect.right() - 14.0 - size.x, rect.center().y - size.y / 2.0),
+                    size,
+                );
+                let tint = Color32::WHITE.gamma_multiply(if can { 0.78 + 0.22 * on.max(hover) } else { 0.6 });
+                p.image(texture.id(), image, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+            }
+            let response = if can {
+                response.on_hover_cursor(egui::CursorIcon::PointingHand)
+            } else {
+                response
+            };
+            if response.clicked() && choice != index {
+                picked = Some(index);
+            }
+        }
+    });
+    picked
+}
+
+/// The Arabic pack's font samples (`crate::fontpreview`) as textures, read
+/// on a thread of their own once the picture is in the pack's folder.
+#[derive(Default)]
+pub(super) struct FontSamples {
+    read: Arc<Mutex<Option<Result<crate::fontpreview::Samples, String>>>>,
+    started: bool,
+    textures: Vec<TextureHandle>,
+    failed: bool,
+}
+
+impl FontSamples {
+    fn get(&mut self, ctx: &egui::Context, dir: &std::path::Path, wake: &crate::run::Wake) -> Vec<TextureHandle> {
+        if self.textures.is_empty() && !self.failed {
+            if !self.started && dir.join(crate::fontpreview::FILE).is_file() {
+                self.started = true;
+                let (slot, dir, wake) = (Arc::clone(&self.read), dir.to_owned(), Arc::clone(wake));
+                std::thread::spawn(move || {
+                    let samples = crate::fontpreview::load(&dir);
+                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(samples);
+                    wake();
+                });
+            }
+            let done = self.read.lock().unwrap_or_else(|e| e.into_inner()).take();
+            match done {
+                Some(Ok(samples)) => {
+                    self.textures = samples
+                        .each
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| {
+                            ctx.load_texture(
+                                format!("arabic-font-sample-{i}"),
+                                ColorImage::from_rgba_unmultiplied(s.size, &s.rgba),
+                                TextureOptions::LINEAR,
+                            )
+                        })
+                        .collect();
+                }
+                Some(Err(_)) => self.failed = true,
+                None => {}
+            }
+        }
+        self.textures.clone()
+    }
+
+    /// Looks for the picture again (after a download).
+    fn forget(&mut self) {
+        *self = Self::default();
     }
 }

@@ -575,6 +575,21 @@ impl App {
                     toggle(ui, &mut self.settings.minimize_while_playing);
                 },
             );
+            divider(ui);
+            setting(
+                ui,
+                "Power plan",
+                "High performance keeps the processor's clocks up while the game runs, then puts your plan back. Not measured on your PC; left alone on two-die X3D Ryzens.",
+                |ui| {
+                    combo(
+                        ui,
+                        "session_power",
+                        &mut self.settings.power_plan,
+                        crate::pccheck::POWER_PLANS,
+                        COMBO_W,
+                    );
+                },
+            );
         });
 
         self.output_card(ui);
@@ -1311,10 +1326,62 @@ impl App {
         });
     }
 
+    /// Windows' settings that bear on smooth play, read only, each with
+    /// the Settings page that changes it (`crate::pccheck`).
+    fn windows_check_card(&mut self, ui: &mut egui::Ui) {
+        let readings = self.pc_check.get(&self.wake);
+        let reading = self.pc_check.reading();
+        card(ui, Icon::Gauge, "Windows check", |ui| {
+            let Some(readings) = readings else {
+                ui.label(RichText::new("Reading Windows' settings…").size(12.5).color(WEAK));
+                return;
+            };
+            for (i, item) in readings.items().iter().enumerate() {
+                if i > 0 {
+                    divider(ui);
+                }
+                setting(ui, item.name, &item.about, |ui| {
+                    if button(ui, None, "Open", false, true)
+                        .on_hover_text("Opens this in Windows Settings")
+                        .clicked()
+                    {
+                        crate::pccheck::open_settings(item.open);
+                    }
+                    let colour = match item.verdict {
+                        crate::pccheck::Verdict::Good => GOOD,
+                        crate::pccheck::Verdict::Look => WARN,
+                        crate::pccheck::Verdict::Unknown => WEAK,
+                    };
+                    chip(ui, &item.state, colour);
+                });
+            }
+            divider(ui);
+            ui.horizontal(|ui| {
+                let looks = readings
+                    .items()
+                    .iter()
+                    .filter(|i| i.verdict == crate::pccheck::Verdict::Look)
+                    .count();
+                let summary = match looks {
+                    0 => "Nothing here holds the game back. The launcher only reads these.".to_owned(),
+                    1 => "One setting to look at. The launcher only reads these: Open takes you there.".to_owned(),
+                    n => format!("{n} settings to look at. The launcher only reads these: Open takes you there."),
+                };
+                ui.add(egui::Label::new(RichText::new(summary).size(12.5).color(WEAK)).wrap());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, None, if reading { "Checking…" } else { "Check again" }, false, !reading).clicked() {
+                        self.pc_check.read(&self.wake);
+                    }
+                });
+            });
+        });
+    }
+
     pub(super) fn tools_page(&mut self, ui: &mut egui::Ui) {
         header(ui, "Tools", "Updates, checks, fixes and logs for a report.");
         self.cjk.request(ui.ctx());
         self.updates_card(ui);
+        self.windows_check_card(ui);
         let wake = self.wake.clone();
         let paths = self.paths.clone();
         let env = self.settings.environment(&self.paths);

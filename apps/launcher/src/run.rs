@@ -367,15 +367,33 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     game.push(format!("[launcher] log: {}", log_path.display()));
 
     let _ = crate::quickresume::write_flag(settings.offer_resume);
-    let mut child = quiet(&layout.larp_exe)
+    // A plan left switched by a launcher that ended mid-run goes back first.
+    for line in [
+        crate::pccheck::after_play(&layout.root),
+        crate::pccheck::before_play(&settings.power_plan, &layout.root),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        game.push(format!("[launcher] {line}"));
+    }
+    let spawned = quiet(&layout.larp_exe)
         .args(settings.run_args(&exe))
         .envs(env.iter().map(|(k, v)| (k, v)))
         .current_dir(&layout.root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("larp.exe did not start: {e}"))?;
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            if let Some(line) = crate::pccheck::after_play(&layout.root) {
+                game.push(format!("[launcher] {line}"));
+            }
+            return Err(format!("larp.exe did not start: {e}"));
+        }
+    };
     let since = Instant::now();
     let pid = child.id();
     let readers: Vec<_> = [
@@ -427,6 +445,9 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     };
     *lock(&game.child) = None;
     drop(phone);
+    if let Some(line) = crate::pccheck::after_play(&layout.root) {
+        game.push(format!("[launcher] {line}"));
+    }
     // A save written just before the game closed: two looks, as it has stopped changing.
     if let Some(w) = watch.as_mut() {
         for _ in 0..2 {

@@ -189,6 +189,9 @@ pub struct Settings {
     pub prep_before_play: bool,
     /// `larp prep` below normal priority. On by default.
     pub prep_low_priority: bool,
+    /// The power plan while the game runs (`crate::pccheck::POWER_PLANS`):
+    /// `keep` (the default) or `high`, put back when it ends.
+    pub power_plan: String,
     /// "Your phone becomes the map" (`crate::phonemap`): a link for a phone
     /// on the same Wi-Fi while the game runs. Off by default.
     pub phone_map: bool,
@@ -281,6 +284,7 @@ impl Default for Settings {
             discord_app_id: String::new(),
             prep_before_play: false,
             prep_low_priority: true,
+            power_plan: "keep".into(),
             phone_map: false,
             offer_resume: false,
             prep_failed: String::new(),
@@ -410,6 +414,7 @@ impl Settings {
                 "discord_app_id" => s.discord_app_id = value.to_owned(),
                 "prep_before_play" => toggle(&mut s.prep_before_play),
                 "prep_low_priority" => toggle(&mut s.prep_low_priority),
+                "power_plan" => choice(&mut s.power_plan, crate::pccheck::POWER_PLANS),
                 "phone_map" => toggle(&mut s.phone_map),
                 "offer_resume" => toggle(&mut s.offer_resume),
                 "prep_failed" => s.prep_failed = value.to_owned(),
@@ -519,6 +524,7 @@ impl Settings {
         put("discord_app_id", self.discord_app_id.trim());
         put("prep_before_play", flag(self.prep_before_play));
         put("prep_low_priority", flag(self.prep_low_priority));
+        put("power_plan", &self.power_plan);
         put("phone_map", flag(self.phone_map));
         put("offer_resume", flag(self.offer_resume));
         if !self.prep_failed.is_empty() {

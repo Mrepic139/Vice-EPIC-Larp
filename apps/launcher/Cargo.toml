@@ -28,6 +28,8 @@ miniz_oxide = "0.8.9"
 skrifa = { version = "0.49.0", default-features = false, features = ["std"] }
 epaint_default_fonts = "0.38.0"
 miniz_oxide = "0.8.9"
+# The Arabic pack's font picture, cut into the Game text card's font list.
+png = "0.18.1"
 larp-core.workspace = true
 
 # The window and its dialogs are Windows-only; on other hosts the crate builds

@@ -39,6 +39,8 @@ pub struct GameText {
     choice: usize,
     read_at: Option<Instant>,
     error: Option<String>,
+    /// The Arabic font chosen last (none yet: the pack's default).
+    last_arabic: Option<usize>,
 }
 
 impl GameText {
@@ -51,6 +53,9 @@ impl GameText {
         self.read_at = Some(Instant::now());
         self.file = crate::runs::title_folder_at_start(settings, layout).map(|dir| dir.join("settings.ini"));
         self.choice = self.file.as_deref().map_or(0, |f| choice_of(value_of(&crate::runs::read_text(f), KEY)));
+        if self.choice > 0 {
+            self.last_arabic = Some(self.choice);
+        }
     }
 
     pub fn file(&self) -> Option<&Path> {
@@ -67,6 +72,11 @@ impl GameText {
 
     /// Choice `i` in the file. A file that is there but cannot be read is
     /// left alone.
+    /// Arabic in the font chosen last, for switching Arabic back on.
+    pub fn last_arabic(&self) -> usize {
+        self.last_arabic.unwrap_or(1)
+    }
+
     pub fn set(&mut self, i: usize) {
         let (Some(file), Some((word, _))) = (self.file.clone(), CHOICES.get(i)) else { return };
         let text = match std::fs::read(&file) {
@@ -81,6 +91,9 @@ impl GameText {
             Ok(()) => {
                 self.choice = i;
                 self.error = None;
+                if i > 0 {
+                    self.last_arabic = Some(i);
+                }
             }
             Err(e) => self.error = Some(format!("{} could not be written ({e}).", file.display())),
         }

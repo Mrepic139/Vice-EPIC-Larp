@@ -737,13 +737,16 @@ pub const ARABIC_ZIP_SIZE: u64 = 19_902_596;
 pub const ARABIC_ZIP_SHA256: &str = "1491D104BC1290FEA4C280624F9538E12F6C0A4CF8690980299C96216F86B401";
 /// The files taken from the zip, each with its SHA-256 (the README for its
 /// credits and licence words; the rest is what larp reads).
-pub const ARABIC_FILES: [(&str, &str); 6] = [
+pub const ARABIC_FILES: [(&str, &str); 7] = [
     ("ar_strings_packed.bin", "A9E13B16E0C08A5CAC44B5E5F0FA900DE2F965BF31843CC730213A1F02F8BD5D"),
     ("fonts/ar_font_ibm_plex.bin", "379B07B93E0C4AAA1A8D47758C1BEB9CFEC40E049F46514F53F7710EBFF1116A"),
     ("fonts/ar_font_thmanyah_sans.bin", "04092D4FD769C5978A8F44DDF5A322EF2CAE3637D73F25D9B9963F53DFB3B6B1"),
     ("fonts/ar_font_thmanyah_serif.bin", "55389A562A1333F0386E6A6FDA9AD76DC637C7E96C901AB43214987A240DCF62"),
     ("fonts/ar_font_tahoma.bin", "A6A39A6A3562B376766E7C7A856C55AE8D889A77A29BFF923DED757B642EE433"),
     ("README.md", "721D2B9EF2391027D5997CA112C39A33D53BC07D7467F6970096681488B03845"),
+    // The pack's picture of its four fonts, cut into the Game text card's
+    // font list (`crate::fontpreview`).
+    ("font_preview.png", "20C7E78760EF100A2004BB451A26042A25AFAADE308425E20F697D390737337F"),
 ];
 
 /// Downloads the Arabic pack's release zip into a temporary file, checks its

@@ -157,6 +157,10 @@ pub struct App {
     /// "Hold my frame rate" on the Graphics page (`holdrow`).
     hold: crate::holdswitch::Switch,
     game_text: crate::gametext::GameText,
+    /// The Tools page's Windows check (`crate::pccheck`).
+    pc_check: crate::pccheck::Reader,
+    /// The Arabic pack's font samples on the Language page.
+    font_samples: language::FontSamples,
     /// Mod profiles (`crate::profiles`) and their row on the Mods card.
     profiles: crate::profiles::Store,
     profiles_view: profiles::ProfilesView,
@@ -198,6 +202,11 @@ impl App {
         // No launcher.ini yet (nor one moved in): a first start, whose card
         // is "Getting ready", not "What's new".
         let first_start = !paths.settings_file().is_file();
+        // A power plan a launcher that ended mid-run left switched goes back.
+        if crate::pccheck::restore_path(&paths.root).is_file() {
+            let root = paths.root.clone();
+            std::thread::spawn(move || crate::pccheck::after_play(&root));
+        }
         let mut settings = std::fs::read_to_string(paths.settings_file())
             .map(|t| Settings::parse(&t))
             .unwrap_or_default();
@@ -285,6 +294,8 @@ impl App {
             timeline: timeline::TimelineView::default(),
             hold: Default::default(),
             game_text: Default::default(),
+            pc_check: Default::default(),
+            font_samples: Default::default(),
             profiles,
             profiles_view: profiles::ProfilesView::default(),
             firstrun: firstrun::FirstRunView::default(),
