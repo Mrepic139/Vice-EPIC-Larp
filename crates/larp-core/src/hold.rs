@@ -498,6 +498,7 @@ pub mod feed {
     const NONE: u32 = 0x7FC0_0000;
     static BUDGET_US: AtomicU32 = AtomicU32::new(0);
     static TICKS: AtomicU64 = AtomicU64::new(0);
+    static TICKS_HOOKED: AtomicBool = AtomicBool::new(false);
 
     /// The hold is on (`true`) or off: counting starts or stops.
     pub fn active(on: bool) {
@@ -540,6 +541,18 @@ pub mod feed {
         if ACTIVE.load(Relaxed) && percent.is_finite() {
             BUSY.store((percent.clamp(0.0, 100.0) as f32).to_bits(), Relaxed);
         }
+    }
+
+    /// The title's game tick is hooked: [`game_ticked`] will count, so
+    /// frames before the first tick (the start, its videos and first load)
+    /// are not the game's.
+    pub fn ticks_hooked() {
+        TICKS_HOOKED.store(true, Relaxed);
+    }
+
+    /// Whether [`ticks_hooked`] was said.
+    pub fn counts_ticks() -> bool {
+        TICKS_HOOKED.load(Relaxed)
     }
 
     /// The title ran a game tick (it is in the game, not in its menus or

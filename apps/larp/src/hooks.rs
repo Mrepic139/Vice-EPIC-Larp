@@ -1496,6 +1496,9 @@ pub fn reflex(blake3_hex: &str, base: usize) {
                 if std::ptr::eq(original, &POST_FRAME_TOKEN) {
                     larp_hle::dlss::render_thread_hooked();
                 }
+                if std::ptr::eq(original, &INGAME_TICK) {
+                    larp_core::hold::feed::ticks_hooked();
+                }
             }
             Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e}; {without}", f.rva),
         }

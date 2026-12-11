@@ -266,8 +266,9 @@ impl Hold {
             self.ask_render(s, if menu { "the menu is open" } else { "no game tick for a second: a load or the title's menu" });
         }
         // Frames of the menu, of the title's own menus and of its loads are
-        // not judged.
-        if menu || (self.ticks_seen && ticks == 0) {
+        // not judged, nor, with its ticks counted, those before the first
+        // (the start's videos and first load).
+        if menu || (ticks == 0 && (self.ticks_seen || feed::counts_ticks())) {
             return;
         }
         self.gov.set_budget(budget);
