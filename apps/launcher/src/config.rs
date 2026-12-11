@@ -163,6 +163,11 @@ pub struct Settings {
     /// change at once). A launcher setting only: nothing is passed to the
     /// game. Off by default.
     pub reduce_motion: bool,
+    /// Prepare the shaders (`larp prep`) before Play when the cache is not
+    /// ready for this build and driver. On by default.
+    pub prep_before_play: bool,
+    /// `larp prep` below normal priority. On by default.
+    pub prep_low_priority: bool,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -219,6 +224,8 @@ impl Default for Settings {
             card_times: false,
             backup_saves: true,
             reduce_motion: false,
+            prep_before_play: true,
+            prep_low_priority: true,
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -322,6 +329,8 @@ impl Settings {
                 "card_times" => toggle(&mut s.card_times),
                 "backup_saves" => toggle(&mut s.backup_saves),
                 "reduce_motion" => toggle(&mut s.reduce_motion),
+                "prep_before_play" => toggle(&mut s.prep_before_play),
+                "prep_low_priority" => toggle(&mut s.prep_low_priority),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -389,6 +398,8 @@ impl Settings {
         put("card_times", flag(self.card_times));
         put("backup_saves", flag(self.backup_saves));
         put("reduce_motion", flag(self.reduce_motion));
+        put("prep_before_play", flag(self.prep_before_play));
+        put("prep_low_priority", flag(self.prep_low_priority));
         for line in self
             .extra_env
             .lines()

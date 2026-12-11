@@ -8,6 +8,7 @@
 #![cfg_attr(not(windows), allow(dead_code, unused_mut, unused_imports))]
 
 mod advice;
+mod cachefind;
 mod cardtimes;
 mod config;
 mod detect;
@@ -17,6 +18,7 @@ mod gpu;
 mod migrate;
 mod motion;
 mod palette;
+mod prep;
 mod ready;
 mod run;
 mod runs;

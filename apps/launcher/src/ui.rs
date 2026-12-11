@@ -6,6 +6,7 @@
 
 mod anim;
 mod pages;
+mod prepcard;
 mod runspage;
 mod savebanner;
 mod theme;
@@ -124,6 +125,8 @@ pub struct App {
     card_times_busy: Arc<AtomicBool>,
     /// "Find my saves": the Play page's notice and its search (`savebanner`).
     savefind: crate::savefind::Finder,
+    /// The Shaders card: `larp prep` and older caches (`prepcard`).
+    prepcard: prepcard::PrepCard,
 }
 
 struct Moving {
@@ -212,6 +215,7 @@ impl App {
             card_times: Arc::new(Mutex::new(None)),
             card_times_busy: Arc::new(AtomicBool::new(false)),
             savefind: crate::savefind::Finder::default(),
+            prepcard: prepcard::PrepCard::default(),
         };
         #[cfg(feature = "preview")]
         if let Some(phase) = preview::phase() {
@@ -576,6 +580,9 @@ impl App {
     }
 
     fn start_game(&mut self, ctx: &egui::Context) {
+        if self.prep_holds_play(ctx) {
+            return;
+        }
         if let Some(pct) = self.moving_percent() {
             self.toast(
                 ctx,
@@ -791,6 +798,7 @@ impl eframe::App for App {
         self.follow_tool(&ctx);
         self.poll_detect(&ctx);
         self.poll_saves(&ctx);
+        self.poll_prep(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         // The game writes to the launcher's pipes: closing the launcher under

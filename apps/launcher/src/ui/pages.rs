@@ -404,6 +404,7 @@ impl App {
         });
 
         self.ready_card(ui);
+        self.prep_card(ui);
         self.mods_card(ui);
 
         let ctx = ui.ctx().clone();
@@ -1325,7 +1326,7 @@ impl App {
                             None,
                             "Clear cache...",
                             false,
-                            !busy && !self.game.phase().busy(),
+                            !busy && !self.game.phase().busy() && !self.prepcard.running(),
                         )
                         .clicked()
                     {
@@ -1710,7 +1711,7 @@ pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
 
 /// The one button that deletes: red words in a red hairline, filling a
 /// little under the pointer.
-fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+pub(super) fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let font: FontId = semibold(13.0);
     let w = ui
         .painter()
