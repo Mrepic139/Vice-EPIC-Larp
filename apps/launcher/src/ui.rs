@@ -1,11 +1,12 @@
 //! The launcher's window, drawn as an instrument panel: a bar across the
-//! top with the pages (Play, Runs, Graphics, Controls, Tools, About) and an
+//! top with the pages (Play, Mods, Runs, Graphics, Controls, Tools, About) and an
 //! indicator that slides to the one picked, pages whose sections come in one
 //! after another, notes that slide in at the corner, and a bar at the foot
 //! with the game's state and the Play button.
 
 mod anim;
 mod firstrun;
+mod modlib;
 mod pages;
 mod potato;
 mod profiles;
@@ -39,6 +40,7 @@ use widgets::{Icon, Launch, PlayState};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Play,
+    Mods,
     Runs,
     Graphics,
     Controls,
@@ -46,13 +48,14 @@ enum Page {
     About,
 }
 
-const PAGES: [(Page, Icon, &str, &str); 6] = [
+const PAGES: [(Page, Icon, &str, &str); 7] = [
     (Page::Play, Icon::Play, "Play", "Ctrl+1"),
-    (Page::Runs, Icon::Gauge, "Runs", "Ctrl+2"),
-    (Page::Graphics, Icon::Display, "Graphics", "Ctrl+3"),
-    (Page::Controls, Icon::Pad, "Controls", "Ctrl+4"),
-    (Page::Tools, Icon::Tools, "Tools", "Ctrl+5"),
-    (Page::About, Icon::Info, "About", "Ctrl+6"),
+    (Page::Mods, Icon::Spark, "Mods", "Ctrl+2"),
+    (Page::Runs, Icon::Gauge, "Runs", "Ctrl+3"),
+    (Page::Graphics, Icon::Display, "Graphics", "Ctrl+4"),
+    (Page::Controls, Icon::Pad, "Controls", "Ctrl+5"),
+    (Page::Tools, Icon::Tools, "Tools", "Ctrl+6"),
+    (Page::About, Icon::Info, "About", "Ctrl+7"),
 ];
 
 /// A note that slides in at the bottom right and fades after a while.
@@ -115,6 +118,9 @@ pub struct App {
     /// The mods found in the mods folders, and whether they have been read yet.
     mods: Vec<ModEntry>,
     mods_scanned: bool,
+    /// The mod library: GitHub's mods for larp, from `modlib.tsv`, and its
+    /// refresh (`ui/modlib.rs`).
+    modlib: modlib::ModLib,
     /// Moving in from the folder played from (`crate::migrate`), while its
     /// shaders and mods are copied, and until the result is shown.
     moving: Option<Moving>,
@@ -176,6 +182,7 @@ impl App {
         // The preview opens on the page it is asked for, for screenshots.
         #[cfg(feature = "preview")]
         let page = match std::env::var("LARPCITY_PREVIEW_PAGE").as_deref() {
+            Ok("mods") => Page::Mods,
             Ok("runs") => Page::Runs,
             Ok("graphics") => Page::Graphics,
             Ok("controls") => Page::Controls,
@@ -234,6 +241,7 @@ impl App {
             detect_progress: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             mods: Vec::new(),
             mods_scanned: false,
+            modlib: modlib::ModLib::default(),
             moving: None,
             run_switches: None,
             compare_with: None,
@@ -258,6 +266,8 @@ impl App {
         }
         app.count_cache();
         app.read_card_times();
+        // The mod library's copy, asked for again when it is a day old.
+        app.modlib_at_start();
         // No saves here (and none moved in above)? Look for them on every drive.
         app.saves_at_start();
         // Nothing picked yet? Start sweeping the drives straight away, so a
@@ -747,7 +757,9 @@ impl App {
             if title.starts_with("Get ") {
                 self.refresh_ready(ctx.input(|i| i.time), true);
             }
-            if title == "Get Kerosene" || title == "Back up saves" {
+            // A download into mods\ (Kerosene, from the Mods card or the
+            // mod library) or a backup changes what is in the mods folders.
+            if title.starts_with("Get ") || title == "Back up saves" {
                 self.refresh_mods();
             }
             self.toast(ctx, Icon::Check, GOOD, format!("{title}: done"));
@@ -765,6 +777,7 @@ impl App {
             Key::Num4,
             Key::Num5,
             Key::Num6,
+            Key::Num7,
         ]
         .into_iter()
         .enumerate()
@@ -845,6 +858,7 @@ impl eframe::App for App {
         self.poll_detect(&ctx);
         self.poll_saves(&ctx);
         self.poll_firstrun(&ctx);
+        self.poll_modlib(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         // The game writes to the launcher's pipes: closing the launcher under
@@ -900,6 +914,7 @@ impl eframe::App for App {
                                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                                     match self.page {
                                         Page::Play => self.play_page(ui),
+                                        Page::Mods => self.mods_page(ui),
                                         Page::Runs => self.runs_page(ui),
                                         Page::Graphics => self.graphics_page(ui),
                                         Page::Controls => self.controls_page(ui),
@@ -1530,7 +1545,10 @@ pub fn icon() -> egui::IconData {
 /// What the preview build can be asked for, for screenshots and checks:
 /// `LARPCITY_PREVIEW_PHASE` (preparing, running, ended, failed) shows the
 /// game in that state, and `LARPCITY_PREVIEW_FRAMES` prints a line for
-/// every frame drawn, to count them.
+/// every frame drawn, to count them. `LARPCITY_PREVIEW_PAGE` opens a page
+/// (mods, runs, graphics, controls, tools, about), and
+/// `LARPCITY_PREVIEW_MODLIB` is a mod library cache to show in place of
+/// `modlib.tsv` (the preview never asks GitHub).
 #[cfg(feature = "preview")]
 mod preview {
     use std::sync::OnceLock;

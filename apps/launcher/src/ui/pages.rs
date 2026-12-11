@@ -127,8 +127,24 @@ impl App {
         let have_extras = extras_src.is_file();
         let mut get_kerosene = false;
         let mut add_gg = false;
+        // The mod library, a page of its own, by the card's name.
+        let found = self.modlib.entries.len();
+        let mut browse = false;
+        let browse_button = |ui: &mut egui::Ui| {
+            let words = if found > 0 {
+                format!("Browse {} mods  →", fmt::count(found as u64))
+            } else {
+                "Browse mods  →".to_owned()
+            };
+            if button(ui, None, &words, false, true)
+                .on_hover_text("The mod library: mods for larp on GitHub, and the ones LarpCity V2 checked (Ctrl+2)")
+                .clicked()
+            {
+                browse = true;
+            }
+        };
 
-        card(ui, Icon::Spark, "Mods", |ui| {
+        card_with(ui, Icon::Spark, "Mods", browse_button, |ui| {
             self.profiles_row(ui);
             divider(ui);
             setting(
@@ -302,6 +318,10 @@ impl App {
         });
 
         // Apply the chosen action outside the card's borrow of `self`.
+        if browse {
+            let ctx = ui.ctx().clone();
+            self.go(super::Page::Mods, &ctx);
+        }
         if let Some((i, en)) = toggle_mod {
             if let Some(m) = self.mods.get(i) {
                 let _ = crate::modman::set_enabled(m, en);
@@ -1799,7 +1819,7 @@ fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 
 /// How far a copy has come: a hairline track with the accent filled to
 /// `pct`, gliding as it climbs, and the figure.
-fn progress(ui: &mut egui::Ui, width: f32, pct: u32) {
+pub(super) fn progress(ui: &mut egui::Ui, width: f32, pct: u32) {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 18.0), Sense::hover());
     let t = widgets::glide(
         ui.ctx(),
