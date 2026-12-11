@@ -11,6 +11,8 @@ use crate::holdswitch::{value_of, with_entry};
 
 /// The option's key in `settings.ini`.
 pub const KEY: &str = "game_text";
+/// The speaker names option's key, beside it.
+pub const NAMES_KEY: &str = "game_text_names";
 
 /// The option's values as the file spells them, with what the page calls
 /// them: the game's English, then Arabic in each of the pack's fonts (the
@@ -97,6 +99,7 @@ pub struct GameText {
     error: Option<String>,
     /// The Arabic font chosen last (none yet: the pack's default).
     last_arabic: Option<usize>,
+    names: bool,
 }
 
 impl GameText {
@@ -108,7 +111,9 @@ impl GameText {
         }
         self.read_at = Some(Instant::now());
         self.file = crate::runs::title_folder_at_start(settings, layout).map(|dir| dir.join("settings.ini"));
-        self.choice = self.file.as_deref().map_or(0, |f| choice_of(value_of(&crate::runs::read_text(f), KEY)));
+        let text = self.file.as_deref().map(crate::runs::read_text).unwrap_or_default();
+        self.choice = choice_of(value_of(&text, KEY));
+        self.names = names_of(value_of(&text, NAMES_KEY));
         if self.choice > 0 {
             self.last_arabic = Some(self.choice);
         }
@@ -126,40 +131,78 @@ impl GameText {
         self.error.as_deref()
     }
 
-    /// Choice `i` in the file. A file that is there but cannot be read is
-    /// left alone.
     /// Arabic in the font chosen last, for switching Arabic back on.
     pub fn last_arabic(&self) -> usize {
         self.last_arabic.unwrap_or(1)
     }
 
+    /// Whether Arabic subtitles name who speaks (`game_text_names`, on
+    /// unless the file says off).
+    pub fn names(&self) -> bool {
+        self.names
+    }
+
+    /// Choice `i` in the file. A file that is there but cannot be read is
+    /// left alone.
     pub fn set(&mut self, i: usize) {
-        let (Some(file), Some((word, _))) = (self.file.clone(), CHOICES.get(i)) else { return };
+        let Some((word, _)) = CHOICES.get(i) else { return };
+        if self.write(KEY, word) {
+            self.choice = i;
+            if i > 0 {
+                self.last_arabic = Some(i);
+            }
+        }
+    }
+
+    pub fn set_names(&mut self, on: bool) {
+        if self.write(NAMES_KEY, if on { "on" } else { "off" }) {
+            self.names = on;
+        }
+    }
+
+    /// `key = word` in the file; whether it was written.
+    fn write(&mut self, key: &str, word: &str) -> bool {
+        let Some(file) = self.file.clone() else { return false };
         let text = match std::fs::read(&file) {
             Ok(bytes) => crate::runs::decode_text(&bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => {
                 self.error = Some(format!("{} could not be read ({e}); nothing was changed.", file.display()));
-                return;
+                return false;
             }
         };
-        match crate::config::write_replacing(&file, with_entry(&text, KEY, word)) {
-            Ok(()) => {
-                self.choice = i;
-                self.error = None;
-                if i > 0 {
-                    self.last_arabic = Some(i);
-                }
-            }
-            Err(e) => self.error = Some(format!("{} could not be written ({e}).", file.display())),
-        }
         self.read_at = Some(Instant::now());
+        match crate::config::write_replacing(&file, with_entry(&text, key, word)) {
+            Ok(()) => {
+                self.error = None;
+                true
+            }
+            Err(e) => {
+                self.error = Some(format!("{} could not be written ({e}).", file.display()));
+                false
+            }
+        }
     }
+}
+
+/// Whether a `game_text_names` value shows the names (anything but an off
+/// word does, as the game reads it).
+pub fn names_of(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speaker_names_are_shown_unless_the_file_says_off() {
+        assert!(names_of(None));
+        assert!(names_of(Some("on")));
+        assert!(names_of(Some("whatever")));
+        assert!(!names_of(Some(" OFF ")));
+        assert!(!names_of(Some("0")));
+    }
 
     #[test]
     fn the_file_value_names_a_choice_and_anything_else_is_english() {

@@ -13,6 +13,8 @@
 - Language, Game text: the four Arabic fonts as a list to pick from, each
   showing its own menu line and subtitle line, taken from the pack's own
   font picture. The one you pick writes its lines in from the right.
+- Speaker names on or off for Arabic subtitles: on the Language page and
+  in F10 (Display, Language), where it changes at once.
 - Tools, Windows check: Game Mode, background recording and the power
   plan, each with what it does to the game and an Open button to its
   Windows Settings page. The launcher only reads them.

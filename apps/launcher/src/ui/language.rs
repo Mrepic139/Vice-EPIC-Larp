@@ -228,6 +228,20 @@ impl App {
             self.game_text.set(i);
             get = !have;
         }
+        ui.add_space(6.0);
+        setting(
+            ui,
+            "Speaker names",
+            "On: an Arabic subtitle names who speaks, on the right after its first line. Off: the line alone. Also in F10, where it changes at once.",
+            |ui| {
+                let mut on = self.game_text.names();
+                ui.add_enabled_ui(can, |ui| {
+                    if toggle(ui, &mut on).changed() {
+                        self.game_text.set_names(on);
+                    }
+                });
+            },
+        );
         divider(ui);
         let pack_about = if have {
             "Installed in arabic\\. Translation, shaping, fonts and the samples above by Tetn_5 (github.com/Tetn5/GTA6-Arabic); larp reads it as the game streams its text."
