@@ -269,6 +269,16 @@ pub fn backup_title(saves: &Path, stamp: &str, keep: usize, kind: Kind) -> io::R
     Ok(Done { titles: 1, files, bytes, pruned, folders: vec![dest] })
 }
 
+/// Copies one file and returns its size as the copy has it.
+///
+/// `std::fs::copy`'s own count on Windows comes from the system's copy
+/// progress callback, which not every Windows-compatible system calls (Wine
+/// does not, and then it reads 0): the copy's size is taken from the file.
+pub(crate) fn copy_file(src: &Path, dst: &Path) -> io::Result<u64> {
+    std::fs::copy(src, dst)?;
+    Ok(std::fs::metadata(dst)?.len())
+}
+
 /// Copy `src` into a new `dst`, recursively: `(files, bytes)`. A backup's
 /// [`MARK`] is never copied.
 pub(crate) fn copy_dir(src: &Path, dst: &Path) -> io::Result<(u64, u64)> {
@@ -286,7 +296,7 @@ pub(crate) fn copy_dir(src: &Path, dst: &Path) -> io::Result<(u64, u64)> {
             files += f;
             bytes += b;
         } else if t.is_file() {
-            bytes += std::fs::copy(e.path(), &to)?;
+            bytes += copy_file(&e.path(), &to)?;
             files += 1;
         }
     }

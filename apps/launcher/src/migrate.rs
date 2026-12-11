@@ -193,7 +193,7 @@ pub(crate) fn copy_whole(src: &Path, dst: &Path) -> io::Result<u64> {
     let mut tmp = dst.as_os_str().to_owned();
     tmp.push(".moving");
     let tmp = PathBuf::from(tmp);
-    let n = std::fs::copy(src, &tmp)?;
+    let n = crate::saves::copy_file(src, &tmp)?;
     std::fs::rename(&tmp, dst).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })?;
