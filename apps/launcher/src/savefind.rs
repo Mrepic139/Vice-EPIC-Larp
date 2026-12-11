@@ -758,7 +758,7 @@ pub fn bring_in(set: &SaveSet, data: &Path, stamp: &str) -> io::Result<BroughtIn
     if same_place(&set.data, data) {
         return Err(io::Error::other("these are this folder's own saves"));
     }
-    let backup = saves::backup(data, stamp, usize::MAX).map_err(|e| {
+    let backup = saves::backup_as(data, stamp, usize::MAX, saves::Kind::BeforeBringIn).map_err(|e| {
         io::Error::new(
             e.kind(),
             format!("{e}: the backup of this folder's saves did not finish, so nothing was copied"),

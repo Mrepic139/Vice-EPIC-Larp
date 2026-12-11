@@ -1366,10 +1366,11 @@ impl App {
         card(ui, Icon::Disk, "Save backups", |ui| {
             setting(
                 ui,
-                "Back up saves before every start",
+                "Back up saves before every start and after every new save",
                 &format!(
-                    "Copies the game's saves into save-backups\\ beside them, newest {} kept. The game can't be told \
-                     to save from outside yet, so this is what protects your progress from a mod or a crash.",
+                    "Copies the game's saves into save-backups\\ beside them, newest {} kept: before the game \
+                     starts, and while you play each time the game has written a new save. This is what protects \
+                     your progress from a mod or a crash.",
                     crate::saves::KEEP
                 ),
                 |ui| {
@@ -1402,16 +1403,8 @@ impl App {
                     run::open(&folder);
                 }
             });
-            ui.add(
-                egui::Label::new(
-                    RichText::new(
-                        "To restore one: close the game, then copy a backup's files back into the saves folder beside it.",
-                    )
-                    .size(12.5)
-                    .color(WEAK),
-                )
-                .wrap(),
-            );
+            divider(ui);
+            self.timeline_rows(ui, &data);
             divider(ui);
             self.find_saves_row(ui);
         });

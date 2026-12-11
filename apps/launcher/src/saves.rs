@@ -1,5 +1,6 @@
-//! Save backups: a copy of the game's saves before every start (the newest
-//! [`KEEP`] kept), and on demand from Tools.
+//! Save backups: a copy of the game's saves before every start, while playing
+//! when the game has written a new save (`crate::timeline`), and on demand
+//! from Tools; the newest [`KEEP`] kept.
 //!
 //! No script native can make the game save on command yet, so a copy taken
 //! before each start is what keeps progress safe from a mod that misbehaves, a
@@ -15,8 +16,68 @@ use std::path::{Path, PathBuf};
 
 use crate::config::Layout;
 
-/// Backups kept per title; the oldest go first.
-pub const KEEP: usize = 10;
+/// Backups kept per title; the oldest go first. Saves are small: forty is a
+/// few sessions of saves made while playing.
+pub const KEEP: usize = 40;
+
+/// A file inside a backup folder that says why it was made ([`Kind`]); never
+/// copied back into the saves.
+pub const MARK: &str = ".larpcity-backup";
+
+/// Why a backup was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Before the launcher started the game.
+    BeforeStart,
+    /// While playing, after the game wrote a new save.
+    WhilePlaying,
+    /// "Back up now".
+    Manual,
+    /// The saves as they were before a backup was restored over them.
+    BeforeRestore,
+    /// The saves as they were before saves found elsewhere were copied in.
+    BeforeBringIn,
+    /// A backup without a mark: made by an older launcher.
+    Older,
+}
+
+impl Kind {
+    const ALL: [Kind; 6] =
+        [Kind::BeforeStart, Kind::WhilePlaying, Kind::Manual, Kind::BeforeRestore, Kind::BeforeBringIn, Kind::Older];
+
+    /// Its word in [`MARK`].
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::BeforeStart => "before-start",
+            Kind::WhilePlaying => "while-playing",
+            Kind::Manual => "manual",
+            Kind::BeforeRestore => "before-restore",
+            Kind::BeforeBringIn => "before-bring-in",
+            Kind::Older => "older",
+        }
+    }
+
+    /// As the timeline names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::BeforeStart => "Before start",
+            Kind::WhilePlaying => "New save",
+            Kind::Manual => "Backed up",
+            Kind::BeforeRestore => "Before a restore",
+            Kind::BeforeBringIn => "Before saves were brought in",
+            Kind::Older => "Backup",
+        }
+    }
+
+    /// The kind a backup folder's mark names; [`Kind::Older`] without one.
+    pub fn of(backup: &Path) -> Kind {
+        let Ok(text) = std::fs::read_to_string(backup.join(MARK)) else {
+            return Kind::Older;
+        };
+        let word = text.lines().find_map(|l| l.strip_prefix("kind=")).unwrap_or("").trim();
+        Kind::ALL.into_iter().find(|k| k.word() == word).unwrap_or(Kind::Older)
+    }
+}
 
 /// The data folder `larp.exe` will use: the last `LARP_DATA_DIR` in its
 /// environment (a value under Tools → Advanced wins), else `Larp\data`.
@@ -161,43 +222,63 @@ impl Done {
 }
 
 /// Copy every title's saves into `save-backups\<stamp>` beside them, then keep
-/// only the newest `keep` backups of each.
+/// only the newest `keep` backups of each. Marked [`Kind::Manual`].
 pub fn backup(data: &Path, stamp: &str, keep: usize) -> io::Result<Done> {
+    backup_as(data, stamp, keep, Kind::Manual)
+}
+
+/// [`backup`], marked as `kind`.
+pub fn backup_as(data: &Path, stamp: &str, keep: usize, kind: Kind) -> io::Result<Done> {
     let mut done = Done::default();
     for (_, saves) in titles_with_saves(data) {
-        let parent = saves.parent().unwrap_or(data);
-        let root = parent.join("save-backups");
-        let mut dest = root.join(stamp);
-        let mut n = 2;
-        while dest.exists() {
-            dest = root.join(format!("{stamp}-{n}"));
-            n += 1;
-        }
-        let tmp = root.join(format!(".partial-{stamp}"));
-        let _ = std::fs::remove_dir_all(&tmp);
-        let copied = copy_dir(&saves, &tmp).and_then(|n| std::fs::rename(&tmp, &dest).map(|()| n));
-        let (files, bytes) = match copied {
-            Ok(n) => n,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&tmp);
-                return Err(e);
-            }
-        };
+        let one = backup_title(&saves, stamp, keep, kind)?;
         done.titles += 1;
-        done.files += files;
-        done.bytes += bytes;
-        done.pruned += prune(&root, keep)?;
-        done.folders.push(dest);
+        done.files += one.files;
+        done.bytes += one.bytes;
+        done.pruned += one.pruned;
+        done.folders.extend(one.folders);
     }
     Ok(done)
 }
 
-/// Copy `src` into a new `dst`, recursively: `(files, bytes)`.
-fn copy_dir(src: &Path, dst: &Path) -> io::Result<(u64, u64)> {
+/// One title's `saves` folder into `save-backups\<stamp>` beside it (a `-N`
+/// name when that one is taken), marked as `kind`, then the newest `keep`
+/// kept. Copied to a `.partial-` folder first and renamed once whole.
+pub fn backup_title(saves: &Path, stamp: &str, keep: usize, kind: Kind) -> io::Result<Done> {
+    let parent = saves.parent().unwrap_or(saves);
+    let root = parent.join("save-backups");
+    let mut dest = root.join(stamp);
+    let mut n = 2;
+    while dest.exists() {
+        dest = root.join(format!("{stamp}-{n}"));
+        n += 1;
+    }
+    let tmp = root.join(format!(".partial-{stamp}"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let copied = copy_dir(saves, &tmp)
+        .and_then(|n| std::fs::write(tmp.join(MARK), format!("kind={}\n", kind.word())).map(|()| n))
+        .and_then(|n| std::fs::rename(&tmp, &dest).map(|()| n));
+    let (files, bytes) = match copied {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(e);
+        }
+    };
+    let pruned = prune(&root, keep)?;
+    Ok(Done { titles: 1, files, bytes, pruned, folders: vec![dest] })
+}
+
+/// Copy `src` into a new `dst`, recursively: `(files, bytes)`. A backup's
+/// [`MARK`] is never copied.
+pub(crate) fn copy_dir(src: &Path, dst: &Path) -> io::Result<(u64, u64)> {
     std::fs::create_dir_all(dst)?;
     let (mut files, mut bytes) = (0, 0);
     for e in std::fs::read_dir(src)? {
         let e = e?;
+        if e.file_name() == MARK {
+            continue;
+        }
         let t = e.file_type()?;
         let to = dst.join(e.file_name());
         if t.is_dir() {
@@ -230,7 +311,7 @@ pub fn prune(root: &Path, keep: usize) -> io::Result<usize> {
 }
 
 /// Sort key: the stamp, then the `-N` suffix as a number (`…-10` after `…-9`).
-fn backup_order(name: &str) -> (&str, u32) {
+pub(crate) fn backup_order(name: &str) -> (&str, u32) {
     let n = name.get(16..).and_then(|s| s.parse().ok()).unwrap_or(1);
     (&name[..15], n)
 }

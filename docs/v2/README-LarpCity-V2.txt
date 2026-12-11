@@ -107,6 +107,12 @@ Also new:
   on a controller (pad input counts as activity), a freed address that
   is not one of V2's blocks is left alone, and a lost-card report names
   the command lists that were in flight.
+- Save timeline (Tools -> Save backups): besides the backup before every
+  start, the launcher now backs up your saves while you play, each time
+  the game has written a new save (once the files stop changing). Every
+  backup is listed with its time and why it was made; Restore puts any of
+  them back, after backing up the saves it replaces, so nothing is lost.
+  The newest 40 are kept. Restore needs the game closed.
 - Save finder: if copying the saves in stops partway, the notice now names
   the file it stopped at, says how many files were already copied, and
   where your previous saves were backed up, so you can put them back.

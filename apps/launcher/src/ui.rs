@@ -9,6 +9,7 @@ mod pages;
 mod runspage;
 mod savebanner;
 mod theme;
+mod timeline;
 mod widgets;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -124,6 +125,8 @@ pub struct App {
     card_times_busy: Arc<AtomicBool>,
     /// "Find my saves": the Play page's notice and its search (`savebanner`).
     savefind: crate::savefind::Finder,
+    /// The save timeline on the Tools page (`timeline`).
+    timeline: timeline::TimelineView,
 }
 
 struct Moving {
@@ -212,6 +215,7 @@ impl App {
             card_times: Arc::new(Mutex::new(None)),
             card_times_busy: Arc::new(AtomicBool::new(false)),
             savefind: crate::savefind::Finder::default(),
+            timeline: timeline::TimelineView::default(),
         };
         #[cfg(feature = "preview")]
         if let Some(phase) = preview::phase() {

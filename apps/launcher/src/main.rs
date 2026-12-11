@@ -21,6 +21,7 @@ mod ready;
 mod run;
 mod runs;
 mod savefind;
+mod timeline;
 mod saves;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
