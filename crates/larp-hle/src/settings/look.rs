@@ -79,7 +79,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     (
         "look.tab.display",
         &[
-            ("look.section.output", &["*console", "+display_mode", "resolution", "frame_rate", "sync_interval"]),
+            ("look.section.output", &["*console", "+display_mode", "resolution", "frame_rate", "hold_frame_rate", "sync_interval"]),
             ("look.section.image", &["gamma", "exposure"]),
             ("look.section.hdr", &["hdr", "hdr_paper_white", "hdr_peak_nits"]),
             ("look.section.effects", &["vignette", "film_grain", "lens_flares"]),
@@ -943,7 +943,7 @@ fn item_help(s: &State, item: Option<&Item>) -> (String, String, Vec<(String, bo
                     let running = if opt.wanted != opt.running && !soon {
                         larp_core::i18n::format("menu.status.this_run", &[&opt.display_text(opt.running)])
                     } else {
-                        super::ours_status(opt.def.target)
+                        super::opt_status(opt)
                     };
                     // A line after a tab: plain help under the pink note, in white.
                     notes.push(format!("{}\t{running}", super::file::when_localized(when)));

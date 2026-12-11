@@ -326,8 +326,18 @@ fn card_busy() -> Option<(f64, f64)> {
 
 /// The run's line, once enough frames are counted.
 pub fn line() -> Option<String> {
-    RUN.summary()
-        .map(|s| with_card(with_compiled(s.line(SHOWN.load(Relaxed)), COMPILED.load(Relaxed)), card_busy()))
+    RUN.summary().map(|s| {
+        let line = with_card(with_compiled(s.line(SHOWN.load(Relaxed)), COMPILED.load(Relaxed)), card_busy());
+        with_hold(line, crate::hold::report())
+    })
+}
+
+/// `line` with the frame-rate hold's steps, when it was on in the run.
+fn with_hold(mut line: String, hold: Option<String>) -> String {
+    if let Some(hold) = hold {
+        let _ = write!(line, "; {hold}");
+    }
+    line
 }
 
 /// `line` with how busy the card was: whether the card or the rest (the
@@ -607,6 +617,10 @@ mod tests {
         assert_eq!(with_compiled(s.line(0), 0), s.line(0));
         assert!(with_card(s.line(0), Some((87.4, 64.2))).ends_with("; card busy 87% on average, at its limit in 64% of seconds"));
         assert_eq!(with_card(s.line(0), None), s.line(0));
+        // The frame-rate hold's steps last, only in a run it was on in.
+        let held = with_hold(s.line(0), Some("frame-rate hold on: 3 steps down, 2 up".into()));
+        assert!(held.ends_with("of 100 ms or more 1; frame-rate hold on: 3 steps down, 2 up"));
+        assert_eq!(with_hold(s.line(0), None), s.line(0));
         assert!(s.line(2).ends_with("; frame generation shows 2 for each: about 251 fps on screen"));
         assert!(s.line(0).starts_with(LINE_START));
     }

@@ -136,6 +136,19 @@ Also new:
 - Save finder: if copying the saves in stops partway, the notice now names
   the file it stopped at, says how many files were already copied, and
   where your previous saves were backed up, so you can put them back.
+- Hold my frame rate (experimental, off by default): Graphics page ->
+  Frame rate, or F10 -> Display. When frames come slower than your cap
+  for a second, it lowers one in-game detail option one step (screen-space
+  samples, volumetrics, grass and object detail distance), and raises it
+  back once there is room again; never above your own settings, and
+  switching it off gives them back. The render size of DLSS/FSR is
+  lowered only as a last resort, and only while the F10 menu is open or a
+  load is on screen, because changing it rebuilds the game's render
+  targets (a hitch). It is not true dynamic resolution: the game cannot
+  change its render size every frame without its shaders being changed.
+  Nothing of it was measured yet: how much it helps on your card is not
+  known. play.log says each step ("frame-rate hold:"), and the run's
+  frame-time line counts them.
 
 Over 60 fps
 -----------

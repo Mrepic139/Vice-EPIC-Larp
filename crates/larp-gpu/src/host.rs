@@ -16406,6 +16406,7 @@ impl Meter {
             // many pipelines were compiled meanwhile (a run of hitches says so).
             larp_core::frametimes::pipelines_compiled(crate::pipeline::compiled_so_far());
             larp_core::frametimes::present_interval(now, us);
+            larp_core::hold::feed::presented(us);
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "larp_gpu::frame", token = crate::frame::current(), "present: counted");
@@ -16531,6 +16532,7 @@ impl Meter {
         crate::overlay::perf::second(busy, copy_mb);
         if let Some(busy) = busy {
             larp_core::frametimes::card_busy_second(busy);
+            larp_core::hold::feed::card_busy(busy);
         }
         crate::hostmem::second();
         crate::sessionwatch::second(elapsed.as_secs_f64(), fps, gpu, draws);

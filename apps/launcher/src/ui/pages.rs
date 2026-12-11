@@ -975,6 +975,8 @@ impl App {
                 },
             );
             divider(ui);
+            self.hold_row(ui);
+            divider(ui);
             setting(
                 ui,
                 "Frame-time log",

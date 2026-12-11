@@ -15,6 +15,7 @@ mod firstrun;
 mod fmt;
 mod modman;
 mod gpu;
+mod holdswitch;
 mod migrate;
 mod motion;
 mod profiles;

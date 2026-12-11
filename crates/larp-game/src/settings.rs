@@ -85,6 +85,9 @@ pub enum Target {
     /// The title's stuck weather put right (`larp_hle::weather`): 0 off,
     /// 1 on.
     WeatherFix,
+    /// The frame-rate hold (`larp_hle` `settings::hold`, its decisions
+    /// `larp_core::hold`): 0 off, 1 on.
+    HoldFrameRate,
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -122,6 +125,7 @@ impl Target {
             Target::Vignette | Target::FilmGrain | Target::LensFlares => Some("on"),
             Target::Fov(_) => Some("the title's own"),
             Target::WeatherFix => Some("off"),
+            Target::HoldFrameRate => Some("off"),
         }
     }
 
@@ -145,6 +149,7 @@ impl Target {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::WeatherFix
+            | Target::HoldFrameRate
             | Target::NvapiCvv
             | Target::RayTracing
             | Target::FirstPerson
@@ -399,6 +404,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0), c("240", 240.0), c("uncap", 0.0)],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
+    },
+    Setting {
+        key: "hold_frame_rate",
+        page: Page::Picture,
+        label: "Hold my frame rate",
+        about: "Experimental: aims to keep the frame-rate cap. While frames come slower than the cap, a few of the title's options that change while it runs (screen-space samples, volumetrics quality, grass and object detail distance) go one step lower at a time, and back up when there is room again; never above your own values, and switching off gives them back. The render size of DLSS or FSR goes one step lower only when nothing else is left, and changes only while this menu is open or the title loads. Needs a cap. What it gains on a given card has not been measured yet.",
+        target: Target::HoldFrameRate,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
     },
     Setting {
         key: "upscaler",
@@ -950,6 +965,37 @@ mod weather_fix_tests {
         // The layer's own: nothing of it goes into the title's settings block.
         assert!(!s.target.in_block());
         assert!(s.target.layer_default().is_some());
+    }
+}
+
+#[cfg(test)]
+mod hold_frame_rate_tests {
+    use super::{Page, SETTINGS, Target, When};
+
+    #[test]
+    fn the_hold_is_an_off_by_default_switch_of_the_menu_and_the_file_with_no_variable() {
+        let s = SETTINGS.iter().find(|s| s.key == "hold_frame_rate").expect("hold_frame_rate is no option");
+        assert_eq!(s.target, Target::HoldFrameRate);
+        assert_eq!(s.page, Page::Picture);
+        // F10 and settings.ini only (AGENTS.md: no env-var sprawl).
+        assert_eq!(s.env, None);
+        assert_eq!(s.when, When::Now);
+        assert_eq!(s.choices.iter().map(|c| (c.text, c.value)).collect::<Vec<_>>(), [("off", 0.0), ("on", 1.0)]);
+        assert_eq!(s.target.layer_default(), Some("off"));
+        assert!(!s.target.in_block());
+    }
+
+    #[test]
+    fn the_options_the_hold_steps_take_effect_while_the_title_runs() {
+        // larp_hle's settings::hold steps these; a change of each must reach
+        // the title without a restart, and the render size at its frame reset.
+        for key in ["ssro_sample_count", "volumetrics_quality", "grass_lod", "object_detail_distance"] {
+            let s = SETTINGS.iter().find(|s| s.key == key).unwrap_or_else(|| panic!("{key} is no option"));
+            assert_eq!(s.when, When::Now, "{key}");
+            assert!(s.target.in_block(), "{key}");
+        }
+        let render = SETTINGS.iter().find(|s| s.key == "upscaler_mode").expect("upscaler_mode is no option");
+        assert_eq!((render.target, render.when), (Target::UpscalerScale, When::Reset));
     }
 }
 

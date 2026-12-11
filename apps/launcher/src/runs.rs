@@ -319,6 +319,14 @@ pub const SWITCHES: &[Switch] = &[
         default: "off",
     },
     Switch {
+        key: "hold_frame_rate",
+        label: "Hold my frame rate",
+        var: None,
+        kept: Kept::Settings("hold_frame_rate"),
+        read: crate::holdswitch::run_word,
+        default: "off",
+    },
+    Switch {
         key: "submit_ahead",
         label: "Submit ahead",
         var: Some("LARP_SUBMIT_AHEAD"),
@@ -445,12 +453,7 @@ pub fn switches_at_start(
     outside: impl Fn(&str) -> Option<String>,
 ) -> Vec<(String, String)> {
     let env = settings.environment(layout);
-    let data = crate::saves::data_dir(&env, layout);
-    let manifest = settings
-        .game_exe()
-        .and_then(|exe| std::fs::read(exe.with_file_name("MicrosoftGame.config")).ok())
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-    let folder = title_folder(&data, manifest.as_deref());
+    let folder = title_folder_at_start(settings, layout);
     let file = |name: &str| {
         folder
             .as_ref()
@@ -465,6 +468,17 @@ pub fn switches_at_start(
         None => outside(name),
     };
     switches_from(settings, var, &f10, &menu)
+}
+
+/// The title's folder in the data folder the next start with `settings`
+/// uses (where the F10 menu keeps its files), if there is one yet.
+pub(crate) fn title_folder_at_start(settings: &Settings, layout: &Layout) -> Option<PathBuf> {
+    let data = crate::saves::data_dir(&settings.environment(layout), layout);
+    let manifest = settings
+        .game_exe()
+        .and_then(|exe| std::fs::read(exe.with_file_name("MicrosoftGame.config")).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    title_folder(&data, manifest.as_deref())
 }
 
 /// The title's id in its `MicrosoftGame.config`.
@@ -504,10 +518,12 @@ fn title_folder(data: &Path, manifest: Option<&str>) -> Option<PathBuf> {
 /// A menu file's text, as the layer reads it: UTF-16 by its byte order
 /// mark, else UTF-8 with any byte that is not replaced; nothing when it
 /// cannot be read.
-fn read_text(path: &Path) -> String {
-    let Ok(bytes) = std::fs::read(path) else {
-        return String::new();
-    };
+pub(crate) fn read_text(path: &Path) -> String {
+    std::fs::read(path).map(|bytes| decode_text(&bytes)).unwrap_or_default()
+}
+
+/// A menu file's bytes as text, as [`read_text`] reads them.
+pub(crate) fn decode_text(bytes: &[u8]) -> String {
     let utf16 = |be: bool| {
         let units: Vec<u16> = bytes[2..]
             .chunks_exact(2)
@@ -524,7 +540,7 @@ fn read_text(path: &Path) -> String {
     let text = match bytes.get(..2) {
         Some([0xFF, 0xFE]) => utf16(false),
         Some([0xFE, 0xFF]) => utf16(true),
-        _ => String::from_utf8_lossy(&bytes).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
     };
     text.trim_start_matches('\u{FEFF}').to_owned()
 }

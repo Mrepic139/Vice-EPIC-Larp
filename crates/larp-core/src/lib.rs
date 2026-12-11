@@ -6,9 +6,11 @@
 //! * [`logging`]: one tracing setup for all binaries.
 //! * [`runinfo`]: facts about the run that the log's summaries repeat.
 //! * [`pacing`]: the frame rate asked for (`LARP_FRAME_RATE`), one parser.
+//! * [`hold`]: the frame-rate hold's decisions ("Hold my frame rate").
 
 pub mod config;
 pub mod frametimes;
+pub mod hold;
 pub mod i18n;
 pub mod logging;
 pub mod pacing;
