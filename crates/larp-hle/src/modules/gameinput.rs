@@ -405,6 +405,9 @@ impl Packets {
         ACTIVITY.observe(slot, pad, now());
         if pad.pressed() {
             note_input(LastInput::Pad);
+            // Windows counts no pad input toward its display timeout.
+            #[cfg(windows)]
+            super::display::pad_activity();
         }
         if !HOST_PAD_USED.load(Ordering::Relaxed) && pad.pressed() {
             HOST_PAD_USED.store(true, Ordering::Relaxed);
