@@ -582,7 +582,7 @@ pub(crate) fn decode_text(bytes: &[u8]) -> String {
 
 /// An ini's `key = value` lines, without sections, comments or a value's
 /// inline comment; the last line of a key counts.
-fn ini_values(text: &str) -> BTreeMap<String, String> {
+pub(crate) fn ini_values(text: &str) -> BTreeMap<String, String> {
     text.lines()
         .filter_map(|l| {
             let l = l.trim();

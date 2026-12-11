@@ -164,9 +164,42 @@ impl Readings {
     }
 }
 
-fn cpu_name() -> Option<String> {
+pub(crate) fn cpu_name() -> Option<String> {
     sys::text(sys::Hive::Machine, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")
         .map(|s| s.trim().to_owned())
+}
+
+/// This PC's Windows as its registry names it: `Windows 11 24H2, build
+/// 26100.2605`; none off Windows or when it does not say.
+pub fn windows_version() -> Option<String> {
+    // The preview off Windows: a stand-in, said to be one.
+    #[cfg(all(feature = "preview", not(windows)))]
+    return Some("Windows 11 24H2, build 26100.2605 (preview stand-in)".into());
+    #[cfg_attr(all(feature = "preview", not(windows)), allow(unreachable_code))]
+    {
+        const NT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        windows_words(
+            sys::text(sys::Hive::Machine, NT, "DisplayVersion"),
+            sys::text(sys::Hive::Machine, NT, "CurrentBuild"),
+            sys::dword(sys::Hive::Machine, NT, "UBR"),
+        )
+    }
+}
+
+/// Windows in words from its registry values: the release (`24H2`), the
+/// build and its update number. Windows 11 still says 10 in its own name
+/// values: it is known by its build, 22000 and up.
+pub fn windows_words(release: Option<String>, build: Option<String>, update: Option<u32>) -> Option<String> {
+    let build = build.map(|b| b.trim().to_owned()).filter(|b| !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit()))?;
+    let number: u32 = build.parse().ok()?;
+    let name = if number >= 22_000 { "Windows 11" } else { "Windows 10" };
+    let release = release
+        .map(|r| r.trim().to_owned())
+        .filter(|r| !r.is_empty())
+        .map(|r| format!(" {r}"))
+        .unwrap_or_default();
+    let update = update.map(|u| format!(".{u}")).unwrap_or_default();
+    Some(format!("{name}{release}, build {build}{update}"))
 }
 
 fn logical() -> usize {
@@ -519,6 +552,16 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_is_named_by_its_build() {
+        let words = |r: Option<&str>, b: Option<&str>, u| windows_words(r.map(Into::into), b.map(Into::into), u);
+        assert_eq!(words(Some("24H2"), Some("26100"), Some(2605)).as_deref(), Some("Windows 11 24H2, build 26100.2605"));
+        assert_eq!(words(Some("22H2"), Some("19045"), Some(5737)).as_deref(), Some("Windows 10 22H2, build 19045.5737"));
+        assert_eq!(words(None, Some("19041"), None).as_deref(), Some("Windows 10, build 19041"));
+        assert_eq!(words(Some("24H2"), None, Some(1)), None);
+        assert_eq!(words(Some("24H2"), Some("x"), Some(1)), None);
+    }
 
     fn pc(cpu: &str, logical: usize) -> Readings {
         Readings {

@@ -48,6 +48,7 @@ mod saves;
 mod share;
 #[cfg(any(windows, feature = "preview"))]
 mod single;
+mod testpc;
 mod textstyle;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
