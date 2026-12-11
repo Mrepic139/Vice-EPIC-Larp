@@ -7,6 +7,7 @@
 mod anim;
 mod firstrun;
 mod pages;
+mod potato;
 mod profiles;
 mod runspage;
 mod savebanner;
@@ -84,6 +85,8 @@ pub struct App {
     wake: Wake,
     last_phase: Phase,
     confirm_clear: bool,
+    /// Potato mode's two-click switch (`crate::potato::Confirm`).
+    potato_confirm: crate::potato::Confirm,
     close_blocked: bool,
     show_output: bool,
     save_error: Option<String>,
@@ -200,6 +203,16 @@ impl App {
             wake,
             last_phase: Phase::Idle,
             confirm_clear: false,
+            potato_confirm: {
+                #[allow(unused_mut)]
+                let mut c = crate::potato::Confirm::default();
+                // The preview can open with the first click made, for screenshots.
+                #[cfg(feature = "preview")]
+                if std::env::var("LARPCITY_PREVIEW_POTATO").as_deref() == Ok("asked") {
+                    c.click();
+                }
+                c
+            },
             close_blocked: false,
             show_output: false,
             save_error: None,
@@ -632,6 +645,7 @@ impl App {
             self.page = page;
             self.page_since = ctx.input(|i| i.time);
             self.confirm_clear = false;
+            self.potato_confirm.cancel();
             if page == Page::Runs {
                 // A play.log put in place by hand (or another launcher's run).
                 self.read_card_times();
@@ -764,6 +778,7 @@ impl App {
         }
         if pressed(ctx, Modifiers::NONE, Key::Escape) {
             self.confirm_clear = false;
+            self.potato_confirm.cancel();
         }
     }
 
@@ -778,6 +793,11 @@ impl App {
     fn pick_recommended(&mut self) -> bool {
         let Some(card) = &self.card else { return false };
         let s = &mut self.settings;
+        // The picks replace potato mode's: the player's own values come
+        // back first, so nothing of it is left behind half on.
+        if s.potato {
+            crate::potato::undo(s);
+        }
         s.console = String::new();
         s.upscaler = card.recommended_upscaler().into();
         s.upscaler_scale = if card.vram_mb >= gpu::SERIES_X_FROM_MB {

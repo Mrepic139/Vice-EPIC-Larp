@@ -163,6 +163,12 @@ pub struct Settings {
     /// change at once). A launcher setting only: nothing is passed to the
     /// game. Off by default.
     pub reduce_motion: bool,
+    /// Potato mode (`crate::potato`): smooth over sharp for a weak PC. Off
+    /// by default; the page turns it on in two clicks.
+    pub potato: bool,
+    /// The player's own values potato mode changed, `key:value` apart by
+    /// `|`, put back when it is turned off (empty while it is off).
+    pub potato_backup: String,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -219,6 +225,8 @@ impl Default for Settings {
             card_times: false,
             backup_saves: true,
             reduce_motion: false,
+            potato: false,
+            potato_backup: String::new(),
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -322,6 +330,8 @@ impl Settings {
                 "card_times" => toggle(&mut s.card_times),
                 "backup_saves" => toggle(&mut s.backup_saves),
                 "reduce_motion" => toggle(&mut s.reduce_motion),
+                "potato" => toggle(&mut s.potato),
+                "potato_backup" => s.potato_backup = value.to_owned(),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -389,6 +399,10 @@ impl Settings {
         put("card_times", flag(self.card_times));
         put("backup_saves", flag(self.backup_saves));
         put("reduce_motion", flag(self.reduce_motion));
+        put("potato", flag(self.potato));
+        if !self.potato_backup.is_empty() {
+            put("potato_backup", &self.potato_backup);
+        }
         for line in self
             .extra_env
             .lines()
@@ -529,6 +543,11 @@ impl Settings {
         // work, in play.log (the launcher turns it off when the run ends).
         if self.card_times {
             set("LARP_CARD_TIMES", "1");
+        }
+        // Potato mode: streamed textures two levels coarser, the game's own
+        // variable (the F10 menu's Texture detail).
+        if self.potato {
+            set("LARP_TEXTURE_DETAIL", crate::potato::TEXTURE_DETAIL);
         }
         match self.controls.as_str() {
             "kbm" => {

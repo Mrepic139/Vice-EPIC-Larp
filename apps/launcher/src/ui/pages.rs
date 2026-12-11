@@ -903,6 +903,8 @@ impl App {
             "\"F10 menu decides\" keeps what you set in game; anything else wins over it at every start.",
         );
 
+        self.potato_card(ui);
+
         card(ui, Icon::Display, "Display", |ui| {
             setting(
                 ui,

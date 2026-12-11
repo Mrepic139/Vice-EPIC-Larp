@@ -122,6 +122,20 @@ Also new:
   upscaler your card has, which is FSR 4 (machine learning) on RDNA 4. The
   Graphics page now says which version answered in your last run, read
   from logs\play.log; if an RX 9000 card ran FSR 3, it says what to update.
+- Potato mode (Graphics page, top card): for a card with 4 GB of its own
+  memory and a processor with few cores, smooth over sharp. Off by
+  default, and turning it on takes two clicks: the switch first shows
+  every setting it would change (from -> to), then "Apply potato mode"
+  turns it on. It only ever lowers: Series S console profile, output
+  1664 x 936, FSR at Performance (an upscaler you picked stays), a 30 fps
+  cap with even frame pacing, frame generation off (it takes card memory),
+  shader compilers sized by your processor and memory (Automatic, or Low
+  if you had it), the one-run timing log off, and streamed textures two
+  levels down (the game's LARP_TEXTURE_DETAIL; your own line in Advanced
+  wins). Your values are kept in launcher.ini; turning it off is one click
+  and puts them back, except one you changed since, which stays. No frame
+  rate was measured on a 4 GB card: it is what lowers the load the most
+  with the settings V2 has.
 - First start sets itself up: a "Getting ready" card at the top of the
   Play page runs the steps that used to be separate, and shows each one
   live: finds the game on your drives, finds your saves, picks settings

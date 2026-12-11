@@ -19,6 +19,7 @@ mod migrate;
 mod motion;
 mod profiles;
 mod palette;
+mod potato;
 mod ready;
 mod run;
 mod runs;
