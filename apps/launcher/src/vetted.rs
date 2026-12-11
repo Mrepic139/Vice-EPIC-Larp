@@ -17,8 +17,9 @@
 /// Where a tested mod's files come from when the player turns it on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    /// The Kerosene download (`ready::Fetch::Kerosene`, pinned by SHA-256).
-    Kerosene,
+    /// A download the launcher does itself, pinned by SHA-256
+    /// (`ready::fetch`), into `mods\`.
+    Fetch(crate::ready::Fetch),
     /// Files the zip carries under `extras\` (GG Extras: `extras\GG-Extras.asi`),
     /// copied into `mods\`.
     Extras(&'static [&'static str]),
@@ -69,7 +70,7 @@ pub const VETTED: &[Vetted] = &[
         name: "Kerosene",
         what: "The mod menu and trainer: player, vehicles, weapons, world, teleports. Brings ViceHook, which loads ViceHook plugins.",
         commit: "0.10.1-alpha (larp zip, SHA-256 pinned in ready.rs)",
-        source: Source::Kerosene,
+        source: Source::Fetch(crate::ready::Fetch::Kerosene),
         needs: Needs::Nothing,
         license: "MIT",
         keys: "F3 menu, Home clean mode, F4 ghost, End noclip, F12 first person",
@@ -125,7 +126,7 @@ mod tests {
                         v.name
                     );
                 }
-                Source::Kerosene => {}
+                Source::Fetch(_) => {}
             }
         }
     }
