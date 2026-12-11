@@ -74,7 +74,7 @@ pub const VETTED: &[Vetted] = &[
         needs: Needs::Nothing,
         license: "MIT",
         keys: "F3 menu, Home clean mode, F4 ghost, End noclip, F12 first person",
-        tested: "Release zip pinned by SHA-256 and checked before it is unpacked; its keys moved off LarpCity's F5 to F11; V2's own patches built in CI.",
+        tested: "Release zip pinned by SHA-256 and checked before it is unpacked; its keys moved off LarpCity's F5 to F11; ViceLarp's own patches built in CI.",
     },
     Vetted {
         repo: "",
@@ -86,7 +86,7 @@ pub const VETTED: &[Vetted] = &[
         needs: Needs::Kerosene,
         license: "GPL-3.0-or-later",
         keys: "In Kerosene's menu: Addons > GG Extras; F9 GG Mod",
-        tested: "Written in this repository and built by V2's CI with MSVC from it.",
+        tested: "Written in this repository and built by ViceLarp's CI with MSVC from it.",
     },
     Vetted {
         repo: "iamdopamine/Meritline",
@@ -114,7 +114,7 @@ pub const VETTED: &[Vetted] = &[
         needs: Needs::Nothing,
         license: "GPL-3.0-only",
         keys: "None",
-        tested: "Source read in full at cdeea37, built by V2's CI from it (Rust 1.98.1, MSVC); loads from mods\\ \
+        tested: "Source read in full at cdeea37, built by ViceLarp's CI from it (Rust 1.98.1, MSVC); loads from mods\\ \
                  through larp's mod loader, or ViceHook's when Kerosene is in (checked by reading, not run); \
                  not played by us.",
     },

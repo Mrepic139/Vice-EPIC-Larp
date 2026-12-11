@@ -319,11 +319,6 @@ impl App {
                 ui.allocate_ui_with_layout(vec2(left_w, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.set_width(left_w);
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.label(caps_job(
-                        "Mod library  ·  from GitHub",
-                        display_strong(11.0),
-                        ACCENT,
-                    ));
                     ui.add(
                         Label::new(RichText::new(title).font(display_light(46.0)).color(TEXT))
                             .wrap(),
@@ -366,7 +361,7 @@ impl App {
         let entries = &self.modlib.entries;
         section(
             ui,
-            "Checked by V2",
+            "Checked by ViceLarp",
             |ui| {
                 ui.label(
                     RichText::new(format!("{} mods", shelf.len()))
@@ -539,8 +534,8 @@ impl App {
             Do::Refresh => self.modlib.refresh(self.wake.clone()),
             Do::Open(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
             Do::Copy(url) => {
+                // The button says "Copied" in place.
                 ctx.copy_text(url);
-                self.toast(ctx, Icon::Check, GOOD, "Link copied");
             }
             Do::Switch(v, on) => {
                 let mut failed = None;
@@ -685,7 +680,6 @@ fn section(
     trailing: impl FnOnce(&mut egui::Ui),
     add: impl FnOnce(&mut egui::Ui),
 ) {
-    let number = anim::next_section(ui.ctx());
     anim::entering(ui, |ui, t| {
         let full = ui.available_width();
         let top = ui.cursor().top();
@@ -694,7 +688,6 @@ fn section(
         ui.add_space(18.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            ui.label(caps_job(&format!("{number:02}"), display(10.5), FAINT));
             ui.label(caps_job(title, display_strong(13.0), TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), trailing);
         });
@@ -924,7 +917,7 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>) -> Option<D
     );
     actions_ui.spacing_mut().item_spacing.x = 8.0;
     if let Some(url) = &row.url {
-        if button(&mut actions_ui, None, "Copy link", false, true)
+        if super::widgets::copy_button(&mut actions_ui, "Copy link", false, true)
             .on_hover_text(url.as_str())
             .clicked()
         {

@@ -85,9 +85,9 @@ pub fn at_start(settings: &Settings, layout: &Layout) -> Option<String> {
         return None;
     }
     Some(match write(&path, &settings.text, true) {
-        Ok(true) => format!("V2's text (font, size, digits, shadow) written to {}", path.display()),
+        Ok(true) => format!("ViceLarp's text (font, size, digits, shadow) written to {}", path.display()),
         Ok(false) => return None,
-        Err(e) => format!("V2's text not written to {}: {e}", path.display()),
+        Err(e) => format!("ViceLarp's text not written to {}: {e}", path.display()),
     })
 }
 

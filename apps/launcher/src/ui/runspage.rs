@@ -388,7 +388,7 @@ impl App {
             "Compare runs",
             |ui| {
                 let any = latest.is_some() || found.is_some();
-                if button(ui, None, "Copy report", true, any)
+                if super::widgets::copy_button(ui, "Copy report", true, any)
                     .on_hover_text(
                         "The two runs compared here, the switches that differ and where the frame time goes, \
                          as plain text to paste in a message",

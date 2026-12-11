@@ -13,6 +13,11 @@
 - The launcher is ViceLarp now: its own name and logo (a neon V over a
   synthwave sunset) on the exe, the taskbar and your shortcuts. Your settings come with it; an old
   LarpCity.exe beside it becomes LarpCity.exe.old.
+- The launcher moves with you: a page slides in from the side of the tab
+  you pick while the underline stretches across to it, copy buttons say
+  "Copied" in place, and the logo and name come in once as it opens.
+  Section numbers and labels that said nothing are gone. Reduce motion
+  (Tools) still turns all of it off.
 - Updates in one click: put a newer ViceLarp zip in Downloads and this card
   offers it (or Tools -> Updates). Every file is checked first, swapped
   only while the game is closed and all put back if one cannot be; then

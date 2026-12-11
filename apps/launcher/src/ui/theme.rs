@@ -347,6 +347,11 @@ impl Tween {
         self.start = f64::NEG_INFINITY;
     }
 
+    /// Where it is going.
+    pub fn target(&self) -> f32 {
+        self.to
+    }
+
     pub fn moving(&self, now: f64) -> bool {
         self.secs > 0.0 && ((now - self.start) as f32) < self.secs
     }

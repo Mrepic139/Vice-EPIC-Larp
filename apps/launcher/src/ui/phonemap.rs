@@ -9,7 +9,7 @@ use eframe::egui::{self, Align, Color32, Layout, Rect, RichText, Sense, pos2, ve
 use super::App;
 use super::theme::*;
 use super::widgets::{
-    self, Icon, bad_line, button, callout, card, divider, ok_line, setting, toggle,
+    self, Icon, bad_line, callout, card, divider, ok_line, setting, toggle,
 };
 use crate::fmt;
 use crate::modman;
@@ -138,7 +138,7 @@ fn phone_status(ui: &mut egui::Ui, status: &Status) {
                 );
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    if button(ui, None, "Copy link", false, true).clicked() {
+                    if widgets::copy_button(ui, "Copy link", false, true).clicked() {
                         ui.ctx().copy_text(link.clone());
                     }
                 });

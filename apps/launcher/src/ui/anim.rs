@@ -16,8 +16,9 @@ struct State {
     page_since: f64,
     /// Rows and sections drawn so far this frame, for the stagger.
     next: usize,
-    /// Sections drawn so far this frame, for their numbers.
-    section: usize,
+    /// Which way the page came: 1 from a tab to the right of the last
+    /// one, -1 from the left, 0 when it did not travel (the first page).
+    travel: f32,
 }
 
 impl Default for State {
@@ -27,7 +28,7 @@ impl Default for State {
             ambient: true,
             page_since: f64::NEG_INFINITY,
             next: 0,
-            section: 0,
+            travel: 0.0,
         }
     }
 }
@@ -78,13 +79,29 @@ pub fn secs(ctx: &Context, secs: f32) -> f32 {
 }
 
 /// Starts drawing the page that opened at `since`: its rows and sections
-/// are counted from here, for the stagger and the section numbers.
-pub fn begin_page(ctx: &Context, since: f64) {
+/// are counted from here, for the stagger. `travel` is which way it came
+/// (1 from the right, -1 from the left, 0 not at all).
+pub fn begin_page(ctx: &Context, since: f64, travel: f32) {
     let mut s = state(ctx);
     s.page_since = since;
     s.next = 0;
-    s.section = 0;
+    s.travel = travel;
     put(ctx, s);
+}
+
+/// How far (in points) the page on show is still off to the side it came
+/// from: it slides in the way the tabs were walked, so the next page comes
+/// from the right and the one before from the left.
+pub fn page_slide(ctx: &Context) -> f32 {
+    let s = state(ctx);
+    if s.travel == 0.0 || s.reduced {
+        return 0.0;
+    }
+    let t = motion::ease_out_expo(motion::progress(page_age(ctx), motion::SLOW));
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    s.travel * motion::SLIDE * (1.0 - t)
 }
 
 /// Seconds since the page on show opened.
@@ -104,14 +121,6 @@ pub fn enter(ctx: &Context) -> f32 {
         ctx.request_repaint();
     }
     t
-}
-
-/// The number of the page's next section: 1, 2, ...
-pub fn next_section(ctx: &Context) -> usize {
-    let mut s = state(ctx);
-    s.section += 1;
-    put(ctx, s);
-    s.section
 }
 
 /// 0 to 1 over `secs`, `delay` seconds after the page opened, eased out:
@@ -224,7 +233,8 @@ pub fn figure(ctx: &Context, id: Id, target: &str) -> String {
 /// takes does not move, so what follows does not jump.
 pub fn entering<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, f32) -> R) -> R {
     let t = enter(ui.ctx());
-    let rise = (1.0 - t) * motion::RISE;
+    // A page sliding in from the side does not also rise: one movement.
+    let rise = if state(ui.ctx()).travel == 0.0 { (1.0 - t) * motion::RISE } else { 0.0 };
     if rise > 0.0 {
         ui.add_space(rise);
     }

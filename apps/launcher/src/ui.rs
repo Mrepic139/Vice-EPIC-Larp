@@ -94,6 +94,8 @@ pub struct App {
     refresh_hz: Option<u32>,
     page: Page,
     page_since: f64,
+    /// Which way the last page change went along the tabs (`anim::begin_page`).
+    page_travel: f32,
     game: Arc<Game>,
     tool: Arc<Tool>,
     wake: Wake,
@@ -234,6 +236,7 @@ impl App {
             refresh_hz,
             page,
             page_since: 0.0,
+            page_travel: 0.0,
             game: Arc::new(Game::default()),
             tool: Arc::new(Tool::default()),
             wake,
@@ -733,6 +736,8 @@ impl App {
 
     fn go(&mut self, page: Page, ctx: &egui::Context) {
         if self.page != page {
+            let at = |p: Page| PAGES.iter().position(|q| q.0 == p).unwrap_or(0) as f32;
+            self.page_travel = (at(page) - at(self.page)).signum();
             self.page = page;
             self.page_since = ctx.input(|i| i.time);
             self.confirm_clear = false;
@@ -998,7 +1003,8 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
-                anim::begin_page(ui.ctx(), self.page_since);
+                anim::begin_page(ui.ctx(), self.page_since, self.page_travel);
+                let slide = anim::page_slide(ui.ctx());
                 egui::ScrollArea::vertical()
                     .id_salt(("page", self.page as u8))
                     .auto_shrink(false)
@@ -1011,7 +1017,7 @@ impl eframe::App for App {
                         ui.add_space(34.0);
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            ui.add_space(side);
+                            ui.add_space((side + slide).max(0.0));
                             ui.allocate_ui_with_layout(
                                 vec2(width, 0.0),
                                 egui::Layout::top_down(egui::Align::Min),
@@ -1081,25 +1087,56 @@ impl App {
             HAIRLINE,
         );
 
-        // The mark: the icon itself (`crate::icon_art`), and the name.
+        // The mark: the icon itself (`crate::icon_art`), and the name. The
+        // window's one entrance: the mark comes up as the window opens and
+        // the name slides out from behind it.
+        // Its clock counts frames' time, at most a 30th of a second each, so
+        // a slow first frame (fonts loading) cannot skip it.
+        let age = if anim::reduced(&ctx) {
+            9.0
+        } else {
+            let dt = ctx.input(|i| i.unstable_dt).min(1.0 / 30.0);
+            ctx.data_mut(|d| {
+                let age = d.get_temp_mut_or_insert_with(Id::unique("brand-age"), || 0.0f32);
+                if *age < 1.0 {
+                    *age += dt;
+                }
+                *age
+            })
+        };
+        if age < 1.0 {
+            ctx.request_repaint();
+        }
+        let pop = motion::overshoot(motion::progress(age, 0.5));
         let mark = Rect::from_center_size(pos2(bar.left() + 14.0, cy), vec2(30.0, 30.0));
-        p.image(logo(ui.ctx()).id(), mark, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        p.image(
+            logo(&ctx).id(),
+            theme::scaled(mark, 0.6 + 0.4 * pop),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE.gamma_multiply(motion::progress(age, 0.25)),
+        );
+        let out = motion::ease_out(motion::progress(age - 0.3, 0.55));
+        let name = p.with_clip_rect(Rect::from_min_max(
+            pos2(mark.right() + 2.0, full.top()),
+            pos2(full.right(), full.bottom()),
+        ));
+        let slide = -18.0 * (1.0 - out);
         // ViceLarp: "Vice" in the text's colour, "Larp" in the logo's pink.
         let word = widgets::paint_caps(
-            &p,
-            pos2(mark.right() + 9.0, cy),
+            &name,
+            pos2(mark.right() + 9.0 + slide, cy),
             Align2::LEFT_CENTER,
             "Vice",
             15.0,
-            TEXT,
+            TEXT.gamma_multiply(out),
         );
         let v2 = widgets::paint_caps(
-            &p,
+            &name,
             pos2(word.right() + 1.0, cy),
             Align2::LEFT_CENTER,
             "Larp",
             15.0,
-            LOGO_PINK,
+            LOGO_PINK.gamma_multiply(out),
         );
         ui.interact(word.union(v2), Id::unique("wordmark"), Sense::hover())
             .on_hover_text(format!("ViceLarp, launcher {}", crate::VERSION));
@@ -1122,19 +1159,11 @@ impl App {
         }
         let tabs_end = x;
         let picked = PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0);
-        let l = widgets::glide_with(
+        let (l, r) = widgets::span(
             &ctx,
-            Id::unique("nav-l"),
+            Id::unique("nav"),
             tabs[picked].left() + pad,
-            motion::MOVE,
-            motion::ease_in_out,
-        );
-        let r = widgets::glide_with(
-            &ctx,
-            Id::unique("nav-r"),
             tabs[picked].right() - pad,
-            motion::MOVE,
-            motion::ease_in_out,
         );
         p.rect_filled(
             Rect::from_min_max(pos2(l, full.bottom() - 2.0), pos2(r, full.bottom())),

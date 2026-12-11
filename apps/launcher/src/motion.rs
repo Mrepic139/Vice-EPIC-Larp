@@ -19,6 +19,14 @@ pub const STAGGER: f32 = 0.024;
 pub const STAGGER_ROWS: usize = 14;
 /// How far (in points) a page's content rises as it comes in.
 pub const RISE: f32 = 10.0;
+/// How far (in points) a page comes in from the side of the tab picked.
+pub const SLIDE: f32 = 26.0;
+/// An indicator gliding to a new tab: its front edge takes this share of
+/// the move's time and its back edge [`TRAIL`], so it stretches toward the
+/// pick and settles there.
+pub const LEAD: f32 = 0.72;
+/// The back edge's share (see [`LEAD`]).
+pub const TRAIL: f32 = 1.3;
 
 /// `secs`, or none when motion is reduced.
 pub fn duration(secs: f32, reduced: bool) -> f32 {

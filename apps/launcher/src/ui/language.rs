@@ -38,8 +38,8 @@ const LATIN: &str = "ViceLarp · 120 fps";
 /// Arabic, in Arabic.
 const ARABIC: &str = "العربية";
 /// What Arabic covers, in both languages: one line each.
-const NOTE: &str = "The game's own subtitles use the game's languages; Arabic covers V2's menus and panels.";
-const NOTE_AR: &str = "تظهر ترجمات اللعبة نفسها بلغات اللعبة؛ أما العربية فتشمل قوائم V2 ولوحاته.";
+const NOTE: &str = "The game's own subtitles use the game's languages; Arabic covers ViceLarp's menus and panels.";
+const NOTE_AR: &str = "تظهر ترجمات اللعبة نفسها بلغات اللعبة؛ أما العربية فتشمل قوائم ViceLarp ولوحاته.";
 /// The live example: rows of the F10 menu as they read in Arabic.
 const ROWS: [(&str, &str); 3] =
     [("حد معدل الإطارات", "120 fps"), ("توليد الإطارات", "FSR 3.1 · 2x"), ("الدقة", "2560x1440")];
@@ -66,7 +66,7 @@ impl App {
         header(
             ui,
             "Language",
-            "The language and the font of V2's menus and panels in game. Changes here take effect at the next start; F10 changes them in game at once.",
+            "The language and the font of ViceLarp's menus and panels in game. Changes here take effect at the next start; F10 changes them in game at once.",
         );
         card(ui, Icon::Globe, "Language", |ui| self.language_choice(ui));
         let mut back_to_default = false;
@@ -119,7 +119,7 @@ impl App {
         if lang.is_empty() {
             ui.add(
                 Label::new(
-                    RichText::new("Until one is picked here, V2 follows the F10 menu's language, then Windows' (never Arabic unless picked).")
+                    RichText::new("Until one is picked here, ViceLarp follows the F10 menu's language, then Windows' (never Arabic unless picked).")
                         .size(12.5)
                         .color(WEAK),
                 )
@@ -127,7 +127,7 @@ impl App {
             );
         }
         divider(ui);
-        setting(ui, "More languages", "The other languages V2's menus come in.", |ui| {
+        setting(ui, "More languages", "The other languages ViceLarp's menus come in.", |ui| {
             combo(ui, "language-more", &mut self.settings.language, config::LANGUAGES, COMBO_W);
         });
         divider(ui);
@@ -143,7 +143,7 @@ impl App {
         ui.add(
             Label::new(
                 RichText::new(if picked.is_none() && !arabic {
-                    "Each family has Arabic and Latin letters. None is picked: Arabic is drawn in Cairo, and English keeps V2's own look."
+                    "Each family has Arabic and Latin letters. None is picked: Arabic is drawn in Cairo, and English keeps ViceLarp's own look."
                 } else {
                     "Each family has Arabic and Latin letters. The one picked is used in every language."
                 })

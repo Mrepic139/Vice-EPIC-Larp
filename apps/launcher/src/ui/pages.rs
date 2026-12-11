@@ -555,7 +555,7 @@ impl App {
             setting(
                 ui,
                 "Frame-rate cap",
-                "Above 60 drives V2's faster frame clock.",
+                "Above 60 drives ViceLarp's faster frame clock.",
                 |ui| {
                     combo(
                         ui,
@@ -648,11 +648,6 @@ impl App {
                     |ui| {
                         ui.set_width(left_w);
                         ui.spacing_mut().item_spacing.y = 6.0;
-                        ui.label(widgets::caps_job(
-                            "ViceLarp  ·  AMD edition",
-                            display_strong(11.0),
-                            ACCENT,
-                        ));
                         ui.add(
                             egui::Label::new(
                                 RichText::new(title).font(display_light(46.0)).color(TEXT),
@@ -1023,7 +1018,7 @@ impl App {
                     ui,
                     Icon::Warn,
                     WARN,
-                    "Above 60 is past what the game was made for. V2's frame clock and display modes follow the cap; if physics or animation act up, go back to 60. Frame generation on top smooths motion further (FSR makes 2x; MVFG up to 6x).",
+                    "Above 60 is past what the game was made for. ViceLarp's frame clock and display modes follow the cap; if physics or animation act up, go back to 60. Frame generation on top smooths motion further (FSR makes 2x; MVFG up to 6x).",
                 );
             }
             divider(ui);
@@ -1574,7 +1569,7 @@ impl App {
         self.discord_card(ui);
 
         card(ui, Icon::Globe, "Advanced", |ui| {
-            setting(ui, "Language", "V2's menus and panels; the game's own text keeps its languages. Fonts: the Language page.", |ui| {
+            setting(ui, "Language", "ViceLarp's menus and panels; the game's own text keeps its languages. Fonts: the Language page.", |ui| {
                 combo(
                     ui,
                     "language",
@@ -1676,7 +1671,7 @@ impl App {
             "About",
             "ViceLarp: LarpCity, tuned for AMD Radeon, with this launcher and the GG Engine menu.",
         );
-        card(ui, Icon::Spark, "What V2 adds", |ui| {
+        card(ui, Icon::Spark, "What ViceLarp adds", |ui| {
             for (i, (title, line)) in [
                 (
                     "RX 9000 (RDNA 4) support",
@@ -1728,7 +1723,7 @@ impl App {
             for (who, what, url) in [
                 (
                     "LarpCity",
-                    "the compatibility layer V2 is built on, and its contributors",
+                    "the compatibility layer ViceLarp is built on, and its contributors",
                     "https://github.com/larpcity/larp",
                 ),
                 (

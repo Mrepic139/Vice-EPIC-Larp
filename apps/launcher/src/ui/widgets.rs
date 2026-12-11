@@ -47,6 +47,45 @@ pub fn glide_with(
     value
 }
 
+#[derive(Clone)]
+struct Span {
+    left: Tween,
+    right: Tween,
+    rightward: bool,
+}
+
+/// A span (an indicator under a tab or an option) gliding to
+/// `left..right`: the edge in front leads and the one behind follows
+/// (`motion::LEAD`, `motion::TRAIL`), so it stretches toward the pick and
+/// settles there.
+pub fn span(ctx: &egui::Context, id: Id, left: f32, right: f32) -> (f32, f32) {
+    let now = ctx.input(|i| i.time);
+    let secs = anim::secs(ctx, motion::MOVE);
+    let (l, r, moving) = ctx.data_mut(|d| {
+        let s = d.get_temp_mut_or_insert_with(id, || Span {
+            left: Tween::eased(left, secs, motion::ease_in_out),
+            right: Tween::eased(right, secs, motion::ease_in_out),
+            rightward: true,
+        });
+        if (left - s.left.target()).abs() > f32::EPSILON {
+            s.rightward = left > s.left.target();
+        }
+        let (lead, trail) = (secs * motion::LEAD, secs * motion::TRAIL);
+        let (l_secs, r_secs) = if s.rightward { (trail, lead) } else { (lead, trail) };
+        s.left.set(left, now, l_secs);
+        s.right.set(right, now, r_secs);
+        (
+            s.left.value(now),
+            s.right.value(now),
+            s.left.moving(now) || s.right.moving(now),
+        )
+    });
+    if moving {
+        ctx.request_repaint();
+    }
+    (l, r)
+}
+
 /// The icons the launcher paints (no font in egui's defaults has them):
 /// thin strokes in one colour. The pages use few of them now; the rest are
 /// kept for code written against them.
@@ -601,20 +640,7 @@ pub fn segmented(
     let picked = options.iter().position(|o| o.0 == value.as_str());
     let base = Id::unique(("segmented", id));
     if let Some(i) = picked {
-        let left = glide_with(
-            &ctx,
-            base.with("l"),
-            slots[i].left(),
-            motion::MOVE,
-            motion::ease_in_out,
-        );
-        let right = glide_with(
-            &ctx,
-            base.with("r"),
-            slots[i].right(),
-            motion::MOVE,
-            motion::ease_in_out,
-        );
+        let (left, right) = span(&ctx, base.with("span"), slots[i].left(), slots[i].right());
         let sel = Rect::from_x_y_ranges(left..=right, slots[i].y_range());
         p.rect_filled(sel, 2.0, RAISED);
         p.rect_filled(
@@ -791,7 +817,6 @@ pub fn card_with(
     trailing: impl FnOnce(&mut Ui),
     add: impl FnOnce(&mut Ui),
 ) {
-    let number = anim::next_section(ui.ctx());
     anim::entering(ui, |ui, t| {
         let full = ui.available_width();
         let top = ui.cursor().top();
@@ -799,7 +824,6 @@ pub fn card_with(
         theme::rule(ui.painter(), left, left + full, top, t, HAIRLINE);
         ui.add_space(18.0);
         let head = |ui: &mut Ui| {
-            ui.label(caps_job(&format!("{number:02}"), display(10.5), FAINT));
             ui.add(Label::new(caps_job(title, display_strong(13.0), TEXT)).wrap());
         };
         if full >= TWO_COLUMNS_FROM {
@@ -1053,12 +1077,63 @@ pub fn button(
     primary: bool,
     enabled: bool,
 ) -> Response {
+    button_with(ui, icon, text, primary, enabled, false)
+}
+
+/// A button that copies: once clicked its words turn over to a tick and
+/// "Copied" for a moment, in place, then back. The caller copies.
+pub fn copy_button(ui: &mut Ui, text: &str, primary: bool, enabled: bool) -> Response {
+    button_with(ui, None, text, primary, enabled, true)
+}
+
+/// How long "Copied" stays on a copy button.
+const COPIED_SECS: f64 = 1.4;
+
+/// How far a copy button has turned to "Copied", 0 to 1: in quickly after
+/// the click, held, then back.
+fn copied(ui: &Ui, response: &Response) -> f32 {
+    let ctx = ui.ctx();
+    let id = response.id.with("copied");
+    let now = anim::now(ctx);
+    if response.clicked() {
+        ctx.data_mut(|d| d.insert_temp(id, now));
+    }
+    let Some(at) = ctx.data(|d| d.get_temp::<f64>(id)) else {
+        return 0.0;
+    };
+    let age = (now - at) as f32;
+    let turn = anim::secs(ctx, motion::QUICK);
+    let hold = COPIED_SECS as f32;
+    if age >= hold + turn {
+        ctx.data_mut(|d| d.remove::<f64>(id));
+        return 0.0;
+    }
+    ctx.request_repaint();
+    let t = if age < hold {
+        motion::progress(age, turn)
+    } else {
+        1.0 - motion::progress(age - hold, turn)
+    };
+    motion::ease_out(t)
+}
+
+fn button_with(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    text: &str,
+    primary: bool,
+    enabled: bool,
+    copies: bool,
+) -> Response {
     let font = semibold(13.0);
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font.clone(), TEXT);
+    let done = copies.then(|| ui.painter().layout_no_wrap("Copied".to_owned(), font.clone(), TEXT));
     let opens = matches!(icon, Some(Icon::Folder | Icon::Log));
-    let w = galley.size().x + 28.0 + if opens { 14.0 } else { 0.0 };
+    // Wide enough for either label, so the row beside it never jumps.
+    let words = done.as_ref().map_or(galley.size().x, |d| galley.size().x.max(d.size().x + 16.0));
+    let w = words + 28.0 + if opens { 14.0 } else { 0.0 };
     let sense = if enabled {
         Sense::click()
     } else {
@@ -1066,6 +1141,7 @@ pub fn button(
     };
     let (rect, response) = ui.allocate_exact_size(vec2(w, 30.0), sense);
     let (hover, press) = touch(ui, &response, enabled);
+    let turned = if copies { copied(ui, &response) } else { 0.0 };
     if ui.is_rect_visible(rect) {
         let r = theme::scaled(rect.translate(vec2(0.0, -hover)), 1.0 - 0.02 * press);
         let p = ui.painter();
@@ -1100,8 +1176,31 @@ pub fn button(
                 ACCENT,
             );
         }
-        let text_pos = pos2(r.left() + 14.0, r.center().y - galley.size().y / 2.0);
-        p.galley_with_override_text_color(text_pos, galley.clone(), fg);
+        let text_pos = pos2(
+            r.center().x - galley.size().x / 2.0 - if opens { 7.0 } else { 0.0 },
+            r.center().y - galley.size().y / 2.0,
+        );
+        if turned < 1.0 {
+            // The words leave upward as "Copied" comes up from below.
+            p.galley_with_override_text_color(
+                text_pos - vec2(0.0, 7.0 * turned),
+                galley.clone(),
+                fg.gamma_multiply(1.0 - turned),
+            );
+        }
+        if let (Some(done), true) = (&done, turned > 0.0) {
+            let lift = 7.0 * (1.0 - turned);
+            let width = done.size().x + 16.0;
+            let left = r.center().x - width / 2.0;
+            let c = pos2(left + 5.0, r.center().y + lift);
+            let tick = Stroke::new(1.6, GOOD.gamma_multiply(turned));
+            p.line(vec![c + vec2(-4.0, 0.0), c + vec2(-1.2, 3.0), c + vec2(4.5, -3.5)], tick);
+            p.galley_with_override_text_color(
+                pos2(left + 16.0, r.center().y - done.size().y / 2.0 + lift),
+                done.clone(),
+                GOOD.gamma_multiply(turned),
+            );
+        }
         if opens {
             let c = pos2(r.right() - 15.0, r.center().y);
             let s = Stroke::new(1.2, fg.gamma_multiply(0.75));

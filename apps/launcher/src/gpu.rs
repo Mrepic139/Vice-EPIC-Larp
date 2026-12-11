@@ -72,7 +72,7 @@ impl Card {
             AMD => {
                 if self.amd_generation() == Some("RDNA 4") {
                     notes.push(
-                        "RX 9000 series: V2 carries the larp-amd fixes for this card (split joins, tile maps after copies, released render targets). FSR 4 upscaling and FSR frame generation are the best fit."
+                        "RX 9000 series: ViceLarp carries the larp-amd fixes for this card (split joins, tile maps after copies, released render targets). FSR 4 upscaling and FSR frame generation are the best fit."
                             .into(),
                     );
                 } else {
