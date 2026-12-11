@@ -271,8 +271,26 @@ pub fn now_stamp() -> String {
     )
 }
 
+/// How a start is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// With the player's settings.
+    Normal,
+    /// Safe mode, for this one start: every mod off and plain graphics
+    /// (`Settings::safe_environment`), and nothing written that outlasts the
+    /// run: not `launcher.ini` (the window keeps nothing of it), not the F10
+    /// menu's file (no text style, no console picked by the card), not
+    /// Quick Resume's switch. The save backups are made as always.
+    Safe,
+}
+
 /// Starts the game on a thread of its own and returns at once.
 pub fn start(game: Arc<Game>, layout: Layout, settings: Settings, wake: Wake) {
+    start_as(game, layout, settings, Mode::Normal, wake);
+}
+
+/// [`start`], in `mode`.
+pub fn start_as(game: Arc<Game>, layout: Layout, settings: Settings, mode: Mode, wake: Wake) {
     if game.phase().busy() {
         return;
     }
@@ -281,7 +299,7 @@ pub fn start(game: Arc<Game>, layout: Layout, settings: Settings, wake: Wake) {
     *lock(&game.stop) = false;
     game.set(Phase::Preparing, &wake);
     std::thread::spawn(move || {
-        let result = run(&game, &layout, &settings, &wake);
+        let result = run(&game, &layout, &settings, mode, &wake);
         if let Err(e) = result {
             game.push(format!("[launcher] {e}"));
             game.set(Phase::Failed(e), &wake);
@@ -289,7 +307,16 @@ pub fn start(game: Arc<Game>, layout: Layout, settings: Settings, wake: Wake) {
     });
 }
 
-fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> Result<(), String> {
+fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake: &Wake) -> Result<(), String> {
+    let safe = mode == Mode::Safe;
+    let env = if safe { settings.safe_environment(layout) } else { settings.environment(layout) };
+    let plain;
+    let settings = if safe {
+        plain = settings.safe_mode();
+        &plain
+    } else {
+        settings
+    };
     let exe = settings
         .game_exe()
         .ok_or("Pick the game folder first (Play page).")?;
@@ -308,11 +335,17 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     for dir in ["cache", "data", "logs", "mods"] {
         let _ = std::fs::create_dir_all(layout.root.join(dir));
     }
-    let env = settings.environment(layout);
     game.push(format!(
         "[launcher] ViceLarp launcher {}",
         crate::VERSION
     ));
+    if safe {
+        game.push(
+            "[launcher] safe mode, this start only: every mod off, frame generation and the upscaler off, \
+             60 fps, no HDR, your other graphics choices and extra variables left out; nothing is saved"
+                .into(),
+        );
+    }
     game.push(format!("[launcher] game: {}", exe.display()));
     for (k, v) in &env {
         game.push(format!("[launcher] {k}={v}"));
@@ -329,12 +362,13 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
         game.set(Phase::Idle, wake);
         return Ok(());
     }
-    // Before the setup below, which may make the menu's file.
-    if let Some(done) = crate::textstyle::at_start(settings, layout) {
+    // Before the setup below, which may make the menu's file. Safe mode
+    // writes neither: the menu's file stays as it is.
+    if !safe && let Some(done) = crate::textstyle::at_start(settings, layout) {
         game.push(format!("[launcher] {done}"));
     }
 
-    if settings.console.is_empty() {
+    if settings.console.is_empty() && !safe {
         // As Play.cmd: the card picks the console once; a choice made since
         // in F10 (or by an earlier setup) stays.
         let args: Vec<OsString> = vec![
@@ -395,7 +429,10 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     *lock(&game.log) = Some(log_path.clone());
     game.push(format!("[launcher] log: {}", log_path.display()));
 
-    let _ = crate::quickresume::write_flag(crate::quickresume::offered());
+    // GG Extras reads it; in safe mode no mod loads, and nothing is written.
+    if !safe {
+        let _ = crate::quickresume::write_flag(crate::quickresume::offered());
+    }
     // A plan left switched by a launcher that ended mid-run goes back first.
     for line in [
         crate::pccheck::after_play(&layout.root),

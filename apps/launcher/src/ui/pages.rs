@@ -432,16 +432,33 @@ impl App {
     /// After a run that ended badly or did not start: what happened, with
     /// the logs and the game's output a click away.
     fn ended_notice(&mut self, ui: &mut egui::Ui) {
+        // A round of the mod hunt: its own notice says what happened.
+        if self.run_kind == super::RunKind::Hunt {
+            return;
+        }
+        let safe = self.run_kind == super::RunKind::Safe;
         let (title, body, zip) = match self.game.phase() {
             run::Phase::Ended { code, zip, .. } if code != Some(0) => (
-                "The game ended with an error",
-                match &zip {
-                    Some(z) => format!(
-                        "Its logs are zipped in {}. Its last lines are under Game output below.",
-                        z.display()
-                    ),
-                    None => "Its last lines are under Game output below.".to_owned(),
+                if safe {
+                    "The game ended with an error in safe mode"
+                } else {
+                    "The game ended with an error"
                 },
+                format!(
+                    "{}{}",
+                    if safe {
+                        "Every mod was off, so no mod caused it. "
+                    } else {
+                        ""
+                    },
+                    match &zip {
+                        Some(z) => format!(
+                            "Its logs are zipped in {}. Its last lines are under Game output below.",
+                            z.display()
+                        ),
+                        None => "Its last lines are under Game output below.".to_owned(),
+                    }
+                ),
                 zip,
             ),
             run::Phase::Failed(e) => ("The game could not start", e, None),
@@ -1503,6 +1520,8 @@ impl App {
         let env = self.settings.environment(&self.paths);
         let exe = self.settings.game_exe();
         let busy = self.tool.is_busy();
+        let can_play = self.ready() && !self.game.phase().busy();
+        let mut start_safe = false;
 
         card(ui, Icon::Check, "Check", |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -1556,8 +1575,16 @@ impl App {
                         out + "\nReview the zip for personal information before you share it."
                     });
                 }
+                start_safe = button(ui, Some(Icon::Shield), "Start in safe mode", false, can_play)
+                    .on_hover_text(
+                        "Start once with every mod off and plain graphics (no frame generation, no upscaler, 60 fps, no HDR). Nothing is saved: the next Play is a normal one.",
+                    )
+                    .clicked();
             });
         });
+        if start_safe {
+            self.launch_safe(ui.ctx());
+        }
 
         let cache = self.cache_stats();
         card(ui, Icon::Disk, "Folders and cache", |ui| {
