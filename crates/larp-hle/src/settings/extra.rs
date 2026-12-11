@@ -481,14 +481,21 @@ fn match_first_value(o: &Start, raw: &str) -> Option<usize> {
             "mnk" | "kbm" | "keyboard" => find("keys"),
             _ => None,
         },
-        // As `larp_gpu::ffx::wanted` / `pick` read a pin: an `FSR` or `v` before the number
-        // is passed over and a version names its first parts, so `3` and `3.1.5` are 3.1.
-        // Anything else (the runtime's own words, `4`, a version the card does not offer)
-        // runs the newest the runtime offers.
+        // What runs: once the first context asked, the version the pin took (a 3.1 one,
+        // else the newest: `4`, the runtime's own words, a version the card does not list,
+        // which `larp_gpu::ffx::pick` passes over). Before, the pin as `ffx::wanted` reads
+        // it, an `FSR` or `v` before the number passed over: `3`, `3.1` and a 3.1.x mean 3.1.
         "fsr_version" | "fsr_fg_version" => {
-            let want = lower.strip_prefix("fsr").map_or(lower.as_str(), str::trim_start);
-            let want = want.strip_prefix('v').unwrap_or(want);
-            if want == "3" || want == "3.1" || want.starts_with("3.1.") { find("3.1") } else { find("newest") }
+            let taken = if o.key == "fsr_version" { larp_gpu::fsr::pin_taken() } else { larp_gpu::fsr::fg_pin_taken() };
+            let older = match taken {
+                Some(name) => name.is_some_and(|n| n == "3.1" || n.starts_with("3.1.")),
+                None => {
+                    let want = lower.strip_prefix("fsr").map_or(lower.as_str(), str::trim_start);
+                    let want = want.strip_prefix('v').unwrap_or(want);
+                    want == "3" || want == "3.1" || want.starts_with("3.1.")
+                }
+            };
+            find(if older { "3.1" } else { "newest" })
         }
         "panel_scale" | "panel_opacity" => find(lower.trim_end_matches('%').trim()),
         "panel_corner" => find(&lower.replace('_', "-")),
@@ -1333,7 +1340,8 @@ mod tests {
         assert_eq!(val("sensitivity", "1.0"), Some("1"));
         assert_eq!(val("stream_budget", "4000"), Some("4000"));
 
-        // The FSR version rows show what the runtime runs for the launcher's words and pins.
+        // The FSR version rows show what the runtime runs for the launcher's words and pins
+        // (here before any context: as the pin reads).
         for key in ["fsr_version", "fsr_fg_version"] {
             for newest in ["default", "Newest", "latest", "AUTO", "4", "4.0.2", "FSR 4", "v4.1"] {
                 assert_eq!(val(key, newest), Some("newest"), "{key} {newest}");

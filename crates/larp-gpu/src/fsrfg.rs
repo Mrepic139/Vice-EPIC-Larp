@@ -118,11 +118,20 @@ struct OverrideVersion {
     id: u64,
 }
 
+/// What [`pinned_version`] took, once the first context asked.
+static PINNED: std::sync::OnceLock<Option<(u64, String)>> = std::sync::OnceLock::new();
+
+/// The version the `LARP_FSR_FG_VERSION` pin took, by the runtime's name, once
+/// the first context asked (`Some(None)`: none, the newest runs); `None`
+/// before. For F10's row, which shows what runs.
+pub(crate) fn pin_taken() -> Option<Option<String>> {
+    PINNED.get().map(|pin| pin.as_ref().map(|(_, name)| name.clone()))
+}
+
 /// The version id `LARP_FSR_FG_VERSION` asks for (`3.1`, `4.0`, `3.1.6`: [`ffx::pick`], the
 /// version named, else the newest whose name goes on from it at a dot), if it names one the
 /// card has. `None`: the runtime picks the newest, as without the switch.
 fn pinned_version(library: ffx::Library) -> Option<(u64, String)> {
-    static PINNED: std::sync::OnceLock<Option<(u64, String)>> = std::sync::OnceLock::new();
     PINNED
         .get_or_init(|| {
             let asked = std::env::var("LARP_FSR_FG_VERSION").ok()?.trim().to_owned();

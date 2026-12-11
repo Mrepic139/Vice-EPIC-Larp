@@ -27,8 +27,8 @@
 == 2026-12-11.9 | FSR: ten fixes from a careful review
 [Fixed]
 - F10's FSR version rows now show what really runs when the launcher
-  sets the version: "Newest" for Newest, latest, auto or 4, and "3.1"
-  for 3, 3.1 or 3.1.x. Before, they could show your old menu choice
+  or a variable sets the version: "3.1" only when a 3.1 version was
+  taken, else "Newest". Before, they could show your old menu choice
   while FSR 4 ran.
 - If FSR cannot be made in any version, F10 now says which version
   failed instead of repeating an older line.

@@ -238,6 +238,8 @@ pub fn status() -> String {
         }
         taken => match upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken }) {
             DLSS => said.push(larp_core::i18n::text("status.dlss_answers").to_owned()),
+            // Refused: no "answers" line for a context that was not made.
+            DITTO if crate::fsr::refused_last(crate::ffx::Library::Ditto) => {}
             DITTO => said.push(match crate::fsr::version(crate::ffx::Library::Ditto) {
                 Some(v) => larp_core::i18n::format("status.ditto_version_answers", &[&v]),
                 None => larp_core::i18n::text("status.ditto_answers").to_owned(),

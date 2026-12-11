@@ -670,7 +670,7 @@ try {
             if (-not (Test-Path -LiteralPath $dest)) { Move-Item -LiteralPath (Join-Path $keep $name) -Destination $dest }
         }
         # (The keep folder goes only if all went back: a folder delete that is not recursive.)
-        if ($kept.Count -gt 0) { try { [IO.Directory]::Delete($keep) } catch { } }
+        if (Test-Path -LiteralPath $keep) { try { [IO.Directory]::Delete($keep) } catch { } }
         throw
     }
     if ($kept.Count -gt 0) { Write-Output "  The files there before are kept in $keep" }

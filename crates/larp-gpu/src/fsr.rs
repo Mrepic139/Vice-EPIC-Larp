@@ -203,11 +203,27 @@ fn record_made(library: ffx::Library, made: bool, running: Option<String>, first
     *RUNNING[library as usize].lock().unwrap_or_else(|e| e.into_inner()) = running;
 }
 
+/// What [`pinned_version`] took, once the first context asked.
+static PINNED: OnceLock<Option<(u64, String)>> = OnceLock::new();
+
+/// The version the `LARP_FSR_VERSION` pin took, by the runtime's name, once
+/// the first context asked (`Some(None)`: it named none the card offers, or
+/// none was set, and the runtime picks its newest); `None` before. For F10's
+/// row, which shows what runs, not what was written.
+pub fn pin_taken() -> Option<Option<String>> {
+    PINNED.get().map(|pin| pin.as_ref().map(|(_, name)| name.clone()))
+}
+
+/// As [`pin_taken`], for frame generation's `LARP_FSR_FG_VERSION` pin
+/// (`crate::fsrfg`).
+pub fn fg_pin_taken() -> Option<Option<String>> {
+    crate::fsrfg::pin_taken()
+}
+
 /// The version `LARP_FSR_VERSION` pins (`4`, `3.1`, `3.1.6`: [`ffx::pick`]), if
 /// it names one the card offers; read at the first context. AMD's runtime only:
 /// DittoSR's lists no versions. `None`: the runtime's own pick.
 fn pinned_version(library: ffx::Library) -> Option<(u64, String)> {
-    static PINNED: OnceLock<Option<(u64, String)>> = OnceLock::new();
     if library != ffx::Library::Amd {
         return None;
     }
@@ -356,8 +372,8 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
     };
     let version = title_version(desc);
     let flags = if library == ffx::Library::Amd && without_auto_exposure() { title.flags & !AUTO_EXPOSURE } else { title.flags };
-    // The versions to try, in order ([`ffx::ladder`]): the pinned one, the runtime's own
-    // pick, then each older one it offers. (DittoSR's lists none: its one pick.)
+    // The versions to try, in order ([`ffx::ladder`]): the pinned one, each older one it
+    // offers, then the runtime's own pick and the rest. (DittoSR's lists none: its one pick.)
     let offered = if library == ffx::Library::Amd { ffx::versions(library, ffx::CREATE_UPSCALE) } else { Vec::new() };
     let rungs = ffx::ladder(&offered, pinned_version(library).map(|(id, _)| id));
     // One creation, its chain made anew: the host's backend, the title's version
@@ -442,7 +458,7 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         tracing::warn!(
             refused = %refusals.iter().map(|(v, _)| v.as_str()).collect::<Vec<_>>().join(", "),
             runs = running.as_deref().unwrap_or("?"),
-            "{name}: the upscaler runs an older version: {first} could not be made on this card"
+            "{name}: the upscaler runs another version: {first} could not be made on this card"
         );
     }
     record_made(library, true, running, refusals.into_iter().next().map(|(v, _)| v));
