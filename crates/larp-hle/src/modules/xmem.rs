@@ -645,6 +645,19 @@ fn header_layout(size: usize, align: usize) -> Option<Layout> {
     Layout::from_size_align(size, align).ok()
 }
 
+/// Whether `address` can be a header-prefixed block of [`XMemAllocDefault`]:
+/// those are aligned to 16 bytes at least ([`layout`]) and lie in the
+/// process's user addresses. The title's own FSR 4, when its stored
+/// pipelines are refused (`DeserializeComputePipelineStateX`), frees the
+/// marker `0xFFFFFDEADBEEF` through `XMemFree`; reading a header below it
+/// is an access violation at an address outside the address space, before
+/// [`header_layout`] can look at it.
+fn header_block(address: usize) -> bool {
+    /// The highest user-mode address of a 64-bit Windows process.
+    const USER_TOP: usize = 0x7FFF_FFFE_FFFF;
+    address <= USER_TOP && address.is_multiple_of(1 << 4)
+}
+
 type AllocRoutine = extern "system" fn(usize, u64) -> *mut c_void;
 type FreeRoutine = extern "system" fn(*mut c_void, u64);
 
@@ -753,6 +766,18 @@ pub extern "system" fn XMemFreeDefault(address: *mut c_void, attributes: u64) {
             } else {
                 free();
             }
+            return;
+        }
+        if !header_block(address as usize) {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                tracing::warn!(
+                    address = format_args!("{:#x}", address as usize),
+                    attributes = format_args!("{attributes:#x}"),
+                    "XMemFreeDefault: an address no block of ours has (a marker of the caller's, not memory): \
+                     left alone (said once)"
+                );
+            });
             return;
         }
         let user = address.cast::<u8>();
@@ -2244,6 +2269,24 @@ mod tests {
             (usize::MAX, 16),
         ] {
             assert!(header_layout(size, align).is_none(), "size {size}, align {align}");
+        }
+    }
+
+    /// A marker freed as if it were memory is left alone, its header never
+    /// read; a block of ours is still freed.
+    #[test]
+    fn xmem_free_leaves_an_address_that_is_no_block_alone() {
+        const MARKER: usize = 0x000F_FFFF_DEAD_BEEF;
+        assert!(!header_block(MARKER), "above the user addresses");
+        assert!(!header_block(0x1234_5678_9ABF), "not aligned as a block is");
+        assert!(header_block(0x1234_5678_9AB0));
+        // Reads no header: these faulted before.
+        XMemFreeDefault(MARKER as *mut c_void, 0xa800_4000);
+        XMemFreeDefault(0x1234_5678_9ABF_usize as *mut c_void, 0);
+        for attributes in [0, 5 << ALIGNMENT_SHIFT, 12 << ALIGNMENT_SHIFT] {
+            let block = XMemAllocDefault(100, attributes);
+            assert!(!block.is_null() && header_block(block as usize), "{attributes:#x}");
+            XMemFreeDefault(block, attributes);
         }
     }
 
