@@ -331,7 +331,7 @@ fn bench(out: &mut Out, b: &Bench, others: &[Bench]) {
     out.row("longest freeze", &figure(b.longest_ms, "ms", 1));
     out.row(
         "frames over 50 ms",
-        &b.over_50ms.map_or_else(|| "not in the file".to_owned(), |n| fmt::count(n)),
+        &b.over_50ms.map_or_else(|| "not in the file".to_owned(), fmt::count),
     );
     if let Some(n) = b.shown_frames.or(b.game_frames) {
         out.row("frames measured", &fmt::count(n));
