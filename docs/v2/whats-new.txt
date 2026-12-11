@@ -8,6 +8,22 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-11.4 | Pick your Arabic font, and a Windows check
+[New]
+- Language, Game text: the four Arabic fonts as a list to pick from, each
+  showing its own menu line and subtitle line, taken from the pack's own
+  font picture. The one you pick writes its lines in from the right.
+- Tools, Windows check: Game Mode, background recording and the power
+  plan, each with what it does to the game and an Open button to its
+  Windows Settings page. The launcher only reads them.
+- Play, Power plan: High performance while the game runs, then your own
+  plan back, even if the launcher closed in between. Off by default and
+  not measured on your PC; left alone on X3D Ryzens with two dies, whose
+  V-Cache driver needs Balanced.
+[Better]
+- The ready checks say when Arabic is picked but its pack is missing (with
+  the download), and when this larp.exe was built before Arabic game text.
+
 == 2026-12-11.3 | Arabic in the game
 [New]
 - The game itself in Arabic: the story's subtitles, the menus and the

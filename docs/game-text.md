@@ -36,7 +36,16 @@ The hook sites, what the title passes at each and the pack formats
 ## The download (`apps/launcher/src/ready.rs`, `Fetch::Arabic`)
 
 Release v0.5, its zip pinned by size (19,902,596 bytes) and
-SHA-256. Only `ar_strings_packed.bin`, the four `fonts\ar_font_*.bin` and
-the README are taken, each checked by SHA-256 before it is moved in. The
+SHA-256. Only `ar_strings_packed.bin`, the four `fonts\ar_font_*.bin`, the
+README and `font_preview.png` (the pack's picture of its fonts, which the
+Language page cuts into its font list, `apps/launcher/src/fontpreview.rs`)
+are taken, each checked by SHA-256 before it is moved in. The
 zip's batch file and scripts (which patch and rebuild a port's source) are
 never written: larp reads the pack itself.
+
+## Before the start (`apps/launcher/src/ready.rs`, `gametext.rs`)
+
+The ready checks say when Arabic is picked but the pack is not in
+`arabic\` (with its download), and when `bin\larp.exe` was built before
+game text: such a build does not name the pack's strings file, which the
+launcher looks for once per larp.exe (by its size and time).
