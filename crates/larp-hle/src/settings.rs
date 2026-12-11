@@ -500,6 +500,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::FilmGrain
         | Target::LensFlares
         | Target::WeatherFix
+        | Target::GameTextNames
         | Target::HoldFrameRate => switch_value(&text),
         // Nits, any number of the variable's range (`larp_gpu::hdr`).
         Target::HdrPaperWhite => nits_value(&text, 80.0, 500.0),
@@ -579,6 +580,7 @@ fn env_values(s: &Setting) -> String {
         | Target::FilmGrain
         | Target::LensFlares
         | Target::WeatherFix
+        | Target::GameTextNames
         | Target::HoldFrameRate => "on, off, 1, 0, true, false, yes, no".to_owned(),
         Target::HdrPaperWhite => format!("{}, or a number of nits from 80 to 500", names()),
         Target::HdrPeakNits => format!("{}, or a number of nits from 200 to 10000", names()),
@@ -624,6 +626,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::WeatherFix => crate::weather::set(value.map(|v| v >= 0.5)),
         Target::GameText => crate::gametext::set(value.map_or(0, |v| v as u8)),
+        Target::GameTextNames => crate::gametext::set_names(u8::from(value != Some(0.0))),
         Target::HoldFrameRate => hold::set(value.is_some_and(|v| v >= 0.5)),
         Target::Language => {
             const LANG_TAGS: [&str; 12] =
@@ -695,6 +698,7 @@ fn ours_status(target: Target) -> String {
         Target::RayTracing => larp_gpu::ray_tracing_status(),
         Target::WeatherFix => crate::weather::status(),
         Target::GameText => crate::gametext::status(),
+        Target::GameTextNames => crate::gametext::names_status(),
         Target::HoldFrameRate => hold::status(),
         Target::Language
         | Target::FirstPerson
@@ -1326,6 +1330,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::WeatherFix
             | Target::GameText
+            | Target::GameTextNames
             | Target::HoldFrameRate
             | Target::NvapiCvv
             | Target::RayTracing
@@ -1384,6 +1389,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::WeatherFix
             | Target::GameText
+            | Target::GameTextNames
             | Target::HoldFrameRate
             | Target::NvapiCvv
             | Target::RayTracing

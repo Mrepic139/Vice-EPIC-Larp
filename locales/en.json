@@ -530,6 +530,8 @@
         "setting.weather_fix.label": "Weather fix",
         "setting.game_text.about": "Arabic: the story's subtitles, the menus and the phone in Arabic, from Tetn_5's Arabic pack in the arabic folder (the launcher gets it), in the font you pick. English is the game's own. Game build 1.0.2.1 only; from the next start.",
         "setting.game_text.label": "Game text",
+        "setting.game_text_names.about": "With Arabic game text: on, a subtitle names who speaks, on the right after its first line; off, the line alone.",
+        "setting.game_text_names.label": "Speaker names",
         "setting.world_height_shadow_quality.about": "Quality of the world height-map shadows.",
         "setting.world_height_shadow_quality.label": "Height-map shadow quality",
         "share.cancelled": "Import cancelled.",

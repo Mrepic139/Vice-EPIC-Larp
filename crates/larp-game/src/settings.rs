@@ -89,6 +89,8 @@ pub enum Target {
     /// (`larp_hle::gametext`): 0 the title's English, 1 to 4 Arabic with
     /// one of the pack's fonts.
     GameText,
+    /// Whether an Arabic subtitle names who speaks (`larp_hle::gametext`).
+    GameTextNames,
     /// The frame-rate hold (`larp_hle` `settings::hold`, its decisions
     /// `larp_core::hold`): 0 off, 1 on.
     HoldFrameRate,
@@ -130,6 +132,7 @@ impl Target {
             Target::Fov(_) => Some("the title's own"),
             Target::WeatherFix => Some("off"),
             Target::GameText => Some("english"),
+            Target::GameTextNames => Some("on"),
             Target::HoldFrameRate => Some("off"),
         }
     }
@@ -155,6 +158,7 @@ impl Target {
             | Target::TextureDetail
             | Target::WeatherFix
             | Target::GameText
+            | Target::GameTextNames
             | Target::HoldFrameRate
             | Target::NvapiCvv
             | Target::RayTracing
@@ -707,6 +711,16 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
+        key: "game_text_names",
+        page: Page::Picture,
+        label: "Speaker names",
+        about: "With Arabic game text: on, a subtitle names who speaks, on the right after its first line; off, the line alone.",
+        target: Target::GameTextNames,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "scaling_mode",
         page: Page::Picture,
         label: "Render scale (title's)",
@@ -1007,6 +1021,15 @@ mod game_text_tests {
         assert!(matches!(s.when, When::Start(_)));
         assert!(!s.target.in_block());
         assert_eq!(s.target.layer_default(), Some("english"));
+    }
+
+    #[test]
+    fn speaker_names_are_on_by_default_and_change_at_once() {
+        let s = SETTINGS.iter().find(|s| s.key == "game_text_names").expect("game_text_names is no option");
+        assert_eq!((s.target, s.env), (Target::GameTextNames, None));
+        assert_eq!(s.target.layer_default(), Some("on"));
+        assert!(matches!(s.when, When::Now));
+        assert!(!s.target.in_block());
     }
 }
 

@@ -93,6 +93,8 @@ static WHY: Mutex<String> = Mutex::new(String::new());
 static ACTIVE: OnceLock<Active> = OnceLock::new();
 /// Whether `data.rpf`'s font chunks are swapped (read on every request).
 static FONTS_ON: AtomicBool = AtomicBool::new(false);
+/// Whether an Arabic subtitle names who speaks (`game_text_names`).
+static NAMES: AtomicBool = AtomicBool::new(true);
 
 static LOOKUP_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static SUBTITLE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -117,6 +119,22 @@ struct Active {
 /// The option's value from the settings (0 to 4; anything else is 0).
 pub fn set(choice: u8) {
     CHOICE.store(if usize::from(choice) <= FONTS.len() { choice } else { 0 }, Relaxed);
+}
+
+/// The speaker names option from the settings (0 hidden, anything else shown).
+pub fn set_names(show: u8) {
+    NAMES.store(show != 0, Relaxed);
+}
+
+/// The speaker names option's line in the menu.
+pub fn names_status() -> String {
+    if CHOICE.load(Relaxed) == 0 {
+        "with Arabic game text".into()
+    } else if NAMES.load(Relaxed) {
+        "Arabic subtitles name who speaks".into()
+    } else {
+        "Arabic subtitles show the line alone".into()
+    }
 }
 
 /// The option's line in the menu.
@@ -340,6 +358,7 @@ unsafe extern "system" fn subtitle(out: *mut u8, arg: u64, colour: u32, speaker:
     let (name, line) = unsafe {
         (std::ffi::CStr::from_ptr(speaker.cast()).to_bytes(), std::ffi::CStr::from_ptr(dialogue.cast()).to_bytes())
     };
+    let name = if NAMES.load(Relaxed) { name } else { &[] };
     let Some(text) = arranged(colour, name, line, SUBTITLE_CAP) else {
         // SAFETY: as above.
         return unsafe { original(out, arg, colour, speaker, dialogue) };
