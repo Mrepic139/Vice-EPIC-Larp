@@ -180,6 +180,42 @@ Also new:
   LarpCity V2" with your card, frame rate and time played. It needs your
   own Discord Application ID once (Tools page). The Play page shows the
   frame rate now while the game runs.
+- Shaders card (Play page): prepares the shaders before you play after an
+  update or a driver change, so the first start does not make them
+  mid-game. Press Prepare after an update; with "Prepare automatically
+  before Play" on (off by default), Play waits for it when needed ("Skip
+  this time" starts at once). It also finds the caches of older installs and copies in only
+  what this build can read. See "Preparing shaders" below.
+
+Preparing shaders
+-----------------
+The Shaders card on the Play page says whether your cache is ready for
+this build and your card's driver: Ready, Needs preparing (new version or
+new driver), or Never prepared. Prepare runs bin\larp.exe prep with your
+settings: it translates every shader your earlier runs used (before your
+first run: every shader in the game's files), then builds the pipelines
+your earlier runs made, for the driver you have now. A bar shows each
+step and the time left at the rate measured so far. Cancel stops it at
+once and keeps what was done. With "Prepare automatically before Play" on
+(off by default), Play prepares first when needed. The log is logs\prep.log.
+
+What it can't make ahead of play (the card lists what was left):
+- Before your first run there is no list of pipelines yet. The first run
+  makes and lists them; a prep after it makes them all.
+- AMD cards: graphics pipelines no earlier run drew stay for their first
+  draw, as at a start (they would crowd AMD's 3 GiB shader cache). Drawn
+  and compute pipelines, and the ones usually needed next, are made.
+- Pipelines whose shader the list does not store.
+
+Older caches: the card looks for larp caches elsewhere (the default
+folder, folders your variables or settings name, cache\ beside older
+installs, and the top two levels of each drive) and offers to import what
+this build can read: translations made by the same translator, and
+pipelines made for this card and driver. It only copies, and a file that
+is already in your cache is kept. Translations with no record of what
+made them (from before this update) can't be checked, so they are not
+imported. Pipelines made for older drivers of this card can be deleted,
+after you confirm, to free space.
 
 Over 60 fps
 -----------

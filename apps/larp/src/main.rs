@@ -18,6 +18,7 @@ mod mods;
 #[cfg(windows)]
 mod nvprofile;
 mod pieces;
+mod prep;
 mod run;
 mod setup;
 mod shader;
@@ -180,6 +181,25 @@ enum Command {
         #[arg(long)]
         if_unset: bool,
     },
+    /// Make ahead of a start what it would make: the translations of the
+    /// shaders earlier runs used and their pipelines' blobs (`prep:` lines
+    /// on stdout, for the launcher). Safe to stop at any moment.
+    Prep {
+        /// The title's executable, as `larp run` is given it.
+        exe: PathBuf,
+        /// Print what the cache is to be prepared for (`prep: identity`) and stop.
+        #[arg(long)]
+        identity: bool,
+        /// Run below normal priority.
+        #[arg(long)]
+        low_priority: bool,
+        /// Only the translations, no pipelines.
+        #[arg(long)]
+        translations_only: bool,
+        /// Stop on a `cancel` line on stdin, or when stdin ends.
+        #[arg(long)]
+        control_stdin: bool,
+    },
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
@@ -328,6 +348,9 @@ fn main() -> Result<()> {
             )
         }
         Command::Setup { game, dry_run, if_unset } => setup::run(&game, dry_run, if_unset),
+        Command::Prep { exe, identity, low_priority, translations_only, control_stdin } => {
+            prep::run(&exe, prep::Options { identity, low_priority, translations_only, control_stdin })
+        }
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),
         Command::StartupReport { log } => startup_report::run(log),

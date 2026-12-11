@@ -176,6 +176,12 @@ pub struct Settings {
     /// That application's ID (digits from discord.com/developers; not a
     /// secret). Empty by default: no status is sent.
     pub discord_app_id: String,
+    /// Prepare the shaders (`larp prep`) before Play when the cache is not
+    /// ready for this build and driver. Off by default: Play starts the game
+    /// at once, as before; the Shaders card's Prepare button is always there.
+    pub prep_before_play: bool,
+    /// `larp prep` below normal priority. On by default.
+    pub prep_low_priority: bool,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -236,6 +242,8 @@ impl Default for Settings {
             potato_backup: String::new(),
             discord_status: true,
             discord_app_id: String::new(),
+            prep_before_play: false,
+            prep_low_priority: true,
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -343,6 +351,8 @@ impl Settings {
                 "potato_backup" => s.potato_backup = value.to_owned(),
                 "discord_status" => toggle(&mut s.discord_status),
                 "discord_app_id" => s.discord_app_id = value.to_owned(),
+                "prep_before_play" => toggle(&mut s.prep_before_play),
+                "prep_low_priority" => toggle(&mut s.prep_low_priority),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -416,6 +426,8 @@ impl Settings {
         }
         put("discord_status", flag(self.discord_status));
         put("discord_app_id", self.discord_app_id.trim());
+        put("prep_before_play", flag(self.prep_before_play));
+        put("prep_low_priority", flag(self.prep_low_priority));
         for line in self
             .extra_env
             .lines()

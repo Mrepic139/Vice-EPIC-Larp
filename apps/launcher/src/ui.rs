@@ -11,6 +11,7 @@ mod discordcard;
 mod pages;
 mod potato;
 mod profiles;
+mod prepcard;
 mod runspage;
 mod savebanner;
 mod sharecard;
@@ -152,6 +153,8 @@ pub struct App {
     share: sharecard::Sharing,
     /// The frame rate now and the Discord status, on a thread of their own.
     presence: Option<crate::presence::Presence>,
+    /// The Shaders card: `larp prep` and older caches (`prepcard`).
+    prepcard: prepcard::PrepCard,
 }
 
 struct Moving {
@@ -261,6 +264,7 @@ impl App {
             firstrun: firstrun::FirstRunView::default(),
             share: sharecard::Sharing::default(),
             presence: None,
+            prepcard: prepcard::PrepCard::default(),
         };
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),
@@ -637,6 +641,9 @@ impl App {
     }
 
     fn start_game(&mut self, ctx: &egui::Context) {
+        if self.prep_holds_play(ctx) {
+            return;
+        }
         if let Some(pct) = self.moving_percent() {
             self.toast(
                 ctx,
@@ -872,6 +879,7 @@ impl eframe::App for App {
         self.poll_saves(&ctx);
         self.poll_firstrun(&ctx);
         self.poll_modlib(&ctx);
+        self.poll_prep(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         self.sync_presence();

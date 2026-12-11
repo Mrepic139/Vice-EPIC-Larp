@@ -9,6 +9,7 @@
 
 mod advice;
 mod bench;
+mod cachefind;
 mod cardtimes;
 mod config;
 mod detect;
@@ -26,6 +27,7 @@ mod profiles;
 mod palette;
 mod potato;
 mod presence;
+mod prep;
 mod ready;
 mod run;
 mod runs;
