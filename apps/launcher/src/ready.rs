@@ -347,6 +347,26 @@ pub fn agility_version(dll: &[u8]) -> Option<u32> {
     (major == 1 && minor >= 600).then_some(minor)
 }
 
+type CoreKey = (PathBuf, u64, Option<std::time::SystemTime>);
+static CORE_SEEN: std::sync::Mutex<Option<(CoreKey, Option<u32>)>> = std::sync::Mutex::new(None);
+
+/// [`agility_version`] of the `D3D12Core.dll` at `core`, `None` when there
+/// is none to read. The check runs every 20 s: the file is read again only
+/// when its size or time changed.
+pub fn agility_at(core: &Path) -> Option<Option<u32>> {
+    let meta = std::fs::metadata(core).ok()?;
+    let key = (core.to_owned(), meta.len(), meta.modified().ok());
+    let mut seen = CORE_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((k, version)) = &*seen
+        && *k == key
+    {
+        return Some(*version);
+    }
+    let version = agility_version(&std::fs::read(core).ok()?);
+    *seen = Some((key, version));
+    Some(version)
+}
+
 /// Where `D3D12Core.dll` goes: `D3D12\` beside `larp.exe`.
 pub fn agility_dir(larp_exe: &Path) -> PathBuf {
     larp_exe.parent().unwrap_or(Path::new(".")).join("D3D12")
@@ -376,9 +396,7 @@ pub fn gather(
         .and_then(|p| p.parent())
         .is_some_and(|d| d.join("MicrosoftGame.config").is_file());
     let core = agility_dir(&layout.larp_exe).join("D3D12Core.dll");
-    let agility = std::fs::read(core)
-        .ok()
-        .map(|bytes| agility_version(&bytes));
+    let agility = agility_at(&core);
     let picked = |name: &str| settings.upscaler == name || settings.frame_generator == name;
     let data_dir = crate::saves::data_dir(&env, layout);
     let saves_here = !crate::saves::titles_with_saves(&data_dir).is_empty();
@@ -1100,6 +1118,18 @@ mod tests {
         dll.extend_from_slice(&[0; 8]);
         assert_eq!(agility_version(&dll), Some(620));
         assert_eq!(agility_version(&dll[..60]), None);
+
+        // From the file, and again when it is replaced.
+        let dir = std::env::temp_dir().join(format!("larp-agility-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let core = dir.join("D3D12Core.dll");
+        assert_eq!(agility_at(&core), None, "none there");
+        std::fs::write(&core, &dll).unwrap();
+        assert_eq!(agility_at(&core), Some(Some(620)));
+        assert_eq!(agility_at(&core), Some(Some(620)), "kept");
+        std::fs::write(&core, &dll[..60]).unwrap();
+        assert_eq!(agility_at(&core), Some(None), "another file, read again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -17,8 +17,21 @@
 //! ```
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_BYTES: u64 = 4096;
+
+static OFFERED: AtomicBool = AtomicBool::new(false);
+
+/// The switch on the Play page as it is now; the window sets it every
+/// frame, the run reads it when it writes the flag.
+pub fn set_offered(on: bool) {
+    OFFERED.store(on, Ordering::Relaxed);
+}
+
+pub fn offered() -> bool {
+    OFFERED.load(Ordering::Relaxed)
+}
 
 /// The folder the launcher and GG Extras share for Quick Resume.
 pub fn folder() -> Option<PathBuf> {

@@ -1130,6 +1130,11 @@ impl eframe::App for App {
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         self.sync_presence();
+        // The run reads these two switches as they are now, so one flipped
+        // while the game is being started is not undone by the settings
+        // Play was pressed with.
+        crate::phonemap::set_wanted(self.settings.phone_map);
+        crate::quickresume::set_offered(self.settings.offer_resume);
         // The game writes to the launcher's pipes: closing the launcher under
         // it would end its output mid-run, so the window waits for the game.
         if ctx.input(|i| i.viewport().close_requested()) && self.game.phase().busy() {

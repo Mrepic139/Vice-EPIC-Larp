@@ -12,7 +12,8 @@
 //! [`Client`] is the whole conversation, driven by [`Client::tick`] with
 //! what should show now. It is quiet when Discord is not running (it looks
 //! again every [`RETRY`]), when the pipe closes under it, and when Discord
-//! turns the ID down; it changes the status at most once every [`EVERY`].
+//! turns the ID down (that ID is not tried again until it changes or the
+//! next game); it changes the status at most once every [`EVERY`].
 //! The pipe is behind [`Connect`] and [`Pipe`], so the tests drive it
 //! without Discord.
 
@@ -229,7 +230,8 @@ pub fn set_activity(pid: u32, activity: Option<&Activity>, nonce: u64) -> String
 pub trait Pipe: Send {
     fn send(&mut self, bytes: &[u8]) -> std::io::Result<()>;
     /// Whatever has arrived, without waiting; an error once the pipe is
-    /// closed.
+    /// closed. What was read before the error is in `into` all the same
+    /// (Discord says why it closes, then closes).
     fn take(&mut self, into: &mut Vec<u8>) -> std::io::Result<()>;
 }
 
@@ -313,10 +315,15 @@ impl Client {
             // tried at once.
             self.close(true);
             self.last_try = None;
+            self.status = Status::Idle;
             id.clone_into(&mut self.tried);
         }
         if self.link.is_none() {
-            if self.last_try.is_some_and(|t| now.duration_since(t) < RETRY) {
+            // Discord turned this ID down: asking again every half minute
+            // gets the same answer, so it waits for another ID or game.
+            if matches!(self.status, Status::Refused(_))
+                || self.last_try.is_some_and(|t| now.duration_since(t) < RETRY)
+            {
                 return;
             }
             self.last_try = Some(now);
@@ -334,6 +341,9 @@ impl Client {
                 ready: false,
                 shown: None,
             });
+            // Nothing shows on this pipe yet: the first status goes as soon
+            // as Discord is ready, not 15 s after the last pipe's.
+            self.last_sent = None;
             self.status = Status::Connecting;
         }
         if let Err(status) = self.read() {
@@ -371,13 +381,13 @@ impl Client {
             return Ok(());
         };
         let mut bytes = Vec::new();
-        if link.pipe.take(&mut bytes).is_err() {
-            return Err(Status::NotFound);
-        }
+        // What came before a close is read first: it says why.
+        let closed = link.pipe.take(&mut bytes).is_err();
         link.frames.push(&bytes);
         loop {
             let (op, body) = match link.frames.next() {
                 Ok(Some(frame)) => frame,
+                Ok(None) if closed => return Err(Status::NotFound),
                 Ok(None) => return Ok(()),
                 Err(_) => return Err(Status::NotFound),
             };
@@ -672,10 +682,10 @@ mod tests {
 
         fn take(&mut self, into: &mut Vec<u8>) -> std::io::Result<()> {
             let mut f = self.0.lock().unwrap();
+            into.append(&mut f.to_read);
             if f.closed {
                 return Err(std::io::ErrorKind::BrokenPipe.into());
             }
-            into.append(&mut f.to_read);
             Ok(())
         }
     }
@@ -808,6 +818,10 @@ mod tests {
         );
         c.tick(ID, Some(&playing("x")), t);
         assert_eq!(c.status(), &Status::Refused("Invalid Client ID".into()));
+        // The same ID is not asked again: the answer stays on the page.
+        c.tick(ID, Some(&playing("x")), t + RETRY * 3);
+        assert_eq!(fake.lock().unwrap().connects, 1);
+        assert_eq!(c.status(), &Status::Refused("Invalid Client ID".into()));
         // A new ID is tried at once.
         c.tick(
             "223456789012345678",
@@ -815,5 +829,45 @@ mod tests {
             t + Duration::from_secs(1),
         );
         assert_eq!(fake.lock().unwrap().connects, 2);
+    }
+
+    #[test]
+    fn why_discord_closed_is_read_before_the_close() {
+        let (mut c, fake) = client(true);
+        let t = Instant::now();
+        c.tick(ID, Some(&playing("x")), t);
+        {
+            let mut f = fake.lock().unwrap();
+            f.to_read = encode(
+                OP_CLOSE,
+                "{\"code\":4000,\"message\":\"Invalid Client ID\"}",
+            );
+            f.closed = true;
+        }
+        c.tick(ID, Some(&playing("x")), t);
+        assert_eq!(c.status(), &Status::Refused("Invalid Client ID".into()));
+        // The next game asks again (the ID may have been fixed in Discord).
+        c.tick(ID, None, t + Duration::from_secs(1));
+        fake.lock().unwrap().closed = false;
+        c.tick(ID, Some(&playing("x")), t + Duration::from_secs(2));
+        assert_eq!(fake.lock().unwrap().connects, 2);
+        assert_eq!(c.status(), &Status::Connecting);
+    }
+
+    #[test]
+    fn a_new_pipe_shows_the_status_as_soon_as_discord_is_ready() {
+        let (mut c, fake) = client(true);
+        let t = Instant::now();
+        c.tick(ID, Some(&playing("a")), t);
+        ready(&fake);
+        c.tick(ID, Some(&playing("a")), t);
+        assert_eq!(c.status(), &Status::Showing);
+        // The game ends and the next starts 5 s later.
+        c.tick(ID, None, t + Duration::from_secs(4));
+        c.tick(ID, Some(&playing("b")), t + Duration::from_secs(5));
+        ready(&fake);
+        c.tick(ID, Some(&playing("b")), t + Duration::from_secs(5));
+        assert_eq!(c.status(), &Status::Showing);
+        assert!(sent(&fake).last().unwrap().contains("\"b\""), "{:?}", sent(&fake));
     }
 }

@@ -36,23 +36,6 @@ pub fn file_name(what: &str, unix_secs: u64) -> String {
     format!("ViceLarp-{what}-{}.png", crate::config::stamp(unix_secs))
 }
 
-/// `path`, or the first `name (2).png` beside it that is free.
-pub fn free_name(path: &Path) -> PathBuf {
-    if !path.exists() {
-        return path.to_owned();
-    }
-    let stem = path
-        .file_stem()
-        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-    for n in 2..1000 {
-        let other = path.with_file_name(format!("{stem} ({n}).png"));
-        if !other.exists() {
-            return other;
-        }
-    }
-    path.to_owned()
-}
-
 /// The canvas as CF_DIB wants it: a BITMAPINFOHEADER (40 bytes, 32 bits a
 /// pixel, BI_RGB) and the rows bottom-up in blue, green, red, alpha order.
 pub fn dib(canvas: &Canvas) -> Vec<u8> {
@@ -88,10 +71,28 @@ pub fn folder() -> Result<PathBuf, String> {
 
 /// Saves `png` as `name` in [`folder`]; where it went.
 pub fn save(png: &[u8], name: &str) -> Result<PathBuf, String> {
-    let path = free_name(&folder()?.join(name));
-    std::fs::write(&path, png)
-        .map_err(|e| format!("{} could not be written: {e}", path.display()))?;
-    Ok(path)
+    write_new(&folder()?.join(name), png)
+}
+
+/// Writes `bytes` to `path`, or to `name (2).png` and on when that is
+/// taken: a file there is never written over, even one made a moment ago.
+pub fn write_new(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::io::Write as _;
+    let stem = path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    for n in 1..1000 {
+        let at = if n == 1 { path.to_owned() } else { path.with_file_name(format!("{stem} ({n}).png")) };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&at) {
+            Ok(mut f) => {
+                return f.write_all(bytes).map(|()| at.clone()).map_err(|e| {
+                    let _ = std::fs::remove_file(&at);
+                    format!("{} could not be written: {e}", at.display())
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{} could not be written: {e}", at.display())),
+        }
+    }
+    Err(format!("{} and 998 more names like it are taken", path.display()))
 }
 
 /// The Pictures folder, as Windows keeps it.
@@ -196,9 +197,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("card.png");
-        assert_eq!(free_name(&path), path);
-        std::fs::write(&path, b"x").unwrap();
-        assert_eq!(free_name(&path), dir.join("card (2).png"));
+        assert_eq!(write_new(&path, b"x").unwrap(), path);
+        // Saving never writes over: the next free name.
+        assert_eq!(write_new(&path, b"y").unwrap(), dir.join("card (2).png"));
+        assert_eq!(write_new(&path, b"z").unwrap(), dir.join("card (3).png"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"x");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

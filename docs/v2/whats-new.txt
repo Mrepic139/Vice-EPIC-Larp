@@ -8,6 +8,38 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-11.6 | A steadier, smoother launcher
+[Fixed]
+- An update that could not put every old file back keeps them, says so,
+  and holds the next update until it is sorted; files it had to move
+  aside are cleared away after that.
+- The update card says where the new zip is (GitHub, Downloads, Desktop,
+  the Larp folder), and nothing is downloaded from GitHub when a newer
+  zip is already on this PC.
+- Tools, mod switches and profiles wait while an update installs.
+- Backups: a start with the saves unchanged adds no copy, and the backup
+  just made is never the one cleared away, even after a clock change.
+- Bringing a save in keeps a file it would replace, renamed
+  ".before-bring-in".
+- Mods: when a mod is both on and off in the folder, the list shows the
+  copy that loads, and switching it never writes over the other file.
+- Profiles saved by Notepad load; a profiles file that cannot be read is
+  left as it is, never written over.
+- Share card: saving never writes over an earlier picture.
+- Discord status: "Invalid Client ID" is shown in Discord's words, a
+  turned-down ID is not asked again every 30 seconds, and the status
+  shows as soon as the next game starts.
+- The phone map and resume switches flipped while the game is starting
+  stay as you set them.
+- Escape no longer closes a card while you type in a text box.
+[Faster]
+- The save timeline is read on its own thread: no pause on the Tools page.
+- Fewer redraws while nothing moves (first start, the "copied" tick, the
+  spinner, the update card), and the game folder is checked twice a
+  second instead of every frame.
+- Toasts glide into place when one goes, and a glide that changes course
+  carries on from where it is.
+
 == 2026-12-11.5 | Updates from GitHub
 [New]
 - Updates from GitHub: at a start, once an hour at most, ViceLarp reads

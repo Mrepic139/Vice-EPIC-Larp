@@ -148,8 +148,9 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn begin(on: bool, wake: Wake) -> Self {
-        set_wanted(on);
+    /// Starts following the switch for a run (the window keeps it as the
+    /// Play page shows it: [`set_wanted`]).
+    pub fn begin(wake: Wake) -> Self {
         set_status(&wake, |s| {
             *s = Status {
                 game: true,

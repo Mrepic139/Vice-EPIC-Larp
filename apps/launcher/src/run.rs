@@ -395,7 +395,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     *lock(&game.log) = Some(log_path.clone());
     game.push(format!("[launcher] log: {}", log_path.display()));
 
-    let _ = crate::quickresume::write_flag(settings.offer_resume);
+    let _ = crate::quickresume::write_flag(crate::quickresume::offered());
     // A plan left switched by a launcher that ended mid-run goes back first.
     for line in [
         crate::pccheck::after_play(&layout.root),
@@ -441,7 +441,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     .collect();
     *lock(&game.child) = Some(child);
     game.set(Phase::Running { pid, since }, wake);
-    let mut phone = crate::phonemap::Session::begin(settings.phone_map, wake.clone());
+    let mut phone = crate::phonemap::Session::begin(wake.clone());
 
     // The save timeline: a backup each time the game has written a new save
     // (`crate::timeline`), looked for every five seconds.

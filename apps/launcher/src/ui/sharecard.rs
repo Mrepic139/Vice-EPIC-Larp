@@ -80,6 +80,18 @@ fn half(c: &Canvas) -> ColorImage {
     ColorImage::from_rgba_unmultiplied([w, h], &rgba)
 }
 
+/// The card at full size, its PNG and its preview.
+fn draw(content: &card::Content) -> Drawn {
+    let canvas = card::render(content, fonts(), EXPORT_SCALE);
+    let png = share::png::encode(&canvas);
+    let preview = half(&canvas);
+    Drawn {
+        canvas,
+        png,
+        preview,
+    }
+}
+
 impl App {
     /// Reads the benchmark results on a thread, when the page has not for a
     /// while (a capture may have finished since).
@@ -93,7 +105,7 @@ impl App {
         let slot = Arc::clone(&self.share.benches);
         let busy = Arc::clone(&self.share.busy);
         let wake = self.wake.clone();
-        let _ = std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("benchmarks".into())
             .spawn(move || {
                 let found = bench::find(&logs);
@@ -105,6 +117,10 @@ impl App {
                 }
                 busy.store(false, Ordering::Relaxed);
             });
+        if spawned.is_err() {
+            // Tried again at the next read, not never.
+            self.share.busy.store(false, Ordering::Relaxed);
+        }
     }
 
     /// Opens the card for `subject` at the top of the page and draws it.
@@ -113,21 +129,22 @@ impl App {
         let slot = Arc::clone(&drawn);
         let wake = self.wake.clone();
         let content = subject.content();
-        let _ = std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("share-card".into())
             .spawn(move || {
-                let canvas = card::render(&content, fonts(), EXPORT_SCALE);
-                let png = share::png::encode(&canvas);
-                let preview = half(&canvas);
+                let made = draw(&content);
                 if let Ok(mut s) = slot.lock() {
-                    *s = Some(Drawn {
-                        canvas,
-                        png,
-                        preview,
-                    });
+                    *s = Some(made);
                 }
                 wake();
             });
+        if spawned.is_err() {
+            // No thread to be had: drawn here, a pause rather than a card
+            // that never appears.
+            if let Ok(mut s) = drawn.lock() {
+                *s = Some(draw(&subject.content()));
+            }
+        }
         self.share.open = Some(Open {
             subject,
             drawn,
