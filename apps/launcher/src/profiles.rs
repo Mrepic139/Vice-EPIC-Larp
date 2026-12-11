@@ -21,7 +21,7 @@ pub const FILE: &str = "mod-profiles.ini";
 pub const MINE: &str = "My setup";
 
 /// ViceHook, which loads the `.asi` mods beside it (Kerosene, GG Extras).
-const VICEHOOK: &str = "ViceHook.dll";
+const VICEHOOK: &str = modman::VICEHOOK;
 
 /// Which mods a profile has on.
 #[derive(Clone, Debug, PartialEq, Eq)]
