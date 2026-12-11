@@ -1485,7 +1485,7 @@ impl App {
         });
 
         card(ui, Icon::Globe, "Advanced", |ui| {
-            setting(ui, "Language", "The game's text and the F10 menu.", |ui| {
+            setting(ui, "Language", "V2's menus and panels; the game's own text keeps its languages. Fonts: the Language page.", |ui| {
                 combo(
                     ui,
                     "language",

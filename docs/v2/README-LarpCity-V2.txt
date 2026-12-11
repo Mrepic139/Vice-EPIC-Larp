@@ -110,6 +110,8 @@ Also new:
 - Save finder: if copying the saves in stops partway, the notice now names
   the file it stopped at, says how many files were already copied, and
   where your previous saves were backed up, so you can put them back.
+- Arabic for V2's own menus and panels, read right to left, and a library
+  of fifteen fonts to draw V2's text in (see "Language and fonts" below).
 
 Over 60 fps
 -----------
@@ -274,6 +276,25 @@ only trim it: F10 -> Shadows has "Ray-traced distant lights" and
 "Ray-traced local shadows" (down to Low), and F10 -> Quality has
 "Ray-tracing structure quality". The GG Engine Home card shows whether
 ray tracing is on and your card's DXR tier.
+
+Language and fonts
+------------------
+V2's own text comes in English (the default), Arabic and the other
+languages in the list: launcher -> Language page (Ctrl+6), or F10 ->
+Display -> Language. The game's own subtitles use the game's languages;
+Arabic covers V2's menus and panels (F10, the notices and the corner
+panels), not the game's text. GG Engine (F11) and GG Mod (F9) keep their
+English words.
+
+In Arabic, letters are joined and lines run right to left, and F10's new
+look is mirrored. The text is drawn in a font from Larp\fonts\: fifteen
+families with Arabic and Latin letters, under the SIL Open Font License
+(fonts\README.txt lists them). Cairo is the default. The Language page
+shows an example in each and has, as F10 does: text size (90 to 150%),
+digits (Western or Arabic-Indic; names such as F10 or DX12 keep theirs)
+and a dark edge around the letters. A font picked is used in English
+too; with none picked, English keeps V2's own look. The small FPS
+readout in the corner keeps its own look in every language.
 
 GG Engine (F11)
 ---------------

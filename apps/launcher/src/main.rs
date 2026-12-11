@@ -22,6 +22,7 @@ mod run;
 mod runs;
 mod savefind;
 mod saves;
+mod textstyle;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
 #[allow(dead_code)] // read by the mod library page (ui/modlib.rs)

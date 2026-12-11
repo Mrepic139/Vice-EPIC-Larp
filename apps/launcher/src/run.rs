@@ -312,6 +312,10 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
             Err(e) => game.push(format!("[launcher] save backup skipped: {e}")),
         }
     }
+    // Before the setup below, which may make the menu's file.
+    if let Some(done) = crate::textstyle::at_start(settings, layout) {
+        game.push(format!("[launcher] {done}"));
+    }
 
     if settings.console.is_empty() {
         // As Play.cmd: the card picks the console once; a choice made since

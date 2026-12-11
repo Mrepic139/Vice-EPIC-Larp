@@ -446,11 +446,7 @@ pub fn switches_at_start(
 ) -> Vec<(String, String)> {
     let env = settings.environment(layout);
     let data = crate::saves::data_dir(&env, layout);
-    let manifest = settings
-        .game_exe()
-        .and_then(|exe| std::fs::read(exe.with_file_name("MicrosoftGame.config")).ok())
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-    let folder = title_folder(&data, manifest.as_deref());
+    let folder = title_folder(&data, manifest(settings).as_deref());
     let file = |name: &str| {
         folder
             .as_ref()
@@ -467,8 +463,14 @@ pub fn switches_at_start(
     switches_from(settings, var, &f10, &menu)
 }
 
+/// The game's `MicrosoftGame.config`, beside its executable.
+pub(crate) fn manifest(settings: &Settings) -> Option<String> {
+    let bytes = std::fs::read(settings.game_exe()?.with_file_name("MicrosoftGame.config")).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// The title's id in its `MicrosoftGame.config`.
-fn title_id(manifest: &str) -> Option<u32> {
+pub(crate) fn title_id(manifest: &str) -> Option<u32> {
     let start = manifest.find("<TitleId>")? + "<TitleId>".len();
     let end = start + manifest[start..].find('<')?;
     u32::from_str_radix(manifest[start..end].trim(), 16)
@@ -478,7 +480,7 @@ fn title_id(manifest: &str) -> Option<u32> {
 
 /// The title's folder in `data`: by the id in the game's manifest, else the
 /// one whose menu files were written last.
-fn title_folder(data: &Path, manifest: Option<&str>) -> Option<PathBuf> {
+pub(crate) fn title_folder(data: &Path, manifest: Option<&str>) -> Option<PathBuf> {
     if let Some(id) = manifest.and_then(title_id) {
         let dir = data.join(format!("{id:08X}"));
         if dir.is_dir() {
@@ -504,7 +506,7 @@ fn title_folder(data: &Path, manifest: Option<&str>) -> Option<PathBuf> {
 /// A menu file's text, as the layer reads it: UTF-16 by its byte order
 /// mark, else UTF-8 with any byte that is not replaced; nothing when it
 /// cannot be read.
-fn read_text(path: &Path) -> String {
+pub(crate) fn read_text(path: &Path) -> String {
     let Ok(bytes) = std::fs::read(path) else {
         return String::new();
     };

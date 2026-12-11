@@ -14,6 +14,11 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[dependencies]
+# The font library, the digits and the drawn lines of the Language page's
+# examples, as the game draws them.
+larp-core.workspace = true
+
 # The window and its dialogs are Windows-only; on other hosts the crate builds
 # its settings and launch logic alone, for the tests.
 [target.'cfg(windows)'.dependencies]
