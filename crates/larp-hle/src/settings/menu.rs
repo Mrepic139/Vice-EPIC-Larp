@@ -209,7 +209,7 @@ pub(super) fn set_values<'a>(s: &mut State, pairs: impl IntoIterator<Item = (&'a
             None => v.remove(key),
         };
     }
-    let text: String = v.iter().map(|(k, x)| format!("{k} = {x}\n")).collect();
+    let text = larp_core::menufile::text(&v);
     s.menu.values = Some(v);
     if let Err(e) = save(&super::menu_path(&s.path), &text) {
         println!("settings       menu: menu file not written ({e})");

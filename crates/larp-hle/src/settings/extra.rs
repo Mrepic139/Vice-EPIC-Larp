@@ -1046,6 +1046,20 @@ mod tests {
         for key in [uifont::FONT_KEY, uifont::SIZE_KEY, uifont::SHADOW_KEY] {
             assert!(shown_in(key, false) && shown_in(key, true), "{key}");
         }
+        // What the launcher's Language page writes (`Choice::values`) is a value of each row
+        // other than its default, as the menu itself writes it.
+        let picked = uifont::Choice {
+            family: uifont::family("Amiri"),
+            size: 150,
+            numerals: larp_core::i18n::Numerals::ArabicIndic,
+            shadow: false,
+        };
+        for (key, value) in picked.values() {
+            let o = &STARTS[start(key).unwrap()];
+            let value = value.unwrap_or_else(|| panic!("{key}: not the default"));
+            let at = o.values.iter().position(|(v, _)| *v == value).unwrap_or_else(|| panic!("{key} = {value}"));
+            assert_ne!(at, default_of(o), "{key}");
+        }
     }
 
     #[test]

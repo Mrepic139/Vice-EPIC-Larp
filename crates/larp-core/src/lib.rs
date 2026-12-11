@@ -7,16 +7,20 @@
 //! * [`runinfo`]: facts about the run that the log's summaries repeat.
 //! * [`pacing`]: the frame rate asked for (`LARP_FRAME_RATE`), one parser.
 //! * [`uifont`]: the font library V2's own text is drawn in, and its keys.
+//! * [`textdraw`]: one line of that text drawn into a mask (GDI, Windows).
+//! * [`menufile`]: the F10 menu's own file, `menu_style.ini`.
 
 pub mod config;
 pub mod frametimes;
 pub mod i18n;
 pub mod logging;
+pub mod menufile;
 pub mod pacing;
 pub mod pad;
 pub mod policy;
 pub mod runinfo;
 pub mod switch;
+pub mod textdraw;
 pub mod uifont;
 
 pub use config::Config;

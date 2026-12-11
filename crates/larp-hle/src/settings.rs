@@ -692,7 +692,7 @@ pub use extra::{env_chooses, set_by_menu, shader_heap_is};
 
 /// The menu's own file beside the settings file (`menu::menu_file`).
 fn menu_path(settings: &Path) -> PathBuf {
-    settings.with_file_name("menu_style.ini")
+    settings.with_file_name(larp_core::menufile::NAME)
 }
 
 /// A settings file's text, decoded as `controls.ini` is
@@ -711,14 +711,7 @@ fn read_text(path: &Path) -> std::io::Result<String> {
 
 /// The menu's own file as key and value.
 fn menu_values(settings: &Path) -> std::collections::BTreeMap<String, String> {
-    let text = read_text(&menu_path(settings)).unwrap_or_default();
-    text.lines()
-        .filter_map(|l| {
-            let (k, v) = l.split_once('=')?;
-            Some((k.trim().to_owned(), v.trim().to_owned()))
-        })
-        .filter(|(k, v)| !k.is_empty() && !v.is_empty())
-        .collect()
+    larp_core::menufile::values(&read_text(&menu_path(settings)).unwrap_or_default())
 }
 
 /// A value of the menu's own file beside `settings`.
@@ -865,7 +858,7 @@ pub fn choose_console(settings: &Path, series_s: bool) -> std::io::Result<()> {
     }
     let mut values = menu_values(settings);
     values.insert("console".to_owned(), (if series_s { "series-s" } else { "series-x" }).to_owned());
-    let text: String = values.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+    let text = larp_core::menufile::text(&values);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

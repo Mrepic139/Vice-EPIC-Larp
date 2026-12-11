@@ -175,6 +175,18 @@ impl Choice {
     pub fn arabic_digits(&self, rtl: bool) -> bool {
         rtl && self.numerals == Numerals::ArabicIndic
     }
+
+    /// The values kept for this choice under [`KEYS`], as the F10 menu keeps
+    /// them: none for a key at its default (the key is left out of the file).
+    pub fn values(&self) -> [(&'static str, Option<String>); 4] {
+        let d = Choice::default();
+        [
+            (FONT_KEY, self.family.map(|f| f.name.to_owned())),
+            (SIZE_KEY, (self.size != d.size).then(|| self.size.to_string())),
+            (NUMERALS_KEY, (self.numerals != d.numerals).then(|| self.numerals.key().to_owned())),
+            (SHADOW_KEY, (self.shadow != d.shadow).then(|| if self.shadow { "1" } else { "0" }.to_owned())),
+        ]
+    }
 }
 
 /// Where the library's files are for a program in `exe_dir`: the package's
@@ -269,6 +281,20 @@ mod tests {
 
         let bad = |key: &str| Some(if key == SIZE_KEY { "175".to_owned() } else { "nonsense".to_owned() });
         assert_eq!(Choice::from_values(bad), Choice::default());
+    }
+
+    #[test]
+    fn a_choice_is_kept_as_values_that_read_back_and_defaults_are_left_out() {
+        assert!(Choice::default().values().iter().all(|(_, v)| v.is_none()));
+        let c = Choice { family: family("Amiri"), size: 140, numerals: Numerals::ArabicIndic, shadow: false };
+        let kept = c.values();
+        assert_eq!(kept.each_ref().map(|(k, _)| *k), KEYS);
+        assert_eq!(kept[0].1.as_deref(), Some("Amiri"));
+        assert_eq!(kept[1].1.as_deref(), Some("140"));
+        assert_eq!(kept[2].1.as_deref(), Some("arabic"));
+        assert_eq!(kept[3].1.as_deref(), Some("0"));
+        let read = Choice::from_values(|k| kept.iter().find(|(key, _)| *key == k).and_then(|(_, v)| v.clone()));
+        assert_eq!(read, c);
     }
 
     #[test]
