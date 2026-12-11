@@ -8,6 +8,22 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-11.10 | More shader and runtime fixes from the main larp project
+[Fixed]
+- Shader translation: two more console instruction forms are read
+  (operandless VOP1, the VOP3 CMPX execution mask), a constant given
+  to a 64-bit float is read as a double, and a value one lane wrote is
+  no longer taken as the same for the whole wave.
+- A title id written as 0x... or with spaces is read right, a switch
+  whose value is not text counts as off, and two larp processes no
+  longer race on the same temporary file.
+- The shader translation changed again, so the first start after this
+  update makes the game's shaders once more (one wait at the menu; if
+  you had not started the last build yet, it is the only one).
+[Faster]
+- The shader translator sets up its decode work only where the
+  program's flow reaches, so new shaders are made a little sooner.
+
 == 2026-12-11.9 | FSR: ten fixes from a careful review
 [Fixed]
 - F10's FSR version rows now show what really runs when the launcher
