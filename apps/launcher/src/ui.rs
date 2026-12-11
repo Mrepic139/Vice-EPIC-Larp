@@ -631,6 +631,7 @@ impl App {
         let text = m.result.lock().ok().and_then(|mut r| r.take());
         self.moving = None;
         self.count_cache();
+        self.prepcard.cache_changed();
         if let Some(text) = text {
             self.toast(ctx, Icon::Check, GOOD, text);
         }
@@ -645,19 +646,31 @@ impl App {
     }
 
     fn start_game(&mut self, ctx: &egui::Context) {
-        if self.prep_holds_play(ctx) {
+        // Before the Shaders card's gate: no prep starts while the old
+        // cache is copied in.
+        if self.still_moving(ctx) || self.prep_holds_play(ctx) {
             return;
         }
-        if let Some(pct) = self.moving_percent() {
-            self.toast(
-                ctx,
-                Icon::Disk,
-                WARN,
-                format!("One moment: still copying your compiled shaders ({pct}%)"),
-            );
-            return;
-        }
-        if !self.ready() || self.game.phase().busy() {
+        self.launch_game(ctx);
+    }
+
+    /// While a move copies shaders: says so, and true.
+    fn still_moving(&mut self, ctx: &egui::Context) -> bool {
+        let Some(pct) = self.moving_percent() else {
+            return false;
+        };
+        self.toast(
+            ctx,
+            Icon::Disk,
+            WARN,
+            format!("One moment: still copying your compiled shaders ({pct}%)"),
+        );
+        true
+    }
+
+    /// Starts the game, past the Shaders card's gate.
+    fn launch_game(&mut self, ctx: &egui::Context) {
+        if self.still_moving(ctx) || !self.ready() || self.game.phase().busy() {
             return;
         }
         // Read now, as larp.exe takes them at its start: what the F10 menu
@@ -959,6 +972,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // A prep or a check going is ended with the launcher.
+        self.prepcard.end();
         if let Some([x, y, w, h]) = self.window_now {
             self.settings.window = format!("{x:.0},{y:.0},{w:.0},{h:.0}");
             let _ = std::fs::write(self.paths.settings_file(), self.settings.to_ini());

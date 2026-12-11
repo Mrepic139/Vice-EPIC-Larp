@@ -194,7 +194,37 @@ pub struct Translated {
     pub made: u64,
     /// Programs that do not translate (some of the title's never do).
     pub failed: u64,
+    /// Translated, but not kept: the cache could not write them (a full
+    /// disk, a folder that cannot be written), or kept none at all.
+    pub not_written: u64,
     pub cancelled: bool,
+}
+
+/// What became of one shader asked of the translation cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Translation {
+    /// In the cache.
+    Ready,
+    /// The translator does not take it.
+    Failed,
+    /// Translated, but its entry was not written.
+    NotWritten,
+}
+
+/// What a translation cache's error is: the translator's own (the cache
+/// names its converter before it, `larp_pipeline::Cache::get_or_convert`),
+/// else one of the cache's files (an entry that could not be written).
+fn error_kind(error: &str) -> Translation {
+    if error.starts_with("converter ") { Translation::Failed } else { Translation::NotWritten }
+}
+
+/// The pipelines' files this process failed to write so far: blobs, the
+/// list of earlier runs and the warm manifest (the translations' are in
+/// [`Translated::not_written`]). A prep compares it before and after its
+/// work: when it grew, what was made is not all on disk, and the cache is
+/// not stamped.
+pub fn write_failures() -> u64 {
+    super::super::blobs::write_failures()
 }
 
 /// Translates every shader of `plan` into the cache on `threads` threads,
@@ -211,20 +241,31 @@ pub fn translate(plan: &Plan, threads: usize, cancel: &AtomicBool, report: &mut 
 }
 
 /// Translates `container` into the cache (a shader found in the game's
-/// files, with no list to go by); whether it translates.
-pub fn translate_container(container: &[u8]) -> bool {
+/// files, with no list to go by).
+pub fn translate_container(container: &[u8]) -> Translation {
     one(container, false)
 }
 
-fn one(container: &[u8], quad: bool) -> bool {
+/// Translations the cache found, or made and read back, since the start.
+/// One made with no cache open is not counted here: it was not kept.
+pub fn translations_kept() -> u64 {
+    let (hits, misses) = crate::shader_cache::counts();
+    hits + misses
+}
+
+fn one(container: &[u8], quad: bool) -> Translation {
     std::panic::catch_unwind(AssertUnwindSafe(|| {
-        if quad {
-            crate::shader_cache::host_shader_quad_masked(container).is_ok()
+        let made = if quad {
+            crate::shader_cache::host_shader_quad_masked(container)
         } else {
-            crate::shader_cache::host_shader(container).is_ok()
+            crate::shader_cache::host_shader(container)
+        };
+        match made {
+            Ok(_) => Translation::Ready,
+            Err(e) => error_kind(&e),
         }
     }))
-    .unwrap_or(false)
+    .unwrap_or(Translation::Failed)
 }
 
 fn run_translations(jobs: &[(&[u8], bool)], threads: usize, cancel: &AtomicBool, report: &mut dyn FnMut(u64, u64)) -> Translated {
@@ -232,8 +273,18 @@ fn run_translations(jobs: &[(&[u8], bool)], threads: usize, cancel: &AtomicBool,
     crate::descriptor::host::probe_view_limit();
     let total = jobs.len() as u64;
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let [done, failed] = [AtomicU64::new(0), AtomicU64::new(0)];
+    let [done, failed, not_written] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+    let count = |made: Translation| match made {
+        Translation::Ready => {}
+        Translation::Failed => {
+            failed.fetch_add(1, Ordering::Relaxed);
+        }
+        Translation::NotWritten => {
+            not_written.fetch_add(1, Ordering::Relaxed);
+        }
+    };
     let (_, misses_before) = crate::shader_cache::counts();
+    let kept_before = translations_kept();
     let stack = worker_stack().unwrap_or(16 << 20);
     std::thread::scope(|scope| {
         let mut running = 0;
@@ -241,9 +292,7 @@ fn run_translations(jobs: &[(&[u8], bool)], threads: usize, cancel: &AtomicBool,
             let work = || {
                 while !cancel.load(Ordering::Relaxed) {
                     let Some(&(container, quad)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
-                    if !one(container, quad) {
-                        failed.fetch_add(1, Ordering::Relaxed);
-                    }
+                    count(one(container, quad));
                     done.fetch_add(1, Ordering::Relaxed);
                 }
             };
@@ -257,9 +306,7 @@ fn run_translations(jobs: &[(&[u8], bool)], threads: usize, cancel: &AtomicBool,
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                if !one(container, quad) {
-                    failed.fetch_add(1, Ordering::Relaxed);
-                }
+                count(one(container, quad));
                 done.fetch_add(1, Ordering::Relaxed);
                 report(done.load(Ordering::Relaxed), total);
             }
@@ -284,7 +331,16 @@ fn run_translations(jobs: &[(&[u8], bool)], threads: usize, cancel: &AtomicBool,
     let failed = failed.into_inner();
     report(done, total);
     let (_, misses) = crate::shader_cache::counts();
-    Translated { ready: done - failed, made: misses.saturating_sub(misses_before), failed, cancelled: done < total }
+    // Those the cache did not count were made with no cache to keep them.
+    let translated = done - failed - not_written.load(Ordering::Relaxed);
+    let unkept = translated.saturating_sub(translations_kept().saturating_sub(kept_before));
+    Translated {
+        ready: translated - unkept,
+        made: misses.saturating_sub(misses_before),
+        failed,
+        not_written: not_written.into_inner() + unkept,
+        cancelled: done < total,
+    }
 }
 
 /// What [`pipelines`] did.
@@ -412,7 +468,8 @@ const DRAIN_LIMIT: Duration = Duration::from_secs(30);
 
 /// Writes what the workers made to disk: the warm manifest, then waits for
 /// the blobs' writer to empty its queue, at most `limit` (`report` hears how
-/// many are written of those queued). The blobs not written then.
+/// many are written of those queued). The blobs still queued then; one whose
+/// write failed has left the queue too, and is counted by [`write_failures`].
 pub fn flush(limit: Duration, report: &mut dyn FnMut(Stage, u64, u64)) -> u64 {
     let blobs = super::super::blobs::queued_writes;
     let total = blobs();
@@ -429,4 +486,15 @@ pub fn flush(limit: Duration, report: &mut dyn FnMut(Stage, u64, u64)) -> u64 {
     let left = blobs();
     report(Stage::Write, total.saturating_sub(left), total.max(left));
     left
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cache_that_cannot_write_is_told_from_a_shader_that_does_not_translate() {
+        assert_eq!(error_kind("converter shader.dxil v2: unsupported instruction"), Translation::Failed);
+        assert_eq!(error_kind("There is not enough space on the disk. (os error 112)"), Translation::NotWritten);
+    }
 }

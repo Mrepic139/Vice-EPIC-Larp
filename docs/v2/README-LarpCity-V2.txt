@@ -216,25 +216,43 @@ Preparing shaders
 -----------------
 The Shaders card on the Play page says whether your cache is ready for
 this build and your card's driver: Ready, Needs preparing (new version or
-new driver), or Never prepared. Prepare runs bin\larp.exe prep with your
-settings: it translates every shader your earlier runs used (before your
-first run: every shader in the game's files), then builds the pipelines
-your earlier runs made, for the driver you have now. A bar shows each
-step and the time left at the rate measured so far. Cancel stops it at
-once and keeps what was done. With "Prepare automatically before Play" on
-(off by default), Play prepares first when needed. The log is logs\prep.log.
+new driver), or Never prepared. Until you use the card it says Not checked
+yet: nothing is checked, prepared or searched for, and Play starts the game
+at once, as before. Check asks bin\larp.exe (it opens your card for a
+moment). Prepare runs bin\larp.exe prep with your settings: it translates
+every shader your earlier runs used (before your first run: every shader
+in the game's files), then builds the pipelines your earlier runs made,
+for the driver you have now. A bar shows each step and the time left at
+the rate measured so far. Cancel stops it and keeps what was done (it can
+take up to a minute to stop; after that it is ended). Closing the launcher
+ends it too. The log is logs\prep.log.
+
+With "Prepare automatically before Play" on (off by default), Play checks
+first and prepares when needed. Skip this time starts the game at once
+whenever Play is waiting, and turning the setting off lets Play go. A check
+that gets no answer in 20 seconds lets Play go. If a prep fails, or ends
+without everything written (a full disk), Play does not prepare that build
+and driver again by itself; Prepare tries again, and a new build or driver
+is prepared as usual. Nothing is prepared while the launcher copies an
+older install's cache in.
+
+Ready means every file was written: a prep that could not write some (a
+full disk) says so, and the card does not say Ready.
 
 What it can't make ahead of play (the card lists what was left):
-- Before your first run there is no list of pipelines yet. The first run
-  makes and lists them; a prep after it makes them all.
+- Before your first run there is no list of pipelines yet. A prep then
+  makes the translations only and the card does not say Ready; the first
+  run makes and lists the pipelines, and Prepare after it makes them all
+  (Play does not prepare the same build and driver twice by itself).
 - AMD cards: graphics pipelines no earlier run drew stay for their first
   draw, as at a start (they would crowd AMD's 3 GiB shader cache). Drawn
   and compute pipelines, and the ones usually needed next, are made.
 - Pipelines whose shader the list does not store.
 
-Older caches: the card looks for larp caches elsewhere (the default
-folder, folders your variables or settings name, cache\ beside older
-installs, and the top two levels of each drive) and offers to import what
+Older caches: Find older caches looks for larp caches elsewhere (the
+default folder, folders your variables or settings name, cache\ beside
+older installs, and the top two levels of each drive, for half a minute at
+most; it runs only when you press it) and offers to import what
 this build can read: translations made by the same translator, and
 pipelines made for this card and driver. It only copies, and a file that
 is already in your cache is kept. Translations with no record of what

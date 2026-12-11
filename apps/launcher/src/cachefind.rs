@@ -1,6 +1,7 @@
 //! Caches larp made elsewhere: the default folder, folders the variables or
 //! the title's settings point at, the `cache\` beside an older install, and
-//! larp-like folders at the top of each drive and one level down. Each part
+//! larp-like folders at the top of each drive and one level down, for half a
+//! minute at most ([`FIND_TIME`]), only when the player asks. Each part
 //! of each (its translations, each card's pipeline blobs) is weighed against
 //! what this PC's larp would read, and only the parts it would read are
 //! copied into the active cache.
@@ -91,6 +92,9 @@ pub struct FoundCache {
 #[derive(Debug, Clone, Default)]
 pub struct Findings {
     pub caches: Vec<FoundCache>,
+    /// The search stopped at its time limit ([`FIND_TIME`]): there may be
+    /// more than this, and a count may be short.
+    pub cut_short: bool,
 }
 
 impl Findings {
@@ -144,10 +148,22 @@ pub struct Places {
 const DRIVE_DIRS: usize = 6000;
 const DRIVE_TIME: Duration = Duration::from_secs(12);
 
+/// The longest a whole search takes, the drives and the counting of what
+/// was found together (a slow disk, or many large caches): it stops there
+/// with what it has.
+pub const FIND_TIME: Duration = Duration::from_secs(30);
+
 /// Every larp cache in `places`, the active one included (marked), each
-/// part weighed against `ours`. Stops early once `cancel` is set;
-/// `progress` counts the folders looked at.
+/// part weighed against `ours`. Stops early once `cancel` is set, or after
+/// [`FIND_TIME`]; `progress` counts the folders looked at.
 pub fn find(places: &Places, ours: &Ours, cancel: &AtomicBool, progress: &AtomicU64) -> Findings {
+    find_within(places, ours, cancel, progress, FIND_TIME)
+}
+
+fn find_within(places: &Places, ours: &Ours, cancel: &AtomicBool, progress: &AtomicU64, limit: Duration) -> Findings {
+    let began = Instant::now();
+    let late = || began.elapsed() >= limit;
+    let stop = || cancel.load(Ordering::Relaxed) || late();
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut add = |p: PathBuf| {
         if !roots.contains(&p) {
@@ -169,23 +185,26 @@ pub fn find(places: &Places, ours: &Ours, cancel: &AtomicBool, progress: &Atomic
             add(p);
         }
     }
-    for base in [&places.launcher_root, &places.game_dir].into_iter().flatten() {
+    'siblings: for base in [&places.launcher_root, &places.game_dir].into_iter().flatten() {
         if let Some(parent) = base.parent() {
             for dir in subdirs(parent, 400) {
+                if stop() {
+                    break 'siblings;
+                }
                 for p in install_caches(&dir) {
                     add(p);
                 }
             }
         }
     }
-    let began = Instant::now();
+    let drives_began = Instant::now();
     let mut looked = 0usize;
     'drives: for drive in &places.drives {
         for top in subdirs(drive, 800) {
             for dir in std::iter::once(top.clone()).chain(subdirs(&top, 400)) {
                 looked += 1;
                 progress.fetch_add(1, Ordering::Relaxed);
-                if cancel.load(Ordering::Relaxed) || looked > DRIVE_DIRS || began.elapsed() > DRIVE_TIME {
+                if stop() || looked > DRIVE_DIRS || drives_began.elapsed() > DRIVE_TIME {
                     break 'drives;
                 }
                 for p in install_caches(&dir) {
@@ -199,14 +218,14 @@ pub fn find(places: &Places, ours: &Ours, cancel: &AtomicBool, progress: &Atomic
     let mut seen_parts: HashSet<PathBuf> = HashSet::new();
     let mut caches = Vec::new();
     for root in roots {
-        if cancel.load(Ordering::Relaxed) {
+        if stop() {
             break;
         }
         let active = canonical(&root) == canonical(&ours.root) || canonical(&root) == active_pipelines;
         let mut parts = Vec::new();
         let shaders = root.join("shaders");
         if shaders.is_dir() && seen_parts.insert(canonical(&shaders)) && canonical(&shaders) != active_shaders {
-            let (files, bytes) = count(&shaders, cancel);
+            let (files, bytes) = count(&shaders, &stop);
             if files > 0 {
                 let verdict = translations_verdict(&protocol::read_stamp(&root), &ours.translator);
                 parts.push(Part { kind: Kind::Translations, path: shaders, files, bytes, verdict });
@@ -226,7 +245,7 @@ pub fn find(places: &Places, ours: &Ours, cancel: &AtomicBool, progress: &Atomic
                 if active && !matches!(verdict, Verdict::Stale(_)) {
                     continue;
                 }
-                let (files, bytes) = count(&dir, cancel);
+                let (files, bytes) = count(&dir, &stop);
                 if files > 0 {
                     parts.push(Part { kind: Kind::Blobs(name), path: dir, files, bytes, verdict });
                 }
@@ -236,7 +255,7 @@ pub fn find(places: &Places, ours: &Ours, cancel: &AtomicBool, progress: &Atomic
             caches.push(FoundCache { root, active, parts });
         }
     }
-    Findings { caches }
+    Findings { caches, cut_short: late() }
 }
 
 /// A translations folder's verdict, by the stamp in its cache's root.
@@ -322,9 +341,10 @@ fn canonical(p: &Path) -> PathBuf {
 }
 
 /// The entries of a cache part: files `xx\rest` whose names are hex digits.
-fn entries(dir: &Path, cancel: &AtomicBool, mut each: impl FnMut(&Path, &str, u64)) {
+/// Stops as soon as `stop` says so.
+fn entries(dir: &Path, stop: &dyn Fn() -> bool, mut each: impl FnMut(&Path, &str, u64)) {
     for sub in subdirs(dir, 256) {
-        if cancel.load(Ordering::Relaxed) {
+        if stop() {
             return;
         }
         let Some(head) = sub.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
@@ -333,6 +353,9 @@ fn entries(dir: &Path, cancel: &AtomicBool, mut each: impl FnMut(&Path, &str, u6
         }
         let Ok(read) = std::fs::read_dir(&sub) else { continue };
         for e in read.filter_map(Result::ok) {
+            if stop() {
+                return;
+            }
             let name = e.file_name().to_string_lossy().into_owned();
             if !is_hex(&name) {
                 continue;
@@ -346,9 +369,9 @@ fn entries(dir: &Path, cancel: &AtomicBool, mut each: impl FnMut(&Path, &str, u6
     }
 }
 
-fn count(dir: &Path, cancel: &AtomicBool) -> (u64, u64) {
+fn count(dir: &Path, stop: &dyn Fn() -> bool) -> (u64, u64) {
     let (mut files, mut bytes) = (0, 0);
-    entries(dir, cancel, |_, _, len| {
+    entries(dir, stop, |_, _, len| {
         files += 1;
         bytes += len;
     });
@@ -412,7 +435,7 @@ pub fn import(findings: &Findings, ours: &Ours, cancel: &AtomicBool, done: &Atom
                 Kind::Blobs(name) if *name == ours.card => (ours.pipelines.join(name), blob_ok),
                 Kind::Blobs(_) => continue,
             };
-            entries(&part.path, cancel, |src, name, _| {
+            entries(&part.path, &|| cancel.load(Ordering::Relaxed), |src, name, _| {
                 let target = dest.join(&name[..2]).join(&name[2..]);
                 match copy_entry(src, &target, check) {
                     Copy::Copied(n) => {
@@ -702,6 +725,33 @@ mod tests {
         let found = find(&places, &ours, &AtomicBool::new(false), &AtomicU64::new(0));
         assert_eq!(found.others(), 0, "nothing with entries");
         assert_eq!(found.reusable(), (0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A search has a time limit: past it, it stops with what it has and
+    /// says it was cut short.
+    #[test]
+    fn a_search_stops_at_its_time_limit() {
+        let dir = scratch("limit");
+        let old = dir.join("Larp-old").join("cache");
+        std::fs::create_dir_all(old.join("shaders").join("11")).unwrap();
+        std::fs::write(old.join("shaders").join("11").join("aaaa"), translation(b"x")).unwrap();
+        let ours = Ours {
+            root: dir.join("Larp").join("cache"),
+            pipelines: dir.join("Larp").join("cache").join("pipelines"),
+            translator: "a".repeat(64),
+            card: card("c", 1),
+        };
+        let places = Places { launcher_root: Some(dir.join("Larp")), drives: vec![dir.clone()], ..Places::default() };
+        let (cancel, progress) = (AtomicBool::new(false), AtomicU64::new(0));
+        let began = Instant::now();
+        let found = find_within(&places, &ours, &cancel, &progress, Duration::ZERO);
+        assert!(found.cut_short);
+        assert!(found.caches.is_empty(), "nothing weighed past the limit");
+        assert!(began.elapsed() < Duration::from_secs(5));
+        let found = find_within(&places, &ours, &cancel, &progress, FIND_TIME);
+        assert!(!found.cut_short);
+        assert_eq!(found.others(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
