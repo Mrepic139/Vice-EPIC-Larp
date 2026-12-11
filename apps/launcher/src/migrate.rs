@@ -74,12 +74,16 @@ pub fn targets(layout: &Layout) -> (PathBuf, PathBuf) {
         .map(|t| Settings::parse(&t))
         .unwrap_or_default();
     let env = settings.environment(layout);
-    let cache = env
-        .iter()
+    (saves::data_dir(&env, layout), cache_dir(&env, layout))
+}
+
+/// The cache folder `larp.exe` uses with `env` (the last `LARP_CACHE_DIR`,
+/// else beside the launcher).
+pub fn cache_dir(env: &[(String, String)], layout: &Layout) -> PathBuf {
+    env.iter()
         .rev()
         .find(|(k, v)| k.eq_ignore_ascii_case("LARP_CACHE_DIR") && !v.trim().is_empty())
-        .map_or_else(|| layout.root.join("cache"), |(_, v)| PathBuf::from(v.trim()));
-    (saves::data_dir(&env, layout), cache)
+        .map_or_else(|| layout.root.join("cache"), |(_, v)| PathBuf::from(v.trim()))
 }
 
 /// The newest change time of any save file under `data`.

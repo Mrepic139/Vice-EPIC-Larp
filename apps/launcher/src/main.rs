@@ -8,6 +8,7 @@
 #![cfg_attr(not(windows), allow(dead_code, unused_mut, unused_imports))]
 
 mod advice;
+mod autopilot;
 mod bench;
 mod cachefind;
 mod cardtimes;

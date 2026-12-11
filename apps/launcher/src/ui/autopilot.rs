@@ -1,0 +1,711 @@
+//! Autopilot's side of the window (`crate::autopilot`): what it reads when a
+//! run ends, the Play page's notice that names the cause and offers one
+//! change (made by Apply, with Undo), and the Tools page's card with the
+//! switch to make changes without asking (off by default) and the last
+//! changes.
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, RichText};
+
+use super::App;
+use super::theme::*;
+use super::widgets::{
+    self, Icon, NoticeTone, bad_line, button, card, chip, icon_line, notice_with, ok_line, setting,
+    toggle,
+};
+use crate::autopilot::{self, Cause, Ended, Fix, Knob, Outcome, Pc, Reading, Step};
+use crate::fmt;
+use crate::gpu;
+use crate::run::Phase;
+
+/// Changes the Tools page lists, newest first.
+const LISTED: usize = 5;
+
+/// The notice after the last run.
+#[derive(Default)]
+pub(super) struct AutopilotView {
+    shown: Option<Shown>,
+    /// Offers for a clean run's cause the player said "Not now" to: not
+    /// offered again until the launcher is closed.
+    declined: Vec<(Cause, Step)>,
+    #[cfg(feature = "preview")]
+    previewed: bool,
+}
+
+struct Shown {
+    reading: Reading,
+    outcome: Outcome,
+    state: State,
+    /// What the rungs read when the run ended, for Apply: the switches it
+    /// started with, and its larp build and driver.
+    switches: Vec<(String, String)>,
+    versions: Option<String>,
+}
+
+/// Where an offered change stands.
+enum State {
+    /// Offered: Apply makes it.
+    Offered,
+    /// Made, as kept.
+    Made(Fix),
+    /// Apply found it no longer applies to the settings as they are.
+    Stale,
+    /// It could not be made, and why.
+    Failed(String),
+    /// What Undo did, or why it could not.
+    Undone(Result<String, String>),
+}
+
+/// What a click asks for, done once the notice or the card is drawn.
+enum Act {
+    Apply,
+    Undo(usize),
+    NotNow,
+    Hide,
+}
+
+impl App {
+    /// The PC, as the rungs need it.
+    fn autopilot_pc(&self) -> Pc {
+        Pc {
+            amd: self.card.as_ref().is_some_and(|c| c.vendor == gpu::AMD),
+            vendor: self.card.as_ref().map(|c| c.vendor),
+            vram_mb: self.card.as_ref().map(|c| c.vram_mb),
+            logical: std::thread::available_parallelism().map_or(4, |n| n.get()),
+        }
+    }
+
+    /// The game or a shader prep runs: both use the cache and the settings.
+    fn autopilot_busy(&self) -> bool {
+        self.game.phase().busy() || self.prepcard.running()
+    }
+
+    /// The cache folder larp.exe uses.
+    fn autopilot_cache(&self) -> PathBuf {
+        crate::migrate::cache_dir(&self.settings.environment(&self.paths), &self.paths)
+    }
+
+    /// When a run ended: reads how and decides on at most one change,
+    /// offered on the Play page; made at once only when the player turned
+    /// on making changes without asking. `kept`: the run was kept with its
+    /// figures (the newest of `settings.runs`); `switches`: what it started
+    /// with.
+    pub(super) fn autopilot_after_run(
+        &mut self,
+        ctx: &egui::Context,
+        phase: &Phase,
+        played: u64,
+        kept: bool,
+        switches: &[(String, String)],
+    ) {
+        self.autopilot.shown = None;
+        let Phase::Ended { code, .. } = phase else {
+            return;
+        };
+        let lines: Vec<String> = self
+            .game
+            .lines
+            .lock()
+            .map(|l| l.iter().cloned().collect())
+            .unwrap_or_default();
+        // The header (build and driver) is at the top of play.log; the
+        // window keeps only the run's last lines.
+        let head = read_head(&self.paths.logs().join("play.log"));
+        let versions = autopilot::versions(head.lines().chain(lines.iter().map(String::as_str)));
+        let stopped = self.game.stopped();
+        let reading = {
+            let runs = &self.settings.runs;
+            let (latest, previous) = if kept {
+                (
+                    runs.last(),
+                    runs.len().checked_sub(2).and_then(|i| runs.get(i)),
+                )
+            } else {
+                (None, None)
+            };
+            autopilot::read(&Ended {
+                code: *code,
+                stopped,
+                lines: &lines,
+                seconds: played,
+                latest,
+                previous,
+                versions: versions.clone(),
+                clean: &self.settings.autopilot_clean,
+                fixes: &self.settings.autopilot_fixes,
+            })
+        };
+        // A run that ended well: the cache fits its build and driver.
+        if (*code == Some(0) || stopped)
+            && let Some(v) = &versions
+        {
+            self.settings.autopilot_clean = v.clone();
+        }
+        let Some(reading) = reading else {
+            return;
+        };
+        let cache = self.autopilot_cache();
+        let outcome = autopilot::decide(
+            &reading,
+            &self.settings.autopilot_fixes,
+            &autopilot::Context {
+                settings: &self.settings,
+                switches,
+                pc: self.autopilot_pc(),
+                cache_present: has_entries(&cache),
+                versions: versions.as_deref(),
+            },
+            fmt::now(),
+        );
+        if outcome == Outcome::Quiet {
+            return;
+        }
+        if let Outcome::Change(fix) = &outcome
+            && !reading.cause.is_crash()
+            && self.autopilot.declined.contains(&(fix.cause, fix.step))
+        {
+            return;
+        }
+        let change = matches!(outcome, Outcome::Change(_));
+        self.autopilot.shown = Some(Shown {
+            reading,
+            outcome,
+            state: State::Offered,
+            switches: switches.to_vec(),
+            versions,
+        });
+        if change && self.settings.autopilot_apply {
+            self.autopilot_apply(ctx);
+        }
+    }
+
+    /// Makes the change the notice offers, planned again against the
+    /// settings as they are now, so Undo puts back the exact value before.
+    fn autopilot_apply(&mut self, ctx: &egui::Context) {
+        let Some(shown) = &self.autopilot.shown else {
+            return;
+        };
+        let Outcome::Change(offered) = &shown.outcome else {
+            return;
+        };
+        let cache = self.autopilot_cache();
+        let fix = autopilot::ready(
+            offered,
+            &self.settings.autopilot_fixes,
+            &autopilot::Context {
+                settings: &self.settings,
+                switches: &shown.switches,
+                pc: self.autopilot_pc(),
+                cache_present: has_entries(&cache),
+                versions: shown.versions.as_deref(),
+            },
+            fmt::now(),
+        );
+        let state = match fix {
+            None => State::Stale,
+            Some(fix) => match self.autopilot_make(&fix, &cache) {
+                Ok(()) => {
+                    autopilot::keep(&mut self.settings.autopilot_fixes, fix.clone());
+                    self.toast(
+                        ctx,
+                        Icon::Spark,
+                        GOOD,
+                        format!("Autopilot: {}", fix.change().trim_end_matches('.')),
+                    );
+                    State::Made(fix)
+                }
+                Err(e) => State::Failed(e),
+            },
+        };
+        if let Some(shown) = &mut self.autopilot.shown {
+            shown.state = state;
+        }
+    }
+
+    /// Makes `fix`: a setting, or the cache renamed aside (the older copy
+    /// aside, if any, deleted on a thread of its own).
+    fn autopilot_make(&mut self, fix: &Fix, cache: &Path) -> Result<(), String> {
+        if fix.knob != Knob::Cache {
+            fix.apply(&mut self.settings);
+            return Ok(());
+        }
+        if self.autopilot_busy() {
+            return Err("The game or a shader prep is using the cache, so nothing changed.".into());
+        }
+        let old = autopilot::set_aside(cache, fix.at).map_err(|e| {
+            format!("The shader cache could not be set aside ({e}), so nothing changed.")
+        })?;
+        if let Some(old) = old {
+            let _ = std::thread::Builder::new()
+                .name("cache-aside-old".into())
+                .spawn(move || {
+                    let _ = std::fs::remove_dir_all(old);
+                });
+        }
+        Ok(())
+    }
+
+    /// Undoes the fix at `i` of the kept ones: the exact value before it.
+    fn autopilot_undo(&mut self, i: usize) -> Result<String, String> {
+        let fix = self
+            .settings
+            .autopilot_fixes
+            .get(i)
+            .cloned()
+            .ok_or("That change is no longer kept.")?;
+        if fix.knob == Knob::Cache {
+            if self.autopilot_busy() {
+                return Err("Close the game, or wait for the shader prep: they use the cache.".into());
+            }
+            autopilot::put_back(&self.autopilot_cache(), fmt::now())
+                .map_err(|e| format!("The cache from before could not be put back: {e}"))?;
+        } else {
+            fix.undo(&mut self.settings);
+        }
+        if let Some(kept) = self.settings.autopilot_fixes.get_mut(i) {
+            kept.undone = true;
+        }
+        Ok(fix.undone_words())
+    }
+
+    /// Whether the kept fix at `i` has an Undo now.
+    fn autopilot_undoable(&self, i: usize, aside: bool) -> bool {
+        !self.autopilot_busy() && autopilot::undoable(&self.settings.autopilot_fixes, i, aside)
+    }
+
+    /// The notice on the Play page after a run Autopilot read.
+    pub(super) fn autopilot_notice(&mut self, ui: &mut egui::Ui) {
+        #[cfg(feature = "preview")]
+        self.autopilot_preview(&ui.ctx().clone());
+        let Some(shown) = &self.autopilot.shown else {
+            return;
+        };
+        let pc = self.autopilot_pc();
+        let help = autopilot::help(&shown.reading, &pc);
+        let crash = shown.reading.cause.is_crash();
+        let busy = self.autopilot_busy();
+        // The kept fix this notice made, for its Undo.
+        let made = match &shown.state {
+            State::Made(fix) => self
+                .settings
+                .autopilot_fixes
+                .iter()
+                .rposition(|f| f.at == fix.at && f.step == fix.step && f.cause == fix.cause),
+            _ => None,
+        };
+        let aside = autopilot::aside_of(&self.autopilot_cache()).is_dir();
+        let can_undo = made.is_some_and(|i| self.autopilot_undoable(i, aside));
+        let offered = match (&shown.outcome, &shown.state) {
+            (Outcome::Change(fix), State::Offered) => Some(fix),
+            _ => None,
+        };
+        let mut act = None;
+
+        let plain = |ui: &mut egui::Ui, text: &str, colour: egui::Color32| {
+            ui.add(egui::Label::new(RichText::new(text).size(13.0).color(colour)).wrap());
+        };
+        let tone = match &shown.state {
+            State::Made(_) | State::Undone(Ok(_)) => NoticeTone::Ok,
+            _ if crash => NoticeTone::Warn,
+            _ => NoticeTone::Neutral,
+        };
+        notice_with(
+            ui,
+            "autopilot",
+            tone,
+            "Autopilot",
+            shown.reading.cause.title(),
+            |ui| {
+                plain(ui, &shown.reading.what, SOFT);
+                ui.add_space(2.0);
+                match (&shown.outcome, &shown.state) {
+                    (_, State::Undone(Ok(words))) => ok_line(ui, &format!("Undone. {words}")),
+                    (_, State::Undone(Err(e))) => bad_line(ui, e),
+                    (_, State::Failed(e)) => {
+                        bad_line(ui, e);
+                        plain(ui, &format!("What helps: {help}"), WEAK);
+                    }
+                    (_, State::Stale) => plain(
+                        ui,
+                        "Nothing changed: the settings changed since, and this no longer applies to them.",
+                        SOFT,
+                    ),
+                    (_, State::Made(fix)) => {
+                        icon_line(
+                            ui,
+                            Icon::Spark,
+                            &format!("Changed for the next start: {}", fix.change()),
+                            ACCENT,
+                        );
+                        plain(ui, fix.step.why(), WEAK);
+                    }
+                    (Outcome::Change(fix), State::Offered) => {
+                        icon_line(
+                            ui,
+                            Icon::Spark,
+                            &format!("Suggested for the next start: {}", fix.change()),
+                            ACCENT,
+                        );
+                        plain(ui, fix.step.why(), WEAK);
+                    }
+                    (Outcome::LadderEnd(tried), _) => {
+                        plain(
+                            ui,
+                            "Autopilot already made every change it has for this, one per run:",
+                            SOFT,
+                        );
+                        for fix in tried {
+                            let when = fmt::date(fix.at);
+                            let undone = if fix.undone { ", undone since" } else { "" };
+                            icon_line(
+                                ui,
+                                Icon::Check,
+                                &format!("{} ({when}{undone})", fix.change().trim_end_matches('.')),
+                                WEAK,
+                            );
+                        }
+                        plain(
+                            ui,
+                            &format!("Nothing more to change. What helps next: {help}"),
+                            TEXT,
+                        );
+                    }
+                    _ if crash => plain(
+                        ui,
+                        &format!("No setting is known to fix this. {help}"),
+                        TEXT,
+                    ),
+                    _ => plain(ui, &help, SOFT),
+                }
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(fix) = offered {
+                        let apply = button(ui, Some(Icon::Check), "Apply", true, !busy);
+                        let apply = if busy {
+                            apply.on_disabled_hover_text("Close the game, or wait for the shader prep, first.")
+                        } else if fix.knob == Knob::Cache {
+                            apply.on_hover_text(
+                                "Renames the cache aside; nothing is deleted. Undo puts it back.",
+                            )
+                        } else {
+                            apply.on_hover_text(format!(
+                                "Sets {} to {}. Undo puts back {}.",
+                                fix.knob.label().to_lowercase(),
+                                fix.knob.words(&fix.to),
+                                fix.knob.words(&fix.from)
+                            ))
+                        };
+                        if apply.clicked() {
+                            act = Some(Act::Apply);
+                        }
+                        if button(ui, None, "Not now", false, true).clicked() {
+                            act = Some(Act::NotNow);
+                        }
+                    } else if made.is_some() {
+                        if button(ui, Some(Icon::Check), "Keep it", true, true).clicked() {
+                            act = Some(Act::Hide);
+                        }
+                        let undo = button(ui, None, "Undo", false, can_undo).on_hover_text(
+                            match &shown.state {
+                                State::Made(fix) if fix.knob == Knob::Cache => {
+                                    "Puts the cache from before back in place".to_owned()
+                                }
+                                State::Made(fix) => {
+                                    format!("Puts back {}", fix.knob.words(&fix.from))
+                                }
+                                _ => String::new(),
+                            },
+                        );
+                        if undo.clicked()
+                            && let Some(i) = made
+                        {
+                            act = Some(Act::Undo(i));
+                        }
+                    } else if button(ui, None, "OK", false, true).clicked() {
+                        act = Some(Act::Hide);
+                    }
+                });
+                if offered.is_some() {
+                    plain(
+                        ui,
+                        "Nothing changes until you click Apply. To let Autopilot make its changes without asking, \
+                     turn that on under Tools.",
+                        FAINT,
+                    );
+                } else if made.is_some() {
+                    plain(
+                        ui,
+                        "Autopilot makes one change a run at most, and the next only if this comes back. Its last \
+                     changes are on the Tools page.",
+                        FAINT,
+                    );
+                }
+            },
+        );
+
+        match act {
+            Some(Act::Apply) => self.autopilot_apply(&ui.ctx().clone()),
+            Some(Act::Undo(i)) => {
+                let result = self.autopilot_undo(i);
+                if let Some(shown) = &mut self.autopilot.shown {
+                    shown.state = State::Undone(result);
+                }
+            }
+            Some(Act::NotNow) => {
+                if let Some(Shown {
+                    reading,
+                    outcome: Outcome::Change(fix),
+                    ..
+                }) = self.autopilot.shown.take()
+                    && !reading.cause.is_crash()
+                {
+                    self.autopilot.declined.push((fix.cause, fix.step));
+                }
+            }
+            Some(Act::Hide) => self.autopilot.shown = None,
+            None => {}
+        }
+    }
+
+    /// The Tools page's card: the switch, and the last changes with Undo.
+    pub(super) fn autopilot_card(&mut self, ui: &mut egui::Ui) {
+        #[cfg(feature = "preview")]
+        self.autopilot_preview(&ui.ctx().clone());
+        let aside = autopilot::aside_of(&self.autopilot_cache()).is_dir();
+        let now = fmt::now();
+        let mut act = None;
+        card(ui, Icon::Spark, "Autopilot", |ui| {
+            setting(
+                ui,
+                "Make changes without asking",
+                "After a run that crashed or ran slow, Autopilot names the cause on the Play page and offers \
+                 one change for the next start. Off: the change waits for your Apply. On: Autopilot makes it \
+                 by itself. Every change has Undo.",
+                |ui| {
+                    toggle(ui, &mut self.settings.autopilot_apply);
+                },
+            );
+            widgets::divider(ui);
+            let fixes = &self.settings.autopilot_fixes;
+            if fixes.is_empty() {
+                ui.label(RichText::new("No changes yet.").size(12.5).color(FAINT));
+                return;
+            }
+            ui.label(widgets::caps_job(
+                "Last changes, newest first",
+                display_strong(10.5),
+                WEAK,
+            ));
+            ui.add_space(2.0);
+            for (i, fix) in fixes.iter().enumerate().rev().take(LISTED) {
+                let undoable = !self.autopilot_busy() && autopilot::undoable(fixes, i, aside);
+                egui::Frame::new()
+                    .fill(WELL)
+                    .stroke(egui::Stroke::new(1.0, HAIRLINE))
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let room = (ui.available_width() - 110.0).max(200.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(room);
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new(fix.change().trim_end_matches('.'))
+                                            .size(13.0)
+                                            .color(if fix.undone { WEAK } else { TEXT })
+                                            .strong(),
+                                    );
+                                    if fix.undone {
+                                        chip(ui, "Undone", WEAK);
+                                    }
+                                });
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · {}",
+                                        fix.cause.title(),
+                                        fmt::ago(fix.at, now)
+                                    ))
+                                    .size(12.0)
+                                    .color(WEAK),
+                                )
+                                .on_hover_text(fmt::date(fix.at));
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if !fix.undone
+                                        && button(ui, None, "Undo", false, undoable)
+                                            .on_hover_text(if fix.knob == Knob::Cache {
+                                                "Puts the cache from before back in place"
+                                                    .to_owned()
+                                            } else {
+                                                format!("Puts back {}", fix.knob.words(&fix.from))
+                                            })
+                                            .clicked()
+                                    {
+                                        act = Some(Act::Undo(i));
+                                    }
+                                },
+                            );
+                        });
+                    });
+            }
+        });
+        if let Some(Act::Undo(i)) = act {
+            let result = self.autopilot_undo(i);
+            // The Play page's notice follows, when it is about this fix.
+            if let Some(shown) = &mut self.autopilot.shown
+                && let State::Made(fix) = &shown.state
+                && self
+                    .settings
+                    .autopilot_fixes
+                    .get(i)
+                    .is_some_and(|f| f.at == fix.at && f.step == fix.step)
+            {
+                shown.state = State::Undone(result.clone());
+            }
+            let ctx = ui.ctx().clone();
+            match result {
+                Ok(words) => self.toast(&ctx, Icon::Check, GOOD, format!("Undone. {words}")),
+                Err(e) => self.toast(&ctx, Icon::Warn, BAD, e),
+            }
+        }
+    }
+
+    /// `LARPCITY_PREVIEW_AUTOPILOT=offer|change|end|nothing`: the notice
+    /// after a run that ended with a device removal on the stand-in AMD card,
+    /// with Series S offered (the default) or made without asking (`change`),
+    /// with that cause's ladder used up, or a crash with nothing to change;
+    /// and a few changes in the Tools page's list. Read by the real reader
+    /// from a log tail written here.
+    #[cfg(feature = "preview")]
+    fn autopilot_preview(&mut self, ctx: &egui::Context) {
+        if std::mem::replace(&mut self.autopilot.previewed, true) {
+            return;
+        }
+        let Ok(kind) = std::env::var("LARPCITY_PREVIEW_AUTOPILOT") else {
+            return;
+        };
+        let now = fmt::now();
+        let fix = |at: u64, cause, step, knob, from: &str, to: &str, undone| Fix {
+            at,
+            cause,
+            step,
+            knob,
+            from: from.into(),
+            to: to.into(),
+            undone,
+        };
+        self.settings.autopilot_fixes = vec![
+            fix(
+                now - 9 * 86_400,
+                Cause::CompilerCrash,
+                Step::FewerThreads,
+                Knob::CompileThreads,
+                "high",
+                "low",
+                false,
+            ),
+            fix(
+                now - 4 * 86_400,
+                Cause::CardLimit,
+                Step::RenderSize,
+                Knob::RenderSize,
+                "",
+                "performance",
+                true,
+            ),
+            fix(
+                now - 2 * 3_600,
+                Cause::Pacing,
+                Step::EvenPacing,
+                Knob::EvenPacing,
+                "off",
+                "on",
+                false,
+            ),
+        ];
+        // Settings that match the seeded history, so its Undo buttons put something back.
+        self.settings.compile_threads = "low".into();
+        self.settings.even_pacing = true;
+        let (code, tail) = match kind.as_str() {
+            "nothing" => (
+                0x8000_0003_u32 as i32,
+                "larp: unhandled exception 0x80000003 at larp-image-1.0.2.1.dll+0x2215c35\n  known cause: the \
+                 title's 30-second watchdog ended the run because its main loop stood still (usually pipelines \
+                 compiling for the first time, or a slow disk)\n  what helps: start again: the pipelines compiled \
+                 so far are kept (docs/troubleshooting-and-crashes.md, +0x2215c35)",
+            ),
+            _ => (
+                0x887A_0005_u32 as i32,
+                "larp           build v1.3.0-amd (AMD build), commit 0123456789ab\ngpu            AMD Radeon RX \
+                 9070 XT (vendor 0x1002, device 0x7550), driver 32.0.21001.9005, 16304 MB of its own memory\n\
+                 2026-12-11T20:41:07.112Z ERROR larp_gpu::host: host GPU device removed after a submission of 3 \
+                 lists\nlarp: host GPU failure: host GPU device removed after a submission of 3 lists; device \
+                 removed: The GPU will not respond to more commands. (0x887A0006)",
+            ),
+        };
+        self.settings.autopilot_apply = kind == "change";
+        if kind == "end" {
+            self.settings.console = "series-s".into();
+            self.settings.extra_env = "LARP_TEXTURE_DETAIL=1".into();
+            let mut end = vec![
+                fix(
+                    now - 3 * 86_400,
+                    Cause::DeviceRemoved,
+                    Step::SeriesS,
+                    Knob::Console,
+                    "",
+                    "series-s",
+                    false,
+                ),
+                fix(
+                    now - 86_400,
+                    Cause::DeviceRemoved,
+                    Step::TextureDetail,
+                    Knob::Var("LARP_TEXTURE_DETAIL"),
+                    "",
+                    "1",
+                    false,
+                ),
+            ];
+            self.settings.autopilot_fixes.append(&mut end);
+        }
+        if let Ok(mut lines) = self.game.lines.lock() {
+            lines.clear();
+            lines.extend(tail.lines().map(str::to_owned));
+        }
+        self.autopilot_after_run(
+            ctx,
+            &Phase::Ended {
+                code: Some(code),
+                zip: None,
+                after: std::time::Duration::from_secs(1520),
+            },
+            1520,
+            false,
+            &[
+                ("console".into(), "auto".into()),
+                ("upscaler_scale".into(), "balanced".into()),
+            ],
+        );
+    }
+}
+
+/// The first 64 KiB of `path` (empty when it cannot be read).
+fn read_head(path: &Path) -> String {
+    use std::io::Read;
+    let mut head = Vec::new();
+    if let Ok(f) = std::fs::File::open(path) {
+        let _ = f.take(64 * 1024).read_to_end(&mut head);
+    }
+    String::from_utf8_lossy(&head).into_owned()
+}
+
+/// Whether `dir` is a folder with anything in it.
+fn has_entries(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some())
+}

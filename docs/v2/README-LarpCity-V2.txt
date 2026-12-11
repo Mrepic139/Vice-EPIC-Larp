@@ -211,6 +211,15 @@ Also new:
   pinned by SHA-256, into mods\ with its licence in mods\Meritline\.
 - Tested mod: nocrashcam by AzaelMew (GPL-3.0), no crash camera while in a
   vehicle. Built from its source; in extras\mods\, copy it into mods\.
+- Autopilot: when a run crashes or runs slow, the Play page names the
+  cause in plain words and offers one setting change for the next start,
+  for example Series S after the card stopped responding on a Radeon,
+  fewer shader compile threads after AMD's compiler crashed, or the shader
+  cache set aside (renamed, never deleted) after a crash in the first run
+  on a new driver. Nothing changes until you click Apply, and every change
+  has Undo. If the same cause comes back, it offers the next change; when
+  it has none left it says so. Tools -> Autopilot lists the last changes
+  and has a switch to make them without asking (off by default).
 
 Preparing shaders
 -----------------

@@ -219,7 +219,7 @@ pub fn higher_cap(cap: u32) -> Option<&'static str> {
 /// Whether the run generated frames: pictures counted on screen say so,
 /// else its switch (`2x` and up; `off` and the layer's default are off);
 /// none when neither is known.
-fn generating(run: &Run) -> Option<bool> {
+pub(crate) fn generating(run: &Run) -> Option<bool> {
     if run.report.on_screen_fps.is_some() {
         return Some(true);
     }
@@ -249,7 +249,7 @@ fn cap(run: &Run) -> Option<u32> {
 }
 
 /// The long frames stand out from the average.
-fn stutters(r: &FrameReport) -> bool {
+pub(crate) fn stutters(r: &FrameReport) -> bool {
     r.average_fps > 0.0
         && (r.low1_fps < LOW_SHARE * r.average_fps || r.p99_ms > P99_TIMES * 1000.0 / r.average_fps)
 }

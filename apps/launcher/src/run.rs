@@ -229,6 +229,11 @@ impl Game {
         lines.push_back(line);
     }
 
+    /// Whether the Stop button ended the last run.
+    pub fn stopped(&self) -> bool {
+        *lock(&self.stop)
+    }
+
     /// Ends the running game (the window's Stop button).
     pub fn stop(&self) {
         *lock(&self.stop) = true;
@@ -476,7 +481,7 @@ fn follow(
 /// A line without terminal colour codes (`ESC [ ... m`).
 /// The reason in an anyhow report `larp setup` printed: the `Error:` line,
 /// and the first cause under `Caused by:` (numbered when there are more).
-fn setup_error(out: &str) -> Option<String> {
+pub(crate) fn setup_error(out: &str) -> Option<String> {
     let out = strip_ansi(out);
     let mut lines = out.lines().map(str::trim);
     let head = lines.find_map(|l| l.strip_prefix("Error:"))?.trim().to_owned();

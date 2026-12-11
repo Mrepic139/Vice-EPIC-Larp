@@ -5,6 +5,7 @@
 //! with the game's state and the Play button.
 
 mod anim;
+mod autopilot;
 mod firstrun;
 mod modlib;
 mod discordcard;
@@ -158,6 +159,8 @@ pub struct App {
     presence: Option<crate::presence::Presence>,
     /// The Shaders card: `larp prep` and older caches (`prepcard`).
     prepcard: prepcard::PrepCard,
+    /// Autopilot's notice after a run (`autopilot`).
+    autopilot: autopilot::AutopilotView,
 }
 
 struct Moving {
@@ -269,6 +272,7 @@ impl App {
             share: sharecard::Sharing::default(),
             presence: None,
             prepcard: prepcard::PrepCard::default(),
+            autopilot: autopilot::AutopilotView::default(),
         };
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),
@@ -717,6 +721,7 @@ impl App {
             // whole with the switches it started with for the Runs page.
             let figures = self.game.report();
             let switches = self.run_switches.take().unwrap_or_default();
+            let autopilot_switches = switches.clone();
             if let Some(report) = figures {
                 runs::keep(
                     &mut self.settings.runs,
@@ -738,6 +743,7 @@ impl App {
             // the next start is a normal one again.
             let timed = std::mem::take(&mut self.settings.card_times);
             self.read_card_times();
+            self.autopilot_after_run(ctx, &phase, played, figures.is_some(), &autopilot_switches);
             match &phase {
                 Phase::Ended { code: Some(0), .. } if timed => self.toast(
                     ctx,
