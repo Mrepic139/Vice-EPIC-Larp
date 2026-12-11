@@ -2,7 +2,8 @@
 
 A [Kerosene](https://github.com/ACDevkit/Kerosene) addon made for LarpCity V2. Kerosene is the mod menu (god mode,
 spawner, 1,400+ teleport locations, weather, wardrobe...); GG Extras adds its own pages under **Addons > GG Extras**,
-and (from 1.1.0) fills LarpCity's own **GG Mod** menu (**F9**, or **RB + D-pad Down** on a controller).
+and (from 1.1.0) fills LarpCity's own **GG Mod** menu (**F9**, or **RB + D-pad Down** on a controller). 1.2.0 adds
+[Photo mode](#photo-mode) and a [Benchmark](#benchmark) run.
 
 Everything here is new code, and none of it has been checked in game yet. Rows marked **EXP** work in theory and use
 natives Kerosene already uses. Rows marked **N/A** explain why the game doesn't allow it yet. No button pretends.
@@ -23,6 +24,8 @@ GG Mod is LarpCity's game mod menu, separate from GG Engine (F11, the performanc
 | World | Hour +1 / -1, Morning, Noon, Evening, Midnight, Freeze clock, Follow PC clock, Weather + Apply / Keep / Normal, Traffic, Pedestrians, No random police, Clear the area |
 | Fun | Super jump, Launch, Gravity, Slow motion, Pedestrians flee |
 | Missions | Skip mission, Unlock all missions, Force save: **N/A** rows that say what to use instead |
+| Photo | Photo mode on / off, World, Free camera, Camera speed, Field of view, Roll, Filter, Time of day, Weather, Take photo, Hide game HUD (**N/A**), Depth of field (**N/A**). See [Photo mode](#photo-mode) |
+| Benchmark | Set start here, Driving, Run benchmark (60 s), Last run. See [Benchmark](#benchmark) |
 
 All of it is **EXP** (not checked in game yet). The features, natives and timings follow ViceHook's sample menu: a
 switch you leave on is applied again every frame or every half second, because the game's scripts set some of these
@@ -60,6 +63,67 @@ never loads (off the map), you go back where you were.
 | Unlock All Missions | **N/A**: mission progress lives in the game's story scripts and no native unlocks it. Changing it blind could break a save |
 | Force Save | **N/A**: no confirmed save trigger. The LarpCity launcher backs up your saves before every start instead (Tools > Save backups) |
 
+## Photo mode
+
+**F9 > Photo**, or **F3 > Addons > GG Extras > Photo Mode**. Needs LarpCity V2 with GG Engine version 3 for photos,
+filters and hidden panels; the camera, time and weather work with any LarpCity that loads Kerosene.
+
+Switching it on freezes the world, hides LarpCity's own panels (performance panel, notices, the pipelines' progress),
+holds the clock, and keeps your keys from the game. **Esc** or the pad's **View** (Back) leaves, and everything goes back
+as it was: the game's camera, the speed of the world, the time and whether the clock ran, the weather, and the panels.
+Leaving also happens by itself if you die or a loading screen comes.
+
+| Row | Options |
+|---|---|
+| World | **Frozen** (EXP: the game's time scale held at 0), **Slow** (x0.1, the lowest speed Kerosene's Game Speed offers), **Running** |
+| Free camera (EXP) | A script camera made and checked the way Kerosene's freecam does it. If no camera type renders in your game build, the row greys out and photo mode keeps the game's camera. It stays within 60 m of you, because the world only streams in around you |
+| Camera speed | 0.1 to 10: 10 m/s times this |
+| Field of view | 10 to 120 degrees (starts at the game camera's) |
+| Roll | -45 to 45 degrees |
+| Filter | Off, Warm, Cool, Noir (B&W), Vivid, Film. LarpCity draws it over the picture, and photos have it |
+| Time of day (EXP) | Every half hour. The clock stays paused while photo mode is on |
+| Weather (EXP) | As it was, Sunny, Clear, High pressure, Mixed, Fog, Heavy fog, Heavy rain, Thunderstorm, Lightning, Tropical storm, Hurricane. Forced the way Kerosene forces it; As it was hands it back |
+| Take photo | The next frame, as you see it but without LarpCity's panels, saved to `Pictures\LarpCity V2\photo-YYYYMMDD-HHMMSS.png`. "Photo saved" shows when it is written. With frame generation on, the photo is the game's own frame, never a generated one |
+| Hide game HUD | **N/A**: no native that hides the game's HUD or radar is known for this game build (Kerosene has none either) |
+| Depth of field | **N/A**: the camera's depth-of-field natives are only guide names, and Kerosene doesn't call them. A wrong one can crash the game, so it is left out |
+
+Keys while photo mode is on (menus closed):
+
+| Key | Pad | Does |
+|---|---|---|
+| W A S D | Left stick | Fly |
+| Space or E / Ctrl or Q | Right trigger / left trigger | Up / down |
+| Mouse, arrow keys | Right stick | Look |
+| Shift / Alt | Left stick click | x4 faster / x0.25 slower |
+| Z / X | D-pad up / down | Zoom in / out |
+| R / T | D-pad left / right | Roll |
+| P | A | Take photo |
+| Esc | View (Back) | Leave photo mode |
+
+Kerosene's own menu and its notices are drawn in a window of their own, so they are never in photos either.
+
+## Benchmark
+
+**F9 > Benchmark**, or **F3 > Addons > GG Extras > Benchmark**. Needs LarpCity V2 with GG Engine version 3: LarpCity
+measures the frames and writes `Larp\logs\benchmark-YYYYMMDD-HHMMSS.txt`, which the launcher's share card reads.
+
+1. Drive to a spot you like and press **Set start here** (optional). It is kept in
+   `Larp\mods\Kerosene\addons\io.github.larpcity.gg-extras\gg-extras.ini`. Without one, the run starts where you are.
+2. Get in a vehicle. If you're on foot, GG Extras puts you back in your last one when its driver seat is free; it never
+   makes a vehicle.
+3. Press **Run benchmark (60 s)**. GG Extras sets clear weather and 12:00, pauses the clock, takes you to the start and
+   holds you there until the ground has loaded.
+4. **Driving**: **Auto-drive** (EXP) gives the car the game's wander-drive task. If the car isn't moving within 6 s, it
+   switches to you driving. **You drive** shows "Benchmark in 3, 2, 1, drive" in the top right corner first.
+5. LarpCity measures 60 seconds of frames (a countdown shows in the corner, never in photos), writes the result, and GG
+   Extras puts the weather, the time and your control back.
+
+**Esc**, the pad's **View**, or pressing the run row again stops a run. A stopped run writes nothing. The scene is
+written as "auto-drive, clear, 12:00" (only the parts that took) or "manual drive".
+
+Without GG Extras, LarpCity V2's own row (**F9 > Benchmark > Run benchmark (60 s, you drive)**) measures 60 seconds of
+your driving after a 3-2-1, where you are, in the weather and time you have.
+
 ## Install
 
 1. Install Kerosene into LarpCity: launcher **Tools > Mod Manager > Get Kerosene**, or by hand: `ViceHook.dll`,
@@ -80,7 +144,22 @@ not on what is in `mods\`.
 - Linux / MSYS2 check build: `./build-mingw.sh` (MinGW-w64).
 
 Both build from this folder inside the LarpCity source tree: they read LarpCity's `include/gg_engine.h` (the GG Mod
-interface). The ViceHook import library is made from `third_party/ViceHook-imports.def`; no SDK download is needed.
+interface). GG Extras checks the table's version and `GG_HAS` before each entry, so it still loads in a LarpCity with
+GG Engine version 2 (photo mode then has no photos, filters or hidden panels, and the benchmark is greyed out). The
+version 3 entries it uses:
+
+| Entry | Used for |
+|---|---|
+| `bench_begin(seconds, scene)` | Opens the 60-second window once the car is moving (or after the 3-2-1); `scene` is "auto-drive, clear, 12:00" or "manual drive" |
+| `bench_left()` | Polled while the window runs: 0 means it has filled |
+| `bench_end()` | Writes the result once `bench_left` reads 0; before that, a stop ends the window and nothing is written |
+| `bench_say(text)` | The "Benchmark in 3, drive" line in the countdown's corner |
+| `overlay_hidden(on)` | LarpCity's panels hidden while photo mode is on |
+| `photo()` | Take photo |
+| `photo_filter(n)` | The Filter row |
+| `set_disabled(control, reason)` | Greys out a row whose natives this game build lacks, with the reason |
+
+All of them are described in `include/gg_engine.h` and `docs/gg-engine.md`. The ViceHook import library is made from `third_party/ViceHook-imports.def`; no SDK download is needed.
 
 ## Known limits
 
@@ -90,5 +169,15 @@ interface). The ViceHook import library is made from `third_party/ViceHook-impor
 - Save this spot keeps one spot until the game closes.
 - Auto Teleport waits for the game clock to move. If the clock runs while the map is open, the move can happen with the
   map still open; if the ground can't load there, you're put back where you were.
+- Photo mode's **Frozen** holds the game's time scale at 0, below the x0.1 that Kerosene offers. If anything stops
+  responding while frozen (the mouse look, say), use **Slow**. Kerosene's own **Game Speed** sets the same value: leave
+  it at normal while photo mode is on, or the two take turns. Leaving photo mode sets normal speed.
+- The game has no way to ask whether its clock is paused, so GG Extras watches the seconds move; a clock that the game
+  had paused for a moment may come back running.
+- Photo mode freezes you in place while the free camera flies. If Kerosene's *Freeze Player* was on, switch it on again
+  after leaving.
+- Auto-drive is EXP: the drive task's style is not known, so the car drives the game's default way, and a car that
+  doesn't move hands the run to you.
+- While a filter is on, LarpCity's frame generation steps aside (filters are for photo mode).
 
 Credits and licences: [NOTICE.md](NOTICE.md).

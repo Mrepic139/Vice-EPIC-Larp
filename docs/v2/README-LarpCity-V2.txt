@@ -110,6 +110,12 @@ Also new:
 - Save finder: if copying the saves in stops partway, the notice now names
   the file it stopped at, says how many files were already copied, and
   where your previous saves were backed up, so you can put them back.
+- Photo mode (F9 > Photo, with GG Extras 1.2.0): freeze the world, fly a
+  free camera, pick a filter, the time of day and the weather, and save
+  photos without V2's panels to Pictures\LarpCity V2. Esc puts it all back.
+- Benchmark: F9 > Benchmark > Run benchmark measures 60 seconds of your
+  own driving (GG Extras adds a set start, clear noon and auto-drive) and
+  writes logs\benchmark-<time>.txt for the launcher's share card.
 
 Over 60 fps
 -----------
