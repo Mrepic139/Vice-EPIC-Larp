@@ -105,6 +105,11 @@ impl App {
     }
 
     fn save_profiles(&mut self, ctx: &egui::Context) {
+        if let Some(why) = &self.profiles_unreadable {
+            let text = format!("{why} at start, so it is not written over: close ViceLarp and start it again");
+            self.toast(ctx, Icon::Spark, BAD, text);
+            return;
+        }
         if let Err(e) = self.profiles.save(&self.paths.root) {
             self.toast(ctx, Icon::Spark, BAD, format!("{} could not be saved: {e}", profiles::FILE));
         }

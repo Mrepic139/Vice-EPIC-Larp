@@ -15,15 +15,32 @@ use crate::timeline::{self, Entry};
 /// Rows shown before "Show all".
 const FIRST: usize = 8;
 
+/// What a read of the data folder found: the timeline, and the first
+/// title's `save-backups` folder (where "Open backups" opens).
+type Read = (Vec<Entry>, Option<PathBuf>);
+
 /// The list as last read, and the row asking "Put this back?".
 #[derive(Default)]
 pub(super) struct TimelineView {
     entries: Vec<Entry>,
-    /// When it was read (egui time); read again every few seconds.
+    backups_dir: Option<PathBuf>,
+    /// When it was read (egui time); read again every few seconds, on a
+    /// thread: every backup folder is walked to size it.
     read_at: Option<f64>,
     read_from: PathBuf,
+    reading: Option<super::updates::Pending<Read>>,
     asking: Option<PathBuf>,
     show_all: bool,
+}
+
+impl TimelineView {
+    /// Where "Open backups" opens for `data`, as the last read found it.
+    pub(super) fn backups_dir(&self, data: &Path) -> PathBuf {
+        match &self.backups_dir {
+            Some(dir) if self.read_from == data => dir.clone(),
+            _ => data.to_owned(),
+        }
+    }
 }
 
 fn kind_colour(kind: Kind) -> egui::Color32 {
@@ -39,10 +56,29 @@ impl App {
     pub(super) fn timeline_rows(&mut self, ui: &mut egui::Ui, data: &Path) {
         let now = ui.input(|i| i.time);
         let tool_busy = self.tool.is_busy();
+        let wake = self.wake.clone();
         let view = &mut self.timeline;
-        let stale = view.read_at.is_none_or(|t| now - t > 3.0) || view.read_from != data;
-        if stale && !tool_busy {
-            view.entries = timeline::entries(data);
+        if let Some((entries, dir)) = view.reading.as_ref().and_then(super::updates::Pending::take) {
+            view.reading = None;
+            view.entries = entries;
+            view.backups_dir = dir;
+        }
+        if view.read_from != data {
+            // Another folder: its own list, not the last one's.
+            view.entries.clear();
+            view.backups_dir = None;
+            view.read_at = None;
+        }
+        let stale = view.read_at.is_none_or(|t| now - t > 3.0);
+        if stale && !tool_busy && view.reading.is_none() {
+            let from = data.to_owned();
+            view.reading = super::updates::Pending::spawn("timeline-read", wake, move || {
+                let first = crate::saves::titles_with_saves(&from)
+                    .into_iter()
+                    .next()
+                    .map(|(_, saves)| saves.with_file_name("save-backups"));
+                (timeline::entries(&from), first)
+            });
             view.read_at = Some(now);
             view.read_from = data.to_owned();
         }

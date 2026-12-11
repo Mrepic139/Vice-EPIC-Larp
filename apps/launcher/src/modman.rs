@@ -60,17 +60,17 @@ fn entries_of(dir: &Path, names: &[String]) -> Vec<ModEntry> {
 }
 
 /// Merge several folders' listings into one view, deduplicated by the enabled
-/// name (case-insensitively, first folder wins — the order the runtime loads
-/// them), sorted by name. `folders` is `(dir, file-names-in-it)`.
+/// name (case-insensitively), sorted by name. `folders` is `(dir,
+/// file-names-in-it)`. A copy that is on wins over one turned off (it is the
+/// one that loads), then the first folder (the order the runtime loads them).
 pub fn collect(folders: &[(PathBuf, Vec<String>)]) -> Vec<ModEntry> {
     let mut out: Vec<ModEntry> = Vec::new();
     for (dir, names) in folders {
         for e in entries_of(dir, names) {
-            if !out
-                .iter()
-                .any(|k| k.display.eq_ignore_ascii_case(&e.display))
-            {
-                out.push(e);
+            match out.iter_mut().find(|k| k.display.eq_ignore_ascii_case(&e.display)) {
+                None => out.push(e),
+                Some(k) if !k.enabled && e.enabled => *k = e,
+                Some(_) => {}
             }
         }
     }
@@ -140,6 +140,10 @@ pub fn add_copy(src: &Path, mods_dir: &Path) -> std::io::Result<PathBuf> {
 
 /// Turn a mod on or off by renaming it (`…​.off` when off). Returns the file's
 /// new path. A no-op rename (already in the wanted state) still succeeds.
+///
+/// Never written over: when a file has the new name already, the same
+/// bytes are one copy too many and this one goes; a different file stays,
+/// and the switch says both are there.
 pub fn set_enabled(entry: &ModEntry, enable: bool) -> std::io::Result<PathBuf> {
     if enable == entry.enabled {
         return Ok(entry.path.clone());
@@ -150,8 +154,35 @@ pub fn set_enabled(entry: &ModEntry, enable: bool) -> std::io::Result<PathBuf> {
     } else {
         dir.join(disabled_name(&entry.display))
     };
+    if std::fs::symlink_metadata(&target).is_ok() {
+        if same_bytes(&entry.path, &target) {
+            std::fs::remove_file(&entry.path)?;
+            return Ok(target);
+        }
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!(
+                "{} and {} are both in {}, and differ: remove the one you do not want",
+                name(&entry.path),
+                name(&target),
+                dir.display()
+            ),
+        ));
+    }
     std::fs::rename(&entry.path, &target)?;
     Ok(target)
+}
+
+/// Whether two files hold the same bytes.
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+        return false;
+    };
+    if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() {
+        return false;
+    }
+    matches!((std::fs::read(a), std::fs::read(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 #[cfg(test)]
@@ -248,6 +279,49 @@ mod tests {
         let got = scan_dir(&mods);
         assert_eq!(got.len(), 1);
         assert!(got[0].enabled);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_copy_that_loads_is_the_one_shown() {
+        let on_later = collect(&[
+            (PathBuf::from("a"), vec!["Hook.asi.off".to_owned()]),
+            (PathBuf::from("b"), vec!["hook.asi".to_owned()]),
+        ]);
+        assert_eq!(on_later.len(), 1);
+        assert!(on_later[0].enabled);
+        assert_eq!(on_later[0].path, PathBuf::from("b").join("hook.asi"));
+        // In one folder, whatever order the disk lists them in.
+        let one = collect(&[(PathBuf::from("a"), vec!["x.dll.off".to_owned(), "x.dll".to_owned()])]);
+        assert!(one[0].enabled);
+        // Two on: the first folder's loads.
+        let two = collect(&[
+            (PathBuf::from("a"), vec!["y.asi".to_owned()]),
+            (PathBuf::from("b"), vec!["y.asi".to_owned()]),
+        ]);
+        assert_eq!(two[0].path, PathBuf::from("a").join("y.asi"));
+    }
+
+    #[test]
+    fn a_switch_never_writes_over_another_file() {
+        let base = std::env::temp_dir().join(format!("larpcity-modman-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        // Off and on copies that differ: neither is lost.
+        std::fs::write(base.join("a.asi"), b"new").unwrap();
+        std::fs::write(base.join("a.asi.off"), b"old").unwrap();
+        let on = ModEntry { display: "a.asi".into(), path: base.join("a.asi"), enabled: true };
+        let e = set_enabled(&on, false).expect_err("refused");
+        assert!(e.to_string().contains("differ"), "{e}");
+        assert_eq!(std::fs::read(base.join("a.asi")).unwrap(), b"new");
+        assert_eq!(std::fs::read(base.join("a.asi.off")).unwrap(), b"old");
+        // The same bytes twice: one copy goes, the switch is done.
+        std::fs::write(base.join("b.dll"), b"same").unwrap();
+        std::fs::write(base.join("b.dll.off"), b"same").unwrap();
+        let off = ModEntry { display: "b.dll".into(), path: base.join("b.dll.off"), enabled: false };
+        assert_eq!(set_enabled(&off, true).unwrap(), base.join("b.dll"));
+        assert!(!base.join("b.dll.off").exists());
+        assert_eq!(std::fs::read(base.join("b.dll")).unwrap(), b"same");
         let _ = std::fs::remove_dir_all(&base);
     }
 

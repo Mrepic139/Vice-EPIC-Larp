@@ -752,7 +752,7 @@ impl BroughtIn {
 /// the set copied in (not its `save-backups`), each file whole. Files in
 /// `saves` are written over (they are in the backup); a title's other files
 /// (its `settings.ini`, `storage`) only when that title has no saves here,
-/// as when moving in. Nothing is deleted, and `set` is only read. A failed
+/// as when moving in, the one there kept beside it (`.before-bring-in`). Nothing is deleted, and `set` is only read. A failed
 /// backup copies nothing; a copy that stops partway says what it had written.
 pub fn bring_in(set: &SaveSet, data: &Path, stamp: &str) -> io::Result<BroughtIn> {
     if same_place(&set.data, data) {
@@ -790,6 +790,16 @@ pub fn bring_in(set: &SaveSet, data: &Path, stamp: &str) -> io::Result<BroughtIn
                 done.kept += 1;
                 continue;
             }
+            // Not a save, so not in the backup: the one here is kept beside
+            // it as `<name>.before-bring-in`, or, when that name is taken,
+            // kept as it is.
+            if !in_saves && dest.is_file() {
+                let aside = with_suffix(&dest, ".before-bring-in");
+                if aside.exists() || std::fs::rename(&dest, &aside).is_err() {
+                    done.kept += 1;
+                    continue;
+                }
+            }
             let n = match crate::migrate::copy_whole(&from.join(&rel), &dest) {
                 Ok(n) => n,
                 Err(e) => return Err(done.stopped(&dest, &e)),
@@ -804,6 +814,12 @@ pub fn bring_in(set: &SaveSet, data: &Path, stamp: &str) -> io::Result<BroughtIn
         done.titles += 1;
     }
     Ok(done)
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
 }
 
 /// Seconds in a day: a search that found nothing is not run again by itself
@@ -1217,6 +1233,7 @@ impl Finder {
                         folders: vec![PathBuf::from(
                             r"C:\Larp\data\5E1A2B3C\save-backups\20261210-101500",
                         )],
+                        unchanged: 0,
                     },
                     ..BroughtIn::default()
                 }
@@ -1917,8 +1934,9 @@ mod tests {
         let done = bring_in(&set, &data, "20261210-101500").unwrap();
         assert!(done.backup.folders.is_empty());
         assert!(done.describe().contains("nothing to back up"));
-        // As when moving in: a first start's settings give way.
+        // As when moving in: a first start's settings give way, kept beside.
         assert_eq!(read(&data.join(T).join("settings.ini")), "found settings");
+        assert_eq!(read(&data.join(T).join("settings.ini.before-bring-in")), "first start");
         assert_eq!(read(&data.join(T).join("saves").join("slot0.sav")), "found");
     }
 

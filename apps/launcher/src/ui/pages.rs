@@ -1571,10 +1571,8 @@ impl App {
                         }
                     });
                 }
-                let titles = crate::saves::titles_with_saves(&data);
-                let folder = titles
-                    .first()
-                    .map_or_else(|| data.clone(), |(_, s)| s.with_file_name("save-backups"));
+                // As the timeline's last read (on a thread) found it.
+                let folder = self.timeline.backups_dir(&data);
                 if button(ui, Some(Icon::Folder), "Open backups", false, true)
                     .on_hover_text(folder.display().to_string())
                     .clicked()

@@ -38,10 +38,10 @@ const SWEEP_AGAIN: Duration = Duration::from_millis(250);
 const SWEEP_TRIES: u32 = 40;
 
 /// Work on a thread of its own; its result is picked up by the window.
-struct Pending<T>(Arc<Mutex<Option<T>>>);
+pub(super) struct Pending<T>(Arc<Mutex<Option<T>>>);
 
 impl<T: Send + 'static> Pending<T> {
-    fn spawn(name: &str, wake: Wake, work: impl FnOnce() -> T + Send + 'static) -> Option<Self> {
+    pub(super) fn spawn(name: &str, wake: Wake, work: impl FnOnce() -> T + Send + 'static) -> Option<Self> {
         let slot = Arc::new(Mutex::new(None));
         let out = Arc::clone(&slot);
         std::thread::Builder::new()
@@ -57,7 +57,7 @@ impl<T: Send + 'static> Pending<T> {
         Some(Self(slot))
     }
 
-    fn take(&self) -> Option<T> {
+    pub(super) fn take(&self) -> Option<T> {
         self.0.lock().ok().and_then(|mut s| s.take())
     }
 }

@@ -189,10 +189,15 @@ pub struct Done {
     pub pruned: usize,
     /// Each new backup folder.
     pub folders: Vec<PathBuf>,
+    /// Titles whose saves the newest backup holds already: not copied again.
+    pub unchanged: usize,
 }
 
 impl Done {
     pub fn describe(&self) -> String {
+        if self.titles == 0 && self.unchanged > 0 {
+            return "Saves unchanged since the newest backup: not copied again.".into();
+        }
         if self.titles == 0 {
             return "No saves yet: nothing to back up.".into();
         }
@@ -228,6 +233,14 @@ pub fn backup(data: &Path, stamp: &str, keep: usize) -> io::Result<Done> {
 pub fn backup_as(data: &Path, stamp: &str, keep: usize, kind: Kind) -> io::Result<Done> {
     let mut done = Done::default();
     for (_, saves) in titles_with_saves(data) {
+        // Before a start, saves the newest backup holds already are not
+        // copied again: each Play would add one more copy of the same.
+        if kind == Kind::BeforeStart
+            && crate::timeline::newest_backup(&saves).is_some_and(|b| crate::timeline::same_files(&saves, &b))
+        {
+            done.unchanged += 1;
+            continue;
+        }
         let one = backup_title(&saves, stamp, keep, kind)?;
         done.titles += 1;
         done.files += one.files;
@@ -262,8 +275,12 @@ pub fn backup_title(saves: &Path, stamp: &str, keep: usize, kind: Kind) -> io::R
             return Err(e);
         }
     };
-    let pruned = prune(&root, keep)?;
-    Ok(Done { titles: 1, files, bytes, pruned, folders: vec![dest] })
+    // The backup is made: one older that cannot be removed now does not
+    // undo that, and the one just made is never the one to go (a clock set
+    // back gives it the oldest name).
+    let made = dest.file_name().map(|n| n.to_string_lossy().into_owned());
+    let pruned = prune_keeping(&root, keep, made.as_deref()).unwrap_or(0);
+    Ok(Done { titles: 1, files, bytes, pruned, folders: vec![dest], unchanged: 0 })
 }
 
 /// Copies one file and returns its size as the copy has it.
@@ -304,10 +321,17 @@ pub(crate) fn copy_dir(src: &Path, dst: &Path) -> io::Result<(u64, u64)> {
 /// went. Only names [`is_backup_name`] accepts are counted or removed.
 ///
 /// Backups made while playing ([`Kind::WhilePlaying`]) are counted among
-/// themselves, the rest among themselves: a long session's many new saves
-/// never push out the copies from before a start, a restore or "Back up
-/// now", which are the ones to go back to when a save went bad.
+/// themselves, those made before a start ([`Kind::BeforeStart`]) among
+/// themselves, the rest among themselves: a long session's many new saves,
+/// or many starts, never push out the copies from before a restore or from
+/// "Back up now", which are the ones to go back to when a save went bad.
 pub fn prune(root: &Path, keep: usize) -> io::Result<usize> {
+    prune_keeping(root, keep, None)
+}
+
+/// [`prune`], never removing `spare` (the backup just made). One that
+/// cannot be removed is passed over; the rest are still tried.
+pub fn prune_keeping(root: &Path, keep: usize, spare: Option<&str>) -> io::Result<usize> {
     let mut names: Vec<String> = std::fs::read_dir(root)?
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
@@ -315,15 +339,22 @@ pub fn prune(root: &Path, keep: usize) -> io::Result<usize> {
         .filter(|n| is_backup_name(n))
         .collect();
     names.sort_by(|a, b| backup_order(a).cmp(&backup_order(b)));
-    let (playing, rest): (Vec<String>, Vec<String>) =
-        names.into_iter().partition(|n| Kind::of(&root.join(n)) == Kind::WhilePlaying);
-    let mut gone = 0;
-    for group in [playing, rest] {
-        let extra = group.len().saturating_sub(keep);
-        for n in &group[..extra] {
-            std::fs::remove_dir_all(root.join(n))?;
+    let (mut playing, mut starts, mut rest) = (Vec::new(), Vec::new(), Vec::new());
+    for n in names {
+        match Kind::of(&root.join(&n)) {
+            Kind::WhilePlaying => playing.push(n),
+            Kind::BeforeStart => starts.push(n),
+            _ => rest.push(n),
         }
-        gone += extra;
+    }
+    let mut gone = 0;
+    for group in [playing, starts, rest] {
+        let extra = group.len().saturating_sub(keep);
+        for n in group.iter().filter(|n| Some(n.as_str()) != spare).take(extra) {
+            if std::fs::remove_dir_all(root.join(n)).is_ok() {
+                gone += 1;
+            }
+        }
     }
     Ok(gone)
 }
@@ -450,10 +481,55 @@ mod tests {
                 ("20261210-104000".to_owned(), Kind::WhilePlaying),
             ]
         );
-        // The rest are pruned among themselves too.
+        // Starts are pruned among themselves: a manual backup never goes
+        // for them.
         backup_title(&saves, "20261210-110000", 2, Kind::BeforeStart).unwrap();
+        backup_title(&saves, "20261210-120000", 2, Kind::BeforeStart).unwrap();
         assert!(!root.join("20261210-090000").exists());
-        assert!(root.join("20261210-091000").exists() && root.join("20261210-110000").exists());
+        for kept in ["20261210-091000", "20261210-110000", "20261210-120000"] {
+            assert!(root.join(kept).exists(), "{kept}");
+        }
+    }
+
+    #[test]
+    fn the_backup_just_made_stays_when_the_clock_went_back() {
+        let t = Temp::new("prune-clock");
+        let saves = t.0.join("T").join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("a.sav"), b"x").unwrap();
+        backup_title(&saves, "20261210-100000", 2, Kind::Manual).unwrap();
+        backup_title(&saves, "20261210-110000", 2, Kind::Manual).unwrap();
+        // The PC's clock set back a day: the new one has the oldest name.
+        let done = backup_title(&saves, "20261209-090000", 2, Kind::Manual).unwrap();
+        let root = t.0.join("T").join("save-backups");
+        assert!(root.join("20261209-090000").exists(), "the one just made stays");
+        assert_eq!(done.pruned, 1);
+        assert!(!root.join("20261210-100000").exists());
+        assert!(root.join("20261210-110000").exists());
+    }
+
+    #[test]
+    fn a_start_with_the_saves_unchanged_adds_no_copy() {
+        let t = Temp::new("unchanged");
+        let data = &t.0;
+        let saves = data.join("1A2B3C4D").join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot0.sav"), b"day one").unwrap();
+        let first = backup_as(data, "20261210-100000", KEEP, Kind::BeforeStart).unwrap();
+        assert_eq!((first.titles, first.unchanged), (1, 0));
+        let again = backup_as(data, "20261210-110000", KEEP, Kind::BeforeStart).unwrap();
+        assert_eq!((again.titles, again.unchanged), (0, 1));
+        assert!(again.describe().contains("unchanged"), "{}", again.describe());
+        let root = data.join("1A2B3C4D").join("save-backups");
+        assert!(!root.join("20261210-110000").exists());
+        // "Back up now" always copies.
+        let manual = backup(data, "20261210-111500", KEEP).unwrap();
+        assert_eq!(manual.titles, 1);
+        // A new save: the next start copies it.
+        std::fs::write(saves.join("slot0.sav"), b"day two").unwrap();
+        let next = backup_as(data, "20261210-120000", KEEP, Kind::BeforeStart).unwrap();
+        assert_eq!((next.titles, next.unchanged), (1, 0));
+        assert!(root.join("20261210-120000").exists());
     }
 
     #[test]

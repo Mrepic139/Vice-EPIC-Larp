@@ -107,15 +107,20 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn load(dir: &Path) -> Store {
-        std::fs::read_to_string(dir.join(FILE)).map(|t| Store::parse(&t)).unwrap_or_default()
+    /// [`FILE`] in `dir`: none yet is an empty store; one there but not
+    /// readable (another program holds it) is an error, so that it is not
+    /// written over with nothing.
+    pub fn load(dir: &Path) -> Result<Store, String> {
+        match crate::config::read_ini(&dir.join(FILE)) {
+            crate::config::IniRead::Missing => Ok(Store::default()),
+            crate::config::IniRead::Text(t) => Ok(Store::parse(&t)),
+            crate::config::IniRead::Unreadable(e) => Err(format!("{FILE} could not be read ({e})")),
+        }
     }
 
+    /// Written whole and on the disk before it takes the old one's place.
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
-        let path = dir.join(FILE);
-        let tmp = dir.join(format!("{FILE}.tmp"));
-        std::fs::write(&tmp, self.to_text())?;
-        std::fs::rename(&tmp, &path)
+        crate::config::write_replacing(&dir.join(FILE), self.to_text())
     }
 
     /// Reads [`FILE`]'s text: `active=` then a `[name]` section a profile.
@@ -498,6 +503,21 @@ mod tests {
         assert_eq!(odd.custom.len(), 1, "a built-in's name is not taken");
         assert_eq!(odd.custom[0].frame_rate, None, "not a frame rate the launcher offers");
         assert_eq!(odd.custom[0].mods, Mods::AllOn);
+    }
+
+    #[test]
+    fn the_file_saved_by_notepad_loads_and_a_missing_one_is_empty() {
+        let t = Temp::new("load");
+        assert_eq!(Store::load(&t.0), Ok(Store::default()));
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(b"active=Mine\r\n[Mine]\r\nmods=*off\r\n");
+        std::fs::write(t.0.join(FILE), bytes).unwrap();
+        let store = Store::load(&t.0).unwrap();
+        assert_eq!(store.active, "Mine", "the UTF-8 mark is not part of the first key");
+        assert_eq!(store.custom.len(), 1);
+        store.save(&t.0).unwrap();
+        assert_eq!(Store::load(&t.0).unwrap(), store);
+        assert!(!t.0.join(format!("{FILE}.new")).exists());
     }
 
     #[test]

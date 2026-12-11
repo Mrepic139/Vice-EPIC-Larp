@@ -338,7 +338,7 @@ impl Watch {
 }
 
 /// The newest backup folder beside a title's `saves`.
-fn newest_backup(saves_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn newest_backup(saves_dir: &Path) -> Option<PathBuf> {
     let root = saves_dir.parent()?.join("save-backups");
     std::fs::read_dir(&root)
         .ok()?

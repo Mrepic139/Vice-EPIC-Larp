@@ -175,6 +175,9 @@ pub struct App {
     font_samples: language::FontSamples,
     /// Mod profiles (`crate::profiles`) and their row on the Mods card.
     profiles: crate::profiles::Store,
+    /// profiles.ini was there at start but could not be read: it is not
+    /// written over.
+    profiles_unreadable: Option<String>,
     profiles_view: profiles::ProfilesView,
     /// The first start's "Getting ready" card (`firstrun`).
     firstrun: firstrun::FirstRunView,
@@ -256,7 +259,10 @@ impl App {
         #[cfg(not(feature = "preview"))]
         let page = Page::Play;
         // After the move above, which may bring the profiles file along.
-        let profiles = crate::profiles::Store::load(&paths.root);
+        let (profiles, profiles_unreadable) = match crate::profiles::Store::load(&paths.root) {
+            Ok(p) => (p, None),
+            Err(e) => (crate::profiles::Store::default(), Some(e)),
+        };
         let mut app = Self {
             saved: loaded.unwrap_or_else(|| Settings {
                 game_dir: "\u{0}".into(),
@@ -328,6 +334,7 @@ impl App {
             pc_check: Default::default(),
             font_samples: Default::default(),
             profiles,
+            profiles_unreadable,
             profiles_view: profiles::ProfilesView::default(),
             firstrun: firstrun::FirstRunView::default(),
             share: sharecard::Sharing::default(),
