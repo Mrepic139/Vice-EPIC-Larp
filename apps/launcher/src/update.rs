@@ -925,6 +925,9 @@ pub fn sweep(root: &Path) -> Vec<PathBuf> {
     {
         paths.extend(manifest.files.into_iter().map(|(path, _)| path));
     }
+    // The manifest lists the launcher too: each file once.
+    paths.sort();
+    paths.dedup();
     let mut stuck = Vec::new();
     for rel in paths {
         let mut names = vec![rel.clone()];
