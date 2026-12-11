@@ -8,6 +8,20 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-11.8 | Shader and crash fixes from the main larp project
+[Fixed]
+- Two shader translation fixes for the console's 64-lane wave reads: a
+  lane number wraps at 64 as on the console, and a read of the first
+  running lane with no lane running gives lane 0.
+- Crash fixes: title memory is freed only by the size it was allocated
+  with, a DirectStorage read's range is checked before its buffer is
+  made, the relaunch handle is closed, and closing a window ends the
+  game only when it is the game's own window.
+[Faster]
+- The pipeline catalogs are mapped from disk instead of copied at start.
+- The warm pipeline list is kept when only the audio reverb switch or
+  the number of recording threads changes, so no recompile follows.
+
 == 2026-12-11.7 | FSR 4, checked and in your hands
 [New]
 - Graphics page, on a Radeon card: an AMD FSR card with the FSR
