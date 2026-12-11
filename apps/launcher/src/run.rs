@@ -306,7 +306,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     }
     if settings.backup_saves {
         let data = crate::saves::data_dir(&env, layout);
-        match crate::saves::backup(&data, &now_stamp(), crate::saves::KEEP) {
+        match crate::saves::backup_as(&data, &now_stamp(), crate::saves::KEEP, crate::saves::Kind::BeforeStart) {
             Ok(done) => game.push(format!("[launcher] {}", done.describe())),
             // A backup that fails never stops the start; it says why.
             Err(e) => game.push(format!("[launcher] save backup skipped: {e}")),
@@ -389,19 +389,43 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     *lock(&game.child) = Some(child);
     game.set(Phase::Running { pid, since }, wake);
 
+    // The save timeline: a backup each time the game has written a new save
+    // (`crate::timeline`), looked for every five seconds.
+    let mut watch = settings
+        .backup_saves
+        .then(|| crate::timeline::Watch::new(&crate::saves::data_dir(&env, layout)));
+    let mut ticks = 0u32;
     let code = loop {
         std::thread::sleep(Duration::from_millis(250));
-        let mut guard = lock(&game.child);
-        let Some(child) = guard.as_mut() else {
-            break None;
-        };
-        match child.try_wait() {
-            Ok(Some(status)) => break status.code(),
-            Ok(None) => {}
-            Err(_) => break None,
+        {
+            let mut guard = lock(&game.child);
+            let Some(child) = guard.as_mut() else {
+                break None;
+            };
+            match child.try_wait() {
+                Ok(Some(status)) => break status.code(),
+                Ok(None) => {}
+                Err(_) => break None,
+            }
+        }
+        ticks += 1;
+        if ticks.is_multiple_of(20)
+            && let Some(w) = watch.as_mut()
+        {
+            for line in w.look(&now_stamp(), crate::saves::KEEP) {
+                game.push(line);
+            }
         }
     };
     *lock(&game.child) = None;
+    // A save written just before the game closed: two looks, as it has stopped changing.
+    if let Some(w) = watch.as_mut() {
+        for _ in 0..2 {
+            for line in w.look(&now_stamp(), crate::saves::KEEP) {
+                game.push(line);
+            }
+        }
+    }
     for r in readers {
         let _ = r.join();
     }

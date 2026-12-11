@@ -9,10 +9,12 @@
 //! * [`uifont`]: the font library V2's own text is drawn in, and its keys.
 //! * [`textdraw`]: one line of that text drawn into a mask (GDI, Windows).
 //! * [`menufile`]: the F10 menu's own file, `menu_style.ini`.
+//! * [`live`]: the game's frame rate now, in `logs\live.txt` for the launcher.
 
 pub mod config;
 pub mod frametimes;
 pub mod i18n;
+pub mod live;
 pub mod logging;
 pub mod menufile;
 pub mod pacing;

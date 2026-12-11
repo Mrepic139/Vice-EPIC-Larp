@@ -394,9 +394,71 @@ pub fn find(logs: &Path) -> Option<Found> {
     })
 }
 
+/// The line larp logs when AMD's runtime (or DittoSR) answers the title's
+/// upscaler (`larp_gpu::fsr`), with the version that runs as `runs="…"`.
+const UPSCALER_MADE: &str = "the title's upscaler context made";
+
+/// Which upscaler version answered in the latest run (`play.log` only: the
+/// run before may have used another): "FSR 4.0.2", "DittoSR 1.2".
+pub fn upscaler_ran(logs: &Path) -> Option<String> {
+    let file = std::fs::File::open(logs.join("play.log")).ok()?;
+    let line = last_line_with(std::io::BufReader::new(file), UPSCALER_MADE).ok()??;
+    upscaler_of(&crate::run::strip_ansi(&line))
+}
+
+/// The upscaler's name and the version that ran, from its line.
+pub fn upscaler_of(line: &str) -> Option<String> {
+    let at = line.find(UPSCALER_MADE)?;
+    let head = line[..at].trim_end().trim_end_matches(':');
+    let name = head.rsplit([' ', ':']).find(|w| !w.is_empty()).unwrap_or("FSR");
+    let runs = line.split("runs=").nth(1)?;
+    let runs = match runs.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next()?,
+        None => runs.split_whitespace().next()?,
+    }
+    .trim();
+    if runs.is_empty() || runs == "?" {
+        return None;
+    }
+    // The runtime names a version by its number ("4.0.2"); a name with a
+    // word in it is shown as it is.
+    Some(if runs.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("{name} {runs}")
+    } else {
+        runs.to_owned()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_upscaler_that_ran_is_read_from_its_line() {
+        let line = "2026-12-11T10:00:00.000Z  INFO larp_gpu::fsr: FSR: the title's upscaler context made \
+                    flags=0x1 title_flags=0x1 auto_exposure=false max_render=\"1488x840\" \
+                    max_upscale=\"2560x1440\" headers=1.2.0 runs=\"4.0.2\"";
+        assert_eq!(upscaler_of(line).as_deref(), Some("FSR 4.0.2"));
+        let ditto = "INFO larp_gpu::fsr: DittoSR: the title's upscaler context made runs=1.2";
+        assert_eq!(upscaler_of(ditto).as_deref(), Some("DittoSR 1.2"));
+        let unknown = "INFO larp_gpu::fsr: FSR: the title's upscaler context made runs=\"?\"";
+        assert_eq!(upscaler_of(unknown), None);
+        assert_eq!(upscaler_of("INFO something else runs=4.0.2"), None);
+    }
+
+    #[test]
+    fn only_the_latest_run_says_which_upscaler_ran() {
+        let dir = std::env::temp_dir().join(format!("larp-upscaler-ran-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = "INFO larp_gpu::fsr: FSR: the title's upscaler context made runs=\"3.1.6\"";
+        std::fs::write(dir.join("play.prev.log"), format!("{line}\n")).unwrap();
+        std::fs::write(dir.join("play.log"), "a run without FSR\n").unwrap();
+        assert_eq!(upscaler_ran(&dir), None);
+        std::fs::write(dir.join("play.log"), format!("{line}\nmore\n")).unwrap();
+        assert_eq!(upscaler_ran(&dir).as_deref(), Some("FSR 3.1.6"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// As `larp_gpu::cardzones::report` writes it (change both together),
     /// after the log's own prefix.

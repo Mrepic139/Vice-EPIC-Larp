@@ -1,0 +1,363 @@
+//! "Getting ready": the first start's card at the top of the Play page. It
+//! runs what the launcher already has as one flow (finds the game, finds
+//! the saves, picks settings for the card, fetches the missing runtimes)
+//! and says "Ready" when the game can start (`crate::firstrun`).
+
+use eframe::egui::{self, RichText, Sense, vec2};
+
+use super::theme::*;
+use super::widgets::{self, Icon, button, card_with, chip};
+use super::{App, Page, anim, pick_folder};
+use crate::config;
+use crate::firstrun::{self, Saves, State};
+use crate::ready::Fetch;
+use crate::savefind::Notice;
+
+/// What the first start has done so far.
+#[derive(Default)]
+pub(super) struct FirstRunView {
+    /// When the card first showed (seconds of the window's clock).
+    since: Option<f64>,
+    /// When every step first settled.
+    ready_at: Option<f64>,
+    /// The settings step: none until decided; then the settings picked for
+    /// the card, or none when the player's own were kept.
+    picked: Option<Option<String>>,
+    /// Downloads started this start (one try each; "Try again" clears it).
+    tried: Vec<Fetch>,
+    /// Titles with saves in this folder, and when that was read.
+    saves_here: usize,
+    saves_read: Option<f64>,
+    /// "Hide" was clicked.
+    hidden: bool,
+}
+
+/// What a click on the card asks for, done once it is drawn.
+enum Act {
+    Browse,
+    Retry,
+    Graphics,
+    Play,
+    Hide,
+}
+
+const STEPS: [&str; 4] = ["Game", "Saves", "Settings for your card", "Runtimes"];
+
+impl App {
+    /// A first start: no game started from this launcher yet.
+    fn first_start(&self) -> bool {
+        #[cfg(feature = "preview")]
+        if std::env::var_os("LARPCITY_PREVIEW_FIRSTRUN").is_some() {
+            return !self.firstrun.hidden;
+        }
+        self.settings.sessions == 0 && !self.firstrun.hidden
+    }
+
+    /// Each frame: on a first start, picks the settings for the card (once)
+    /// and starts the next missing runtime download.
+    pub(super) fn poll_firstrun(&mut self, ctx: &egui::Context) {
+        if !self.first_start() {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        self.firstrun.since.get_or_insert(now);
+        if self.firstrun.picked.is_none() {
+            let s = &self.settings;
+            let wants = self.card.is_some()
+                && firstrun::wants_recommended(
+                    true,
+                    &s.console,
+                    &s.upscaler,
+                    &s.upscaler_scale,
+                    &s.frame_rate,
+                );
+            self.firstrun.picked = Some(if wants {
+                self.pick_recommended();
+                Some(self.picked_words())
+            } else {
+                None
+            });
+        }
+        #[cfg(feature = "preview")]
+        if std::env::var_os("LARPCITY_PREVIEW_FIRSTRUN").is_some() {
+            return;
+        }
+        if self.tool.is_busy() || self.game.phase().busy() || self.moving.is_some() {
+            return;
+        }
+        self.refresh_ready(now, false);
+        let Some(checks) = self.fresh_checks() else {
+            return;
+        };
+        if let Some(f) = firstrun::next_fetch(&firstrun::missing(&checks), &self.firstrun.tried) {
+            self.firstrun.tried.push(f);
+            self.fetch_runtime(f);
+        }
+    }
+
+    /// The ready check, when it was worked out for the settings as they are.
+    fn fresh_checks(&self) -> Option<Vec<crate::ready::Check>> {
+        let key = self.ready_key();
+        self.ready.lock().ok().and_then(|r| {
+            r.as_ref()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, c)| c.clone())
+        })
+    }
+
+    /// "FSR · Balanced · 120 fps cap", for the settings step.
+    fn picked_words(&self) -> String {
+        let s = &self.settings;
+        let mut words = vec![config::label(config::UPSCALERS, &s.upscaler)];
+        if !s.upscaler_scale.is_empty() {
+            words.push(config::label(config::UPSCALER_SCALES, &s.upscaler_scale));
+        }
+        words.push(super::frame_rate_words(&s.frame_rate));
+        words.join("  ·  ")
+    }
+
+    fn firstrun_steps(&mut self, now: f64) -> [State; 4] {
+        #[cfg(feature = "preview")]
+        if let Ok(kind) = std::env::var("LARPCITY_PREVIEW_FIRSTRUN") {
+            return preview_steps(&kind);
+        }
+        let exe = self.settings.game_exe();
+        let there = exe.as_ref().is_some_and(|e| e.is_file());
+        let game = firstrun::game(
+            exe.as_deref(),
+            there,
+            self.detect_busy(),
+            self.detect_scanned(),
+            self.detected().map(|d| d.len()),
+        );
+
+        if self.firstrun.saves_read.is_none_or(|t| now - t > 3.0) {
+            self.firstrun.saves_here =
+                crate::saves::titles_with_saves(&self.saves_data_dir()).len();
+            self.firstrun.saves_read = Some(now);
+        }
+        let search = if self.savefind.searching() {
+            Saves::Searching(self.savefind.looked())
+        } else {
+            match &self.savefind.notice {
+                Notice::Searching => Saves::Searching(self.savefind.looked()),
+                Notice::Using => Saves::Copying,
+                Notice::Found(_) | Notice::Picked { .. } => Saves::Offered,
+                Notice::Done(what) => Saves::Copied(what.clone()),
+                Notice::Failed(why) => Saves::Failed(why.clone()),
+                Notice::Hidden | Notice::NotFound { .. } => Saves::Quiet,
+            }
+        };
+        let saves = firstrun::saves(&search, self.firstrun.saves_here);
+
+        let settings = match (&self.firstrun.picked, &self.card) {
+            (Some(Some(words)), Some(card)) => State::Done(format!("{}: {words}", card.name)),
+            (Some(None), Some(_)) => State::Done("Your own settings, kept as they are".into()),
+            (_, None) => State::Done("Defaults kept: the card could not be read".into()),
+            (None, Some(_)) => State::Busy("Reading your card…".into()),
+        };
+
+        let (title, _) = self.tool.snapshot();
+        let fetching = [Fetch::Agility, Fetch::Fsr]
+            .into_iter()
+            .find(|f| self.tool.is_busy() && title == format!("Get {}", f.label()));
+        let checks = self.fresh_checks();
+        let runtimes = firstrun::runtimes(checks.as_deref(), fetching, &self.firstrun.tried);
+
+        [game, saves, settings, runtimes]
+    }
+
+    /// The card. Gone once the game has started from here, or after "Hide".
+    pub(super) fn firstrun_card(&mut self, ui: &mut egui::Ui) {
+        if !self.first_start() {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        let now = ctx.input(|i| i.time);
+        let steps = self.firstrun_steps(now);
+        // larp.exe beside the launcher too: the card says "Ready" only when
+        // Play would start the game.
+        let steps_done = firstrun::ready(&steps);
+        let ready = steps_done && self.ready();
+        if ready {
+            self.firstrun.ready_at.get_or_insert(now);
+        } else {
+            self.firstrun.ready_at = None;
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        let since = self.firstrun.since.unwrap_or(now);
+        let took = self.firstrun.ready_at.map(|at| firstrun::took(at - since));
+        let settled = firstrun::settled_count(&steps);
+        let busy = self.tool.is_busy() || self.game.phase().busy();
+        let mut act = None;
+
+        card_with(
+            ui,
+            Icon::Spark,
+            "Getting ready",
+            |ui| {
+                if ready {
+                    chip(ui, "Ready", GOOD);
+                } else {
+                    chip(ui, &format!("{settled} of {}", steps.len()), ACCENT);
+                }
+            },
+            |ui| {
+                let intro = if ready {
+                    "Everything this PC needs is in place."
+                } else if steps_done {
+                    "All found, but bin\\larp.exe is missing: keep LarpCity.exe in the Larp folder next to bin\\."
+                } else {
+                    "First start: LarpCity is setting itself up for this PC. Nothing to do unless a step asks."
+                };
+                ui.label(RichText::new(intro).size(13.0).color(SOFT));
+                ui.add_space(10.0);
+                // A bar across the card, gliding to the share settled.
+                let share = widgets::glide(
+                    &ctx,
+                    egui::Id::unique("firstrun-bar"),
+                    settled as f32 / steps.len() as f32,
+                    0.45,
+                );
+                let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
+                ui.painter().rect_filled(bar, 1.5, HAIRLINE);
+                let mut fill = bar;
+                fill.set_width(bar.width() * share);
+                ui.painter()
+                    .rect_filled(fill, 1.5, if ready { GOOD } else { ACCENT });
+                ui.add_space(12.0);
+
+                for (i, (name, state)) in STEPS.iter().zip(&steps).enumerate() {
+                    if i > 0 {
+                        ui.add_space(10.0);
+                    }
+                    step_row(ui, now, name, state, |ui| match (i, state) {
+                        (0, State::Need(_)) => {
+                            if button(ui, Some(Icon::Folder), "Browse…", true, true).clicked() {
+                                act = Some(Act::Browse);
+                            }
+                        }
+                        (2, State::Done(_)) => {
+                            if button(ui, None, "Graphics", false, true)
+                                .on_hover_text("Every setting, to change what was picked")
+                                .clicked()
+                            {
+                                act = Some(Act::Graphics);
+                            }
+                        }
+                        (3, State::Offer(_)) => {
+                            if button(ui, None, "Try again", true, !busy).clicked() {
+                                act = Some(Act::Retry);
+                            }
+                        }
+                        _ => {}
+                    });
+                }
+
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if ready {
+                        ui.label(
+                            RichText::new(took.as_deref().unwrap_or("Ready"))
+                                .font(display(22.0))
+                                .color(TEXT),
+                        );
+                        ui.add_space(12.0);
+                        if button(ui, Some(Icon::Play), "Play", true, !busy).clicked() {
+                            act = Some(Act::Play);
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if button(ui, None, "Hide", false, true)
+                            .on_hover_text("Hide this card until the next start")
+                            .clicked()
+                        {
+                            act = Some(Act::Hide);
+                        }
+                    });
+                });
+            },
+        );
+
+        match act {
+            Some(Act::Browse) => {
+                if let Some(dir) = pick_folder() {
+                    self.settings.game_dir = dir.to_string_lossy().into_owned();
+                }
+            }
+            Some(Act::Retry) => self.firstrun.tried.clear(),
+            Some(Act::Graphics) => self.go(Page::Graphics, &ctx),
+            Some(Act::Play) => self.start_game(&ctx),
+            Some(Act::Hide) => self.firstrun.hidden = true,
+            None => {}
+        }
+    }
+}
+
+/// One step: its mark, its name and where it stands, and `action` on the
+/// right.
+fn step_row(ui: &mut egui::Ui, now: f64, name: &str, state: &State, action: impl FnOnce(&mut egui::Ui)) {
+    let (colour, text_colour) = match state {
+        State::Wait(_) => (FAINT, WEAK),
+        State::Busy(_) => (ACCENT, SOFT),
+        State::Done(_) => (GOOD, SOFT),
+        State::Offer(_) => (ACCENT, TEXT),
+        State::Need(_) => (BAD, TEXT),
+    };
+    let lit = anim::toward(
+        ui.ctx(),
+        egui::Id::unique(("firstrun-step", name)),
+        state.settled(),
+        0.35,
+    );
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let (mark, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+        let p = ui.painter();
+        let c = mark.center();
+        match state {
+            State::Busy(_) => widgets::spinner(p, c, 8.0, now, ACCENT),
+            State::Wait(_) => {
+                p.circle_stroke(c, 7.0, egui::Stroke::new(1.2, FAINT));
+            }
+            _ => {
+                p.circle_filled(c, 10.0, colour.gamma_multiply(0.14 + 0.1 * lit));
+                p.circle_stroke(c, 10.0, egui::Stroke::new(1.0, colour.gamma_multiply(0.6)));
+                let icon = match state {
+                    State::Done(_) => Icon::Check,
+                    State::Offer(_) => Icon::Info,
+                    _ => Icon::Warn,
+                };
+                widgets::paint_icon(p, icon, c, 11.0, colour);
+            }
+        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(name).font(semibold(14.0)).color(TEXT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), action);
+            });
+            ui.add(egui::Label::new(RichText::new(state.text()).size(12.5).color(text_colour)).wrap());
+        });
+    });
+}
+
+/// Fixed steps for screenshots: `working` mid-way, anything else ready.
+#[cfg(feature = "preview")]
+fn preview_steps(kind: &str) -> [State; 4] {
+    if kind == "working" {
+        [
+            State::Done("Found in D:\\XboxGames\\Game\\Content".into()),
+            State::Busy("Looking for your saves on every drive… 18,240 folders so far".into()),
+            State::Done("AMD Radeon RX 9070: AMD FSR  ·  Balanced  ·  120 fps cap".into()),
+            State::Busy("Getting AMD FSR files…".into()),
+        ]
+    } else {
+        [
+            State::Done("Found in D:\\XboxGames\\Game\\Content".into()),
+            State::Done("Your saves are here".into()),
+            State::Done("AMD Radeon RX 9070: AMD FSR  ·  Balanced  ·  120 fps cap".into()),
+            State::Done("Direct3D 12 runtime and AMD FSR in place".into()),
+        ]
+    }
+}

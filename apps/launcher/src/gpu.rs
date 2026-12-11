@@ -92,7 +92,12 @@ impl Card {
             }
             _ => {}
         }
-        if self.vram_mb < 8 * 1024 {
+        if crate::potato::suits(self.vram_mb) {
+            notes.push(
+                "6 GB of card memory or less: Potato mode (Graphics page) is made for this card; it asks before it changes anything."
+                    .into(),
+            );
+        } else if self.vram_mb < 8 * 1024 {
             notes.push(
                 "Less than 8 GB of card memory: Series S at 1080p or lower is the safe choice."
                     .into(),
@@ -122,9 +127,19 @@ pub fn detect() -> (Option<Card>, Option<u32>) {
     (first_card(), refresh_hz())
 }
 
-/// The preview's stand-in: an RX 9070 XT on a 165 Hz display.
+/// The preview's stand-in: an RX 9070 XT on a 165 Hz display, or with
+/// `LARPCITY_PREVIEW_CARD=4gb` an RX 6500 XT (4 GB) on a 60 Hz one.
 #[cfg(not(windows))]
 pub fn detect() -> (Option<Card>, Option<u32>) {
+    if std::env::var("LARPCITY_PREVIEW_CARD").as_deref() == Ok("4gb") {
+        let card = Card {
+            name: "AMD Radeon RX 6500 XT".into(),
+            vendor: AMD,
+            device: 0x743f,
+            vram_mb: 4_080,
+        };
+        return (Some(card), Some(60));
+    }
     let card = Card {
         name: "AMD Radeon RX 9070 XT".into(),
         vendor: AMD,

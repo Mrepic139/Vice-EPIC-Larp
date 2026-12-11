@@ -8,24 +8,37 @@
 #![cfg_attr(not(windows), allow(dead_code, unused_mut, unused_imports))]
 
 mod advice;
+mod bench;
 mod cardtimes;
 mod config;
 mod detect;
+mod firstrun;
+mod discord;
+mod faces;
 mod fmt;
+mod modlib;
 mod modman;
 mod gpu;
+mod live;
 mod migrate;
 mod motion;
+mod profiles;
 mod palette;
+mod potato;
+mod presence;
 mod ready;
 mod run;
 mod runs;
 mod savefind;
+mod timeline;
 mod saves;
+mod share;
 mod textstyle;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
-#[allow(dead_code)] // read by the mod library page (ui/modlib.rs)
+// Its `Source::ExtrasMods` and `Needs::ViceHook` wait for the first entry
+// that uses them; the mod library reads every variant.
+#[allow(dead_code)]
 mod vetted;
 
 /// The build's version as it is shown and logged: `LARP_BUILD` where the

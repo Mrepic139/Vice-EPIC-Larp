@@ -76,6 +76,38 @@ impl App {
         }
     }
 
+    /// Under the Upscaler setting: the version that answered in the latest
+    /// run, as larp logged it. On RDNA 4, whether that was FSR 4 (its
+    /// machine-learning upscaler), and what it takes when it was not.
+    fn upscaler_ran_line(&self, ui: &mut egui::Ui, ran: Option<&str>, rdna4: bool) {
+        let fsr4 = ran.is_some_and(|r| r.starts_with("FSR 4"));
+        match ran {
+            Some(r) if fsr4 && rdna4 => ok_line(
+                ui,
+                &format!("Last run: {r}, AMD's machine-learning upscaler on your RX 9000 card"),
+            ),
+            Some(r) if rdna4 && r.starts_with("FSR ") => widgets::warn_line(
+                ui,
+                &format!(
+                    "Last run: {r}. Your card can run FSR 4: update the Adrenalin driver, and let \
+                     the Ready check get AMD's FSR files again"
+                ),
+            ),
+            Some(r) => ok_line(ui, &format!("Last run: {r}")),
+            None if rdna4 && self.settings.upscaler == "fsr" => {
+                ui.label(
+                    RichText::new(
+                        "FSR 4 runs on your card when AMD's FSR files are in place (Ready check). \
+                         After a run, the version that answered shows here.",
+                    )
+                    .size(12.0)
+                    .color(WEAK),
+                );
+            }
+            None => {}
+        }
+    }
+
     /// The Mods card on the Play page: the master Mod Menu switch, then a
     /// manager that lists the mods the runtime would load and turns each on or
     /// off. Mod-manager ideas adapted from VISE, Kerosene, Ignition,
@@ -95,8 +127,26 @@ impl App {
         let have_extras = extras_src.is_file();
         let mut get_kerosene = false;
         let mut add_gg = false;
+        // The mod library, a page of its own, by the card's name.
+        let found = self.modlib.entries.len();
+        let mut browse = false;
+        let browse_button = |ui: &mut egui::Ui| {
+            let words = if found > 0 {
+                format!("Browse {} mods  →", fmt::count(found as u64))
+            } else {
+                "Browse mods  →".to_owned()
+            };
+            if button(ui, None, &words, false, true)
+                .on_hover_text("The mod library: mods for larp on GitHub, and the ones LarpCity V2 checked (Ctrl+2)")
+                .clicked()
+            {
+                browse = true;
+            }
+        };
 
-        card(ui, Icon::Spark, "Mods", |ui| {
+        card_with(ui, Icon::Spark, "Mods", browse_button, |ui| {
+            self.profiles_row(ui);
+            divider(ui);
             setting(
                 ui,
                 "Mod Menu (GG Engine)",
@@ -268,6 +318,10 @@ impl App {
         });
 
         // Apply the chosen action outside the card's borrow of `self`.
+        if browse {
+            let ctx = ui.ctx().clone();
+            self.go(super::Page::Mods, &ctx);
+        }
         if let Some((i, en)) = toggle_mod {
             if let Some(m) = self.mods.get(i) {
                 let _ = crate::modman::set_enabled(m, en);
@@ -347,6 +401,8 @@ impl App {
         self.savefind_banner(ui);
         self.ended_notice(ui);
         self.hero(ui);
+        self.firstrun_card(ui);
+        self.live_strip(ui);
         self.last_run_strip(ui);
         self.stats_row(ui);
 
@@ -769,18 +825,24 @@ impl App {
             },
         );
         if let Some(f) = fetch {
-            let env = self.settings.environment(&self.paths);
-            let to = match f {
-                ready::Fetch::Agility => ready::agility_dir(&self.paths.larp_exe),
-                ready::Fetch::Fsr => ready::upscaler_dirs(&env, &self.paths.larp_exe).0,
-                ready::Fetch::Kerosene => self.mods_folder(),
-            };
-            self.tool.spawn(
-                &format!("Get {}", f.label()),
-                self.wake.clone(),
-                move || ready::fetch(f, &to),
-            );
+            self.fetch_runtime(f);
         }
+    }
+
+    /// Downloads `f` (pinned by SHA-256) into where larp.exe looks for it,
+    /// as the tool job "Get …".
+    pub(super) fn fetch_runtime(&mut self, f: ready::Fetch) {
+        let env = self.settings.environment(&self.paths);
+        let to = match f {
+            ready::Fetch::Agility => ready::agility_dir(&self.paths.larp_exe),
+            ready::Fetch::Fsr => ready::upscaler_dirs(&env, &self.paths.larp_exe).0,
+            ready::Fetch::Kerosene => self.mods_folder(),
+        };
+        self.tool.spawn(
+            &format!("Get {}", f.label()),
+            self.wake.clone(),
+            move || ready::fetch(f, &to),
+        );
     }
 
     fn output_card(&mut self, ui: &mut egui::Ui) {
@@ -861,6 +923,8 @@ impl App {
             "Graphics",
             "\"F10 menu decides\" keeps what you set in game; anything else wins over it at every start.",
         );
+
+        self.potato_card(ui);
 
         card(ui, Icon::Display, "Display", |ui| {
             setting(
@@ -985,6 +1049,8 @@ impl App {
             );
         });
 
+        let ran = self.upscaler_ran.lock().ok().and_then(|r| r.clone());
+        let rdna4 = self.card.as_ref().and_then(|c| c.amd_generation()) == Some("RDNA 4");
         card(ui, Icon::Spark, "Upscaling and frame generation", |ui| {
             setting(
                 ui,
@@ -1000,6 +1066,7 @@ impl App {
                     );
                 },
             );
+            self.upscaler_ran_line(ui, ran.as_deref(), rdna4);
             divider(ui);
             setting(
                 ui,
@@ -1045,6 +1112,20 @@ impl App {
                     );
                 },
             );
+            divider(ui);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Ultra+").font(semibold(14.0)).color(TEXT));
+                ui.label(
+                    RichText::new(
+                        "Past what the console draws: farther detail, sharper textures, reflections \
+                         and shadows. In game: F10, Upscaling, Ultra+ preset. It takes effect at once, \
+                         so flip it to compare; it costs frames, so run a benchmark on your card. \
+                         Restore previous puts your own values back.",
+                    )
+                    .size(12.5)
+                    .color(SOFT),
+                );
+            });
             if let Some(c) = &self.card
                 && c.vendor == gpu::AMD
                 && self.settings.upscaler == "dlss"
@@ -1366,10 +1447,11 @@ impl App {
         card(ui, Icon::Disk, "Save backups", |ui| {
             setting(
                 ui,
-                "Back up saves before every start",
+                "Back up saves before every start and after every new save",
                 &format!(
-                    "Copies the game's saves into save-backups\\ beside them, newest {} kept. The game can't be told \
-                     to save from outside yet, so this is what protects your progress from a mod or a crash.",
+                    "Copies the game's saves into save-backups\\ beside them, newest {} kept: before the game \
+                     starts, and while you play each time the game has written a new save. This is what protects \
+                     your progress from a mod or a crash.",
                     crate::saves::KEEP
                 ),
                 |ui| {
@@ -1402,16 +1484,8 @@ impl App {
                     run::open(&folder);
                 }
             });
-            ui.add(
-                egui::Label::new(
-                    RichText::new(
-                        "To restore one: close the game, then copy a backup's files back into the saves folder beside it.",
-                    )
-                    .size(12.5)
-                    .color(WEAK),
-                )
-                .wrap(),
-            );
+            divider(ui);
+            self.timeline_rows(ui, &data);
             divider(ui);
             self.find_saves_row(ui);
         });
@@ -1483,6 +1557,8 @@ impl App {
                 },
             );
         });
+
+        self.discord_card(ui);
 
         card(ui, Icon::Globe, "Advanced", |ui| {
             setting(ui, "Language", "V2's menus and panels; the game's own text keeps its languages. Fonts: the Language page.", |ui| {
@@ -1746,7 +1822,7 @@ fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 
 /// How far a copy has come: a hairline track with the accent filled to
 /// `pct`, gliding as it climbs, and the figure.
-fn progress(ui: &mut egui::Ui, width: f32, pct: u32) {
+pub(super) fn progress(ui: &mut egui::Ui, width: f32, pct: u32) {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 18.0), Sense::hover());
     let t = widgets::glide(
         ui.ctx(),

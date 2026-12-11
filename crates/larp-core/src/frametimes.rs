@@ -268,7 +268,12 @@ fn counted(first: Instant, now: Instant) -> Option<Duration> {
 
 /// The title presented at `now`, `us` microseconds after its present before.
 pub fn present_interval(now: Instant, us: u32) {
-    let first = *FIRST.get_or_init(|| now);
+    // The launcher's live figures count every present, the warm-up too.
+    crate::live::frame();
+    let first = *FIRST.get_or_init(|| {
+        crate::live::start();
+        now
+    });
     let Some(since) = counted(first, now) else {
         return;
     };
@@ -291,6 +296,12 @@ pub fn present_interval(now: Instant, us: u32) {
 /// (0 or 1: none).
 pub fn shown_per_frame(n: u32) {
     SHOWN.store(n, Relaxed);
+}
+
+/// Frames on screen for each of the title's, as the layer last said (0 or 1:
+/// no frame generation).
+pub(crate) fn shown() -> u32 {
+    SHOWN.load(Relaxed)
 }
 
 /// The layer has compiled `n` pipelines since the start (not counting those
@@ -365,6 +376,15 @@ pub fn finish() {
     }
     log_line();
     csv::flush();
+    crate::live::finish();
+}
+
+/// The `logs` folder beside the one larp.exe is in (`Larp\logs` for
+/// `Larp\bin\larp.exe`), where the launcher and `zip-logs` keep logs.
+pub fn logs_dir() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let bin = exe.parent()?;
+    Some(bin.parent().unwrap_or(bin).join("logs"))
 }
 
 /// `LARP_FRAMETIMES=1`: every counted interval in `logs\frametimes.csv`.
@@ -377,12 +397,9 @@ mod csv {
 
     static FILE: OnceLock<Option<Mutex<BufWriter<File>>>> = OnceLock::new();
 
-    /// `logs\frametimes.csv` in the folder above larp.exe's (`Larp\` for
-    /// `Larp\bin\larp.exe`), where the launcher and `zip-logs` keep logs.
+    /// `logs\frametimes.csv` ([`super::logs_dir`]).
     fn path() -> Option<PathBuf> {
-        let exe = std::env::current_exe().ok()?;
-        let bin = exe.parent()?;
-        Some(bin.parent().unwrap_or(bin).join("logs").join("frametimes.csv"))
+        Some(super::logs_dir()?.join("frametimes.csv"))
     }
 
     fn open() -> Option<Mutex<BufWriter<File>>> {

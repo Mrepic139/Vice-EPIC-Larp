@@ -73,7 +73,7 @@ Also new:
 - play.log gets one line a minute on card memory and commit ("session
   watch"). If your fps drops after a long session, send that play.log: it
   shows what grew.
-- The Runs page (Ctrl+2) compares any two of your last eight runs and has
+- The Runs page (Ctrl+3) compares any two of your last eight runs and has
   a Copy report button (see "Comparing runs" below).
 - Frame generation pacing: at 2x the pacer now waits for, and moves by,
   the half-frame step its pictures are queued at (it used a third), and
@@ -107,9 +107,79 @@ Also new:
   on a controller (pad input counts as activity), a freed address that
   is not one of V2's blocks is left alone, and a lost-card report names
   the command lists that were in flight.
+- Ultra+ (F10 -> Upscaling -> Ultra+ preset): past what the console
+  draws, through the game's own quality options: object, grass and
+  texture detail twice as far, more cars in high detail, sharper textures
+  up close, more screen-space reflection samples, sharper water
+  reflections, and the sun's and local lights' shadows at ultra. Most of
+  it takes effect at once, so flip it in game to compare. It costs frames
+  and nothing about it was measured yet: run a benchmark on your card
+  before keeping it. "Restore previous" puts back exactly the values you
+  had; the Performance preset and Ultra+ share that one backup. Denser
+  traffic and crowds are not in it: the game has no option for them that
+  V2 can set.
+- FSR 4 on RX 9000 cards: V2 already lets AMD's runtime pick the newest
+  upscaler your card has, which is FSR 4 (machine learning) on RDNA 4. The
+  Graphics page now says which version answered in your last run, read
+  from logs\play.log; if an RX 9000 card ran FSR 3, it says what to update.
+- Potato mode (Graphics page, top card): for a card with 4 GB of its own
+  memory and a processor with few cores, smooth over sharp. Off by
+  default, and turning it on takes two clicks: the switch first shows
+  every setting it would change (from -> to), then "Apply potato mode"
+  turns it on. It only ever lowers: Series S console profile, output
+  1664 x 936, FSR at Performance (an upscaler you picked stays), a 30 fps
+  cap with even frame pacing, frame generation off (it takes card memory),
+  shader compilers sized by your processor and memory (Automatic, or Low
+  if you had it), the one-run timing log off, and streamed textures two
+  levels down (the game's LARP_TEXTURE_DETAIL; your own line in Advanced
+  wins). Your values are kept in launcher.ini; turning it off is one click
+  and puts them back, except one you changed since, which stays. No frame
+  rate was measured on a 4 GB card: it is what lowers the load the most
+  with the settings V2 has.
+- Potato preset (F10 -> Upscaling -> Potato preset), the in-game half: the
+  game's own sun and local-light shadows, soft and grass shadows,
+  reflections, mirrors, water reflection size, screen-space samples and
+  fog at low, grass detail at half distance, object detail at 0.75 (not
+  lower, so nothing pops in close) and two cars in high detail. It never
+  raises an option: one already at or below its value (yours or the
+  game's own) stays. Restore previous puts back your values; it shares the
+  one backup with the Performance preset and Ultra+.
+- First start sets itself up: a "Getting ready" card at the top of the
+  Play page runs the steps that used to be separate, and shows each one
+  live: finds the game on your drives, finds your saves, picks settings
+  for your card (only if you haven't picked any: FSR on Radeon, Quality
+  or Balanced by video memory, a frame cap your display can show) and
+  fetches the missing Direct3D 12 runtime and AMD FSR files (the same
+  SHA-256-pinned downloads as the Ready check, one try each; "Try again"
+  if your connection drops). Then it says "Ready" with how long it took,
+  and a Play button. It shows until the first game started from the
+  launcher; "Hide" puts it away. Settings it picked are on the Graphics
+  page like any other.
+- Mod profiles (Play -> Mods): one click switches between Vanilla (every
+  mod and the GG Engine menu off), Chaos (every mod on), Cinematic
+  (Kerosene and GG Extras for photo mode, other mods off, upscaler at
+  Quality) and Speedrun (mods off, intro skipped, 60 fps cap). "Save as
+  profile" keeps your own mods and settings under a name. Before a profile
+  replaces a setup no profile describes, that setup is kept as "My setup",
+  so the way back is one click. Mods are switched by their .off name, as
+  the Mod Manager does; nothing is deleted. Graphics settings a profile
+  doesn't name stay as you set them.
+- Save timeline (Tools -> Save backups): besides the backup before every
+  start, the launcher now backs up your saves while you play, each time
+  the game has written a new save (once the files stop changing). Every
+  backup is listed with its time and why it was made; Restore puts any of
+  them back, after backing up the saves it replaces, so nothing is lost.
+  The newest 40 are kept. Restore needs the game closed.
 - Save finder: if copying the saves in stops partway, the notice now names
   the file it stopped at, says how many files were already copied, and
   where your previous saves were backed up, so you can put them back.
+- Share card: every kept run and every benchmark result on the Runs page
+  has a Share button that makes a picture of its own figures, to save to
+  Pictures\LarpCity V2 or copy into a chat (see "Sharing a run" below).
+- Discord status: while the game runs, Discord can show "Playing on
+  LarpCity V2" with your card, frame rate and time played. It needs your
+  own Discord Application ID once (Tools page). The Play page shows the
+  frame rate now while the game runs.
 - Arabic for V2's own menus and panels, read right to left, and a library
   of fifteen fonts to draw V2's text in (see "Language and fonts" below).
 
@@ -147,7 +217,7 @@ fps while on, so use it to find stutter, not to measure fps; send play.log
 (or Copy report) from that run.
 
 Comparing runs: the launcher keeps your last eight runs on its Runs page
-(Ctrl+2), each with its figures, how long you played, and the switches it
+(Ctrl+3), each with its figures, how long you played, and the switches it
 started with (the frame-rate cap, upscaler and frame generation, and F10
 switches such as Submit ahead). Compare runs puts the latest beside the
 run before it, or any kept run you pick: every figure with its change,
@@ -174,6 +244,31 @@ run, or a button to time one, and it says whether the change since the
 run compared was faster, slower or within noise. A line that maps to a
 launcher setting has a button that sets just that setting for the next
 start.
+
+Sharing a run: Share (Runs page) on a kept run or a benchmark result
+draws a 2400 x 1260 picture with its figures: the average large (with
+frame generation, the shown and the game's own rates, each named), the
+1% low, the longest freeze, the card, resolution, upscaler, frame
+generation, scene, date and build. A figure the run did not keep is left
+off rather than guessed: a kept run has no longest freeze or build, and
+its card is the one the launcher finds now. Save image writes it to
+Pictures\LarpCity V2; Copy image puts it on the clipboard; Open folder
+opens that folder. Benchmark results are the benchmark-*.txt files in
+logs\.
+
+Discord status (Tools page): Discord shows a status only for an app you
+register, once: open discord.com/developers/applications, click New
+Application, name it LarpCity V2 and create it, then copy its Application
+ID (General Information) into the launcher. The ID is not a secret. To
+show a picture beside the status, upload one named logo under Rich
+Presence, Art Assets. While the game runs the launcher tells the Discord
+app on your PC "Playing on LarpCity V2", your card and the game's frame
+rate (with frame generation, also what reaches the screen), and the time
+played, at most every 15 seconds, and clears it when the game closes.
+Nothing is sent when the ID is empty or the switch is off, and nothing
+happens when Discord is not running. The frame rate comes from
+logs\live.txt, which larp rewrites every 5 seconds while the game runs
+and removes when it closes.
 
 Smooth at speed (driving or flying fast): streamed textures are now
 unpacked on a thread of V2's own instead of the game's, and the process
@@ -280,7 +375,7 @@ ray tracing is on and your card's DXR tier.
 Language and fonts
 ------------------
 V2's own text comes in English (the default), Arabic and the other
-languages in the list: launcher -> Language page (Ctrl+6), or F10 ->
+languages in the list: launcher -> Language page (Ctrl+7), or F10 ->
 Display -> Language. The game's own subtitles use the game's languages;
 Arabic covers V2's menus and panels (F10, the notices and the corner
 panels), not the game's text. GG Engine (F11) and GG Mod (F9) keep their
@@ -337,6 +432,18 @@ sky drop, drop to ground, back to where you died, last vehicle, go back.
 Rows marked EXP aren't checked in game yet; mission skip, mission unlock
 and force save are marked N/A because the game has no native for them.
 
+Mod library: the Mods page (Ctrl+2, or "Browse mods" on the Mods card)
+lists the mods for larp that people publish on GitHub. The launcher asks
+GitHub's public search (no account, nothing about you, about three
+minutes) and keeps the answer in modlib.tsv beside launcher.ini, asking
+again by itself once it is a day old; Refresh asks now. Search, pick a
+category, sort by stars, last update or name, or show "Tested only". Each
+mod has a sign. Tested: LarpCity V2 read and built it itself (hover the
+sign for exactly what was checked); these install, switch on and off and
+reinstall from the page. Not tested: LarpCity V2 has not checked it, so
+the page only opens its GitHub page or copies the link. Read its code and
+releases before you run anything from it.
+
 Kerosene with LarpCity's fixes: this zip carries mods\Kerosene.asi, built
 from Kerosene's own source (MIT) with LarpCity's fixes; copying the zip over
 your Larp folder puts it in place of the release's (Menu Settings shows
@@ -378,7 +485,7 @@ found nothing is not repeated by itself for a day; Tools > Save backups >
 only looks beside this folder, and offers newer saves it finds there.
 
 The launcher's look: a dark window with one amber colour for what you can
-press, the pages along the top (Ctrl+1 to Ctrl+6, or Tab to a page name and
+press, the pages along the top (Ctrl+1 to Ctrl+8, or Tab to a page name and
 the arrow keys), the last run in large figures with its change against the
 run before in green or red, and thin bars to compare runs. It moves a little
 when something changes (a page slides in, figures count up, a notice

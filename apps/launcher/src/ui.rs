@@ -1,15 +1,22 @@
 //! The launcher's window, drawn as an instrument panel: a bar across the
-//! top with the pages (Play, Runs, Graphics, Controls, Tools, Language,
-//! About) and an indicator that slides to the one picked, pages whose
-//! sections come in one after another, notes that slide in at the corner,
-//! and a bar at the foot with the game's state and the Play button.
+//! top with the pages (Play, Mods, Runs, Graphics, Controls, Tools,
+//! Language, About) and an indicator that slides to the one picked, pages
+//! whose sections come in one after another, notes that slide in at the
+//! corner, and a bar at the foot with the game's state and the Play button.
 
 mod anim;
+mod firstrun;
 mod language;
+mod modlib;
+mod discordcard;
 mod pages;
+mod potato;
+mod profiles;
 mod runspage;
 mod savebanner;
+mod sharecard;
 mod theme;
+mod timeline;
 mod widgets;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,6 +43,7 @@ use widgets::{Icon, Launch, PlayState};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Play,
+    Mods,
     Runs,
     Graphics,
     Controls,
@@ -44,14 +52,15 @@ enum Page {
     About,
 }
 
-const PAGES: [(Page, Icon, &str, &str); 7] = [
+const PAGES: [(Page, Icon, &str, &str); 8] = [
     (Page::Play, Icon::Play, "Play", "Ctrl+1"),
-    (Page::Runs, Icon::Gauge, "Runs", "Ctrl+2"),
-    (Page::Graphics, Icon::Display, "Graphics", "Ctrl+3"),
-    (Page::Controls, Icon::Pad, "Controls", "Ctrl+4"),
-    (Page::Tools, Icon::Tools, "Tools", "Ctrl+5"),
-    (Page::Language, Icon::Globe, "Language", "Ctrl+6"),
-    (Page::About, Icon::Info, "About", "Ctrl+7"),
+    (Page::Mods, Icon::Spark, "Mods", "Ctrl+2"),
+    (Page::Runs, Icon::Gauge, "Runs", "Ctrl+3"),
+    (Page::Graphics, Icon::Display, "Graphics", "Ctrl+4"),
+    (Page::Controls, Icon::Pad, "Controls", "Ctrl+5"),
+    (Page::Tools, Icon::Tools, "Tools", "Ctrl+6"),
+    (Page::Language, Icon::Globe, "Language", "Ctrl+7"),
+    (Page::About, Icon::Info, "About", "Ctrl+8"),
 ];
 
 /// A note that slides in at the bottom right and fades after a while.
@@ -84,6 +93,8 @@ pub struct App {
     wake: Wake,
     last_phase: Phase,
     confirm_clear: bool,
+    /// Potato mode's two-click switch (`crate::potato::Confirm`).
+    potato_confirm: crate::potato::Confirm,
     close_blocked: bool,
     show_output: bool,
     save_error: Option<String>,
@@ -112,6 +123,9 @@ pub struct App {
     /// The mods found in the mods folders, and whether they have been read yet.
     mods: Vec<ModEntry>,
     mods_scanned: bool,
+    /// The mod library: GitHub's mods for larp, from `modlib.tsv`, and its
+    /// refresh (`ui/modlib.rs`).
+    modlib: modlib::ModLib,
     /// Moving in from the folder played from (`crate::migrate`), while its
     /// shaders and mods are copied, and until the result is shown.
     moving: Option<Moving>,
@@ -125,8 +139,22 @@ pub struct App {
     /// of its own (none: not found, or not read yet).
     card_times: Arc<Mutex<Option<cardtimes::Found>>>,
     card_times_busy: Arc<AtomicBool>,
+    /// Which upscaler version answered in the latest run ("FSR 4.0.2"), read
+    /// with the card's times.
+    upscaler_ran: Arc<Mutex<Option<String>>>,
     /// "Find my saves": the Play page's notice and its search (`savebanner`).
     savefind: crate::savefind::Finder,
+    /// The save timeline on the Tools page (`timeline`).
+    timeline: timeline::TimelineView,
+    /// Mod profiles (`crate::profiles`) and their row on the Mods card.
+    profiles: crate::profiles::Store,
+    profiles_view: profiles::ProfilesView,
+    /// The first start's "Getting ready" card (`firstrun`).
+    firstrun: firstrun::FirstRunView,
+    /// The Runs page's benchmark results and share card (`sharecard`).
+    share: sharecard::Sharing,
+    /// The frame rate now and the Discord status, on a thread of their own.
+    presence: Option<crate::presence::Presence>,
 }
 
 struct Moving {
@@ -163,6 +191,7 @@ impl App {
         // The preview opens on the page it is asked for, for screenshots.
         #[cfg(feature = "preview")]
         let page = match std::env::var("LARPCITY_PREVIEW_PAGE").as_deref() {
+            Ok("mods") => Page::Mods,
             Ok("runs") => Page::Runs,
             Ok("graphics") => Page::Graphics,
             Ok("controls") => Page::Controls,
@@ -173,6 +202,8 @@ impl App {
         };
         #[cfg(not(feature = "preview"))]
         let page = Page::Play;
+        // After the move above, which may bring the profiles file along.
+        let profiles = crate::profiles::Store::load(&paths.root);
         let mut app = Self {
             saved: Settings {
                 game_dir: "\u{0}".into(),
@@ -189,6 +220,16 @@ impl App {
             wake,
             last_phase: Phase::Idle,
             confirm_clear: false,
+            potato_confirm: {
+                #[allow(unused_mut)]
+                let mut c = crate::potato::Confirm::default();
+                // The preview can open with the first click made, for screenshots.
+                #[cfg(feature = "preview")]
+                if std::env::var("LARPCITY_PREVIEW_POTATO").as_deref() == Ok("asked") {
+                    c.click();
+                }
+                c
+            },
             close_blocked: false,
             show_output: false,
             save_error: None,
@@ -210,13 +251,26 @@ impl App {
             detect_progress: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             mods: Vec::new(),
             mods_scanned: false,
+            modlib: modlib::ModLib::default(),
             moving: None,
             run_switches: None,
             compare_with: None,
             card_times: Arc::new(Mutex::new(None)),
             card_times_busy: Arc::new(AtomicBool::new(false)),
+            upscaler_ran: Arc::new(Mutex::new(None)),
             savefind: crate::savefind::Finder::default(),
+            timeline: timeline::TimelineView::default(),
+            profiles,
+            profiles_view: profiles::ProfilesView::default(),
+            firstrun: firstrun::FirstRunView::default(),
+            share: sharecard::Sharing::default(),
+            presence: None,
         };
+        app.presence = Some(crate::presence::Presence::start(
+            Arc::clone(&app.game),
+            app.paths.logs(),
+            app.wake.clone(),
+        ));
         #[cfg(feature = "preview")]
         if let Some(phase) = preview::phase() {
             if let Ok(mut p) = app.game.phase.lock() {
@@ -229,6 +283,8 @@ impl App {
         }
         app.count_cache();
         app.read_card_times();
+        // The mod library's copy, asked for again when it is a day old.
+        app.modlib_at_start();
         // No saves here (and none moved in above)? Look for them on every drive.
         app.saves_at_start();
         // Nothing picked yet? Start sweeping the drives straight away, so a
@@ -382,6 +438,7 @@ impl App {
         }
         let logs = self.paths.logs();
         let slot = Arc::clone(&self.card_times);
+        let ran = Arc::clone(&self.upscaler_ran);
         let busy = Arc::clone(&self.card_times_busy);
         let wake = self.wake.clone();
         let _ = std::thread::Builder::new()
@@ -390,6 +447,10 @@ impl App {
                 let found = cardtimes::find(&logs);
                 if let Ok(mut s) = slot.lock() {
                     *s = found;
+                }
+                let upscaler = cardtimes::upscaler_ran(&logs);
+                if let Ok(mut s) = ran.lock() {
+                    *s = upscaler;
                 }
                 busy.store(false, Ordering::Relaxed);
                 wake();
@@ -611,6 +672,7 @@ impl App {
             self.page = page;
             self.page_since = ctx.input(|i| i.time);
             self.confirm_clear = false;
+            self.potato_confirm.cancel();
             if page == Page::Runs {
                 // A play.log put in place by hand (or another launcher's run).
                 self.read_card_times();
@@ -712,7 +774,9 @@ impl App {
             if title.starts_with("Get ") {
                 self.refresh_ready(ctx.input(|i| i.time), true);
             }
-            if title == "Get Kerosene" || title == "Back up saves" {
+            // A download into mods\ (Kerosene, from the Mods card or the
+            // mod library) or a backup changes what is in the mods folders.
+            if title.starts_with("Get ") || title == "Back up saves" {
                 self.refresh_mods();
             }
             self.toast(ctx, Icon::Check, GOOD, format!("{title}: done"));
@@ -731,6 +795,7 @@ impl App {
             Key::Num5,
             Key::Num6,
             Key::Num7,
+            Key::Num8,
         ]
         .into_iter()
         .enumerate()
@@ -744,12 +809,26 @@ impl App {
         }
         if pressed(ctx, Modifiers::NONE, Key::Escape) {
             self.confirm_clear = false;
+            self.potato_confirm.cancel();
         }
     }
 
     fn apply_recommended(&mut self, ctx: &egui::Context) {
-        let Some(card) = &self.card else { return };
+        if self.pick_recommended() {
+            self.toast(ctx, Icon::Spark, ACCENT_2, "Recommended settings applied");
+        }
+    }
+
+    /// The settings for the card: the console by its memory, its upscaler,
+    /// a frame cap that fits the display. False when the card is not known.
+    fn pick_recommended(&mut self) -> bool {
+        let Some(card) = &self.card else { return false };
         let s = &mut self.settings;
+        // The picks replace potato mode's: the player's own values come
+        // back first, so nothing of it is left behind half on.
+        if s.potato {
+            crate::potato::undo(s);
+        }
         s.console = String::new();
         s.upscaler = card.recommended_upscaler().into();
         s.upscaler_scale = if card.vram_mb >= gpu::SERIES_X_FROM_MB {
@@ -764,7 +843,7 @@ impl App {
         };
         s.compile_threads = "high".into();
         s.display_mode = "borderless".into();
-        self.toast(ctx, Icon::Spark, ACCENT_2, "Recommended settings applied");
+        true
     }
 
     /// The window's place and size this frame, kept for the next start.
@@ -796,8 +875,11 @@ impl eframe::App for App {
         self.follow_tool(&ctx);
         self.poll_detect(&ctx);
         self.poll_saves(&ctx);
+        self.poll_firstrun(&ctx);
+        self.poll_modlib(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
+        self.sync_presence();
         // The game writes to the launcher's pipes: closing the launcher under
         // it would end its output mid-run, so the window waits for the game.
         if ctx.input(|i| i.viewport().close_requested()) && self.game.phase().busy() {
@@ -851,6 +933,7 @@ impl eframe::App for App {
                                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                                     match self.page {
                                         Page::Play => self.play_page(ui),
+                                        Page::Mods => self.mods_page(ui),
                                         Page::Runs => self.runs_page(ui),
                                         Page::Graphics => self.graphics_page(ui),
                                         Page::Controls => self.controls_page(ui),
@@ -1482,7 +1565,10 @@ pub fn icon() -> egui::IconData {
 /// What the preview build can be asked for, for screenshots and checks:
 /// `LARPCITY_PREVIEW_PHASE` (preparing, running, ended, failed) shows the
 /// game in that state, and `LARPCITY_PREVIEW_FRAMES` prints a line for
-/// every frame drawn, to count them.
+/// every frame drawn, to count them. `LARPCITY_PREVIEW_PAGE` opens a page
+/// (mods, runs, graphics, controls, tools, about), and
+/// `LARPCITY_PREVIEW_MODLIB` is a mod library cache to show in place of
+/// `modlib.tsv` (the preview never asks GitHub).
 #[cfg(feature = "preview")]
 mod preview {
     use std::sync::OnceLock;
