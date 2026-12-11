@@ -94,3 +94,7 @@ Delete from `Larp\bin\`: `dxgi.dll`, `winmm.dll`, `OptiScaler.ini`, `libxess_fg.
 ## 4. AMD and Intel
 
 FSR frame generation (2x) and MVFG (up to 6x) are built in and need nothing added. FSR's multi-frame mode is not in the FidelityFX runtime larp loads. The OptiScaler route above starts from DLSS frame generation's inputs, which larp offers on NVIDIA cards only; it is untested on AMD and Intel.
+
+AMD documents no multi-frame mode for FSR frame generation in the FidelityFX SDK 2.4.0 runtime larp loads, so FSR stays at 2x. In the ViceLarp launcher, picking 3x to 6x with FSR or DittoSR as the generator shows a pointer to MVFG, which makes them on any card.
+
+On a Radeon card the launcher's **Graphics** page has an **AMD FSR** card with the versions of FSR upscaling and frame generation (`LARP_FSR_VERSION`, `LARP_FSR_FG_VERSION`), AMD's frame pacing (`LARP_FSR_FG_PROXY`) and frame generation on async compute (`LARP_FG_ASYNC`). Each is left to the `F10` menu until picked there. The launcher's ready check reads the FSR files' SHA-256 sums: AMD's signed FidelityFX SDK 2.4.0 set (FSR 4.1.2 upscaling, frame generation 4.0.2) is shown as checked, and other files are named as such. **Get it** downloads the 2.4.0 set and keeps the files that were there in a `previous-<date>` folder beside them.

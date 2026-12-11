@@ -31,7 +31,7 @@
 //! tests (`update/tests.rs`), which build real zips in temporary folders.
 
 pub mod github;
-mod sha256;
+pub(crate) mod sha256;
 #[cfg(test)]
 mod tests;
 mod zip;

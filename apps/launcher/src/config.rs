@@ -82,6 +82,8 @@ pub const FRAME_GENERATIONS: &[Choice] = &[
     ("2x", "2x"),
     ("3x", "3x"),
     ("4x", "4x"),
+    ("5x", "5x"),
+    ("6x", "6x"),
 ];
 
 pub const FRAME_GENERATORS: &[Choice] = &[
@@ -89,7 +91,29 @@ pub const FRAME_GENERATORS: &[Choice] = &[
     ("fsr", "AMD FSR"),
     ("dlss", "NVIDIA DLSS"),
     ("mvfg", "MVFG"),
+    ("ditto", "DittoSR"),
 ];
+
+/// The FSR upscaler's version (`LARP_FSR_VERSION`). `default` is the
+/// runtime's own pick, its newest, and goes over a 3.1 kept in F10;
+/// both words are read the same way by every larp.exe that has the switch.
+pub const FSR_VERSIONS: &[Choice] = &[
+    ("", "F10 menu decides"),
+    ("default", "Newest"),
+    ("3.1", "FSR 3.1"),
+];
+
+/// FSR frame generation's version (`LARP_FSR_FG_VERSION`), as above.
+pub const FSR_FG_VERSIONS: &[Choice] = &[
+    ("", "F10 menu decides"),
+    ("default", "Newest"),
+    ("3.1", "FSR 3.1"),
+];
+
+/// AMD's frame generation swap chain (`LARP_FSR_FG_PROXY`) and frame
+/// generation on a compute queue of its own (`LARP_FG_ASYNC`): F10's
+/// choice (off unless turned on there), or on or off from here.
+pub const FSR_SWITCHES: &[Choice] = &[("", "F10 menu decides"), ("1", "On"), ("0", "Off")];
 
 pub const COMPILE_THREADS: &[Choice] = &[
     ("", "Automatic"),
@@ -138,6 +162,15 @@ pub struct Settings {
     pub upscaler_scale: String,
     pub frame_generation: String,
     pub frame_generator: String,
+    /// The FSR upscaler's version ([`FSR_VERSIONS`]); empty: F10's.
+    pub fsr_version: String,
+    /// FSR frame generation's version ([`FSR_FG_VERSIONS`]); empty: F10's.
+    pub fsr_fg_version: String,
+    /// AMD's frame generation swap chain, its driver's frame pacing
+    /// ([`FSR_SWITCHES`]); empty: F10's.
+    pub fsr_fg_pacing: String,
+    /// Frame generation on a compute queue of its own ([`FSR_SWITCHES`]).
+    pub fg_async: String,
     pub compile_threads: String,
     pub language: String,
     pub skip_intro: bool,
@@ -271,6 +304,10 @@ impl Default for Settings {
             upscaler_scale: String::new(),
             frame_generation: String::new(),
             frame_generator: String::new(),
+            fsr_version: String::new(),
+            fsr_fg_version: String::new(),
+            fsr_fg_pacing: String::new(),
+            fg_async: String::new(),
             compile_threads: "high".into(),
             language: String::new(),
             skip_intro: true,
@@ -379,10 +416,14 @@ const KNOWN_KEYS: &[&str] = &[
     "display_mode",
     "env",
     "even_pacing",
+    "fg_async",
     "frame_generation",
     "frame_generator",
     "frame_rate",
     "frametimes_csv",
+    "fsr_fg_pacing",
+    "fsr_fg_version",
+    "fsr_version",
     "game_dir",
     "github_checked",
     "github_updates",
@@ -469,6 +510,10 @@ impl Settings {
                 "upscaler_scale" => choice(&mut s.upscaler_scale, UPSCALER_SCALES),
                 "frame_generation" => choice(&mut s.frame_generation, FRAME_GENERATIONS),
                 "frame_generator" => choice(&mut s.frame_generator, FRAME_GENERATORS),
+                "fsr_version" => choice(&mut s.fsr_version, FSR_VERSIONS),
+                "fsr_fg_version" => choice(&mut s.fsr_fg_version, FSR_FG_VERSIONS),
+                "fsr_fg_pacing" => choice(&mut s.fsr_fg_pacing, FSR_SWITCHES),
+                "fg_async" => choice(&mut s.fg_async, FSR_SWITCHES),
                 "compile_threads" => choice(&mut s.compile_threads, COMPILE_THREADS),
                 "language" => choice(&mut s.language, LANGUAGES),
                 "skip_intro" => toggle(&mut s.skip_intro),
@@ -581,6 +626,10 @@ impl Settings {
         put("upscaler_scale", &self.upscaler_scale);
         put("frame_generation", &self.frame_generation);
         put("frame_generator", &self.frame_generator);
+        put("fsr_version", &self.fsr_version);
+        put("fsr_fg_version", &self.fsr_fg_version);
+        put("fsr_fg_pacing", &self.fsr_fg_pacing);
+        put("fg_async", &self.fg_async);
         put("compile_threads", &self.compile_threads);
         put("language", &self.language);
         put("skip_intro", flag(self.skip_intro));
@@ -757,6 +806,13 @@ impl Settings {
         set("LARP_UPSCALER_SCALE", &self.upscaler_scale);
         set("LARP_FRAME_GENERATION", &self.frame_generation);
         set("LARP_FRAME_GENERATOR", &self.frame_generator);
+        // FSR's versions and AMD's frame generation switches: unset leaves
+        // F10's choice (`larp run` sets the menu's only where no variable
+        // names one).
+        set("LARP_FSR_VERSION", &self.fsr_version);
+        set("LARP_FSR_FG_VERSION", &self.fsr_fg_version);
+        set("LARP_FSR_FG_PROXY", &self.fsr_fg_pacing);
+        set("LARP_FG_ASYNC", &self.fg_async);
         set("LARP_PRELOAD_THREADS", &self.compile_threads);
         set("LARP_LANGUAGE", &self.language);
         // Check folders (`larp config`) reports the game folder and its save
@@ -1439,6 +1495,35 @@ mod tests {
     }
 
     #[test]
+    fn fsr_choices_leave_f10_alone_by_default_and_set_the_runtime_switches() {
+        let env = Settings::default().environment(&layout());
+        for k in ["LARP_FSR_VERSION", "LARP_FSR_FG_VERSION", "LARP_FSR_FG_PROXY", "LARP_FG_ASYNC"] {
+            assert_eq!(get(&env, k), None, "{k} was set");
+        }
+        let s = Settings {
+            fsr_version: "3.1".into(),
+            fsr_fg_version: "default".into(),
+            fsr_fg_pacing: "1".into(),
+            fg_async: "0".into(),
+            frame_generation: "6x".into(),
+            frame_generator: "ditto".into(),
+            ..Settings::default()
+        };
+        let env = s.environment(&layout());
+        assert_eq!(get(&env, "LARP_FSR_VERSION"), Some("3.1"));
+        // `default`: the runtime's newest, over a 3.1 kept in F10.
+        assert_eq!(get(&env, "LARP_FSR_FG_VERSION"), Some("default"));
+        assert_eq!(get(&env, "LARP_FSR_FG_PROXY"), Some("1"));
+        assert_eq!(get(&env, "LARP_FG_ASYNC"), Some("0"));
+        assert_eq!(get(&env, "LARP_FRAME_GENERATION"), Some("6x"));
+        assert_eq!(get(&env, "LARP_FRAME_GENERATOR"), Some("ditto"));
+        assert_eq!(Settings::parse(&s.to_ini()), s);
+        // A value the launcher does not offer is passed over.
+        let odd = Settings::parse("[launcher]\nfsr_version=4.9\nfg_async=maybe\n");
+        assert_eq!((odd.fsr_version.as_str(), odd.fg_async.as_str()), ("", ""));
+    }
+
+    #[test]
     fn save_backups_are_on_by_default_and_round_trip() {
         assert!(Settings::default().backup_saves);
         let s = Settings {
@@ -1721,6 +1806,10 @@ mod tests {
             (&d.upscaler_scale, UPSCALER_SCALES),
             (&d.frame_generation, FRAME_GENERATIONS),
             (&d.frame_generator, FRAME_GENERATORS),
+            (&d.fsr_version, FSR_VERSIONS),
+            (&d.fsr_fg_version, FSR_FG_VERSIONS),
+            (&d.fsr_fg_pacing, FSR_SWITCHES),
+            (&d.fg_async, FSR_SWITCHES),
             (&d.compile_threads, COMPILE_THREADS),
             (&d.language, LANGUAGES),
         ] {

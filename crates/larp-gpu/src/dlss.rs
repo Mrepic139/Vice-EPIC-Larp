@@ -242,10 +242,16 @@ pub fn status() -> String {
                 Some(v) => larp_core::i18n::format("status.ditto_version_answers", &[&v]),
                 None => larp_core::i18n::text("status.ditto_answers").to_owned(),
             }),
-            FSR => said.push(match crate::fsr::version(crate::ffx::Library::Amd) {
-                Some(v) => larp_core::i18n::format("status.fsr_version_answers", &[&v]),
-                None => larp_core::i18n::text("status.fsr_answers").to_owned(),
-            }),
+            FSR => {
+                said.push(match crate::fsr::version(crate::ffx::Library::Amd) {
+                    Some(v) => larp_core::i18n::format("status.fsr_version_answers", &[&v]),
+                    None => larp_core::i18n::text("status.fsr_answers").to_owned(),
+                });
+                // An older version runs: the newest (or the pinned one) could not be made.
+                if let Some(v) = crate::fsr::fell_back(crate::ffx::Library::Amd) {
+                    said.push(larp_core::i18n::format("status.fsr_fell_back", &[&v]));
+                }
+            }
             _ => {}
         },
     }

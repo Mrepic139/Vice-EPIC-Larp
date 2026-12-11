@@ -235,6 +235,14 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("auto", "menu.choice.auto"), ("2", "2"), ("3", "3")],
         first: Some("LARP_SWAP_BUFFERS"),
     },
+    // The FSR upscaler's version (`larp_gpu::fsr`): AMD's runtime offers FSR 4 where the card
+    // runs it, else 3.1; a version that cannot be made is passed over for an older one there.
+    Start {
+        key: "fsr_version",
+        store: Store::Menu,
+        values: &[("newest", "look.fsr_fg_version.newest"), ("3.1", "3.1")],
+        first: Some("LARP_FSR_VERSION"),
+    },
     Start {
         key: "fsr_fg_version",
         store: Store::Menu,
@@ -301,8 +309,9 @@ const FONTS: &[(&str, &str)] = &[
 /// Start options whose switch acts on an AMD card only: hidden on another, where the row
 /// would change nothing (NVIDIA's and Intel's waves are 32 lanes whatever
 /// `LARP_HOST_MAX_WAVE` asks) or is made for AMD's cards (AMD's frame generation swap chain,
-/// frame generation on a compute queue of its own: `auto` is off on every other card).
-const AMD_ONLY: &[&str] = &["host_wave", "fsr_fg_swap_chain", "fg_async"];
+/// frame generation on a compute queue of its own: `auto` is off on every other card; the FSR
+/// upscaler's version, whose newest is 3.1 on every other card anyway).
+const AMD_ONLY: &[&str] = &["host_wave", "fsr_version", "fsr_fg_swap_chain", "fg_async"];
 
 pub(super) fn start(key: &str) -> Option<usize> {
     STARTS.iter().position(|s| s.key == key)
@@ -1210,7 +1219,7 @@ mod tests {
     /// Problems tab's other rows everywhere.
     #[test]
     fn amd_only_rows_hide_on_other_cards() {
-        for key in ["host_wave", "fsr_fg_swap_chain", "fg_async"] {
+        for key in ["host_wave", "fsr_version", "fsr_fg_swap_chain", "fg_async"] {
             assert!(shown_on(key, true), "{key}");
             assert!(!shown_on(key, false), "{key}");
         }

@@ -8,6 +8,27 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-11.7 | FSR 4, checked and in your hands
+[New]
+- Graphics page, on a Radeon card: an AMD FSR card with the FSR
+  upscaler version (newest, or FSR 3.1), the frame generation version,
+  AMD's frame pacing and frame generation on async compute. Each stays
+  with the F10 menu until you pick it here.
+- Frame generation 5x and 6x, and DittoSR as a frame generator. FSR
+  generates 2x; for 3x to 6x the page points you to MVFG.
+[Better]
+- The ready check reads AMD's FSR files: AMD's signed FidelityFX SDK
+  2.4.0 set (FSR 4.1.2 upscaling, frame generation 4.0.2) shows as
+  checked, other files are named as such. "Get it" keeps the files that
+  were there in a previous- folder beside them; nothing is deleted.
+- The Graphics page says which FSR ran last time: FSR 4 on an RX 9000,
+  FSR 4 in its INT8 form on an RX 6000 or RX 7000, and, when FSR 3 ran on
+  an RX 9000, whether it was picked or the driver needs an update.
+- With the next larp.exe build: an FSR version names its first parts
+  (3.1 is 3.1.5, never 3.10), and when the version asked for cannot be
+  made on the card, larp tries the other versions, newest first, instead
+  of turning FSR off; F10 and play.log say which one it fell back to.
+
 == 2026-12-11.6 | A steadier, smoother launcher
 [Fixed]
 - An update that could not put every old file back keeps them, says so,

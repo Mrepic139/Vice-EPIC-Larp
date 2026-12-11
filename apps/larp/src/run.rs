@@ -1019,7 +1019,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
     let Ok(storage) = cfg.data_subdir(&format!("{:08X}/storage", title.id)) else { return (stream, card) };
     let settings = storage.with_file_name("settings.ini");
     let value = |key: &str| larp_hle::settings::menu_value(&settings, key);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 26] = [
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 27] = [
         ("controls", "LARP_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
@@ -1129,6 +1129,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             "3" => Some("3"),
             _ => None,
         }),
+        ("fsr_version", "LARP_FSR_VERSION", |v| (v == "3.1").then_some("3.1")),
         ("fsr_fg_version", "LARP_FSR_FG_VERSION", |v| (v == "3.1").then_some("3.1")),
         // `auto` sets nothing: the layer decides by the card (`larp_gpu::fsrfg::Switch`).
         ("fsr_fg_swap_chain", "LARP_FSR_FG_PROXY", |v| match v {

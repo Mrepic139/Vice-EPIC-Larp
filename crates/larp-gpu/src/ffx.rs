@@ -351,6 +351,63 @@ pub fn versions(library: Library, create_desc_type: u64) -> Vec<(u64, String)> {
         .collect()
 }
 
+/// The version `asked` names, as a version's name starts: a leading `FSR` or
+/// `v` passed over. `None` for nothing, `default`, `newest`, `latest` and
+/// `auto`: the runtime's own pick.
+pub fn wanted(asked: &str) -> Option<&str> {
+    let mut want = asked.trim();
+    // (`get`: a first character of several bytes is no `FSR` and no panic.)
+    if want.get(..3).is_some_and(|start| start.eq_ignore_ascii_case("fsr")) {
+        want = want[3..].trim_start();
+    }
+    want = want.strip_prefix(['v', 'V']).unwrap_or(want);
+    if want.is_empty() || ["default", "newest", "latest", "auto"].iter().any(|w| want.eq_ignore_ascii_case(w)) {
+        return None;
+    }
+    Some(want)
+}
+
+/// The offered version `asked` names ([`wanted`]): the one named exactly,
+/// else the first (newest) whose name goes on from it at a dot, so `4` is
+/// 4.1.2 and `3.1` is 3.1.6. Only versions the runtime lists are taken, as
+/// AMD asks (`ffx-api.md`, "Version override").
+pub fn pick(offered: &[(u64, String)], asked: &str) -> Option<(u64, String)> {
+    let want = wanted(asked)?;
+    let dotted = format!("{want}.");
+    offered.iter().find(|(_, name)| name == want).or_else(|| offered.iter().find(|(_, name)| name.starts_with(&dotted))).cloned()
+}
+
+/// The versions to make a context with, tried in order until one answers:
+/// the pinned one, the runtime's own pick (`None`: the newest it offers, first
+/// in its list), then each older version it offers, each once. A card whose
+/// newest refuses (an FSR 4 model the driver cannot make) then runs an older
+/// one instead of leaving the title's output unwritten.
+pub fn ladder(offered: &[(u64, String)], pinned: Option<u64>) -> Vec<Option<u64>> {
+    let newest = offered.first().map(|(id, _)| *id);
+    let mut rungs = Vec::with_capacity(offered.len() + 1);
+    if let Some(pin) = pinned {
+        rungs.push(Some(pin));
+    }
+    if pinned.is_none() || pinned != newest {
+        rungs.push(None);
+    }
+    for (id, _) in offered.iter().skip(1) {
+        if Some(*id) != pinned && !rungs.contains(&Some(*id)) {
+            rungs.push(Some(*id));
+        }
+    }
+    rungs
+}
+
+/// The name of the offered version `id`, `None` naming the runtime's own pick
+/// (its newest).
+pub fn name_of(offered: &[(u64, String)], id: Option<u64>) -> String {
+    match id {
+        None => offered.first().map_or_else(|| "the newest".to_owned(), |(_, name)| name.clone()),
+        Some(id) => offered.iter().find(|(i, _)| *i == id).map_or_else(|| format!("{id:#x}"), |(_, name)| name.clone()),
+    }
+}
+
 /// The version a made context runs, as the runtime names it.
 pub fn provider(library: Library, context: &mut Context) -> Option<String> {
     let api = api(library)?;
@@ -520,6 +577,71 @@ mod effects_tests {
         let found = effects_beside(&loader.display().to_string());
         std::fs::remove_dir_all(&folder).expect("the folder removed");
         assert_eq!(found, [folder.join(EFFECTS[1])]);
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::{ladder, name_of, pick, wanted};
+
+    /// As SDK 2.4.0's runtime lists them on an RX 9000 card: newest first.
+    fn offered() -> Vec<(u64, String)> {
+        vec![(0x40, "4.1.2".into()), (0x31, "3.1.6".into()), (0x23, "2.3.4".into())]
+    }
+
+    #[test]
+    fn a_pin_names_a_listed_version_exactly_or_by_its_leading_parts() {
+        let o = offered();
+        let id = |asked: &str| pick(&o, asked).map(|(id, _)| id);
+        assert_eq!(id("4"), Some(0x40));
+        assert_eq!(id("4.1"), Some(0x40));
+        assert_eq!(id("4.1.2"), Some(0x40));
+        assert_eq!(id(" 3.1 "), Some(0x31));
+        assert_eq!(id("FSR 3.1"), Some(0x31));
+        assert_eq!(id("fsr3.1"), Some(0x31));
+        assert_eq!(id("v2.3"), Some(0x23));
+        assert_eq!(id("3"), Some(0x31));
+        // Not a version the card lists: none, never a near one.
+        assert_eq!(id("4.0"), None);
+        assert_eq!(id("3.1.5"), None);
+        assert_eq!(id("1"), None);
+        // A part of a number is not its start: `1` is not 3.1.6's, `.1` names nothing.
+        assert_eq!(id(".1"), None);
+        assert_eq!(id("31"), None);
+        for none in ["", "  ", "default", "Newest", "LATEST", "auto", "fsr", "é3.1", "ü"] {
+            assert_eq!(id(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_version_is_wanted_and_the_newest_words_name_none() {
+        assert_eq!(wanted(" FSR 3.1 "), Some("3.1"));
+        assert_eq!(wanted("v4"), Some("4"));
+        assert_eq!(wanted("4.0"), Some("4.0"));
+        assert_eq!(wanted("newest"), None);
+        assert_eq!(wanted("Default"), None);
+        assert_eq!(wanted(""), None);
+    }
+
+    #[test]
+    fn the_ladder_tries_the_pin_then_the_newest_then_each_older_once() {
+        let o = offered();
+        assert_eq!(ladder(&o, None), [None, Some(0x31), Some(0x23)]);
+        assert_eq!(ladder(&o, Some(0x31)), [Some(0x31), None, Some(0x23)]);
+        // A pin of the newest is the runtime's own pick: not tried twice.
+        assert_eq!(ladder(&o, Some(0x40)), [Some(0x40), Some(0x31), Some(0x23)]);
+        // DittoSR lists no versions: its one pick.
+        assert_eq!(ladder(&[], None), [None]);
+        assert_eq!(ladder(&[(0x31, "3.1.6".into())], None), [None]);
+    }
+
+    #[test]
+    fn a_rung_is_named_by_the_runtimes_list() {
+        let o = offered();
+        assert_eq!(name_of(&o, None), "4.1.2");
+        assert_eq!(name_of(&o, Some(0x23)), "2.3.4");
+        assert_eq!(name_of(&o, Some(0x99)), "0x99");
+        assert_eq!(name_of(&[], None), "the newest");
     }
 }
 

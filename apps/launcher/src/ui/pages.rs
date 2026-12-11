@@ -76,33 +76,89 @@ impl App {
         }
     }
 
+    /// The Graphics page's AMD FSR card (AMD cards only): the FSR versions
+    /// and AMD's frame generation switches, each "F10 menu decides" until
+    /// picked here. Every switch is one `larp.exe` already reads.
+    fn amd_fsr_card(&mut self, ui: &mut egui::Ui, rdna4: bool) {
+        card(ui, Icon::Spark, "AMD FSR", |ui| {
+            setting(
+                ui,
+                "FSR version",
+                if rdna4 {
+                    "Newest runs FSR 4, AMD's machine-learning upscaler, on your RX 9000. FSR 3.1 is the older one."
+                } else {
+                    "Newest takes the newest AMD's runtime offers your card. FSR 3.1 takes less of each frame."
+                },
+                |ui| {
+                    combo(
+                        ui,
+                        "fsr_version",
+                        &mut self.settings.fsr_version,
+                        config::FSR_VERSIONS,
+                        COMBO_W,
+                    );
+                },
+            );
+            divider(ui);
+            setting(
+                ui,
+                "FSR frame generation version",
+                if rdna4 {
+                    "Newest runs FSR 4's machine-learning frame generation on your RX 9000 (Windows 11). FSR 3.1 is the fallback if it stutters or flickers."
+                } else {
+                    "FSR 4's frame generation needs an RX 9000; your card runs FSR 3.1 either way."
+                },
+                |ui| {
+                    combo(
+                        ui,
+                        "fsr_fg_version",
+                        &mut self.settings.fsr_fg_version,
+                        config::FSR_FG_VERSIONS,
+                        COMBO_W,
+                    );
+                },
+            );
+            divider(ui);
+            setting(
+                ui,
+                "AMD frame pacing",
+                "AMD's own frame generation swap chain, whose driver spaces the frames (RX 9000, Adrenalin 26.10.1 or later). Off until seen working on players' cards: try it if generated frames feel uneven.",
+                |ui| {
+                    combo(
+                        ui,
+                        "fsr_fg_pacing",
+                        &mut self.settings.fsr_fg_pacing,
+                        config::FSR_SWITCHES,
+                        COMBO_W,
+                    );
+                },
+            );
+            divider(ui);
+            setting(
+                ui,
+                "Frame generation on async compute",
+                "Generates on a compute queue of its own, beside the game's drawing. Off until seen working on players' cards: try it with FSR frame generation at 2x.",
+                |ui| {
+                    combo(
+                        ui,
+                        "fg_async",
+                        &mut self.settings.fg_async,
+                        config::FSR_SWITCHES,
+                        COMBO_W,
+                    );
+                },
+            );
+        });
+    }
+
     /// Under the Upscaler setting: the version that answered in the latest
-    /// run, as larp logged it. On RDNA 4, whether that was FSR 4 (its
-    /// machine-learning upscaler), and what it takes when it was not.
-    fn upscaler_ran_line(&self, ui: &mut egui::Ui, ran: Option<&str>, rdna4: bool) {
-        let fsr4 = ran.is_some_and(|r| r.starts_with("FSR 4"));
-        match ran {
-            Some(r) if fsr4 && rdna4 => ok_line(
-                ui,
-                &format!("Last run: {r}, AMD's machine-learning upscaler on your RX 9000 card"),
-            ),
-            Some(r) if rdna4 && r.starts_with("FSR ") => widgets::warn_line(
-                ui,
-                &format!(
-                    "Last run: {r}. Your card can run FSR 4: update the Adrenalin driver, and let \
-                     the Ready check get AMD's FSR files again"
-                ),
-            ),
-            Some(r) => ok_line(ui, &format!("Last run: {r}")),
-            None if rdna4 && self.settings.upscaler == "fsr" => {
-                ui.label(
-                    RichText::new(
-                        "FSR 4 runs on your card when AMD's FSR files are in place (Ready check). \
-                         After a run, the version that answered shows here.",
-                    )
-                    .size(12.0)
-                    .color(WEAK),
-                );
+    /// run, as larp logged it, and what it means on this card ([`ran_line`]).
+    fn upscaler_ran_line(&self, ui: &mut egui::Ui, ran: Option<&str>, generation: Option<&str>) {
+        match ran_line(ran, generation, &self.settings.fsr_version, &self.settings.upscaler) {
+            Some(RanLine::Ok(text)) => ok_line(ui, &text),
+            Some(RanLine::Warn(text)) => widgets::warn_line(ui, &text),
+            Some(RanLine::Note(text)) => {
+                ui.label(RichText::new(text).size(12.0).color(WEAK));
             }
             None => {}
         }
@@ -820,7 +876,7 @@ impl App {
                                         "Microsoft's Agility SDK 1.620.2 from nuget.org, checked by SHA-256, into D3D12\\ beside larp.exe"
                                     }
                                     ready::Fetch::Fsr => {
-                                        "AMD's FidelityFX SDK 2.4.0 runtime from its GitHub repository, checked by SHA-256, into the FSR folder"
+                                        "AMD's FidelityFX SDK 2.4.0 runtime from its GitHub repository, checked by SHA-256, into the FSR folder (files there before are kept in a previous- folder)"
                                     }
                                     ready::Fetch::Kerosene => {
                                         "Kerosene's larp release from its GitHub page, checked by SHA-256, into mods\\"
@@ -1100,7 +1156,9 @@ impl App {
         });
 
         let ran = self.upscaler_ran.lock().ok().and_then(|r| r.clone());
-        let rdna4 = self.card.as_ref().and_then(|c| c.amd_generation()) == Some("RDNA 4");
+        let generation = self.card.as_ref().and_then(|c| c.amd_generation());
+        let rdna4 = generation == Some("RDNA 4");
+        let amd = self.card.as_ref().is_some_and(|c| c.vendor == gpu::AMD);
         card(ui, Icon::Spark, "Upscaling and frame generation", |ui| {
             setting(
                 ui,
@@ -1116,7 +1174,7 @@ impl App {
                     );
                 },
             );
-            self.upscaler_ran_line(ui, ran.as_deref(), rdna4);
+            self.upscaler_ran_line(ui, ran.as_deref(), generation);
             divider(ui);
             setting(
                 ui,
@@ -1199,7 +1257,24 @@ impl App {
                     "Frame generation needs DLSS, FSR or DittoSR upscaling.",
                 );
             }
+            if more_than_fsr_makes(
+                &self.settings.frame_generation,
+                &self.settings.frame_generator,
+                &self.settings.upscaler,
+            ) {
+                ui.add_space(6.0);
+                callout(
+                    ui,
+                    Icon::Info,
+                    ACCENT,
+                    "FSR and DittoSR make one picture between two of the game's (2x), so this runs                      at 2x. For 3x to 6x pick MVFG as the frame generator: it runs on any card.",
+                );
+            }
         });
+
+        if amd {
+            self.amd_fsr_card(ui, rdna4);
+        }
 
         card(ui, Icon::Bolt, "Start-up", |ui| {
             setting(
@@ -2024,5 +2099,110 @@ fn line_colour(line: &str) -> Color32 {
         WARN
     } else {
         SOFT
+    }
+}
+
+/// What the Upscaler setting says under it about the latest run.
+#[derive(Debug, PartialEq)]
+enum RanLine {
+    Ok(String),
+    Warn(String),
+    Note(&'static str),
+}
+
+/// [`RanLine`] for the version that answered in the latest run (`ran`, as
+/// larp logged it: "FSR 4.1.2"), on a card of AMD `generation`, with the FSR
+/// version picked here (`fsr_pick`: `3.1` asks for FSR 3.1) and the upscaler
+/// picked. AMD's runtime runs FSR 4 on an RX 9000 in FP8 and on an RX 6000 or
+/// RX 7000 in an INT8 form that costs more of each frame (AMD's FSR 4 notes).
+fn ran_line(ran: Option<&str>, generation: Option<&str>, fsr_pick: &str, upscaler: &str) -> Option<RanLine> {
+    let rdna4 = generation == Some("RDNA 4");
+    let int8 = matches!(generation, Some("RDNA 2" | "RDNA 3"));
+    let fsr4 = ran.is_some_and(|r| r.starts_with("FSR 4"));
+    Some(match ran {
+        Some(r) if fsr4 && rdna4 => RanLine::Ok(format!(
+            "Last run: {r}, AMD's machine-learning upscaler on your RX 9000 card"
+        )),
+        Some(r) if fsr4 && int8 => RanLine::Ok(format!(
+            "Last run: {r}, AMD's machine-learning upscaler in the INT8 form for your card; \
+             FSR 3.1 (AMD FSR card below) takes less of each frame"
+        )),
+        Some(r) if rdna4 && r.starts_with("FSR ") && fsr_pick == "3.1" => {
+            RanLine::Ok(format!("Last run: {r}, as picked in the AMD FSR card below"))
+        }
+        Some(r) if rdna4 && r.starts_with("FSR ") => RanLine::Warn(format!(
+            "Last run: {r}. Your card can run FSR 4: unless FSR 3.1 is picked in F10, update \
+             the Adrenalin driver and let the Ready check get AMD's FSR files again"
+        )),
+        Some(r) => RanLine::Ok(format!("Last run: {r}")),
+        None if upscaler == "fsr" && rdna4 => RanLine::Note(
+            "FSR 4 runs on your card when AMD's FSR files are in place (Ready check). After a \
+             run, the version that answered shows here.",
+        ),
+        None if upscaler == "fsr" && int8 => RanLine::Note(
+            "FSR 4 runs on your card too, in AMD's INT8 form, when AMD's FSR files are in place \
+             (Ready check); FSR 3.1 takes less of each frame. After a run, the version that \
+             answered shows here.",
+        ),
+        None => return None,
+    })
+}
+
+/// Under the frame generation rows: FSR and DittoSR make one picture between
+/// two of the title's (2x); asked for more with them, the layer runs 2x.
+fn more_than_fsr_makes(frame_generation: &str, frame_generator: &str, upscaler: &str) -> bool {
+    let generated = matches!(frame_generation, "3x" | "4x" | "5x" | "6x");
+    let one_frame = match frame_generator {
+        "fsr" | "ditto" => true,
+        // Automatic picks FSR on AMD's upscaler and DittoSR's own on DittoSR.
+        "" => matches!(upscaler, "fsr" | "dittosr"),
+        _ => false,
+    };
+    generated && one_frame
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RanLine, more_than_fsr_makes, ran_line};
+
+    #[test]
+    fn the_last_run_line_says_what_the_version_means_on_this_card() {
+        let ok = |s: &str| Some(RanLine::Ok(s.to_owned()));
+        assert_eq!(
+            ran_line(Some("FSR 4.1.2"), Some("RDNA 4"), "", "fsr"),
+            ok("Last run: FSR 4.1.2, AMD's machine-learning upscaler on your RX 9000 card")
+        );
+        assert!(matches!(
+            ran_line(Some("FSR 4.1.2"), Some("RDNA 3"), "", "fsr"),
+            Some(RanLine::Ok(t)) if t.contains("INT8") && t.contains("FSR 3.1")
+        ));
+        // FSR 3.1 on an RX 9000: asked for here, not a fault.
+        assert_eq!(
+            ran_line(Some("FSR 3.1.6"), Some("RDNA 4"), "3.1", "fsr"),
+            ok("Last run: FSR 3.1.6, as picked in the AMD FSR card below")
+        );
+        assert!(matches!(ran_line(Some("FSR 3.1.6"), Some("RDNA 4"), "", "fsr"), Some(RanLine::Warn(_))));
+        assert!(matches!(ran_line(Some("FSR 3.1.6"), Some("RDNA 4"), "default", "fsr"), Some(RanLine::Warn(_))));
+        assert_eq!(ran_line(Some("FSR 3.1.6"), Some("RDNA 1"), "", "fsr"), ok("Last run: FSR 3.1.6"));
+        assert_eq!(ran_line(Some("FSR 3.1.6"), None, "", "fsr"), ok("Last run: FSR 3.1.6"));
+        assert_eq!(ran_line(Some("DittoSR 1.2"), Some("RDNA 4"), "", "dittosr"), ok("Last run: DittoSR 1.2"));
+        // No run yet: a note only where FSR is picked on a card that runs FSR 4.
+        assert!(matches!(ran_line(None, Some("RDNA 4"), "", "fsr"), Some(RanLine::Note(_))));
+        assert!(matches!(ran_line(None, Some("RDNA 2"), "", "fsr"), Some(RanLine::Note(t)) if t.contains("INT8")));
+        assert_eq!(ran_line(None, Some("RDNA 4"), "", "dlss"), None);
+        assert_eq!(ran_line(None, None, "", "fsr"), None);
+    }
+
+    #[test]
+    fn more_than_two_x_with_fsr_or_dittosr_is_pointed_at_mvfg() {
+        assert!(more_than_fsr_makes("3x", "fsr", ""));
+        assert!(more_than_fsr_makes("6x", "ditto", "dittosr"));
+        assert!(more_than_fsr_makes("4x", "", "fsr"));
+        assert!(!more_than_fsr_makes("2x", "fsr", "fsr"));
+        assert!(!more_than_fsr_makes("4x", "mvfg", "fsr"));
+        assert!(!more_than_fsr_makes("4x", "dlss", "dlss"));
+        assert!(!more_than_fsr_makes("4x", "", "dlss"));
+        assert!(!more_than_fsr_makes("", "fsr", "fsr"));
+        assert!(!more_than_fsr_makes("off", "fsr", "fsr"));
     }
 }

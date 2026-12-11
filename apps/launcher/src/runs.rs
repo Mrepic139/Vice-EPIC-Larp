@@ -222,6 +222,12 @@ fn on_word(v: &str) -> Option<String> {
     Some(if on { "on" } else { "off" }.into())
 }
 
+/// An FSR version pin (`LARP_FSR_VERSION`, `LARP_FSR_FG_VERSION`): the version
+/// asked for, as written; none, `default` or `newest` is the runtime's newest.
+fn version_word(v: &str) -> Option<String> {
+    word(v).filter(|w| w != "newest")
+}
+
 /// `LARP_EVEN_PACING`: on only as `1` (`larp_gpu::frame`).
 fn one_word(v: &str) -> Option<String> {
     Some(if v.trim() == "1" { "on" } else { "off" }.into())
@@ -333,6 +339,22 @@ pub const SWITCHES: &[Switch] = &[
         kept: Kept::Menu("submit_ahead"),
         read: on_word,
         default: "off",
+    },
+    Switch {
+        key: "fsr_version",
+        label: "FSR upscaler version",
+        var: Some("LARP_FSR_VERSION"),
+        kept: Kept::Menu("fsr_version"),
+        read: version_word,
+        default: "newest",
+    },
+    Switch {
+        key: "fsr_fg_version",
+        label: "FSR frame generation version",
+        var: Some("LARP_FSR_FG_VERSION"),
+        kept: Kept::Menu("fsr_fg_version"),
+        read: version_word,
+        default: "newest",
     },
     Switch {
         key: "fsr_fg_swap_chain",
@@ -1198,6 +1220,8 @@ mod tests {
             ("pipeline_wait", "8"),
             ("swap_buffers", "7"),
             ("console", "series-x"),
+            ("fsr_version", "3.1"),
+            ("fsr_fg_version", "3.1"),
         ]
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
@@ -1209,11 +1233,15 @@ mod tests {
             "LARP_FRAME_RATE" => Some("  ".to_owned()),
             "LARP_CARD_TIMES" => Some("1".to_owned()),
             "LARP_UPSCALER" => Some("DLSS".to_owned()),
+            // The launcher's "Newest" over the menu's 3.1: the default.
+            "LARP_FSR_FG_VERSION" => Some("Newest".to_owned()),
             _ => None,
         };
         let s = switches_from(&settings, env, &f10, &menu);
         let get = |k: &str| s.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
         assert_eq!(s.len(), SWITCHES.len());
+        assert_eq!(get("fsr_version"), Some("3.1"));
+        assert_eq!(get("fsr_fg_version"), Some("newest"));
         assert_eq!(get("frame_rate"), Some("120"));
         assert_eq!(get("upscaler"), Some("dlss"));
         assert_eq!(get("upscaler_scale"), Some("ultra performance"));

@@ -140,7 +140,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         "look.tab.problems",
         &[
             ("look.section.crashes", &["+host_wave", "+released_slots"]),
-            ("look.section.smoothness", &["+pipeline_wait", "+swap_buffers", "+fsr_fg_version", "+submit_ahead"]),
+            ("look.section.smoothness", &["+pipeline_wait", "+swap_buffers", "+fsr_version", "+fsr_fg_version", "+submit_ahead"]),
         ],
     ),
 ];

@@ -175,6 +175,49 @@ pub fn ready(library: ffx::Library) -> bool {
 /// The version the last context made runs, as the runtime names it.
 static RUNNING: [Mutex<Option<String>>; 2] = [const { Mutex::new(None) }; 2];
 
+/// The version the runtime refused first when the last context was made
+/// with an older one ([`ffx::ladder`]); `None` when it took the first asked.
+static FELL_BACK: [Mutex<Option<String>>; 2] = [const { Mutex::new(None) }; 2];
+
+/// The version the last context could not be made in, when it runs an older
+/// one instead: the card's newest (or the pinned one) refused.
+pub fn fell_back(library: ffx::Library) -> Option<String> {
+    FELL_BACK[library as usize].lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The version `LARP_FSR_VERSION` pins (`4`, `3.1`, `3.1.6`: [`ffx::pick`]), if
+/// it names one the card offers; read at the first context. AMD's runtime only:
+/// DittoSR's lists no versions. `None`: the runtime's own pick.
+fn pinned_version(library: ffx::Library) -> Option<(u64, String)> {
+    static PINNED: OnceLock<Option<(u64, String)>> = OnceLock::new();
+    if library != ffx::Library::Amd {
+        return None;
+    }
+    PINNED
+        .get_or_init(|| {
+            let asked = std::env::var("LARP_FSR_VERSION").ok()?;
+            let offered = ffx::versions(library, ffx::CREATE_UPSCALE);
+            let found = ffx::pick(&offered, &asked);
+            match &found {
+                Some((id, version)) => tracing::info!(
+                    asked = asked.trim(),
+                    %version,
+                    id = format_args!("{id:#x}"),
+                    "FSR: the upscaler's version is pinned (LARP_FSR_VERSION)"
+                ),
+                None if ffx::wanted(&asked).is_some() => tracing::warn!(
+                    asked = asked.trim(),
+                    offered = ?offered.iter().map(|(_, v)| v.as_str()).collect::<Vec<_>>(),
+                    "FSR: LARP_FSR_VERSION names no upscaler version this card offers; the runtime picks"
+                ),
+                // `default`, `newest`: the runtime's own pick, as asked.
+                None => {}
+            }
+            found
+        })
+        .clone()
+}
+
 /// The version that answers: the one the last context made runs, else the
 /// newest the runtime offers (the one it picks).
 pub fn version(library: ffx::Library) -> Option<String> {
@@ -286,45 +329,38 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         (Context { runtime: None }, if result == ffx::OK { ffx::ERROR } else { result })
     };
     let Some(api) = ffx::api(library) else { return refused("no FidelityFX runtime", ffx::ERROR) };
-    let Some(mut backend) = ffx::backend() else { return refused("no host device", ffx::ERROR) };
     let version = title_version(desc);
-    let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
-    let mut override_desc = std::env::var("LARP_FSR_VERSION")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .and_then(|want| {
-            ffx::versions(library, ffx::CREATE_UPSCALE)
-                .into_iter()
-                .find(|(_, name)| name == &want || name.starts_with(&format!("{want}.")))
-                .map(|(id, name)| {
-                    tracing::info!(requested = %want, selected = %name, id = format_args!("{id:#x}"), "FSR: overriding upscaler version (LARP_FSR_VERSION)");
-                    ffx::OverrideVersion {
-                        header: Header::new(ffx::OVERRIDE_VERSION),
-                        version_id: id,
-                    }
-                })
-        });
-    if version.is_some() {
-        if let Some(ref mut ov) = override_desc {
-            version_desc.header.next = &mut ov.header;
-        }
-        backend.header.next = &mut version_desc.header;
-    } else if let Some(ref mut ov) = override_desc {
-        backend.header.next = &mut ov.header;
-    }
-    let mut create = CreateUpscale {
-        header: Header { kind: ffx::CREATE_UPSCALE, next: &mut backend.header },
-        flags: if library == ffx::Library::Amd && without_auto_exposure() {
-            title.flags & !AUTO_EXPOSURE
+    let flags = if library == ffx::Library::Amd && without_auto_exposure() { title.flags & !AUTO_EXPOSURE } else { title.flags };
+    // The versions to try, in order ([`ffx::ladder`]): the pinned one, the runtime's own
+    // pick, then each older one it offers. (DittoSR's lists none: its one pick.)
+    let offered = if library == ffx::Library::Amd { ffx::versions(library, ffx::CREATE_UPSCALE) } else { Vec::new() };
+    let rungs = ffx::ladder(&offered, pinned_version(library).map(|(id, _)| id));
+    // One creation, its chain made anew: the host's backend, the title's version
+    // description (if it chains one) and the version to make (none: the runtime's pick).
+    let attempt = |rung: Option<u64>| -> Option<(u32, ffx::Context)> {
+        let mut backend = ffx::backend()?;
+        let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
+        let mut override_desc = ffx::OverrideVersion { header: Header::new(ffx::OVERRIDE_VERSION), version_id: rung.unwrap_or(0) };
+        let tail: *mut Header = if rung.is_some() { &mut override_desc.header } else { std::ptr::null_mut() };
+        if version.is_some() {
+            version_desc.header.next = tail;
+            backend.header.next = &mut version_desc.header;
         } else {
-            title.flags
-        },
-        max_render: title.max_render,
-        max_upscale: title.max_upscale,
-        message: Some(message as Message),
+            backend.header.next = tail;
+        }
+        let mut create = CreateUpscale {
+            header: Header { kind: ffx::CREATE_UPSCALE, next: &mut backend.header },
+            flags,
+            max_render: title.max_render,
+            max_upscale: title.max_upscale,
+            message: Some(message as Message),
+        };
+        let mut context: ffx::Context = std::ptr::null_mut();
+        // SAFETY: the runtime's call with a chain of our descriptions, alive
+        // for the call.
+        let result = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
+        Some((result, context))
     };
-    let mut context: ffx::Context = std::ptr::null_mut();
     // (What the context takes of the card is in no pool of the account:
     // the system's figures around its making say it.)
     let memory = |when| {
@@ -333,19 +369,36 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         }
     };
     memory("right before the upscaler's FidelityFX context is made");
-    // SAFETY: the runtime's call with a chain of our descriptions, alive
-    // for the call.
-    let result = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
-    memory("right after the upscaler's FidelityFX context is made");
-    if result != ffx::OK || context.is_null() {
-        return refused("the runtime refused it", result);
+    let mut made = None;
+    // The versions refused on the way, with the runtime's answer.
+    let mut refusals: Vec<(String, u32)> = Vec::new();
+    for &rung in &rungs {
+        let Some((result, context)) = attempt(rung) else {
+            memory("right after the upscaler's FidelityFX context is made");
+            return refused("no host device", ffx::ERROR);
+        };
+        if result == ffx::OK && !context.is_null() {
+            made = Some(context);
+            break;
+        }
+        // (A refused creation's handle is not the runtime's to destroy: the
+        // loader frees what it made, `ffxCreateContext`.)
+        let tried = ffx::name_of(&offered, rung);
+        tracing::warn!(result, version = %tried, "{name}: the runtime refused the upscaler context in this version");
+        refusals.push((tried, result));
     }
+    memory("right after the upscaler's FidelityFX context is made");
+    let Some(mut context) = made else {
+        let tried = refusals.iter().map(|(v, r)| format!("{v}: {r}")).collect::<Vec<_>>().join(", ");
+        let last = refusals.last().map_or(ffx::ERROR, |(_, r)| *r);
+        return refused(&format!("the runtime refused it in every version it offers ({tried})"), last);
+    };
     CREATED.fetch_add(1, Relaxed);
     let running = ffx::provider(library, &mut context);
     tracing::info!(
-        flags = format_args!("{:#x}", create.flags),
+        flags = format_args!("{flags:#x}"),
         title_flags = format_args!("{:#x}", title.flags),
-        auto_exposure = create.flags & AUTO_EXPOSURE != 0,
+        auto_exposure = flags & AUTO_EXPOSURE != 0,
         pre_exposure = if library == ffx::Library::Amd {
             pre_exposure_override()
         } else {
@@ -357,6 +410,14 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         runs = running.as_deref().unwrap_or("?"),
         "{name}: the title's upscaler context made"
     );
+    if let Some((first, _)) = refusals.first() {
+        tracing::warn!(
+            refused = %refusals.iter().map(|(v, _)| v.as_str()).collect::<Vec<_>>().join(", "),
+            runs = running.as_deref().unwrap_or("?"),
+            "{name}: the upscaler runs an older version: {first} could not be made on this card"
+        );
+    }
+    *FELL_BACK[library as usize].lock().unwrap_or_else(|e| e.into_inner()) = refusals.into_iter().next().map(|(v, _)| v);
     *RUNNING[library as usize].lock().unwrap_or_else(|e| e.into_inner()) = running;
     (Context { runtime: Some(Arc::new(Runtime { library, context: Mutex::new(context) })) }, ffx::OK)
 }

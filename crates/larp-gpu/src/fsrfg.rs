@@ -118,19 +118,17 @@ struct OverrideVersion {
     id: u64,
 }
 
-/// The version id `LARP_FSR_FG_VERSION` asks for (`3.1`, `4.0`, `3.1.6`: the first version
-/// the runtime offers whose name holds it), if it names one the card has. `None`: the
-/// runtime picks the newest, as without the switch.
+/// The version id `LARP_FSR_FG_VERSION` asks for (`3.1`, `4.0`, `3.1.6`: [`ffx::pick`], the
+/// version named, else the newest whose name goes on from it at a dot), if it names one the
+/// card has. `None`: the runtime picks the newest, as without the switch.
 fn pinned_version(library: ffx::Library) -> Option<(u64, String)> {
     static PINNED: std::sync::OnceLock<Option<(u64, String)>> = std::sync::OnceLock::new();
     PINNED
         .get_or_init(|| {
             let asked = std::env::var("LARP_FSR_FG_VERSION").ok()?.trim().to_owned();
-            if asked.is_empty() || asked.eq_ignore_ascii_case("default") {
-                return None;
-            }
+            ffx::wanted(&asked)?;
             let offered = ffx::versions(library, ffx::CREATE_FRAMEGENERATION);
-            let found = offered.iter().find(|(_, name)| name.contains(asked.as_str())).cloned();
+            let found = ffx::pick(&offered, &asked);
             match &found {
                 Some((_, name)) => tracing::info!(asked, version = %name, "FSR frame generation: version pinned by LARP_FSR_FG_VERSION"),
                 None => tracing::warn!(
@@ -329,9 +327,11 @@ pub(crate) fn proxy_wanted(amd_card: bool, on_wine: bool, fsr_chosen: bool) -> b
 /// (4.0.0 where the driver has it, which Driver-Assisted Frame Pacing
 /// takes; a 3.1.6 or later one the driver may raise to it).
 fn swap_chain_pick<'a>(offered: &'a [(u64, String)], fg_asked: Option<&str>) -> Option<&'a (u64, String)> {
-    let asked = fg_asked.map(str::trim).filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case("default"))?;
+    // (`newest`, `default`: none; `FSR 3.1` is `3.1`, [`ffx::wanted`].)
+    let asked = ffx::wanted(fg_asked?)?;
     let line = asked.split('.').take(2).collect::<Vec<_>>().join(".");
-    offered.iter().find(|(_, name)| name.contains(line.as_str()))
+    let dotted = format!("{line}.");
+    offered.iter().find(|(_, name)| *name == line || name.starts_with(&dotted))
 }
 
 /// The FSR input size and the scene's rectangle in it: the picture's own
@@ -1075,10 +1075,14 @@ mod tests {
         assert_eq!(swap_chain_pick(&offered, None), None);
         assert_eq!(swap_chain_pick(&offered, Some(" ")), None);
         assert_eq!(swap_chain_pick(&offered, Some("default")), None);
+        assert_eq!(swap_chain_pick(&offered, Some("Newest")), None);
         // A line, or a version of it: that line's first (newest) swap chain.
         assert_eq!(swap_chain_pick(&offered, Some("3.1")).map(|v| v.0), Some(37));
         assert_eq!(swap_chain_pick(&offered, Some("3.1.4")).map(|v| v.0), Some(37));
         assert_eq!(swap_chain_pick(&offered, Some("4.0.2")).map(|v| v.0), Some(40));
+        assert_eq!(swap_chain_pick(&offered, Some("FSR 3.1")).map(|v| v.0), Some(37));
+        // A line is a version's start, not a part of it: `1.7` is no line here.
+        assert_eq!(swap_chain_pick(&offered, Some("1.7")), None);
         // A line it does not have: the runtime's own.
         assert_eq!(swap_chain_pick(&offered, Some("5.0")), None);
     }

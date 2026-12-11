@@ -78,6 +78,9 @@ pub struct Facts {
     pub agility: Option<Option<u32>>,
     pub fsr_dir: PathBuf,
     pub fsr_found: bool,
+    /// The files are there but are not AMD's signed FidelityFX SDK
+    /// [`FSR_SDK`] set ([`fsr_sdk_at`]): another release or a changed copy.
+    pub fsr_other: bool,
     /// FSR picked for upscaling or frame generation.
     pub fsr_picked: bool,
     pub dlss_dir: PathBuf,
@@ -180,10 +183,20 @@ pub fn checks(f: &Facts) -> Vec<Check> {
 
     let fsr_dir = f.fsr_dir.display();
     match (f.fsr_found, f.fsr_picked, f.amd) {
+        (true, _, _) if f.fsr_other => add(
+            Level::Note,
+            "AMD FSR",
+            format!(
+                "The FidelityFX files in {fsr_dir} are not AMD's signed SDK {FSR_SDK} set (another \
+                 release, or changed). larp uses them as they are; Get it puts the checked {FSR_SDK} \
+                 set in and keeps these in a previous-<date> folder there."
+            ),
+            Some(Fetch::Fsr),
+        ),
         (true, _, _) => add(
             Level::Ok,
             "AMD FSR",
-            format!("FidelityFX runtime in {fsr_dir}."),
+            format!("AMD FidelityFX SDK {FSR_SDK} runtime in {fsr_dir} (checked)."),
             None,
         ),
         (false, true, _) => add(
@@ -367,6 +380,63 @@ pub fn agility_at(core: &Path) -> Option<Option<u32>> {
     Some(version)
 }
 
+type Digest = [u8; 32];
+static FSR_SEEN: std::sync::Mutex<Vec<(CoreKey, Digest)>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether `dir` holds AMD's signed FidelityFX SDK [`FSR_SDK`] files
+/// ([`FSR_FILES`], [`FSR_SUMS`]): `None` when one is missing. The check runs
+/// every 20 s and the upscaler alone is tens of MB, so a file is read again
+/// only when its size or time changed.
+pub fn fsr_sdk_at(dir: &Path) -> Option<bool> {
+    let want: Vec<(&str, Option<Digest>)> = FSR_FILES
+        .iter()
+        .zip(FSR_SUMS)
+        .map(|(name, sum)| (*name, crate::update::sha256::parse_hex(sum)))
+        .collect();
+    files_match(dir, &want)
+}
+
+/// [`fsr_sdk_at`] for any table of names and sums.
+fn files_match(dir: &Path, want: &[(&str, Option<Digest>)]) -> Option<bool> {
+    let mut all = true;
+    for (name, sum) in want {
+        let path = dir.join(name);
+        let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+        let key = (path, meta.len(), meta.modified().ok());
+        let lock = || FSR_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let known = lock().iter().find(|(k, _)| *k == key).map(|(_, d)| *d);
+        let digest = match known {
+            Some(d) => Some(d),
+            // Read without the lock held: the upscaler takes a moment.
+            None => file_digest(&key.0).inspect(|d| {
+                let mut seen = lock();
+                seen.retain(|(k, _)| k.0 != key.0);
+                seen.push((key.clone(), *d));
+            }),
+        };
+        // A file that cannot be read now is not called checked, and is
+        // read again next time.
+        all &= digest.is_some() && digest == *sum;
+    }
+    Some(all)
+}
+
+/// The SHA-256 of the file at `path`, read 1 MB at a time.
+fn file_digest(path: &Path) -> Option<Digest> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut sha = crate::update::sha256::Sha256::default();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => return Some(sha.finish()),
+            Ok(n) => sha.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+}
+
 /// Where `D3D12Core.dll` goes: `D3D12\` beside `larp.exe`.
 pub fn agility_dir(larp_exe: &Path) -> PathBuf {
     larp_exe.parent().unwrap_or(Path::new(".")).join("D3D12")
@@ -397,6 +467,7 @@ pub fn gather(
         .is_some_and(|d| d.join("MicrosoftGame.config").is_file());
     let core = agility_dir(&layout.larp_exe).join("D3D12Core.dll");
     let agility = agility_at(&core);
+    let fsr_sdk = fsr_sdk_at(&fsr_dir);
     let picked = |name: &str| settings.upscaler == name || settings.frame_generator == name;
     let data_dir = crate::saves::data_dir(&env, layout);
     let saves_here = !crate::saves::titles_with_saves(&data_dir).is_empty();
@@ -410,7 +481,8 @@ pub fn gather(
         game_exe,
         game_config,
         agility,
-        fsr_found: FSR_FILES.iter().all(|f| fsr_dir.join(f).is_file()),
+        fsr_found: fsr_sdk.is_some(),
+        fsr_other: fsr_sdk == Some(false),
         fsr_dir,
         fsr_picked: picked("fsr"),
         dlss_found: dlss_dir.join("nvngx_dlss.dll").is_file(),
@@ -534,7 +606,9 @@ Write-Output "Installed Agility SDK $version in $To. Its licence is microsoft-d3
 /// Downloads AMD's FidelityFX SDK 2.4.0 DX12 runtime into `-To`, each file
 /// checked against its SHA-256 sum (MiniXS's `get-fsr`). All three are
 /// downloaded and checked before any is moved in, so a download cut short
-/// never leaves the loader without the rest ([`FSR_FILES`]).
+/// never leaves the loader without the rest ([`FSR_FILES`]). Files already
+/// there that are not the checked ones are kept in `previous-<date>\`
+/// first, never deleted; if moving the new ones in fails, they go back.
 const FSR_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$To)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -561,11 +635,30 @@ try {
         $h = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash
         if ($h -ne $files[$name]) { throw "$name SHA-256 $h, expected $($files[$name])" }
     }
-    foreach ($name in $staged.Keys) {
-        $dest = Join-Path $To $name
-        Move-Item -LiteralPath $staged[$name] -Destination $dest -Force
-        $len = (Get-Item -LiteralPath $dest).Length; $size = if ($len -lt 1MB) { "{0:N0} KB" -f ($len / 1KB) } else { "{0:N1} MB" -f ($len / 1MB) }; Write-Output ("  {0}  {1} (checked)" -f $name, $size)
+    $keep = Join-Path $To ('previous-' + (Get-Date -Format 'yyyy-MM-dd-HHmmss'))
+    $kept = @()
+    try {
+        foreach ($name in $staged.Keys) {
+            $dest = Join-Path $To $name
+            if (Test-Path -LiteralPath $dest) {
+                [IO.Directory]::CreateDirectory($keep) | Out-Null
+                Move-Item -LiteralPath $dest -Destination (Join-Path $keep $name)
+                $kept += $name
+            }
+        }
+        foreach ($name in $staged.Keys) {
+            $dest = Join-Path $To $name
+            Move-Item -LiteralPath $staged[$name] -Destination $dest -Force
+            $len = (Get-Item -LiteralPath $dest).Length; $size = if ($len -lt 1MB) { "{0:N0} KB" -f ($len / 1KB) } else { "{0:N1} MB" -f ($len / 1MB) }; Write-Output ("  {0}  {1} (checked)" -f $name, $size)
+        }
+    } catch {
+        foreach ($name in $kept) {
+            $dest = Join-Path $To $name
+            if (-not (Test-Path -LiteralPath $dest)) { Move-Item -LiteralPath (Join-Path $keep $name) -Destination $dest }
+        }
+        throw
     }
+    if ($kept.Count -gt 0) { Write-Output "  The files there before are kept in $keep" }
 } finally {
     foreach ($part in $staged.Values) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
 }
@@ -579,6 +672,16 @@ pub const FSR_FILES: [&str; 3] = [
     "amd_fidelityfx_loader_dx12.dll",
     "amd_fidelityfx_upscaler_dx12.dll",
     "amd_fidelityfx_framegeneration_dx12.dll",
+];
+
+/// The FidelityFX SDK release [`FSR_PS1`] installs, and the SHA-256 of each
+/// of its signed [`FSR_FILES`] (the script holds the same sums; a test keeps
+/// them equal).
+pub const FSR_SDK: &str = "2.4.0";
+pub const FSR_SUMS: [&str; 3] = [
+    "E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB",
+    "AAD4FCCCCB29084A655F9A4F9F613BD22C8C03FB4A0F8840148CC6543B4CCACE",
+    "E6843252F58B0341A0D80F6A20BC0D840643EE95BC48C22CAC08745344577BB6",
 ];
 
 /// The Kerosene release LarpCity installs: its larp zip, pinned by SHA-256
@@ -1075,6 +1178,64 @@ mod tests {
             .find(|c| c.title == "AMD FSR")
             .unwrap();
         assert_eq!((warn.level, warn.fetch), (Level::Warn, Some(Fetch::Fsr)));
+    }
+
+    #[test]
+    fn fsr_files_that_are_not_the_checked_set_are_a_note_never_a_download_by_itself() {
+        let ok = checks(&facts()).into_iter().find(|c| c.title == "AMD FSR").unwrap();
+        assert_eq!((ok.level, ok.fetch), (Level::Ok, None));
+        assert!(ok.text.contains(FSR_SDK) && ok.text.contains("(checked)"), "{}", ok.text);
+        let other = Facts { fsr_other: true, fsr_picked: true, amd: true, ..facts() };
+        let c = checks(&other);
+        let note = c.iter().find(|c| c.title == "AMD FSR").unwrap();
+        assert_eq!((note.level, note.fetch), (Level::Note, Some(Fetch::Fsr)));
+        assert!(note.text.contains("previous-"), "{}", note.text);
+        // The first start fetches only what is missing: these stay.
+        assert!(crate::firstrun::missing(&c).is_empty(), "{c:?}");
+    }
+
+    #[test]
+    fn fsr_files_are_checked_by_sha256_and_read_again_only_when_changed() {
+        use crate::update::sha256::digest;
+        let dir = std::env::temp_dir().join(format!("larp-fsr-sums-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let body = |n: usize| vec![n as u8; (1 << 20) + 1000 * n]; // past one read
+        let want: Vec<(&str, Option<[u8; 32]>)> =
+            ["a.dll", "b.dll"].iter().enumerate().map(|(n, f)| (*f, Some(digest(&body(n))))).collect();
+        assert_eq!(files_match(&dir, &want), None, "none there");
+        std::fs::write(dir.join("a.dll"), body(0)).unwrap();
+        assert_eq!(files_match(&dir, &want), None, "one missing");
+        std::fs::write(dir.join("b.dll"), body(1)).unwrap();
+        assert_eq!(files_match(&dir, &want), Some(true));
+        assert_eq!(files_match(&dir, &want), Some(true), "kept");
+        std::fs::write(dir.join("b.dll"), body(2)).unwrap();
+        assert_eq!(files_match(&dir, &want), Some(false), "another file, read again");
+        let bad = [("a.dll", None)];
+        assert_eq!(files_match(&dir, &bad), Some(false), "a sum that does not parse never matches");
+        // A folder named like a file is not one.
+        std::fs::remove_file(dir.join("a.dll")).unwrap();
+        std::fs::create_dir(dir.join("a.dll")).unwrap();
+        assert_eq!(files_match(&dir, &want), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_fsr_script_installs_the_release_and_sums_the_check_knows() {
+        assert!(FSR_PS1.contains(&format!("/v{FSR_SDK}/")), "the download is the {FSR_SDK} tag");
+        assert!(FSR_PS1.contains(&format!("FidelityFX SDK {FSR_SDK}")));
+        for (name, sum) in FSR_FILES.iter().zip(FSR_SUMS) {
+            assert!(crate::update::sha256::parse_hex(sum).is_some(), "{name}");
+            let line = FSR_PS1.lines().find(|l| l.contains(&format!("'{name}'"))).expect(name);
+            assert!(line.contains(&format!("'{sum}'")), "{name}: {line}");
+        }
+        // Old files are kept, never removed, and moved back if the swap fails.
+        let pos = |needle: &str| FSR_PS1.find(needle).unwrap_or_else(|| panic!("{needle} not in the script"));
+        let keep = pos("Move-Item -LiteralPath $dest -Destination (Join-Path $keep $name)");
+        let swap = pos("Move-Item -LiteralPath $staged[$name] -Destination $dest -Force");
+        let back = pos("Move-Item -LiteralPath (Join-Path $keep $name) -Destination $dest");
+        assert!(pos("$h -ne $files[$name]") < keep && keep < swap && swap < back);
+        assert!(!FSR_PS1.contains("Remove-Item -LiteralPath $dest"));
     }
 
     #[test]
