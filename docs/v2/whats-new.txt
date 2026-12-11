@@ -8,16 +8,28 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
-== 2026-12-11.1 | ViceLarp
+== 2026-12-11.2 | New look
 [New]
-- The launcher is ViceLarp now: its own name and logo (a neon V over a
-  synthwave sunset) on the exe, the taskbar and your shortcuts. Your settings come with it; an old
-  LarpCity.exe beside it becomes LarpCity.exe.old.
+- A new logo: a white and neon V over a synthwave sunset, palms and a
+  grid, on the exe, the taskbar, the top bar and this card. Drawn by the
+  launcher itself, sharp at every size.
 - The launcher moves with you: a page slides in from the side of the tab
   you pick while the underline stretches across to it, copy buttons say
-  "Copied" in place, and the logo and name come in once as it opens.
-  Section numbers and labels that said nothing are gone. Reduce motion
-  (Tools) still turns all of it off.
+  "Copied" in place, and the play bar's lamp sends out a ring when the
+  game starts, runs or ends. The logo and name come in once as it opens.
+  Reduce motion (Tools) turns all of it off.
+[Better]
+- Section numbers and labels that said nothing are gone, and the
+  launcher's words call it ViceLarp, not V2.
+[Fixed]
+- After an update replaced ViceLarp.exe, tidying up listed the old copy
+  twice.
+
+== 2026-12-11.1 | ViceLarp
+[New]
+- The launcher is ViceLarp now: its own name and an icon on the exe, the
+  taskbar and your shortcuts. Your settings come with it; an old
+  LarpCity.exe beside it becomes LarpCity.exe.old.
 - Updates in one click: put a newer ViceLarp zip in Downloads and this card
   offers it (or Tools -> Updates). Every file is checked first, swapped
   only while the game is closed and all put back if one cannot be; then

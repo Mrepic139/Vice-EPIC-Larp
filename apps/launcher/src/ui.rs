@@ -1354,14 +1354,34 @@ impl App {
                             _ => 1.0,
                         };
                         widgets::lamp(&p, r.center(), lamp_colour.gamma_multiply(blink));
-                        ui.label(widgets::caps_job(
-                            state,
-                            display_strong(11.0),
-                            lerp_colour(SOFT, lamp_colour, 0.6),
-                        ));
-                        if !status.is_empty() {
-                            ui.label(egui::RichText::new(status).font(semibold(14.0)).color(TEXT));
+                        // A change of state is told once: the lamp sends a
+                        // ring out and the new words come up.
+                        let since = anim::shown_since(&ctx, Id::unique(("play-state", state)));
+                        let age = (anim::now(&ctx) - since) as f32;
+                        let ring = motion::progress(age, anim::secs(&ctx, 0.6));
+                        if ring < 1.0 {
+                            ctx.request_repaint();
+                            let half = 4.0 + 9.0 * motion::ease_out(ring);
+                            p.rect_stroke(
+                                Rect::from_center_size(r.center(), vec2(half, half) * 2.0),
+                                2.0,
+                                Stroke::new(1.0, lamp_colour.gamma_multiply(0.8 * (1.0 - ring))),
+                                StrokeKind::Outside,
+                            );
                         }
+                        let words = motion::ease_out(motion::progress(age, anim::secs(&ctx, motion::MOVE)));
+                        ui.scope(|ui| {
+                            ui.multiply_opacity(words);
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            ui.label(widgets::caps_job(
+                                state,
+                                display_strong(11.0),
+                                lerp_colour(SOFT, lamp_colour, 0.6),
+                            ));
+                            if !status.is_empty() {
+                                ui.label(egui::RichText::new(status).font(semibold(14.0)).color(TEXT));
+                            }
+                        });
                     });
                     ui.horizontal(|ui| {
                         ui.add_space(18.0);
