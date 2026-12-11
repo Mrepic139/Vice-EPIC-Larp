@@ -107,6 +107,21 @@ Also new:
   on a controller (pad input counts as activity), a freed address that
   is not one of V2's blocks is left alone, and a lost-card report names
   the command lists that were in flight.
+- Ultra+ (F10 -> Upscaling -> Ultra+ preset): past what the console
+  draws, through the game's own quality options: object, grass and
+  texture detail twice as far, more cars in high detail, sharper textures
+  up close, more screen-space reflection samples, sharper water
+  reflections, and the sun's and local lights' shadows at ultra. Most of
+  it takes effect at once, so flip it in game to compare. It costs frames
+  and nothing about it was measured yet: run a benchmark on your card
+  before keeping it. "Restore previous" puts back exactly the values you
+  had; the Performance preset and Ultra+ share that one backup. Denser
+  traffic and crowds are not in it: the game has no option for them that
+  V2 can set.
+- FSR 4 on RX 9000 cards: V2 already lets AMD's runtime pick the newest
+  upscaler your card has, which is FSR 4 (machine learning) on RDNA 4. The
+  Graphics page now says which version answered in your last run, read
+  from logs\play.log; if an RX 9000 card ran FSR 3, it says what to update.
 - First start sets itself up: a "Getting ready" card at the top of the
   Play page runs the steps that used to be separate, and shows each one
   live: finds the game on your drives, finds your saves, picks settings

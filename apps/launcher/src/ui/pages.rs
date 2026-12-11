@@ -76,6 +76,38 @@ impl App {
         }
     }
 
+    /// Under the Upscaler setting: the version that answered in the latest
+    /// run, as larp logged it. On RDNA 4, whether that was FSR 4 (its
+    /// machine-learning upscaler), and what it takes when it was not.
+    fn upscaler_ran_line(&self, ui: &mut egui::Ui, ran: Option<&str>, rdna4: bool) {
+        let fsr4 = ran.is_some_and(|r| r.starts_with("FSR 4"));
+        match ran {
+            Some(r) if fsr4 && rdna4 => ok_line(
+                ui,
+                &format!("Last run: {r}, AMD's machine-learning upscaler on your RX 9000 card"),
+            ),
+            Some(r) if rdna4 && r.starts_with("FSR ") => widgets::warn_line(
+                ui,
+                &format!(
+                    "Last run: {r}. Your card can run FSR 4: update the Adrenalin driver, and let \
+                     the Ready check get AMD's FSR files again"
+                ),
+            ),
+            Some(r) => ok_line(ui, &format!("Last run: {r}")),
+            None if rdna4 && self.settings.upscaler == "fsr" => {
+                ui.label(
+                    RichText::new(
+                        "FSR 4 runs on your card when AMD's FSR files are in place (Ready check). \
+                         After a run, the version that answered shows here.",
+                    )
+                    .size(12.0)
+                    .color(WEAK),
+                );
+            }
+            None => {}
+        }
+    }
+
     /// The Mods card on the Play page: the master Mod Menu switch, then a
     /// manager that lists the mods the runtime would load and turns each on or
     /// off. Mod-manager ideas adapted from VISE, Kerosene, Ignition,
@@ -994,6 +1026,8 @@ impl App {
             );
         });
 
+        let ran = self.upscaler_ran.lock().ok().and_then(|r| r.clone());
+        let rdna4 = self.card.as_ref().and_then(|c| c.amd_generation()) == Some("RDNA 4");
         card(ui, Icon::Spark, "Upscaling and frame generation", |ui| {
             setting(
                 ui,
@@ -1009,6 +1043,7 @@ impl App {
                     );
                 },
             );
+            self.upscaler_ran_line(ui, ran.as_deref(), rdna4);
             divider(ui);
             setting(
                 ui,
@@ -1054,6 +1089,20 @@ impl App {
                     );
                 },
             );
+            divider(ui);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Ultra+").font(semibold(14.0)).color(TEXT));
+                ui.label(
+                    RichText::new(
+                        "Past what the console draws: farther detail, sharper textures, reflections \
+                         and shadows. In game: F10, Upscaling, Ultra+ preset. It takes effect at once, \
+                         so flip it to compare; it costs frames, so run a benchmark on your card. \
+                         Restore previous puts your own values back.",
+                    )
+                    .size(12.5)
+                    .color(SOFT),
+                );
+            });
             if let Some(c) = &self.card
                 && c.vendor == gpu::AMD
                 && self.settings.upscaler == "dlss"

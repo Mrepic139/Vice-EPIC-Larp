@@ -118,7 +118,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         "look.tab.upscaling",
         &[
             ("look.section.upscaler", &["upscaler", "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
-            ("look.section.detail", &["taa", "texture_detail", "ray_tracing", "+graphics_preset"]),
+            ("look.section.detail", &["taa", "texture_detail", "ray_tracing", "+graphics_preset", "+ultra_preset"]),
         ],
     ),
     (
@@ -422,13 +422,15 @@ fn act_item(s: &mut State, item: Option<&Item>, act: u32, armed: bool) {
                 }
             }
         }
-        Some(&Item::Start(i)) if super::extra::STARTS[i].key == "graphics_preset" => {
-            if act & CONFIRM != 0 {
-                super::extra::toggle_performance_preset(s);
-            } else if act & RIGHT != 0 {
-                super::extra::apply_performance_preset(s);
-            } else if act & (RESET | LEFT) != 0 {
-                super::extra::restore_performance_preset(s);
+        Some(&Item::Start(i)) if super::extra::row_preset(super::extra::STARTS[i].key).is_some() => {
+            if let Some(preset) = super::extra::row_preset(super::extra::STARTS[i].key) {
+                if act & CONFIRM != 0 {
+                    super::extra::toggle_preset(s, preset);
+                } else if act & RIGHT != 0 {
+                    super::extra::apply_preset(s, preset);
+                } else if act & (RESET | LEFT) != 0 {
+                    super::extra::restore_preset(s);
+                }
             }
         }
         Some(&Item::Start(i)) if super::extra::fixed(i) => {
@@ -2011,6 +2013,7 @@ fn start_live(key: &str) -> bool {
         key,
         "display_mode"
             | "graphics_preset"
+            | "ultra_preset"
             | "ds_trigger_strength"
             | "ds_lightbar"
             | "haptics_gain"

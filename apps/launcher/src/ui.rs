@@ -125,6 +125,9 @@ pub struct App {
     /// of its own (none: not found, or not read yet).
     card_times: Arc<Mutex<Option<cardtimes::Found>>>,
     card_times_busy: Arc<AtomicBool>,
+    /// Which upscaler version answered in the latest run ("FSR 4.0.2"), read
+    /// with the card's times.
+    upscaler_ran: Arc<Mutex<Option<String>>>,
     /// "Find my saves": the Play page's notice and its search (`savebanner`).
     savefind: crate::savefind::Finder,
     /// The save timeline on the Tools page (`timeline`).
@@ -223,6 +226,7 @@ impl App {
             compare_with: None,
             card_times: Arc::new(Mutex::new(None)),
             card_times_busy: Arc::new(AtomicBool::new(false)),
+            upscaler_ran: Arc::new(Mutex::new(None)),
             savefind: crate::savefind::Finder::default(),
             timeline: timeline::TimelineView::default(),
             profiles,
@@ -394,6 +398,7 @@ impl App {
         }
         let logs = self.paths.logs();
         let slot = Arc::clone(&self.card_times);
+        let ran = Arc::clone(&self.upscaler_ran);
         let busy = Arc::clone(&self.card_times_busy);
         let wake = self.wake.clone();
         let _ = std::thread::Builder::new()
@@ -402,6 +407,10 @@ impl App {
                 let found = cardtimes::find(&logs);
                 if let Ok(mut s) = slot.lock() {
                     *s = found;
+                }
+                let upscaler = cardtimes::upscaler_ran(&logs);
+                if let Ok(mut s) = ran.lock() {
+                    *s = upscaler;
                 }
                 busy.store(false, Ordering::Relaxed);
                 wake();
