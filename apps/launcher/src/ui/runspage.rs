@@ -2,32 +2,32 @@
 //! latest run beside another kept one (the figures, the switches that
 //! differ, whether the two compare at all), the card's time a timing run
 //! logged as bars, the runs kept, and "Copy report". Also the Play page's
-//! strip under its figures: the last run against the one before.
+//! telemetry: the last run's figures against the one before, on a scale up
+//! to its frame-rate cap.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Align, Color32, Label, Layout, Margin, Rect, RichText, Sense, Stroke, StrokeKind,
+    self, Align, Align2, Color32, Id, Label, Layout, Rect, RichText, Sense, Stroke, StrokeKind,
     TextFormat, pos2, vec2,
 };
 
+use super::anim;
 use super::pages::header;
 use super::theme::*;
 use super::widgets::{
-    self, Icon, button, callout, card_with, divider, icon_line, ok_line, paint_icon, stat,
+    self, Icon, button, callout, card_with, chip, divider, icon_line, ok_line, paint_icon, stat,
 };
 use super::{App, Page};
 use crate::advice::{self, Advice, Apply, Tone};
 use crate::cardtimes::{self, Entry, Found, Kind};
 use crate::config::Settings;
 use crate::fmt;
-use crate::run;
+use crate::motion;
+use crate::run::{self, FrameReport};
 use crate::runs::{self, Run, Verdict};
-
-/// How long the bars take to grow once the page opens.
-const GROW_SECS: f64 = 0.6;
 
 fn verdict_colour(verdict: Verdict) -> Color32 {
     match verdict {
@@ -49,18 +49,12 @@ fn verdict_words(verdict: Verdict) -> String {
     }
 }
 
-/// The bars take the colours the launcher already gives these kinds of work:
-/// the brand's for the game's own, violet for frame generation, amber for a
-/// card left waiting.
+/// The bars are all one tone but for the card left waiting: that one is
+/// the accent, as it is time the card did nothing.
 fn kind_colour(kind: Kind) -> Color32 {
     match kind {
-        Kind::Idle => WARN,
-        Kind::FrameGeneration => VIOLET,
-        Kind::Upscaling => ACCENT_2,
-        Kind::Copies => lerp_colour(INTEL_BLUE, Color32::WHITE, 0.3),
-        Kind::RayTracing => GOOD,
-        Kind::Game => ACCENT,
-        Kind::Other => SOFT,
+        Kind::Idle => ACCENT,
+        _ => SOFT,
     }
 }
 
@@ -96,7 +90,7 @@ fn run_name(run: &Run, now: u64) -> String {
     parts.join("  ·  ")
 }
 
-/// The picker's list has no room for chips: the tags go in words.
+/// The picker's list has no room for tags: they go in words.
 fn picker_name(run: &Run, now: u64) -> String {
     let mut name = run_name(run, now);
     if run.compile_run() {
@@ -120,17 +114,17 @@ fn figures_line(run: &Run) -> String {
     text
 }
 
-/// Why a run's figures say less than they seem to, as chips.
+/// Why a run's figures say less than they seem to, as tags.
 fn tags(ui: &mut egui::Ui, run: &Run) {
     if run.compile_run() {
-        pill(ui, "Compile run", WARN).on_hover_text(format!(
+        chip(ui, "Compile run", WARN).on_hover_text(format!(
             "{} shaders compiled during this run, so its lows are mostly compiles. \
              The next run, with them cached, is the one to compare.",
             fmt::count(run.report.compiled.unwrap_or(0))
         ));
     }
     if run.timing_run() {
-        pill(ui, "Timing run", VIOLET).on_hover_text(
+        chip(ui, "Timing run", WEAK).on_hover_text(
             "\"Where frame time goes\" was on: the timing costs a few fps, so its figures are not for comparing.",
         );
     }
@@ -143,32 +137,43 @@ fn caption(ui: &mut egui::Ui, text: &str, width: f32) {
         Layout::left_to_right(Align::Center),
         |ui| {
             ui.set_min_width(width);
-            ui.label(RichText::new(text).size(12.5).color(WEAK));
+            ui.label(widgets::caps_job(text, display_strong(10.5), WEAK));
         },
     );
 }
 
-/// The launcher's chip at a size known before it is placed. `widgets::chip`
-/// is a frame around a label: a wrapping row squeezes its text onto lines of
-/// its own rather than moving it to the next row, and a centred layout
-/// stretches it to the height of what stands beside it.
-fn pill(ui: &mut egui::Ui, text: &str, colour: Color32) -> egui::Response {
-    let galley = ui
+/// A change between two runs, in tabular figures in the colour of its
+/// verdict: green when better, red when worse, the text's own when about
+/// the same.
+fn delta(ui: &mut egui::Ui, text: &str, verdict: Verdict) -> egui::Response {
+    let colour = verdict_colour(verdict);
+    let font = semibold(12.5);
+    let size = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), semibold(11.5), colour);
-    let size = galley.size() + vec2(20.0, 6.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let p = ui.painter();
-    let round = rect.height() / 2.0;
-    p.rect_filled(rect, round, colour.gamma_multiply(0.16));
-    p.rect_stroke(
-        rect,
-        round,
-        Stroke::new(1.0, colour.gamma_multiply(0.55)),
-        StrokeKind::Inside,
+        .layout_no_wrap(text.to_owned(), font.clone(), colour)
+        .size();
+    let (rect, response) = ui.allocate_exact_size(size + vec2(6.0, 2.0), Sense::hover());
+    widgets::paint_figure(
+        ui.painter(),
+        rect.left_top(),
+        Align2::LEFT_TOP,
+        text,
+        font,
+        colour,
     );
-    p.galley(rect.center() - galley.size() / 2.0, galley, colour);
     response
+}
+
+/// The first number in a figure as the runs show them ("1,204", "88.0
+/// fps", "12.40 ms"), for its bar.
+fn number(text: &str) -> Option<f64> {
+    let digits: String = text
+        .trim_start_matches(['+', '-'])
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+        .filter(|c| *c != ',')
+        .collect();
+    digits.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
 /// `logs\play.log`, as the player finds it next to the launcher.
@@ -178,6 +183,15 @@ fn log_name(path: &Path) -> String {
         |n| n.to_string_lossy().into_owned(),
     );
     format!("logs\\{name}")
+}
+
+/// The frame-rate cap a run started with (or, for one kept before the
+/// switches were, the one set now), in fps.
+fn cap_of(run: Option<&Run>, settings: &Settings) -> Option<f32> {
+    run.and_then(|r| r.switch("frame_rate"))
+        .unwrap_or(settings.frame_rate.as_str())
+        .parse::<f32>()
+        .ok()
 }
 
 impl App {
@@ -191,7 +205,7 @@ impl App {
                 runs::KEPT
             ),
         );
-        // A copy, so the cards can set what they change on `self` after.
+        // A copy, so the sections can set what they change on `self` after.
         let kept = self.settings.runs.clone();
         let found = self.found_card_times();
         let now = fmt::now();
@@ -201,57 +215,115 @@ impl App {
         self.kept_card(ui, &kept, now);
     }
 
-    /// Under the Play page's figures: the last run in a line and, once there
-    /// is a run before it, how it went against that one.
+    /// On the Play page: the last run's figures large, each with its change
+    /// against the run before, its frame rate on a scale up to its cap, and
+    /// the rest of its line in words.
     pub(super) fn last_run_strip(&mut self, ui: &mut egui::Ui) {
-        let text = match self.settings.runs.last() {
+        let latest = self.settings.runs.last();
+        let text = match latest {
             _ if !self.settings.last_report.is_empty() => self.settings.last_report.clone(),
             Some(run) => run.report.short(),
             None => return,
         };
-        ui.add_space(10.0);
-        icon_line(ui, Icon::Gauge, &format!("Last run: {text}"), ACCENT);
+        let Some(report) = latest.map(|r| r.report).or_else(|| run::parse_short(&text)) else {
+            ui.add_space(6.0);
+            icon_line(ui, Icon::Gauge, &format!("Last run: {text}"), SOFT);
+            return;
+        };
+        let compared = match self.settings.runs.as_slice() {
+            [.., old, new] => Some(runs::compare(new, old)),
+            _ => None,
+        };
+        let cap = cap_of(latest, &self.settings);
         let mut open = false;
-        if let [.., old, new] = self.settings.runs.as_slice() {
-            let c = runs::compare(new, old);
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                // Under the text of the line above, past its icon.
-                ui.add_space(18.0);
-                ui.label(
-                    RichText::new("Against the run before:")
-                        .size(12.5)
-                        .color(WEAK),
-                );
-                for row in c.rows.iter().filter(|r| r.verdict != Verdict::Neutral) {
-                    // "On screen (frame generation)" is "On screen" here.
-                    let label = row.label.split(" (").next().unwrap_or(row.label);
-                    pill(
-                        ui,
-                        &format!("{label} {}", row.delta),
-                        verdict_colour(row.verdict),
-                    )
-                    .on_hover_text(verdict_words(row.verdict));
+        anim::entering(ui, |ui, _| {
+            let width = ui.available_width();
+            ui.horizontal(|ui| {
+                ui.label(widgets::caps_job("Last run", display_strong(11.0), TEXT));
+                if let Some(run) = latest {
+                    ui.label(widgets::caps_job(&short_name(run), display(11.0), WEAK));
                 }
-                if let Some(why) = &c.not_comparable {
-                    pill(ui, "Not a fair comparison", WARN).on_hover_text(why.as_str());
+                if compared.is_some() {
+                    ui.label(widgets::caps_job(
+                        "against the run before",
+                        display(11.0),
+                        WEAK,
+                    ));
                 }
-                let link = ui
-                    .add(
-                        Label::new(
-                            RichText::new("Compare on the Runs page")
-                                .size(12.5)
-                                .color(ACCENT),
-                        )
-                        .sense(Sense::click()),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                if link.clicked() {
-                    open = true;
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if compared.is_some()
+                        && button(ui, None, "Compare on the Runs page", false, true).clicked()
+                    {
+                        open = true;
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            let mut figures: Vec<(&str, &str, String, &str)> = vec![
+                (
+                    "Average",
+                    "Average",
+                    format!("{:.1}", report.average_fps),
+                    "fps",
+                ),
+                ("1% low", "1% low", format!("{:.1}", report.low1_fps), "fps"),
+                (
+                    "99th percentile",
+                    "99th percentile",
+                    format!("{:.2}", report.p99_ms),
+                    "ms",
+                ),
+            ];
+            if let Some(shown) = report.on_screen_fps {
+                figures.push((
+                    "On screen",
+                    "On screen (frame generation)",
+                    format!("{shown:.0}"),
+                    "fps",
+                ));
+            }
+            let gap = 16.0;
+            let w =
+                ((width - gap * (figures.len() as f32 - 1.0)) / figures.len() as f32).max(120.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (label, row_label, value, unit) in &figures {
+                    ui.vertical(|ui| {
+                        ui.set_width(w);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        widgets::readout(ui, w, label, value, unit, 38.0);
+                        let row = compared
+                            .as_ref()
+                            .and_then(|c| c.rows.iter().find(|r| r.label == *row_label));
+                        match row {
+                            Some(r) if !r.delta.is_empty() => {
+                                delta(ui, &r.delta, r.verdict)
+                                    .on_hover_text(verdict_words(r.verdict));
+                            }
+                            _ => {
+                                ui.add_space(17.0);
+                            }
+                        }
+                    });
                 }
             });
-        }
+            ui.add_space(14.0);
+            widgets::range_meter(ui, report.low1_fps as f32, report.average_fps as f32, cap)
+                .on_hover_text(match cap {
+                    Some(c) => format!("1% low and average on a scale to the {c:.0} fps cap"),
+                    None => "1% low and average, with no cap".to_owned(),
+                });
+            // The rest of the run's line: what held the frame rate, the
+            // shaders it compiled.
+            for part in rest_of_line(&text) {
+                icon_line(ui, Icon::Info, part, SOFT);
+            }
+            if let Some(why) = compared.as_ref().and_then(|c| c.not_comparable.as_ref()) {
+                ui.add_space(2.0);
+                chip(ui, "Not a fair comparison", WARN).on_hover_text(why.as_str());
+            }
+        });
+        ui.add_space(40.0);
         if open {
             let ctx = ui.ctx().clone();
             self.go(Page::Runs, &ctx);
@@ -277,7 +349,7 @@ impl App {
             |ui| {
                 ui.label(
                     RichText::new(format!("From {}", short_name(latest)))
-                        .size(12.0)
+                        .size(12.5)
                         .color(WEAK),
                 )
                 .on_hover_text(
@@ -314,7 +386,7 @@ impl App {
             "Compare runs",
             |ui| {
                 let any = latest.is_some() || found.is_some();
-                if button(ui, Some(Icon::Log), "Copy report", true, any)
+                if button(ui, None, "Copy report", true, any)
                     .on_hover_text(
                         "The two runs compared here, the switches that differ and where the frame time goes, \
                          as plain text to paste in a message",
@@ -387,10 +459,6 @@ impl App {
     fn card_times_card(&mut self, ui: &mut egui::Ui, found: Option<&Found>, now: u64) {
         let busy = self.card_times_busy.load(Ordering::Relaxed);
         let time = ui.input(|i| i.time);
-        let grow = ease_out(((time - self.page_since) / GROW_SECS) as f32);
-        if grow < 1.0 {
-            ui.ctx().request_repaint();
-        }
         let timing_next = self.settings.card_times;
         let mut open: Option<PathBuf> = None;
         let mut time_next = false;
@@ -401,8 +469,9 @@ impl App {
             |ui| {
                 if busy {
                     let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                    widgets::spinner(ui.painter(), r.center(), 7.0, time, ACCENT_2);
-                    ui.ctx().request_repaint();
+                    widgets::spinner(ui.painter(), r.center(), 7.0, time, ACCENT);
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(250));
                 } else if let Some(f) = found
                     && button(ui, Some(Icon::Log), "Open log", false, true)
                         .on_hover_text(f.log.display().to_string())
@@ -428,7 +497,7 @@ impl App {
                                  on what each is. It costs a few fps for that run and turns itself off after.",
                             )
                             .size(13.0)
-                            .color(WEAK),
+                            .color(SOFT),
                         )
                         .wrap(),
                     );
@@ -444,7 +513,7 @@ impl App {
                         time_next = true;
                     }
                 }
-                Some(f) => card_times(ui, f, grow, now),
+                Some(f) => card_times(ui, f, now),
             },
         );
         if let Some(path) = open {
@@ -460,6 +529,11 @@ impl App {
             return;
         };
         let compared = runs::pair(kept, self.compare_with).1.map(|(i, _)| i);
+        let most = kept
+            .iter()
+            .map(|r| r.report.average_fps)
+            .fold(0.0, f64::max)
+            .max(1.0);
         let mut pick = None;
         card_with(
             ui,
@@ -468,18 +542,20 @@ impl App {
             |ui| {
                 ui.label(
                     RichText::new(format!("{} of {}", kept.len(), runs::KEPT))
-                        .size(12.0)
+                        .size(12.5)
                         .color(WEAK),
                 );
             },
             |ui| {
-                for (i, run) in kept.iter().enumerate().rev() {
+                for (row, (i, run)) in kept.iter().enumerate().rev().enumerate() {
                     if i != last {
                         divider(ui);
                     }
                     ui.horizontal(|ui| {
+                        let right = 120.0;
                         ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.set_width((ui.available_width() - right).max(200.0));
+                            ui.spacing_mut().item_spacing.y = 4.0;
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(run_name(run, now))
@@ -494,12 +570,13 @@ impl App {
                                     .font(mono(12.0))
                                     .color(SOFT),
                             );
+                            run_bar(ui, &run.report, most, row, i == last);
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if i == last {
-                                pill(ui, "Latest", ACCENT);
+                                chip(ui, "Latest", ACCENT);
                             } else if Some(i) == compared {
-                                pill(ui, "Compared", ACCENT_2);
+                                chip(ui, "Compared", WEAK);
                             } else if button(ui, None, "Compare", false, true)
                                 .on_hover_text("Compare the latest run with this one")
                                 .clicked()
@@ -517,20 +594,63 @@ impl App {
     }
 }
 
-fn tone_look(tone: Tone) -> (Icon, Color32) {
+/// What a run's line says after its figures: what held the frame rate,
+/// the shaders it compiled.
+fn rest_of_line(text: &str) -> Vec<&str> {
+    text.split(" · ")
+        .filter(|part| {
+            !(part.ends_with(" fps average")
+                || part.starts_with("99th percentile ")
+                || part.starts_with("1% low ")
+                || (part.starts_with("about ") && part.ends_with(" fps on screen")))
+        })
+        .collect()
+}
+
+/// A kept run's average as a bar on the scale of the fastest kept, its 1%
+/// low a mark on it: the latest in the accent. Draws in after its row.
+fn run_bar(ui: &mut egui::Ui, report: &FrameReport, most: f64, row: usize, latest: bool) {
+    let w = ui.available_width().min(420.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, 6.0), Sense::hover());
+    let t = anim::sweep(ui.ctx(), 0.15 + row as f32 * 0.03, motion::SLOW);
+    let p = ui.painter();
+    let y = rect.center().y;
+    p.rect_filled(
+        Rect::from_min_max(pos2(rect.left(), y), pos2(rect.right(), y + 1.0)),
+        0.0,
+        HAIRLINE,
+    );
+    let share = |v: f64| (v / most).clamp(0.0, 1.0) as f32 * t;
+    let colour = if latest { ACCENT } else { WEAK };
+    p.rect_filled(
+        Rect::from_min_max(
+            pos2(rect.left(), y - 1.0),
+            pos2(rect.left() + w * share(report.average_fps), y + 2.0),
+        ),
+        0.0,
+        colour,
+    );
+    let lx = rect.left() + w * share(report.low1_fps);
+    p.rect_filled(
+        Rect::from_center_size(pos2(lx, y + 0.5), vec2(1.5, 7.0)),
+        0.0,
+        TEXT.gamma_multiply(t),
+    );
+}
+
+/// The badge colour of a line of advice, as a bar down its left.
+fn tone_colour(tone: Tone) -> Color32 {
     match tone {
-        Tone::Try => (Icon::Bolt, ACCENT_2),
-        Tone::Note => (Icon::Info, SOFT),
-        Tone::Caution => (Icon::Warn, WARN),
-        Tone::Better => (Icon::Gauge, GOOD),
-        Tone::Worse => (Icon::Gauge, BAD),
-        Tone::Calm => (Icon::Check, GOOD),
+        Tone::Try | Tone::Caution => ACCENT,
+        Tone::Note => EDGE_HI,
+        Tone::Better | Tone::Calm => GOOD,
+        Tone::Worse => BAD,
     }
 }
 
-/// One line of "What to try next": its badge, its title and why, and the
-/// button for its setting at the right while the next start would not
-/// already take it (the first such button in the brand's colour). Gives the
+/// One line of "What to try next": a bar in its tone, its title and why,
+/// and the button for its setting at the right while the next start would
+/// not already take it (the first such button in the accent). Gives the
 /// setting when its button was clicked.
 fn advice_row(
     ui: &mut egui::Ui,
@@ -538,26 +658,24 @@ fn advice_row(
     settings: &Settings,
     first_button: &mut bool,
 ) -> Option<Apply> {
-    let (icon, colour) = tone_look(item.tone);
+    let colour = tone_colour(item.tone);
     let offered = item
         .apply
         .filter(|a| !a.is_set(settings) && !a.overridden(settings));
     let label = offered.map(Apply::label);
     let button_w = label.as_ref().map_or(0.0, |l| {
         ui.painter()
-            .layout_no_wrap(l.clone(), semibold(13.5), TEXT)
+            .layout_no_wrap(l.clone(), semibold(13.0), TEXT)
             .size()
             .x
-            + 52.0
+            + 28.0
             + 16.0
     });
     let mut clicked = None;
-    ui.horizontal_top(|ui| {
+    let row = ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
-        let p = ui.painter();
-        p.rect_filled(r, 9.0, colour.gamma_multiply(0.14));
-        paint_icon(p, icon, r.center(), 14.0, colour);
+        // Room for the bar down the left.
+        ui.allocate_exact_size(vec2(4.0, 1.0), Sense::hover());
         let room = (ui.available_width() - button_w).max(200.0);
         ui.vertical(|ui| {
             ui.set_width(room);
@@ -570,7 +688,7 @@ fn advice_row(
                 )
                 .wrap(),
             );
-            ui.add(Label::new(RichText::new(&item.why).size(12.5).color(WEAK)).wrap());
+            ui.add(Label::new(RichText::new(&item.why).size(13.0).color(SOFT)).wrap());
             if let Some(apply) = item.apply {
                 if apply.overridden(settings) {
                     ui.add_space(2.0);
@@ -593,7 +711,7 @@ fn advice_row(
         if let (Some(apply), Some(label)) = (offered, &label) {
             let primary = std::mem::take(first_button);
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                if button(ui, Some(Icon::Check), label, primary, true)
+                if button(ui, None, label, primary, true)
                     .on_hover_text(
                         "Sets this one setting as the Graphics page does; the next start takes it",
                     )
@@ -604,22 +722,31 @@ fn advice_row(
             });
         }
     });
+    let r = row.response.rect;
+    let t = anim::reveal(ui.ctx(), row.response.id.with("bar"), motion::MOVE);
+    ui.painter().rect_filled(
+        Rect::from_min_size(r.min, vec2(2.0, r.height() * t)),
+        0.0,
+        colour,
+    );
     clicked
 }
 
-/// A line under a line of advice, at the size of its why.
+/// A line under a line of advice, at the size of its why: the glyph in
+/// its colour, the words in the text's own.
 fn note_line(ui: &mut egui::Ui, icon: Icon, colour: Color32, text: &str) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let (rect, _) = ui.allocate_exact_size(vec2(14.0, 17.0), Sense::hover());
         paint_icon(ui.painter(), icon, rect.center(), 10.0, colour);
-        ui.add(Label::new(RichText::new(text).size(12.5).color(colour)).wrap());
+        ui.add(Label::new(RichText::new(text).size(12.5).color(SOFT)).wrap());
     });
 }
 
 /// The latest run against `old` (at `at` among `kept`): the picker, the
-/// figures side by side, the switches that differ and whether the two
-/// compare at all. Gives the run picked instead, if one was.
+/// figures side by side with a pair of bars each, the switches that differ
+/// and whether the two compare at all. Gives the run picked instead, if one
+/// was.
 fn comparison(
     ui: &mut egui::Ui,
     kept: &[Run],
@@ -629,7 +756,7 @@ fn comparison(
     now: u64,
 ) -> Option<usize> {
     let mut pick = None;
-    let caption_w = 64.0;
+    let caption_w = 72.0;
     ui.horizontal(|ui| {
         caption(ui, "Latest", caption_w);
         ui.label(
@@ -640,65 +767,45 @@ fn comparison(
         .on_hover_text(runs::when(new.ended));
         tags(ui, new);
     });
-    ui.add_space(4.0);
+    ui.add_space(2.0);
     ui.horizontal(|ui| {
         caption(ui, "Against", caption_w);
-        egui::ComboBox::from_id_salt("compare_with")
+        let open = Id::unique("compare_with-open");
+        let shown = egui::ComboBox::from_id_salt("compare_with")
             .width(360.0)
             .selected_text(RichText::new(run_name(old, now)).color(TEXT))
+            .icon(widgets::chevron_icon(open))
             .show_ui(ui, |ui| {
                 // Newest first; the latest is left out, as it is the one compared.
-                for (i, run) in kept.iter().enumerate().rev().skip(1) {
-                    if ui
-                        .selectable_label(i == at, picker_name(run, now))
-                        .clicked()
-                    {
-                        pick = Some(i);
-                    }
+                for (row, (i, run)) in kept.iter().enumerate().rev().skip(1).enumerate() {
+                    let t = widgets::unfold(ui, open, row);
+                    ui.scope(|ui| {
+                        ui.multiply_opacity(t);
+                        if ui
+                            .selectable_label(i == at, picker_name(run, now))
+                            .clicked()
+                        {
+                            pick = Some(i);
+                        }
+                    });
                 }
             });
+        if shown.inner.is_none() {
+            widgets::folded(ui, open);
+        }
         tags(ui, old);
     });
 
     let c = runs::compare(new, old);
-    ui.add_space(12.0);
-    egui::Frame::new()
-        .fill(Color32::from_rgb(15, 17, 24))
-        .stroke(Stroke::new(1.0, LINE))
-        .corner_radius(12)
-        .inner_margin(Margin::symmetric(16, 12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            egui::Grid::new("compare_grid")
-                .num_columns(4)
-                .spacing(vec2(32.0, 9.0))
-                .show(ui, |ui| {
-                    let old_name = short_name(old);
-                    for head in ["", "Latest", old_name.as_str(), "Change"] {
-                        ui.label(RichText::new(head).size(12.0).color(FAINT));
-                    }
-                    ui.end_row();
-                    for row in &c.rows {
-                        ui.label(RichText::new(row.label).size(13.0).color(SOFT));
-                        ui.label(RichText::new(&row.new).font(semibold(13.5)).color(TEXT));
-                        ui.label(RichText::new(&row.old).size(13.0).color(SOFT));
-                        if row.delta.is_empty() {
-                            ui.label("");
-                        } else {
-                            pill(ui, &row.delta, verdict_colour(row.verdict))
-                                .on_hover_text(verdict_words(row.verdict));
-                        }
-                        ui.end_row();
-                    }
-                });
-        });
+    ui.add_space(14.0);
+    compare_table(ui, &c, &short_name(old));
 
-    ui.add_space(12.0);
-    ui.label(
-        RichText::new("Switches that differ")
-            .font(semibold(13.5))
-            .color(TEXT),
-    );
+    ui.add_space(14.0);
+    ui.label(widgets::caps_job(
+        "Switches that differ",
+        display_strong(11.0),
+        TEXT,
+    ));
     ui.add_space(2.0);
     if c.switches_unknown || new.switches.is_empty() {
         icon_line(
@@ -716,7 +823,7 @@ fn comparison(
         );
     } else {
         for change in &c.changed {
-            icon_line(ui, Icon::Bolt, &change.line(), ACCENT_2);
+            icon_line(ui, Icon::Bolt, &change.line(), TEXT);
         }
     }
     if let Some(why) = &c.not_comparable {
@@ -726,9 +833,102 @@ fn comparison(
     pick
 }
 
+/// The figures of two runs as a table: a row each with the latest, the
+/// other and the change, and under each figure a pair of bars (the latest
+/// in the accent) that draw in one row after another.
+fn compare_table(ui: &mut egui::Ui, c: &runs::Comparison, old_name: &str) {
+    let width = ui.available_width();
+    let label_w = (width * 0.3).clamp(130.0, 220.0);
+    let col = ((width - label_w) / 3.0).max(80.0);
+    let (head, _) = ui.allocate_exact_size(vec2(width, 18.0), Sense::hover());
+    let p = ui.painter();
+    for (i, words) in ["Latest", old_name, "Change"].iter().enumerate() {
+        widgets::paint_caps(
+            p,
+            pos2(head.left() + label_w + col * i as f32, head.top()),
+            Align2::LEFT_TOP,
+            words,
+            10.5,
+            WEAK,
+        );
+    }
+    for (index, row) in c.rows.iter().enumerate() {
+        let (rect, response) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
+        let t = anim::sweep(ui.ctx(), 0.1 + index as f32 * 0.035, motion::SLOW);
+        let p = ui.painter();
+        p.rect_filled(
+            Rect::from_min_size(rect.left_top(), vec2(width, 1.0)),
+            0.0,
+            HAIRLINE,
+        );
+        let y = rect.top() + 9.0;
+        p.text(
+            pos2(rect.left(), y),
+            Align2::LEFT_TOP,
+            row.label,
+            regular(13.0),
+            SOFT,
+        );
+        widgets::paint_figure(
+            p,
+            pos2(rect.left() + label_w, y - 1.0),
+            Align2::LEFT_TOP,
+            &row.new,
+            semibold(14.0),
+            TEXT,
+        );
+        widgets::paint_figure(
+            p,
+            pos2(rect.left() + label_w + col, y),
+            Align2::LEFT_TOP,
+            &row.old,
+            regular(13.0),
+            SOFT,
+        );
+        if !row.delta.is_empty() {
+            widgets::paint_figure(
+                p,
+                pos2(rect.left() + label_w + col * 2.0, y),
+                Align2::LEFT_TOP,
+                &row.delta,
+                semibold(13.0),
+                verdict_colour(row.verdict),
+            );
+        }
+        // The pair of bars, on one scale for the row.
+        // Not for the time played: its figures are words and numbers.
+        if let (Some(n), Some(o)) = (number(&row.new), number(&row.old))
+            && row.label != "Played"
+        {
+            let most = n.max(o).max(f64::MIN_POSITIVE);
+            let bar_w = col * 2.0 - 24.0;
+            let left = rect.left() + label_w;
+            for (k, (v, colour)) in [(n, ACCENT), (o, WEAK)].into_iter().enumerate() {
+                let by = rect.bottom() - 9.0 + k as f32 * 3.0;
+                let w = bar_w * (v / most) as f32 * t;
+                p.rect_filled(
+                    Rect::from_min_size(pos2(left, by), vec2(w.max(1.0), 2.0)),
+                    0.0,
+                    colour,
+                );
+            }
+        }
+        if !row.delta.is_empty() {
+            response.on_hover_text(verdict_words(row.verdict));
+        }
+    }
+    let end = ui.cursor().top();
+    ui.painter().rect_filled(
+        Rect::from_min_size(pos2(ui.cursor().left(), end), vec2(width, 1.0)),
+        0.0,
+        HAIRLINE,
+    );
+}
+
 /// The card's time a timing run logged: where it came from, each queue's
-/// time, and the heaviest kinds of work as bars that grow in by `grow`.
-fn card_times(ui: &mut egui::Ui, found: &Found, grow: f32, now: u64) {
+/// time, and the heaviest kinds of work as bars that draw in one after
+/// another.
+fn card_times(ui: &mut egui::Ui, found: &Found, now: u64) {
     let t = &found.times;
     let mut about = format!("From {}", log_name(&found.log));
     if found.written > 0 {
@@ -744,29 +944,20 @@ fn card_times(ui: &mut egui::Ui, found: &Found, grow: f32, now: u64) {
     ui.add(Label::new(RichText::new(about).size(12.5).color(WEAK)).wrap());
     ui.add_space(10.0);
 
-    let queues: Vec<(String, String, Icon, Color32)> = [
-        (t.graphics, "graphics queue", Icon::Display, ACCENT),
-        (t.compute, "compute queue", Icon::Spark, VIOLET),
-    ]
-    .into_iter()
-    .filter_map(|(q, name, icon, colour)| {
-        q.map(|(ms, kinds)| {
-            (
-                format!("{ms:.2} ms"),
-                format!("{name} · {kinds} kinds"),
-                icon,
-                colour,
-            )
-        })
-    })
-    .collect();
+    let queues: Vec<(String, String)> =
+        [(t.graphics, "graphics queue"), (t.compute, "compute queue")]
+            .into_iter()
+            .filter_map(|(q, name)| {
+                q.map(|(ms, kinds)| (format!("{ms:.2} ms"), format!("{name} · {kinds} kinds")))
+            })
+            .collect();
     if !queues.is_empty() {
         let gap = 12.0;
         let w = ((ui.available_width() - gap) / 2.0).max(140.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(gap, gap);
-            for (value, what, icon, colour) in &queues {
-                stat(ui, w, *icon, *colour, value, what);
+            for (value, what) in &queues {
+                stat(ui, w, Icon::Gauge, TEXT, value, what);
             }
         });
         ui.add_space(14.0);
@@ -782,12 +973,12 @@ fn card_times(ui: &mut egui::Ui, found: &Found, grow: f32, now: u64) {
         );
         return;
     }
-    ui.label(
-        RichText::new("The heaviest, in ms a frame")
-            .font(semibold(13.5))
-            .color(TEXT),
-    );
-    ui.add_space(4.0);
+    ui.label(widgets::caps_job(
+        "The heaviest, in ms a frame",
+        display_strong(11.0),
+        TEXT,
+    ));
+    ui.add_space(2.0);
     let mut kinds: Vec<Kind> = Vec::new();
     for e in &shown {
         let kind = cardtimes::kind(&e.name);
@@ -798,32 +989,46 @@ fn card_times(ui: &mut egui::Ui, found: &Found, grow: f32, now: u64) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         for kind in kinds {
-            pill(ui, kind_words(kind), kind_colour(kind));
+            let colour = if kind == Kind::Idle { WARN } else { WEAK };
+            chip(ui, kind_words(kind), colour);
         }
     });
     ui.add_space(10.0);
     let most = shown.iter().map(|e| e.ms).fold(0.0, f64::max);
-    for e in shown {
-        bar(ui, e, most, grow);
+    for (i, e) in shown.into_iter().enumerate() {
+        bar(ui, e, most, i);
     }
 }
 
 /// One kind of work: its name and time over a bar as long as its share of
-/// the heaviest, then what it is when its name says.
-fn bar(ui: &mut egui::Ui, e: &Entry, most: f64, grow: f32) {
+/// the heaviest, then what it is when its name says. The `index`th draws
+/// in a moment after the one above it.
+fn bar(ui: &mut egui::Ui, e: &Entry, most: f64, index: usize) {
     let (name, compute) = e.plain_name();
     let colour = kind_colour(cardtimes::kind(&e.name));
+    let grow = anim::sweep(ui.ctx(), 0.15 + index as f32 * 0.04, motion::SLOW);
     let w = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(w, 28.0), Sense::hover());
     let p = ui.painter();
-    let value = p.layout_no_wrap(format!("{:.2} ms", e.ms), semibold(13.0), TEXT);
-    let tag = compute.then(|| p.layout_no_wrap("compute queue".to_owned(), semibold(10.5), VIOLET));
+    let value = format!("{:.2} ms", e.ms);
+    let value_w = p
+        .layout_no_wrap(value.clone(), semibold(13.0), TEXT)
+        .size()
+        .x
+        + 8.0;
+    let tag = compute.then(|| {
+        p.layout_job(widgets::caps_job(
+            "compute queue",
+            display_strong(9.5),
+            WEAK,
+        ))
+    });
     let tag_w = tag.as_ref().map_or(0.0, |g| g.size().x + 20.0);
     // The draws' names carry their programs' hashes: cut rather than wrap,
     // the whole name is in the tooltip.
     let mut job =
         LayoutJob::single_section(name.to_owned(), TextFormat::simple(regular(13.0), TEXT));
-    job.wrap = TextWrapping::truncate_at_width((w - value.size().x - tag_w - 16.0).max(40.0));
+    job.wrap = TextWrapping::truncate_at_width((w - value_w - tag_w - 16.0).max(40.0));
     let text = p.layout_job(job);
     let mid = rect.top() + 9.0;
     let text_w = text.size().x;
@@ -831,34 +1036,31 @@ fn bar(ui: &mut egui::Ui, e: &Entry, most: f64, grow: f32) {
     if let Some(tag) = tag {
         let r = Rect::from_min_size(
             pos2(rect.left() + text_w + 8.0, mid - 8.0),
-            vec2(tag.size().x + 12.0, 16.0),
+            vec2(tag.size().x + 10.0, 16.0),
         );
-        p.rect_filled(r, 8.0, VIOLET.gamma_multiply(0.16));
-        p.rect_stroke(
-            r,
-            8.0,
-            Stroke::new(1.0, VIOLET.gamma_multiply(0.55)),
-            StrokeKind::Inside,
-        );
-        p.galley(r.center() - tag.size() / 2.0, tag, VIOLET);
+        p.rect_stroke(r, 2.0, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+        p.galley(r.center() - tag.size() / 2.0, tag, WEAK);
     }
-    p.galley(
-        pos2(rect.right() - value.size().x, mid - value.size().y / 2.0),
-        value,
+    widgets::paint_figure(
+        p,
+        pos2(rect.right(), mid),
+        Align2::RIGHT_CENTER,
+        &value,
+        semibold(13.0),
         TEXT,
     );
-    let track = Rect::from_min_size(pos2(rect.left(), rect.top() + 21.0), vec2(w, 6.0));
-    p.rect_filled(track, 3.0, LINE);
+    let track = Rect::from_min_size(pos2(rect.left(), rect.top() + 21.0), vec2(w, 1.0));
+    p.rect_filled(track, 0.0, HAIRLINE);
     let share = if most > 0.0 {
         (e.ms / most) as f32
     } else {
         0.0
     };
     // A sliver even for the lightest, so every row reads as a bar.
-    let fill_w = (w * share).max(6.0) * grow;
+    let fill_w = (w * share).max(4.0) * grow;
     p.rect_filled(
-        Rect::from_min_size(track.min, vec2(fill_w, 6.0)),
-        3.0,
+        Rect::from_min_size(pos2(track.left(), track.top() - 1.0), vec2(fill_w, 3.0)),
+        0.0,
         colour,
     );
 
@@ -871,7 +1073,27 @@ fn bar(ui: &mut egui::Ui, e: &Entry, most: f64, grow: f32) {
     }
     response.on_hover_text(tip);
     if let Some(words) = cardtimes::explain(&e.name) {
-        ui.add(Label::new(RichText::new(words).size(12.0).color(WEAK)).wrap());
+        ui.add(Label::new(RichText::new(words).size(12.5).color(WEAK)).wrap());
     }
     ui.add_space(8.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{number, rest_of_line};
+
+    #[test]
+    fn the_figures_of_a_row_are_read_for_its_bars() {
+        assert_eq!(number("88.0 fps"), Some(88.0));
+        assert_eq!(number("12.40 ms"), Some(12.4));
+        assert_eq!(number("1,204"), Some(1204.0));
+        assert_eq!(number("62%"), Some(62.0));
+        assert_eq!(number("-"), None);
+    }
+
+    #[test]
+    fn the_rest_of_a_run_line_leaves_out_the_figures_shown_large() {
+        let line = "88.0 fps average · 99th percentile 16.40 ms · 1% low 61.2 fps · about 170 fps on screen · card busy 70%";
+        assert_eq!(rest_of_line(line), vec!["card busy 70%"]);
+    }
 }

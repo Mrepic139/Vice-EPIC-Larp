@@ -3,16 +3,19 @@
 //! itself, what it announces and remembers in `launcher.ini`).
 //!
 //! The drawing is all in [`App::savefind_banner`], built from `widgets`
-//! only; the search and its state are in `crate::savefind`.
+//! only (a `notice_with` for every state); the search and its state are in
+//! `crate::savefind`.
 
 use std::cell::Cell;
 use std::path::PathBuf;
 
-use eframe::egui::{self, RichText, Sense, vec2};
+use eframe::egui::{self, RichText};
 
 use super::App;
 use super::theme::*;
-use super::widgets::{self, Icon, button, card_with, chip, icon_line, ok_line, warn_line};
+use super::widgets::{
+    self, Icon, NoticeTone, bad_line, button, icon_line, notice_with, ok_line, warn_line,
+};
 use crate::fmt;
 use crate::run;
 use crate::savefind::{self, Event, Notice, SaveSet};
@@ -157,13 +160,15 @@ impl App {
                 find = true;
             }
             if searching {
-                let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                widgets::spinner(ui.painter(), r.center(), 7.0, ui.input(|i| i.time), ACCENT_2);
-                ui.label(
-                    RichText::new(format!("Looking for your saves… {} folders", fmt::count(self.savefind.looked() as u64)))
-                        .size(12.5)
-                        .color(WEAK),
-                );
+                ui.vertical(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!("Looking for your saves… {} folders", fmt::count(self.savefind.looked() as u64)))
+                            .size(12.5)
+                            .color(SOFT),
+                    );
+                    widgets::scan_line(ui, 180.0);
+                });
                 if button(ui, None, "Cancel", false, true).clicked() {
                     cancel = true;
                 }
@@ -179,12 +184,15 @@ impl App {
             }
             _ => None,
         };
-        ui.label(
-            RichText::new(words.unwrap_or_else(|| {
-                "Lost your saves after moving or unzipping LarpCity? This looks for them on every drive.".to_owned()
-            }))
-            .size(12.0)
-            .color(WEAK),
+        ui.add(
+            egui::Label::new(
+                RichText::new(words.unwrap_or_else(|| {
+                    "Lost your saves after moving or unzipping LarpCity? This looks for them on every drive.".to_owned()
+                }))
+                .size(12.5)
+                .color(WEAK),
+            )
+            .wrap(),
         );
         if find {
             self.find_saves();
@@ -195,15 +203,15 @@ impl App {
     }
 
     /// The notice at the top of the Play page: searching, found, not found,
-    /// a folder the player picked, and the copy's result. Everything it draws
-    /// is here.
+    /// a folder the player picked, and the copy's result. One notice that
+    /// unfolds when it first shows and follows its height from state to
+    /// state. Everything it draws is here.
     pub(super) fn savefind_banner(&mut self, ui: &mut egui::Ui) {
         let notice = self.savefind.notice.clone();
         if notice == Notice::Hidden {
             return;
         }
         let now = fmt::now();
-        let time = ui.input(|i| i.time);
         let data = self.saves_data_dir();
         let game_running = self.game.phase().busy();
         let can_use = !game_running && self.moving.is_none() && !self.savefind.busy();
@@ -214,13 +222,15 @@ impl App {
              The originals stay where they are; nothing is deleted."
         };
         let act: Cell<Option<Act>> = Cell::new(None);
+        let show_others = self.savefind.show_others;
+        let looked = fmt::count(self.savefind.looked() as u64);
 
         // A set's folder, what is in it, and how it compares with this folder's.
         let set_lines = |ui: &mut egui::Ui, set: &SaveSet, here: Option<&SaveSet>| {
             ui.add(
                 egui::Label::new(
                     RichText::new(set.shown().display().to_string())
-                        .font(semibold(14.5))
+                        .font(mono(13.0))
                         .color(TEXT),
                 )
                 .wrap(),
@@ -243,130 +253,125 @@ impl App {
                 act.set(Some(Act::Use(set.clone())));
             }
         };
-        let spinning = |ui: &mut egui::Ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-            widgets::spinner(ui.painter(), r.center(), 7.0, time, ACCENT_2);
+        let note = |ui: &mut egui::Ui, text: &str| {
+            ui.add(egui::Label::new(RichText::new(text).size(12.5).color(WEAK)).wrap());
+        };
+        let buttons = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| add(ui));
         };
 
         match &notice {
             Notice::Hidden => {}
-            Notice::Searching => card_with(
+            Notice::Searching => notice_with(
                 ui,
-                Icon::Disk,
-                &format!(
-                    "Looking for your saves… {} folders",
-                    fmt::count(self.savefind.looked() as u64)
-                ),
+                "savefind",
+                NoticeTone::Neutral,
+                "Searching",
+                &format!("Looking for your saves… {looked} folders"),
                 |ui| {
-                    if button(ui, Some(Icon::Cross), "Cancel", false, true).clicked() {
-                        act.set(Some(Act::Cancel));
-                    }
-                    spinning(ui);
-                },
-                |ui| {
-                    ui.label(
-                        RichText::new("Every drive, Windows' own folders left out. Keep using the launcher meanwhile.")
-                            .size(12.5)
-                            .color(WEAK),
+                    widgets::scan_line(ui, ui.available_width().min(420.0));
+                    note(
+                        ui,
+                        "Every drive, Windows' own folders left out. Keep using the launcher meanwhile.",
                     );
+                    buttons(ui, &mut |ui| {
+                        if button(ui, Some(Icon::Cross), "Cancel", false, true).clicked() {
+                            act.set(Some(Act::Cancel));
+                        }
+                    });
                 },
             ),
             Notice::Found(found) => {
                 let Some(latest) = &found.latest else { return };
-                let (title, tag, colour) = if found.quick {
-                    ("Newer saves in another folder", "Newer", ACCENT_2)
+                let (title, tag, tone) = if found.quick {
+                    ("Newer saves in another folder", "Newer", NoticeTone::Warn)
                 } else {
-                    ("Hey, we found your saves", "Found", GOOD)
+                    ("Hey, we found your saves", "Found", NoticeTone::Ok)
                 };
-                card_with(
-                    ui,
-                    Icon::Disk,
-                    title,
-                    |ui| {
-                        chip(ui, tag, colour);
-                    },
-                    |ui| {
-                        if found.quick {
-                            ui.label(
-                                RichText::new("This folder has saves, but a folder beside it has newer ones. Use them only if they are yours.")
-                                    .size(12.5)
-                                    .color(WEAK),
-                            );
-                            ui.add_space(4.0);
-                        }
-                        set_lines(ui, latest, found.here.as_ref());
-                        ui.add_space(8.0);
-                        ui.horizontal_wrapped(|ui| {
-                            use_button(ui, latest, "Use these saves", true);
-                            if !found.others.is_empty() {
-                                let label = if self.savefind.show_others {
-                                    "Hide other places"
-                                } else {
-                                    "Show other places"
-                                };
-                                if button(
-                                    ui,
-                                    None,
-                                    &format!("{label} ({})", found.others.len()),
-                                    false,
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    act.set(Some(Act::Others));
-                                }
-                            }
-                            if button(ui, Some(Icon::Folder), "Open folder", false, true).clicked()
-                            {
-                                act.set(Some(Act::Open(latest.shown())));
-                            }
-                            if button(ui, Some(Icon::Cross), "Not mine", false, true)
-                                .on_hover_text("Not your saves: this place is not offered again")
-                                .clicked()
-                            {
-                                act.set(Some(Act::NotMine));
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new("Your saves here are backed up first. The originals stay where they are.")
-                                .size(12.0)
-                                .color(WEAK),
+                notice_with(ui, "savefind", tone, tag, title, |ui| {
+                    if found.quick {
+                        note(
+                            ui,
+                            "This folder has saves, but a folder beside it has newer ones. Use them only if they are yours.",
                         );
-                        if self.savefind.show_others && !found.others.is_empty() {
-                            widgets::divider(ui);
-                            ui.label(
-                                RichText::new("Other places with saves, newest first")
-                                    .size(12.5)
-                                    .color(WEAK),
-                            );
-                            for other in &found.others {
-                                ui.add_space(6.0);
-                                ui.horizontal_top(|ui| {
-                                    let room = (ui.available_width() - 230.0).max(200.0);
-                                    ui.vertical(|ui| {
-                                        ui.set_width(room);
-                                        ui.spacing_mut().item_spacing.y = 2.0;
-                                        set_lines(ui, other, None);
-                                    });
-                                    use_button(ui, other, "Use these", false);
-                                    if button(ui, Some(Icon::Folder), "Open", false, true).clicked()
-                                    {
-                                        act.set(Some(Act::Open(other.shown())));
-                                    }
-                                });
+                        ui.add_space(2.0);
+                    }
+                    set_lines(ui, latest, found.here.as_ref());
+                    buttons(ui, &mut |ui| {
+                        use_button(ui, latest, "Use these saves", true);
+                        if !found.others.is_empty() {
+                            let label = if show_others {
+                                "Hide other places"
+                            } else {
+                                "Show other places"
+                            };
+                            if button(
+                                ui,
+                                None,
+                                &format!("{label} ({})", found.others.len()),
+                                false,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                act.set(Some(Act::Others));
                             }
                         }
-                    },
-                );
+                        if button(ui, Some(Icon::Folder), "Open folder", false, true).clicked() {
+                            act.set(Some(Act::Open(latest.shown())));
+                        }
+                        if button(ui, Some(Icon::Cross), "Not mine", false, true)
+                            .on_hover_text("Not your saves: this place is not offered again")
+                            .clicked()
+                        {
+                            act.set(Some(Act::NotMine));
+                        }
+                    });
+                    note(
+                        ui,
+                        "Your saves here are backed up first. The originals stay where they are.",
+                    );
+                    if show_others && !found.others.is_empty() {
+                        widgets::divider(ui);
+                        ui.label(widgets::caps_job(
+                            "Other places with saves, newest first",
+                            display_strong(10.5),
+                            WEAK,
+                        ));
+                        for (i, other) in found.others.iter().enumerate() {
+                            if i > 0 {
+                                ui.add_space(6.0);
+                            }
+                            ui.horizontal_top(|ui| {
+                                let room = (ui.available_width() - 210.0).max(200.0);
+                                ui.vertical(|ui| {
+                                    ui.set_width(room);
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    set_lines(ui, other, None);
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Min),
+                                    |ui| {
+                                        if button(ui, Some(Icon::Folder), "Open", false, true)
+                                            .clicked()
+                                        {
+                                            act.set(Some(Act::Open(other.shown())));
+                                        }
+                                        use_button(ui, other, "Use these", false);
+                                    },
+                                );
+                            });
+                        }
+                    }
+                });
             }
-            Notice::NotFound { found, problem } => card_with(
+            Notice::NotFound { found, problem } => notice_with(
                 ui,
-                Icon::Info,
+                "savefind",
+                NoticeTone::Warn,
+                "Not found",
                 "Hey, we couldn't find your saves",
-                |ui| {
-                    chip(ui, "Not found", WARN);
-                },
                 |ui| {
                     if let Some(found) = found {
                         ui.add(
@@ -376,24 +381,17 @@ impl App {
                             .wrap(),
                         );
                     }
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(
-                                "Keep them somewhere else, like a USB stick or a backup? Choose the folder yourself: \
-                                 the data folder, a folder named like 5E1A2B3C, or the saves folder inside one. \
-                                 New to LarpCity? Then there is nothing to find yet.",
-                            )
-                            .size(12.5)
-                            .color(WEAK),
-                        )
-                        .wrap(),
+                    note(
+                        ui,
+                        "Keep them somewhere else, like a USB stick or a backup? Choose the folder yourself: \
+                         the data folder, a folder named like 5E1A2B3C, or the saves folder inside one. \
+                         New to LarpCity? Then there is nothing to find yet.",
                     );
                     if let Some(problem) = problem {
-                        ui.add_space(4.0);
+                        ui.add_space(2.0);
                         warn_line(ui, problem);
                     }
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
+                    buttons(ui, &mut |ui| {
                         if button(
                             ui,
                             Some(Icon::Folder),
@@ -414,17 +412,15 @@ impl App {
                     });
                 },
             ),
-            Notice::Picked { set, here } => card_with(
+            Notice::Picked { set, here } => notice_with(
                 ui,
-                Icon::Folder,
+                "savefind",
+                NoticeTone::Ok,
+                "Saves",
                 "Here's what is in the folder you chose",
                 |ui| {
-                    chip(ui, "Saves", GOOD);
-                },
-                |ui| {
                     set_lines(ui, set, here.as_ref());
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
+                    buttons(ui, &mut |ui| {
                         use_button(ui, set, "Use these saves", true);
                         if button(ui, Some(Icon::Folder), "Choose another folder", false, true)
                             .clicked()
@@ -440,52 +436,54 @@ impl App {
                     });
                 },
             ),
-            Notice::Using => card_with(ui, Icon::Disk, "Copying your saves in…", spinning, |ui| {
-                ui.label(
-                    RichText::new("Backing up this folder's saves first.")
-                        .size(12.5)
-                        .color(WEAK),
-                );
-            }),
-            Notice::Done(words) => card_with(
+            Notice::Using => notice_with(
                 ui,
-                Icon::Check,
+                "savefind",
+                NoticeTone::Neutral,
+                "Copying",
+                "Copying your saves in…",
+                |ui| {
+                    widgets::scan_line(ui, ui.available_width().min(420.0));
+                    note(ui, "Backing up this folder's saves first.");
+                },
+            ),
+            Notice::Done(words) => notice_with(
+                ui,
+                "savefind",
+                NoticeTone::Ok,
+                "Done",
                 "Your saves are in",
                 |ui| {
-                    chip(ui, "Done", GOOD);
-                },
-                |ui| {
                     ok_line(ui, words);
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if button(ui, Some(Icon::Folder), "Open folder", false, true).clicked() {
-                            act.set(Some(Act::Open(data.clone())));
-                        }
+                    buttons(ui, &mut |ui| {
                         if button(ui, Some(Icon::Check), "OK", true, true).clicked() {
                             act.set(Some(Act::Hide));
+                        }
+                        if button(ui, Some(Icon::Folder), "Open folder", false, true).clicked() {
+                            act.set(Some(Act::Open(data.clone())));
                         }
                     });
                 },
             ),
-            Notice::Failed(e) => card_with(
+            Notice::Failed(e) => notice_with(
                 ui,
-                Icon::Warn,
+                "savefind",
+                NoticeTone::Warn,
+                "Stopped",
                 "We couldn't copy your saves",
                 |ui| {
-                    chip(ui, "Stopped", BAD);
-                },
-                |ui| {
-                    warn_line(ui, e);
+                    bad_line(ui, e);
                     icon_line(
                         ui,
                         Icon::Info,
                         "Nothing was deleted, and the place the saves were found was not changed.",
                         SOFT,
                     );
-                    ui.add_space(8.0);
-                    if button(ui, None, "OK", false, true).clicked() {
-                        act.set(Some(Act::Hide));
-                    }
+                    buttons(ui, &mut |ui| {
+                        if button(ui, None, "OK", false, true).clicked() {
+                            act.set(Some(Act::Hide));
+                        }
+                    });
                 },
             ),
         }

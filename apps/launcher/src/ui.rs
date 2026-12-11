@@ -1,8 +1,10 @@
-//! The launcher's window: a dark, accented egui app with a page per topic
-//! (Play, Runs, Graphics, Controls, Tools, About), a sidebar whose highlight
-//! slides to the page picked, pages that fade in, toasts, and a Play button
-//! that runs the game with what the pages chose.
+//! The launcher's window, drawn as an instrument panel: a bar across the
+//! top with the pages (Play, Runs, Graphics, Controls, Tools, About) and an
+//! indicator that slides to the one picked, pages whose sections come in one
+//! after another, notes that slide in at the corner, and a bar at the foot
+//! with the game's state and the Play button.
 
+mod anim;
 mod pages;
 mod runspage;
 mod savebanner;
@@ -21,13 +23,14 @@ use crate::cardtimes;
 use crate::config::{self, Layout as Paths, Settings};
 use crate::detect::{self, Candidate};
 use crate::fmt;
-use crate::modman::{self, ModEntry};
 use crate::gpu::{self, Card};
+use crate::modman::{self, ModEntry};
+use crate::motion;
 use crate::ready;
 use crate::run::{self, Game, Phase, Tool, Wake};
 use crate::runs;
 use theme::*;
-use widgets::{Icon, PlayState, glide, paint_icon};
+use widgets::{Icon, Launch, PlayState};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -176,7 +179,7 @@ impl App {
             card,
             refresh_hz,
             page,
-            page_since: -10.0,
+            page_since: 0.0,
             game: Arc::new(Game::default()),
             tool: Arc::new(Tool::default()),
             wake,
@@ -210,6 +213,13 @@ impl App {
             card_times_busy: Arc::new(AtomicBool::new(false)),
             savefind: crate::savefind::Finder::default(),
         };
+        #[cfg(feature = "preview")]
+        if let Some(phase) = preview::phase() {
+            if let Ok(mut p) = app.game.phase.lock() {
+                *p = phase.clone();
+            }
+            app.last_phase = phase;
+        }
         if let Some((src, first)) = moved {
             app.start_moving(&cc.egui_ctx, src, first);
         }
@@ -341,7 +351,9 @@ impl App {
                         continue;
                     };
                     for entry in entries.flatten() {
-                        let Ok(kind) = entry.file_type() else { continue };
+                        let Ok(kind) = entry.file_type() else {
+                            continue;
+                        };
                         if kind.is_dir() {
                             stack.push(entry.path());
                         } else if let Ok(meta) = entry.metadata() {
@@ -387,7 +399,15 @@ impl App {
     /// What the ready check depends on among the settings.
     fn ready_key(&self) -> String {
         let s = &self.settings;
-        [&s.game_dir, &s.upscaler, &s.frame_generator, &s.console, &s.extra_env].map(|v| v.as_str()).join("\u{1f}")
+        [
+            &s.game_dir,
+            &s.upscaler,
+            &s.frame_generator,
+            &s.console,
+            &s.extra_env,
+        ]
+        .map(|v| v.as_str())
+        .join("\u{1f}")
     }
 
     /// Runs the ready check on a thread of its own when the settings it
@@ -395,8 +415,14 @@ impl App {
     /// or at once with `now_please`.
     fn refresh_ready(&mut self, now: f64, now_please: bool) {
         let key = self.ready_key();
-        let fresh = self.ready.lock().ok().is_some_and(|r| r.as_ref().is_some_and(|(k, _)| *k == key));
-        if (fresh && !now_please && now - self.ready_at < 20.0) || self.ready_busy.swap(true, Ordering::Relaxed) {
+        let fresh = self
+            .ready
+            .lock()
+            .ok()
+            .is_some_and(|r| r.as_ref().is_some_and(|(k, _)| *k == key));
+        if (fresh && !now_please && now - self.ready_at < 20.0)
+            || self.ready_busy.swap(true, Ordering::Relaxed)
+        {
             return;
         }
         self.ready_at = now;
@@ -486,14 +512,26 @@ impl App {
                 self.toast(ctx, Icon::Disk, GOOD, text);
             }
             Err(e) => {
-                self.toast(ctx, Icon::Warn, WARN, format!("Could not bring your saves over from {}: {e}", src.shown.display()));
+                self.toast(
+                    ctx,
+                    Icon::Warn,
+                    WARN,
+                    format!(
+                        "Could not bring your saves over from {}: {e}",
+                        src.shown.display()
+                    ),
+                );
                 return;
             }
         }
         let progress = Arc::new(crate::migrate::Progress::default());
         let result = Arc::new(Mutex::new(None));
         let (paths, wake) = (self.paths.clone(), self.wake.clone());
-        let (p, r, from) = (Arc::clone(&progress), Arc::clone(&result), src.shown.clone());
+        let (p, r, from) = (
+            Arc::clone(&progress),
+            Arc::clone(&result),
+            src.shown.clone(),
+        );
         let spawned = std::thread::Builder::new().name("move-in".into()).spawn(move || {
             let text = match crate::migrate::slow(&src, &paths, &p) {
                 Ok(b) => b.describe(&src.shown),
@@ -506,7 +544,11 @@ impl App {
             wake();
         });
         if spawned.is_ok() {
-            self.moving = Some(Moving { from, progress, result });
+            self.moving = Some(Moving {
+                from,
+                progress,
+                result,
+            });
         }
     }
 
@@ -527,12 +569,20 @@ impl App {
 
     /// While a move copies shaders: how far it is.
     fn moving_percent(&self) -> Option<u32> {
-        self.moving.as_ref().filter(|m| m.progress.busy()).map(|m| m.progress.percent())
+        self.moving
+            .as_ref()
+            .filter(|m| m.progress.busy())
+            .map(|m| m.progress.percent())
     }
 
     fn start_game(&mut self, ctx: &egui::Context) {
         if let Some(pct) = self.moving_percent() {
-            self.toast(ctx, Icon::Disk, WARN, format!("One moment: still copying your compiled shaders ({pct}%)"));
+            self.toast(
+                ctx,
+                Icon::Disk,
+                WARN,
+                format!("One moment: still copying your compiled shaders ({pct}%)"),
+            );
             return;
         }
         if !self.ready() || self.game.phase().busy() {
@@ -667,10 +717,18 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let pressed = |ctx: &egui::Context, m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
-        for (i, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6]
-            .into_iter()
-            .enumerate()
+        let pressed =
+            |ctx: &egui::Context, m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        for (i, key) in [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+        ]
+        .into_iter()
+        .enumerate()
         {
             if pressed(ctx, Modifiers::COMMAND, key) {
                 self.go(PAGES[i].0, ctx);
@@ -722,6 +780,11 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        #[cfg(feature = "preview")]
+        preview::frame(&ctx);
+        // Motion: none with "Reduce motion"; no loops while the game runs.
+        let playing = matches!(self.game.phase(), Phase::Running { .. });
+        anim::configure(&ctx, self.settings.reduce_motion, !playing);
         self.cjk.poll(&ctx);
         self.follow_phase(&ctx);
         self.poll_moving(&ctx);
@@ -738,60 +801,61 @@ impl eframe::App for App {
             self.close_blocked = true;
         }
 
-        egui::Panel::left("nav")
-            .exact_size(244.0)
+        egui::Panel::top("top_bar")
+            .exact_size(TOP_BAR)
             .resizable(false)
             .frame(
                 egui::Frame::new()
-                    .fill(PANEL)
-                    .inner_margin(Margin::symmetric(16, 18)),
+                    .fill(BG)
+                    .inner_margin(Margin::symmetric(24, 0)),
             )
-            .show(ui, |ui| self.nav(ui));
+            .show(ui, |ui| self.top_bar(ui));
 
         egui::Panel::bottom("play_bar")
-            .exact_size(92.0)
+            .exact_size(PLAY_BAR)
             .resizable(false)
             .frame(
                 egui::Frame::new()
                     .fill(PANEL)
-                    .inner_margin(Margin::symmetric(26, 16)),
+                    .inner_margin(Margin::symmetric(24, 0)),
             )
             .show(ui, |ui| self.play_bar(ui));
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
-                backdrop(ui.painter(), ui.max_rect());
-                let now = ui.input(|i| i.time);
-                let t = ease_out(((now - self.page_since) / 0.28) as f32);
-                if t < 1.0 {
-                    ui.ctx().request_repaint();
-                }
+                anim::begin_page(ui.ctx(), self.page_since);
                 egui::ScrollArea::vertical()
                     .id_salt(("page", self.page as u8))
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        egui::Frame::new()
-                            .inner_margin(Margin {
-                                left: 34,
-                                right: 34,
-                                top: 26 + ((1.0 - t) * 14.0) as i8,
-                                bottom: 26,
-                            })
-                            .show(ui, |ui| {
-                                ui.set_opacity(t.max(0.02));
-                                // Wide windows keep a readable column.
-                                let w = ui.available_width().min(980.0);
-                                ui.set_max_width(w);
-                                match self.page {
-                                    Page::Play => self.play_page(ui),
-                                    Page::Runs => self.runs_page(ui),
-                                    Page::Graphics => self.graphics_page(ui),
-                                    Page::Controls => self.controls_page(ui),
-                                    Page::Tools => self.tools_page(ui),
-                                    Page::About => self.about_page(ui),
-                                }
-                            });
+                        // One column, at most COLUMN wide, in the middle of a
+                        // wide window.
+                        let full = ui.available_width();
+                        let width = (full - 2.0 * SIDE).clamp(320.0, COLUMN);
+                        let side = ((full - width) / 2.0).max(0.0);
+                        ui.add_space(34.0);
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.add_space(side);
+                            ui.allocate_ui_with_layout(
+                                vec2(width, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(width);
+                                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                                    match self.page {
+                                        Page::Play => self.play_page(ui),
+                                        Page::Runs => self.runs_page(ui),
+                                        Page::Graphics => self.graphics_page(ui),
+                                        Page::Controls => self.controls_page(ui),
+                                        Page::Tools => self.tools_page(ui),
+                                        Page::About => self.about_page(ui),
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(24.0);
                     });
             });
 
@@ -807,272 +871,410 @@ impl eframe::App for App {
     }
 }
 
-/// Two soft glows of the brand colours behind the pages.
-fn backdrop(p: &egui::Painter, rect: Rect) {
-    glow(
-        p,
-        Rect::from_center_size(rect.right_top() + vec2(-120.0, 40.0), vec2(520.0, 300.0)),
-        200.0,
-        260.0,
-        ACCENT.gamma_multiply(0.10),
-    );
-    glow(
-        p,
-        Rect::from_center_size(rect.left_bottom() + vec2(180.0, -60.0), vec2(460.0, 260.0)),
-        200.0,
-        260.0,
-        VIOLET.gamma_multiply(0.08),
-    );
-}
+/// The heights of the bars at the top and the foot.
+const TOP_BAR: f32 = 56.0;
+const PLAY_BAR: f32 = 84.0;
+/// The widest the pages' column grows, and the least room beside it.
+const COLUMN: f32 = 1060.0;
+const SIDE: f32 = 32.0;
 
 // ---------------------------------------------------------------- frame ---
 
 impl App {
-    fn nav(&mut self, ui: &mut egui::Ui) {
+    /// The bar across the top: the name, the pages as words in capitals
+    /// with an accent line under the one picked that slides to the next,
+    /// and at the right the card and whether the settings are saved.
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        logo(ui, &self.grads);
-        ui.add_space(26.0);
-        ui.label(
-            egui::RichText::new("MENU")
-                .font(semibold(11.0))
-                .color(FAINT),
-        );
-        ui.add_space(6.0);
-
-        // Lay the items out first, so the highlight can glide under them.
-        let rows: Vec<(Rect, egui::Response)> = PAGES
-            .iter()
-            .map(|_| {
-                let r = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
-                ui.add_space(4.0);
-                r
-            })
-            .collect();
-        let picked = PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0);
-        let y = glide(&ctx, Id::unique("nav-pill"), rows[picked].0.top(), 0.26);
-        let pill = Rect::from_min_size(pos2(rows[picked].0.left(), y), rows[picked].0.size());
+        let bar = ui.max_rect();
+        let full = bar.expand2(vec2(24.0, 0.0));
         let p = ui.painter().clone();
-        p.rect_filled(pill, 12.0, CARD_HI);
-        p.rect_stroke(pill, 12.0, Stroke::new(1.0, CARD_EDGE), StrokeKind::Inside);
-        textured(
-            &p,
-            Rect::from_min_size(pill.left_top() + vec2(0.0, 11.0), vec2(3.0, pill.height() - 22.0)),
-            2,
-            &self.grads.brand,
-            Color32::WHITE,
+        let cy = bar.center().y;
+        p.rect_filled(
+            Rect::from_min_max(pos2(full.left(), full.bottom() - 1.0), full.right_bottom()),
+            0.0,
+            HAIRLINE,
         );
 
-        for ((page, icon, name, keys), (rect, response)) in PAGES.iter().zip(rows) {
-            let selected = self.page == *page;
-            let hover = glide(
+        // The mark: three bars of a level meter, and the name.
+        for (i, h) in [8.0, 14.0, 11.0].iter().enumerate() {
+            let x = bar.left() + i as f32 * 5.0;
+            p.rect_filled(
+                Rect::from_min_max(pos2(x, cy + 7.0 - h), pos2(x + 3.0, cy + 7.0)),
+                0.0,
+                ACCENT,
+            );
+        }
+        let word = widgets::paint_caps(
+            &p,
+            pos2(bar.left() + 24.0, cy),
+            Align2::LEFT_CENTER,
+            "LarpCity",
+            15.0,
+            TEXT,
+        );
+        let v2 = widgets::paint_caps(
+            &p,
+            pos2(word.right() + 7.0, cy),
+            Align2::LEFT_CENTER,
+            "V2",
+            11.0,
+            WEAK,
+        );
+        ui.interact(word.union(v2), Id::unique("wordmark"), Sense::hover())
+            .on_hover_text(format!("LarpCity V2, launcher {}", crate::VERSION));
+
+        // The pages, laid out first so the indicator can slide under them.
+        let pad = 14.0;
+        let mut x = v2.right() + 30.0;
+        let mut tabs = Vec::with_capacity(PAGES.len());
+        for (_, _, name, _) in PAGES {
+            let w = p
+                .layout_job(widgets::caps_job(name, display_strong(12.0), TEXT))
+                .size()
+                .x
+                + pad * 2.0;
+            tabs.push(Rect::from_min_max(
+                pos2(x, full.top()),
+                pos2(x + w, full.bottom()),
+            ));
+            x += w;
+        }
+        let tabs_end = x;
+        let picked = PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0);
+        let l = widgets::glide_with(
+            &ctx,
+            Id::unique("nav-l"),
+            tabs[picked].left() + pad,
+            motion::MOVE,
+            motion::ease_in_out,
+        );
+        let r = widgets::glide_with(
+            &ctx,
+            Id::unique("nav-r"),
+            tabs[picked].right() - pad,
+            motion::MOVE,
+            motion::ease_in_out,
+        );
+        p.rect_filled(
+            Rect::from_min_max(pos2(l, full.bottom() - 2.0), pos2(r, full.bottom())),
+            0.0,
+            ACCENT,
+        );
+        let mut go = None;
+        for (i, ((page, _, name, keys), rect)) in PAGES.iter().zip(&tabs).enumerate() {
+            let response = ui
+                .interact(*rect, Id::unique(("nav", i)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(*keys);
+            let selected = i == picked;
+            let hover = anim::toward(
                 &ctx,
                 response.id.with("hover"),
-                if response.hovered() && !selected { 1.0 } else { 0.0 },
-                0.12,
+                response.hovered() && !selected,
+                motion::FAST,
             );
-            if hover > 0.0 {
-                p.rect_filled(rect, 12.0, Color32::from_white_alpha((hover * 6.0) as u8));
-            }
             let colour = if selected {
                 TEXT
             } else {
-                lerp_colour(WEAK, SOFT, hover)
+                lerp_colour(WEAK, TEXT, hover)
             };
-            paint_icon(
-                &p,
-                *icon,
-                rect.left_center() + vec2(26.0 + hover * 2.0, 0.0),
-                16.0,
-                if selected { ACCENT } else { colour },
-            );
-            p.text(
-                rect.left_center() + vec2(50.0 + hover * 2.0, 0.0),
-                Align2::LEFT_CENTER,
-                *name,
-                if selected { semibold(15.0) } else { regular(15.0) },
-                colour,
-            );
-            if hover > 0.01 {
-                p.text(
-                    rect.right_center() - vec2(12.0, 0.0),
-                    Align2::RIGHT_CENTER,
-                    *keys,
-                    regular(11.0),
-                    FAINT.gamma_multiply(hover),
+            widgets::paint_caps(&p, rect.center(), Align2::CENTER_CENTER, name, 12.0, colour);
+            if hover > 0.0 {
+                // A hairline wiping out from the middle under the pointer.
+                let half = (rect.width() / 2.0 - pad) * hover;
+                p.rect_filled(
+                    Rect::from_min_max(
+                        pos2(rect.center().x - half, full.bottom() - 1.0),
+                        pos2(rect.center().x + half, full.bottom()),
+                    ),
+                    0.0,
+                    EDGE_HI,
                 );
             }
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            widgets::focus_ring(ui, &response, rect.shrink2(vec2(4.0, 12.0)), 2.0);
             if response.clicked() {
-                self.go(*page, &ctx);
+                go = Some(*page);
+            }
+            // Arrow keys move along the pages while one has the focus.
+            if response.has_focus() {
+                let step = ui.input(|i| {
+                    i.key_pressed(Key::ArrowRight) as i32 - i.key_pressed(Key::ArrowLeft) as i32
+                });
+                if step != 0 {
+                    let next = (i as i32 + step).rem_euclid(PAGES.len() as i32) as usize;
+                    go = Some(PAGES[next].0);
+                    ui.memory_mut(|m| m.request_focus(Id::unique(("nav", next))));
+                }
             }
         }
+        if let Some(page) = go {
+            self.go(page, &ctx);
+        }
 
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(format!("v{}", crate::VERSION))
-                        .font(regular(11.0))
-                        .color(FAINT),
-                );
-                // A tick that brightens when a change was just written.
-                let now = ui.input(|i| i.time);
-                let fresh = (1.0 - ((now - self.saved_at) / 1.6) as f32).clamp(0.0, 1.0);
-                if fresh > 0.0 {
-                    ui.ctx().request_repaint();
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let colour = lerp_colour(FAINT, GOOD, fresh);
-                    ui.label(
-                        egui::RichText::new(if self.save_error.is_some() {
-                            "Not saved"
-                        } else {
-                            "Saved"
-                        })
-                        .font(regular(11.0))
-                        .color(if self.save_error.is_some() { BAD } else { colour }),
-                    );
-                    let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                    paint_icon(
-                        ui.painter(),
-                        if self.save_error.is_some() {
-                            Icon::Cross
-                        } else {
-                            Icon::Check
-                        },
-                        r.center(),
-                        9.0,
-                        if self.save_error.is_some() { BAD } else { colour },
-                    );
-                });
-            })
-            .response
-            .on_hover_text("Changes are written to launcher.ini as you make them");
-            ui.add_space(8.0);
-            if let Some(card) = &self.card {
-                gpu_chip(ui, card, self.refresh_hz);
+        // At the right: whether the settings are saved, and the card.
+        let fresh = {
+            let age = (anim::now(&ctx) - self.saved_at) as f32;
+            let t = 1.0 - motion::progress(age, anim::secs(&ctx, 1.6));
+            if t > 0.0 {
+                ctx.request_repaint();
             }
-        });
+            t
+        };
+        let (word, lamp_colour) = if self.save_error.is_some() {
+            ("Not saved", BAD)
+        } else {
+            ("Saved", lerp_colour(FAINT, GOOD, fresh))
+        };
+        let saved = widgets::paint_caps(
+            &p,
+            pos2(bar.right(), cy),
+            Align2::RIGHT_CENTER,
+            word,
+            10.5,
+            lerp_colour(WEAK, TEXT, fresh),
+        );
+        widgets::lamp(&p, pos2(saved.left() - 9.0, cy), lamp_colour);
+        let saved = saved.expand2(vec2(14.0, 6.0));
+        ui.interact(saved, Id::unique("saved"), Sense::hover())
+            .on_hover_text(match &self.save_error {
+                Some(e) => e.clone(),
+                None => "Changes are written to launcher.ini as you make them".into(),
+            });
+        if let Some(card) = &self.card {
+            let mut words = vec![short_card(&card.name)];
+            words.push(format!("{} GB", (card.vram_mb + 512) / 1024));
+            if let Some(hz) = self.refresh_hz {
+                words.push(format!("{hz} Hz"));
+            }
+            let text = words.join("  ·  ");
+            let job = widgets::caps_job(&text, display_strong(10.5), WEAK);
+            let w = p.layout_job(job).size().x;
+            let right = saved.left() - 18.0;
+            if right - w > tabs_end + 24.0 {
+                let at = widgets::paint_caps(
+                    &p,
+                    pos2(right, cy),
+                    Align2::RIGHT_CENTER,
+                    &text,
+                    10.5,
+                    WEAK,
+                );
+                ui.interact(at, Id::unique("card"), Sense::hover())
+                    .on_hover_text(card.summary());
+            }
+        }
     }
 
+    /// The bar at the foot: a lamp and what the game is doing, what the
+    /// next start will be, and the Play button through its states.
     fn play_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let phase = self.game.phase();
-        let time = ui.input(|i| i.time);
-        let bar = ui.max_rect().expand2(vec2(26.0, 16.0));
+        let bar = ui.max_rect();
+        let full = bar.expand2(vec2(24.0, 0.0));
         let p = ui.painter().clone();
-        // The bar's top edge: a hairline, and a light that runs along it while
-        // the game starts.
         p.rect_filled(
-            Rect::from_min_size(bar.left_top(), vec2(bar.width(), 1.0)),
+            Rect::from_min_size(full.left_top(), vec2(full.width(), 1.0)),
             0.0,
-            LINE,
+            HAIRLINE,
         );
         if matches!(phase, Phase::Preparing) {
-            let w = bar.width() * 0.28;
-            let x = bar.left() + ((time * 0.6).fract() as f32) * (bar.width() + w) - w;
-            let run = Rect::from_min_size(pos2(x, bar.top()), vec2(w, 2.0)).intersect(bar);
-            textured(&p, run, 1, &self.grads.brand, Color32::WHITE);
-            ctx.request_repaint();
+            // A light running along the top edge while the game starts.
+            if let Some(phase) = anim::ambient_phase(&ctx, 1.6) {
+                let w = full.width() * 0.22;
+                let x = full.left() - w + phase * (full.width() + w);
+                let run = Rect::from_min_size(pos2(x, full.top()), vec2(w, 2.0)).intersect(full);
+                if run.width() > 0.0 {
+                    ramp(&p, run, Color32::TRANSPARENT, ACCENT);
+                }
+            }
         }
 
-        ui.horizontal_centered(|ui| {
-            let (dot, status) = status_line(&phase);
-            let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-            if matches!(phase, Phase::Running { .. } | Phase::Preparing) {
-                let pulse = ((time * 2.4).sin() as f32 + 1.0) / 2.0;
-                p.circle_filled(r.center(), 5.0 + pulse * 4.0, dot.gamma_multiply(0.25 * (1.0 - pulse)));
-                ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        let (lamp_colour, state, status) = match status_line(&phase) {
+            // Idle: whether there is a game to start is the state.
+            (_, "Idle", _) if self.ready() => (GOOD, "Ready", String::new()),
+            (_, "Idle", _) => (WARN, "Not ready", String::new()),
+            other => other,
+        };
+        let launch = match &phase {
+            Phase::Running { .. } => Launch::Running,
+            Phase::Preparing => Launch::Launching,
+            Phase::Ended { .. } if self.ready() => Launch::Stopped,
+            _ if self.ready() => Launch::Ready,
+            _ => Launch::NotReady,
+        };
+        if matches!(phase, Phase::Running { .. }) {
+            // The play time on the status line.
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        let detail = match &phase {
+            _ if self.close_blocked && phase.busy() => {
+                "The launcher stays open while the game runs: stop the game, or close it in game, first.".into()
             }
-            p.circle_filled(r.center(), 5.0, dot);
-            ui.add_space(6.0);
-            ui.vertical(|ui| {
-                // Clear of the play button; a long reason (a path) is cut
-                // to one line here and shown whole on hover.
-                ui.set_max_width((ui.available_width() - 214.0 - 36.0).max(160.0));
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(status).font(semibold(15.5)).color(TEXT));
-                let detail = match &phase {
-                    _ if self.close_blocked && phase.busy() => {
-                        "The launcher stays open while the game runs: stop the game, or close it in game, first.".into()
-                    }
-                    Phase::Ended { zip: Some(zip), .. } => format!("Logs zipped: {}", zip.display()),
-                    Phase::Failed(e) => e.clone(),
-                    _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),
-                    _ if !self.paths.larp_exe.is_file() => "bin\\larp.exe is missing next to LarpCity.exe.".into(),
-                    _ => format!(
-                        "{}  ·  {}  ·  {}",
-                        short_console(&self.settings.console),
-                        short_controls(&self.settings.controls),
-                        frame_rate_words(&self.settings.frame_rate)
-                    ),
-                };
-                ui.add(egui::Label::new(egui::RichText::new(detail).font(regular(12.5)).color(WEAK)).truncate());
-            });
+            Phase::Ended { zip: Some(zip), .. } => format!("Logs zipped: {}", zip.display()),
+            Phase::Failed(e) => e.clone(),
+            _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),
+            _ if !self.paths.larp_exe.is_file() => "bin\\larp.exe is missing next to LarpCity.exe.".into(),
+            _ => format!(
+                "{}  ·  {}  ·  {}",
+                short_console(&self.settings.console),
+                short_controls(&self.settings.controls),
+                frame_rate_words(&self.settings.frame_rate)
+            ),
+        };
+
+        ui.horizontal_centered(|ui| {
+            // Clear of the play button; a long reason (a path) is cut to one
+            // line here and shown whole on hover.
+            let text_w = (ui.available_width() - 208.0 - 40.0).max(160.0);
+            ui.allocate_ui_with_layout(
+                vec2(text_w, 42.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_min_size(vec2(text_w, 42.0));
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let (r, _) = ui.allocate_exact_size(vec2(8.0, 16.0), Sense::hover());
+                        // The lamp blinks while the game starts, and holds while
+                        // it runs.
+                        let blink = match &phase {
+                            Phase::Preparing => anim::ambient_phase(&ctx, 0.9)
+                                .map_or(1.0, |t| 0.35 + 0.65 * (1.0 - (2.0 * t - 1.0).abs())),
+                            _ => 1.0,
+                        };
+                        widgets::lamp(&p, r.center(), lamp_colour.gamma_multiply(blink));
+                        ui.label(widgets::caps_job(
+                            state,
+                            display_strong(11.0),
+                            lerp_colour(SOFT, lamp_colour, 0.6),
+                        ));
+                        if !status.is_empty() {
+                            ui.label(egui::RichText::new(status).font(semibold(14.0)).color(TEXT));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add_space(18.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(detail).font(regular(12.5)).color(WEAK),
+                            )
+                            .truncate(),
+                        );
+                    });
+                },
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                match &phase {
-                    Phase::Running { .. } => {
-                        if widgets::stop_button(ui).clicked() {
-                            self.game.stop();
-                        }
-                    }
-                    Phase::Preparing => {
+                let clicked = match launch {
+                    Launch::Running => widgets::stop_button(ui).clicked(),
+                    Launch::Launching => {
                         widgets::play_button(ui, &self.grads, PlayState::Starting, true);
+                        false
                     }
-                    _ => {
-                        let ready = self.ready();
-                        let animate = ctx.input(|i| i.focused);
-                        let state = if ready { PlayState::Ready } else { PlayState::NotReady };
-                        if widgets::play_button(ui, &self.grads, state, animate).clicked() {
-                            self.start_game(&ctx);
-                        }
-                        if let Phase::Ended { zip: Some(zip), .. } = &phase {
-                            ui.add_space(6.0);
-                            if widgets::button(ui, Some(Icon::Folder), "Open logs", false, true).clicked() {
-                                run::open(zip.parent().unwrap_or(&self.paths.logs()));
-                            }
-                        }
+                    Launch::Stopped => widgets::launch_button(ui, Launch::Stopped).clicked(),
+                    Launch::Ready => {
+                        widgets::play_button(ui, &self.grads, PlayState::Ready, true).clicked()
+                    }
+                    Launch::NotReady => {
+                        widgets::play_button(ui, &self.grads, PlayState::NotReady, true);
+                        false
+                    }
+                };
+                if clicked {
+                    if launch == Launch::Running {
+                        self.game.stop();
+                    } else {
+                        self.start_game(&ctx);
+                    }
+                }
+                if let Phase::Ended { zip: Some(zip), .. } = &phase {
+                    ui.add_space(4.0);
+                    if widgets::button(ui, Some(Icon::Folder), "Open logs", false, true).clicked() {
+                        run::open(zip.parent().unwrap_or(&self.paths.logs()));
                     }
                 }
             });
         });
     }
 
+    /// The notes at the bottom right: each slides in, stays a while and
+    /// fades. The window draws only while one moves.
     fn paint_toasts(&mut self, ctx: &egui::Context) {
-        let now = ctx.input(|i| i.time);
+        let now = anim::now(ctx);
         self.toasts.retain(|t| now - t.born < TOAST_SECS);
         if self.toasts.is_empty() {
             return;
         }
-        ctx.request_repaint();
+        let enter_secs = anim::secs(ctx, motion::MOVE);
+        let leave_secs = anim::secs(ctx, 0.4).max(0.001);
         let screen = ctx.content_rect();
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("toasts")));
-        let mut y = screen.bottom() - 92.0 - 18.0;
+        let p = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            Id::unique("toasts"),
+        ));
+        let mut y = screen.bottom() - PLAY_BAR - 16.0;
+        let mut next_change = f64::INFINITY;
         for toast in self.toasts.iter().rev() {
             let age = (now - toast.born) as f32;
-            let enter = ease_out(age / 0.32);
-            let leave = ((TOAST_SECS as f32 - age) / 0.4).clamp(0.0, 1.0);
+            let enter = motion::ease_out_expo(motion::progress(age, enter_secs));
+            let leave = ((TOAST_SECS as f32 - age) / leave_secs).clamp(0.0, 1.0);
+            if enter < 1.0 || leave < 1.0 {
+                next_change = 0.0;
+            } else {
+                next_change = next_change.min(TOAST_SECS - f64::from(leave_secs) - f64::from(age));
+            }
             let alpha = enter.min(leave);
-            let galley = p.layout_no_wrap(toast.text.clone(), semibold(13.5), TEXT);
-            let size = vec2(galley.size().x + 64.0, 46.0);
-            let x = screen.right() - 22.0 - size.x + (1.0 - enter) * 40.0;
+            let mut job = egui::text::LayoutJob::single_section(
+                toast.text.clone(),
+                egui::TextFormat::simple(semibold(13.0), TEXT),
+            );
+            job.wrap.max_width = 440.0;
+            let galley = p.layout_job(job);
+            let size = vec2(galley.size().x + 58.0, galley.size().y + 26.0);
+            let x = screen.right() - 20.0 - size.x + (1.0 - enter) * 28.0;
             let rect = Rect::from_min_size(pos2(x, y - size.y), size);
-            shadow(&p, rect, 14.0, 2.0, (120.0 * alpha) as u8);
-            p.rect_filled(rect, 14.0, CARD_HI.gamma_multiply(alpha));
+            p.rect_filled(rect, 3.0, RAISED.gamma_multiply(alpha));
             p.rect_stroke(
                 rect,
-                14.0,
-                Stroke::new(1.0, toast.colour.gamma_multiply(0.45 * alpha)),
+                3.0,
+                Stroke::new(1.0, EDGE.gamma_multiply(alpha)),
                 StrokeKind::Inside,
             );
-            let badge = Rect::from_center_size(rect.left_center() + vec2(24.0, 0.0), vec2(26.0, 26.0));
-            p.rect_filled(badge, 8.0, toast.colour.gamma_multiply(0.18 * alpha));
-            paint_icon(&p, toast.icon, badge.center(), 12.0, toast.colour.gamma_multiply(alpha));
+            p.rect_filled(
+                Rect::from_min_size(rect.min, vec2(2.0, rect.height())),
+                egui::CornerRadius {
+                    nw: 3,
+                    sw: 3,
+                    ne: 0,
+                    se: 0,
+                },
+                toast.colour.gamma_multiply(alpha),
+            );
+            let glyph = pos2(rect.left() + 22.0, rect.top() + 13.0 + 9.0);
+            match toast.icon {
+                Icon::Check | Icon::Cross | Icon::Warn => {
+                    widgets::paint_icon(
+                        &p,
+                        toast.icon,
+                        glyph,
+                        11.0,
+                        toast.colour.gamma_multiply(alpha),
+                    );
+                }
+                _ => widgets::lamp(&p, glyph, toast.colour.gamma_multiply(alpha)),
+            }
             p.galley(
-                pos2(rect.left() + 46.0, rect.center().y - galley.size().y / 2.0),
+                pos2(rect.left() + 38.0, rect.top() + 13.0),
                 galley,
                 TEXT.gamma_multiply(alpha),
             );
-            y -= size.y + 10.0;
+            y -= size.y + 8.0;
+        }
+        if next_change <= 0.0 {
+            ctx.request_repaint();
+        } else if next_change.is_finite() {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(next_change.max(0.0)));
         }
     }
 }
@@ -1103,7 +1305,7 @@ fn pick_folder() -> Option<std::path::PathBuf> {
     None
 }
 
-/// The title bar in the launcher's colours: dark, with the panel's colour on
+/// The title bar in the launcher's colours: dark, with the page's colour on
 /// Windows 11 (Windows 10 takes the dark mode only).
 #[cfg(windows)]
 mod title_bar {
@@ -1119,7 +1321,9 @@ mod title_bar {
     }
 
     pub fn dark(cc: &eframe::CreationContext<'_>) {
-        let Ok(handle) = cc.window_handle() else { return };
+        let Ok(handle) = cc.window_handle() else {
+            return;
+        };
         let RawWindowHandle::Win32(h) = handle.as_raw() else {
             return;
         };
@@ -1137,8 +1341,8 @@ mod title_bar {
             }
         };
         set(DWMWA_USE_IMMERSIVE_DARK_MODE, 1);
-        set(DWMWA_CAPTION_COLOR, rgb(super::PANEL).0);
-        set(DWMWA_BORDER_COLOR, rgb(super::CARD_EDGE).0);
+        set(DWMWA_CAPTION_COLOR, rgb(super::BG).0);
+        set(DWMWA_BORDER_COLOR, rgb(super::EDGE).0);
         set(DWMWA_TEXT_COLOR, rgb(super::TEXT).0);
         set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32);
     }
@@ -1146,87 +1350,17 @@ mod title_bar {
 
 // --------------------------------------------------------------- pieces ---
 
-fn logo(ui: &mut egui::Ui, grads: &Gradients) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
-    let p = ui.painter();
-    // The mark: a rounded tile in the brand gradient with a skyline cut out.
-    let tile = Rect::from_min_size(rect.left_top() + vec2(2.0, 5.0), vec2(48.0, 48.0));
-    glow(p, tile.expand(2.0), 14.0, 18.0, ACCENT.gamma_multiply(0.35));
-    textured(p, tile, 14, &grads.brand, Color32::WHITE);
-    let base = tile.left_bottom() + vec2(9.0, -10.0);
-    for (i, h) in [12.0, 22.0, 16.0, 26.0, 10.0].iter().enumerate() {
-        let x = base.x + i as f32 * 6.2;
-        p.rect_filled(
-            Rect::from_min_max(pos2(x, base.y - h), pos2(x + 4.6, base.y)),
-            1.0,
-            Color32::from_rgba_premultiplied(20, 8, 24, 150),
-        );
-    }
-    p.text(
-        tile.right_center() + vec2(14.0, -9.0),
-        Align2::LEFT_CENTER,
-        "LarpCity",
-        bold(22.0),
-        Color32::WHITE,
-    );
-    let sub = tile.right_center() + vec2(15.0, 13.0);
-    let pill = Rect::from_min_size(sub - vec2(0.0, 8.0), vec2(26.0, 16.0));
-    textured(p, pill, 5, &grads.brand, Color32::WHITE);
-    p.text(pill.center(), Align2::CENTER_CENTER, "V2", bold(10.5), Color32::WHITE);
-    p.text(
-        pill.right_center() + vec2(8.0, 0.0),
-        Align2::LEFT_CENTER,
-        "AMD EDITION",
-        semibold(10.5),
-        SOFT,
-    );
+/// The card's name without its maker's: "Radeon RX 9070 XT".
+fn short_card(name: &str) -> String {
+    short(&name.replace("AMD ", "").replace("NVIDIA ", ""), 24)
 }
 
-/// The card in a chip at the foot of the sidebar.
-fn gpu_chip(ui: &mut egui::Ui, card: &Card, hz: Option<u32>) {
-    let (colour, vendor) = vendor_colour(card);
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, 12.0, Color32::from_rgb(18, 20, 28));
-    p.rect_stroke(rect, 12.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
-    p.rect_filled(
-        Rect::from_min_size(rect.left_top() + vec2(0.0, 12.0), vec2(3.0, rect.height() - 24.0)),
-        2.0,
-        colour,
-    );
-    let badge = Rect::from_min_size(rect.left_top() + vec2(14.0, 13.0), vec2(36.0, 36.0));
-    p.rect_filled(badge, 10.0, colour.gamma_multiply(0.16));
-    paint_icon(p, Icon::Chip, badge.center(), 18.0, colour);
-    p.text(
-        pos2(badge.right() + 10.0, rect.center().y - 9.0),
-        Align2::LEFT_CENTER,
-        short(&card.name.replace("AMD ", "").replace("NVIDIA ", ""), 20),
-        semibold(12.5),
-        TEXT,
-    );
-    let mut line = format!("{vendor} · {} GB", (card.vram_mb + 512) / 1024);
-    if let Some(generation) = card.amd_generation() {
-        line = format!("{generation} · {} GB", (card.vram_mb + 512) / 1024);
-    }
-    if let Some(hz) = hz {
-        line.push_str(&format!(" · {hz} Hz"));
-    }
-    p.text(
-        pos2(badge.right() + 10.0, rect.center().y + 10.0),
-        Align2::LEFT_CENTER,
-        line,
-        regular(11.5),
-        WEAK,
-    );
-    response.on_hover_text(card.summary());
-}
-
-fn vendor_colour(card: &Card) -> (Color32, &'static str) {
+fn vendor_name(card: &Card) -> &'static str {
     match card.vendor {
-        gpu::AMD => (AMD_RED, "AMD"),
-        gpu::NVIDIA => (NVIDIA_GREEN, "NVIDIA"),
-        gpu::INTEL => (INTEL_BLUE, "Intel"),
-        _ => (WEAK, card.vendor_name()),
+        gpu::AMD => "AMD",
+        gpu::NVIDIA => "NVIDIA",
+        gpu::INTEL => "Intel",
+        _ => card.vendor_name(),
     }
 }
 
@@ -1264,15 +1398,22 @@ fn frame_rate_words(rate: &str) -> String {
     }
 }
 
-fn status_line(phase: &Phase) -> (Color32, String) {
+/// The lamp's colour, the state in a word, and the line beside it.
+fn status_line(phase: &Phase) -> (Color32, &'static str, String) {
     match phase {
-        Phase::Idle => (WEAK, "Ready".into()),
-        Phase::Preparing => (WARN, "Starting the game...".into()),
+        Phase::Idle => (WEAK, "Idle", "Ready".into()),
+        Phase::Preparing => (WARN, "Starting", "Starting the game...".into()),
         Phase::Running { pid, since } => {
             let s = since.elapsed().as_secs();
             (
                 GOOD,
-                format!("Playing  ·  {}:{:02}:{:02}  ·  pid {pid}", s / 3600, (s / 60) % 60, s % 60),
+                "Playing",
+                format!(
+                    "{}:{:02}:{:02}  ·  pid {pid}",
+                    s / 3600,
+                    (s / 60) % 60,
+                    s % 60
+                ),
             )
         }
         Phase::Ended {
@@ -1281,25 +1422,29 @@ fn status_line(phase: &Phase) -> (Color32, String) {
             ..
         } => (
             WEAK,
+            "Closed",
             format!("Game closed after {}", fmt::play_time(after.as_secs())),
         ),
         Phase::Ended { code, .. } => (
             BAD,
+            "Error",
             format!(
                 "The game ended with an error ({})",
                 code.map_or("no code".into(), |c| format!("code {c}"))
             ),
         ),
-        Phase::Failed(_) => (BAD, "Could not start".into()),
+        Phase::Failed(_) => (BAD, "Failed", "Could not start".into()),
     }
 }
 
-/// The window's icon: the brand tile with its skyline, 64 x 64.
+/// The window's icon: the level-meter mark in the accent on a near-black
+/// tile, 64 x 64.
 pub fn icon() -> egui::IconData {
     const N: usize = 64;
     let mut rgba = vec![0u8; N * N * 4];
-    let radius = 14.0f32;
-    let heights = [18.0f32, 32.0, 24.0, 40.0, 14.0];
+    let radius = 12.0f32;
+    let bars = [(16.0f32, 22.0f32), (28.0, 36.0), (40.0, 28.0)];
+    let base = 48.0f32;
     for y in 0..N {
         for x in 0..N {
             let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -1311,14 +1456,10 @@ pub fn icon() -> egui::IconData {
             if cover <= 0.0 {
                 continue;
             }
-            let t = (fx * 0.75 + fy * 0.25) / N as f32;
-            let mut c = lerp_colour(ACCENT, ACCENT_2, t);
-            // The skyline, dark against the gradient.
-            let base = N as f32 - 13.0;
-            for (i, h) in heights.iter().enumerate() {
-                let x0 = 12.0 + i as f32 * 8.4;
-                if fx >= x0 && fx < x0 + 6.2 && fy >= base - h && fy < base {
-                    c = lerp_colour(c, Color32::from_rgb(28, 10, 30), 0.62);
+            let mut c = RAISED;
+            for (x0, h) in bars {
+                if fx >= x0 && fx < x0 + 8.0 && fy >= base - h && fy < base {
+                    c = ACCENT;
                 }
             }
             let at = (y * N + x) * 4;
@@ -1329,5 +1470,45 @@ pub fn icon() -> egui::IconData {
         rgba,
         width: N as u32,
         height: N as u32,
+    }
+}
+
+/// What the preview build can be asked for, for screenshots and checks:
+/// `LARPCITY_PREVIEW_PHASE` (preparing, running, ended, failed) shows the
+/// game in that state, and `LARPCITY_PREVIEW_FRAMES` prints a line for
+/// every frame drawn, to count them.
+#[cfg(feature = "preview")]
+mod preview {
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    use crate::run::Phase;
+
+    pub fn frame(ctx: &eframe::egui::Context) {
+        static ON: OnceLock<bool> = OnceLock::new();
+        if *ON.get_or_init(|| std::env::var_os("LARPCITY_PREVIEW_FRAMES").is_some()) {
+            eprintln!("frame {:.3}", ctx.input(|i| i.time));
+        }
+    }
+
+    pub fn phase() -> Option<Phase> {
+        Some(
+            match std::env::var("LARPCITY_PREVIEW_PHASE").ok()?.as_str() {
+                "preparing" => Phase::Preparing,
+                "running" => Phase::Running {
+                    pid: 4242,
+                    since: Instant::now()
+                        .checked_sub(Duration::from_secs(1517))
+                        .unwrap_or_else(Instant::now),
+                },
+                "ended" => Phase::Ended {
+                    code: Some(0),
+                    zip: None,
+                    after: Duration::from_secs(3720),
+                },
+                "failed" => Phase::Failed("larp.exe could not be started (preview)".into()),
+                _ => return None,
+            },
+        )
     }
 }
