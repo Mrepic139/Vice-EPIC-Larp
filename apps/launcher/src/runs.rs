@@ -223,9 +223,13 @@ fn on_word(v: &str) -> Option<String> {
 }
 
 /// An FSR version pin (`LARP_FSR_VERSION`, `LARP_FSR_FG_VERSION`): the version
-/// asked for, as written; none, `default` or `newest` is the runtime's newest.
+/// asked for, an `FSR` or `v` before it passed over as `larp_gpu::ffx::wanted`
+/// does; none, `default`, `newest`, `latest` or `auto` is the runtime's newest.
 fn version_word(v: &str) -> Option<String> {
-    word(v).filter(|w| w != "newest")
+    let w = word(v)?;
+    let w = w.strip_prefix("fsr").map_or(w.as_str(), str::trim_start);
+    let w = w.strip_prefix('v').unwrap_or(w);
+    (!w.is_empty() && !matches!(w, "default" | "newest" | "latest" | "auto")).then(|| w.to_owned())
 }
 
 /// `LARP_EVEN_PACING`: on only as `1` (`larp_gpu::frame`).
@@ -1242,6 +1246,12 @@ mod tests {
         assert_eq!(s.len(), SWITCHES.len());
         assert_eq!(get("fsr_version"), Some("3.1"));
         assert_eq!(get("fsr_fg_version"), Some("newest"));
+        for (asked, kept) in [("FSR 3.1", Some("3.1")), ("v4.0.2", Some("4.0.2")), ("fsr3.1.5", Some("3.1.5"))] {
+            assert_eq!(version_word(asked).as_deref(), kept, "{asked}");
+        }
+        for newest in ["latest", "AUTO", "Newest", "default", " ", "FSR", "v"] {
+            assert_eq!(version_word(newest), None, "{newest}");
+        }
         assert_eq!(get("frame_rate"), Some("120"));
         assert_eq!(get("upscaler"), Some("dlss"));
         assert_eq!(get("upscaler_scale"), Some("ultra performance"));

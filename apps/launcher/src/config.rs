@@ -467,6 +467,15 @@ const KNOWN_KEYS: &[&str] = &[
 const UNKNOWN_KEPT: usize = 200;
 
 impl Settings {
+    /// One of the AMD FSR card's choices is set (not left to F10): the card
+    /// shows then on any card, so that a choice made with a Radeon in can be
+    /// put back after the card is changed.
+    pub fn amd_fsr_set(&self) -> bool {
+        [&self.fsr_version, &self.fsr_fg_version, &self.fsr_fg_pacing, &self.fg_async]
+            .iter()
+            .any(|v| !v.is_empty())
+    }
+
     /// Reads `launcher.ini`'s text; unknown keys and values are skipped, so
     /// a newer or hand-edited file still loads.
     pub fn parse(text: &str) -> Self {
@@ -1245,6 +1254,16 @@ mod tests {
         assert_eq!(Settings::parse(&s.to_ini()), s);
         assert_eq!(s.window_rect(), Some([120.0, 80.0, 1180.0, 780.0]));
         assert_eq!(Settings::parse(""), Settings::default());
+        // The AMD FSR card shows on another card only while one of its choices is set.
+        assert!(!Settings::default().amd_fsr_set());
+        for set in [
+            Settings { fsr_version: "3.1".into(), ..Settings::default() },
+            Settings { fsr_fg_version: "default".into(), ..Settings::default() },
+            Settings { fsr_fg_pacing: "1".into(), ..Settings::default() },
+            Settings { fg_async: "0".into(), ..Settings::default() },
+        ] {
+            assert!(set.amd_fsr_set());
+        }
     }
 
     #[test]

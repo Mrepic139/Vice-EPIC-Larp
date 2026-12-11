@@ -481,6 +481,15 @@ fn match_first_value(o: &Start, raw: &str) -> Option<usize> {
             "mnk" | "kbm" | "keyboard" => find("keys"),
             _ => None,
         },
+        // As `larp_gpu::ffx::wanted` / `pick` read a pin: an `FSR` or `v` before the number
+        // is passed over and a version names its first parts, so `3` and `3.1.5` are 3.1.
+        // Anything else (the runtime's own words, `4`, a version the card does not offer)
+        // runs the newest the runtime offers.
+        "fsr_version" | "fsr_fg_version" => {
+            let want = lower.strip_prefix("fsr").map_or(lower.as_str(), str::trim_start);
+            let want = want.strip_prefix('v').unwrap_or(want);
+            if want == "3" || want == "3.1" || want.starts_with("3.1.") { find("3.1") } else { find("newest") }
+        }
         "panel_scale" | "panel_opacity" => find(lower.trim_end_matches('%').trim()),
         "panel_corner" => find(&lower.replace('_', "-")),
         "sensitivity" => {
@@ -1323,6 +1332,20 @@ mod tests {
         assert_eq!(val("panel_corner", "top_right"), Some("top-right"));
         assert_eq!(val("sensitivity", "1.0"), Some("1"));
         assert_eq!(val("stream_budget", "4000"), Some("4000"));
+
+        // The FSR version rows show what the runtime runs for the launcher's words and pins.
+        for key in ["fsr_version", "fsr_fg_version"] {
+            for newest in ["default", "Newest", "latest", "AUTO", "4", "4.0.2", "FSR 4", "v4.1"] {
+                assert_eq!(val(key, newest), Some("newest"), "{key} {newest}");
+            }
+            for older in ["3", "3.1", "3.1.5", "FSR 3.1", "v3.1.6", "fsr3.1"] {
+                assert_eq!(val(key, older), Some("3.1"), "{key} {older}");
+            }
+            // (No version the card offers: the runtime takes its newest.)
+            for unknown in ["3.10", "2.2", "fast"] {
+                assert_eq!(val(key, unknown), Some("newest"), "{key} {unknown}");
+            }
+        }
 
         // AMD's frame generation swap chain and the compute queue of its own: off (first),
         // on, as `larp_gpu::fsrfg::Switch` reads them.

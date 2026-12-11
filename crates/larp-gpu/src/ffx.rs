@@ -378,22 +378,37 @@ pub fn pick(offered: &[(u64, String)], asked: &str) -> Option<(u64, String)> {
 }
 
 /// The versions to make a context with, tried in order until one answers:
-/// the pinned one, the runtime's own pick (`None`: the newest it offers, first
-/// in its list), then each older version it offers, each once. A card whose
-/// newest refuses (an FSR 4 model the driver cannot make) then runs an older
-/// one instead of leaving the title's output unwritten.
+/// the pinned one, then each older version it offers (newest first, each
+/// once), and only then the runtime's own pick (`None`: the newest it offers,
+/// first in its list) and the rest newer than the pin. Without a pin: the
+/// runtime's pick, then each older one. A card whose newest refuses (an FSR 4
+/// model the driver cannot make) then runs an older one instead of leaving the
+/// title's output unwritten, and a pin of an older version (3.1) stays as
+/// near it as the card lets before anything newer is tried.
 pub fn ladder(offered: &[(u64, String)], pinned: Option<u64>) -> Vec<Option<u64>> {
     let newest = offered.first().map(|(id, _)| *id);
-    let mut rungs = Vec::with_capacity(offered.len() + 1);
+    let mut rungs: Vec<Option<u64>> = Vec::with_capacity(offered.len() + 1);
+    let push = |rung: Option<u64>, rungs: &mut Vec<Option<u64>>| {
+        if !rungs.contains(&rung) {
+            rungs.push(rung);
+        }
+    };
     if let Some(pin) = pinned {
-        rungs.push(Some(pin));
+        push(Some(pin), &mut rungs);
+        // Those after it in the list (newest first) are older. (A pin it does
+        // not list has none: `pick` takes only listed ones.)
+        if let Some(at) = offered.iter().position(|(id, _)| *id == pin) {
+            for (id, _) in offered.iter().skip(at + 1) {
+                push(Some(*id), &mut rungs);
+            }
+        }
     }
     if pinned.is_none() || pinned != newest {
-        rungs.push(None);
+        push(None, &mut rungs);
     }
     for (id, _) in offered.iter().skip(1) {
-        if Some(*id) != pinned && !rungs.contains(&Some(*id)) {
-            rungs.push(Some(*id));
+        if Some(*id) != pinned {
+            push(Some(*id), &mut rungs);
         }
     }
     rungs
@@ -624,12 +639,17 @@ mod version_tests {
     }
 
     #[test]
-    fn the_ladder_tries_the_pin_then_the_newest_then_each_older_once() {
+    fn the_ladder_tries_the_pin_then_each_older_then_the_newest_once() {
         let o = offered();
         assert_eq!(ladder(&o, None), [None, Some(0x31), Some(0x23)]);
-        assert_eq!(ladder(&o, Some(0x31)), [Some(0x31), None, Some(0x23)]);
+        // A refused 3.1 pin tries the older 2.3 before the newest, FSR 4.
+        assert_eq!(ladder(&o, Some(0x31)), [Some(0x31), Some(0x23), None]);
+        // The oldest pinned: nothing older, then the newest and the rest.
+        assert_eq!(ladder(&o, Some(0x23)), [Some(0x23), None, Some(0x31)]);
         // A pin of the newest is the runtime's own pick: not tried twice.
         assert_eq!(ladder(&o, Some(0x40)), [Some(0x40), Some(0x31), Some(0x23)]);
+        // A pin the list lacks: then the runtime's pick and the rest.
+        assert_eq!(ladder(&o, Some(0x99)), [Some(0x99), None, Some(0x31), Some(0x23)]);
         // DittoSR lists no versions: its one pick.
         assert_eq!(ladder(&[], None), [None]);
         assert_eq!(ladder(&[(0x31, "3.1.6".into())], None), [None]);

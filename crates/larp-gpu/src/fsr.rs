@@ -179,10 +179,28 @@ static RUNNING: [Mutex<Option<String>>; 2] = [const { Mutex::new(None) }; 2];
 /// with an older one ([`ffx::ladder`]); `None` when it took the first asked.
 static FELL_BACK: [Mutex<Option<String>>; 2] = [const { Mutex::new(None) }; 2];
 
-/// The version the last context could not be made in, when it runs an older
-/// one instead: the card's newest (or the pinned one) refused.
+/// The last context asked for was not made: its dispatches record nothing.
+static REFUSED_LAST: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+
+/// The version the last context could not be made in: the card's newest (or
+/// the pinned one) refused, when it runs an older one instead or, with
+/// [`refused_last`], none.
 pub fn fell_back(library: ffx::Library) -> Option<String> {
     FELL_BACK[library as usize].lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The last context the title asked for was not made, in any version: its
+/// dispatches record nothing.
+pub fn refused_last(library: ffx::Library) -> bool {
+    REFUSED_LAST[library as usize].load(Relaxed)
+}
+
+/// Records what the last creation made: whether a context was, the version
+/// that runs (as the runtime names it), and the first refused on the way.
+fn record_made(library: ffx::Library, made: bool, running: Option<String>, first_refused: Option<String>) {
+    REFUSED_LAST[library as usize].store(!made, Relaxed);
+    *FELL_BACK[library as usize].lock().unwrap_or_else(|e| e.into_inner()) = first_refused;
+    *RUNNING[library as usize].lock().unwrap_or_else(|e| e.into_inner()) = running;
 }
 
 /// The version `LARP_FSR_VERSION` pins (`4`, `3.1`, `3.1.6`: [`ffx::pick`]), if
@@ -219,8 +237,12 @@ fn pinned_version(library: ffx::Library) -> Option<(u64, String)> {
 }
 
 /// The version that answers: the one the last context made runs, else the
-/// newest the runtime offers (the one it picks).
+/// newest the runtime offers (the one it picks); none when the last context
+/// was refused in every version ([`refused_last`]).
 pub fn version(library: ffx::Library) -> Option<String> {
+    if refused_last(library) {
+        return None;
+    }
     let running = RUNNING[library as usize].lock().unwrap_or_else(|e| e.into_inner()).clone();
     running.or_else(|| {
         if ready(library) { ffx::versions(library, ffx::CREATE_UPSCALE).into_iter().next().map(|v| v.1) } else { None }
@@ -328,7 +350,10 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         );
         (Context { runtime: None }, if result == ffx::OK { ffx::ERROR } else { result })
     };
-    let Some(api) = ffx::api(library) else { return refused("no FidelityFX runtime", ffx::ERROR) };
+    let Some(api) = ffx::api(library) else {
+        record_made(library, false, None, None);
+        return refused("no FidelityFX runtime", ffx::ERROR);
+    };
     let version = title_version(desc);
     let flags = if library == ffx::Library::Amd && without_auto_exposure() { title.flags & !AUTO_EXPOSURE } else { title.flags };
     // The versions to try, in order ([`ffx::ladder`]): the pinned one, the runtime's own
@@ -375,6 +400,7 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
     for &rung in &rungs {
         let Some((result, context)) = attempt(rung) else {
             memory("right after the upscaler's FidelityFX context is made");
+            record_made(library, false, None, refusals.into_iter().next().map(|(v, _)| v));
             return refused("no host device", ffx::ERROR);
         };
         if result == ffx::OK && !context.is_null() {
@@ -391,6 +417,8 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
     let Some(mut context) = made else {
         let tried = refusals.iter().map(|(v, r)| format!("{v}: {r}")).collect::<Vec<_>>().join(", ");
         let last = refusals.last().map_or(ffx::ERROR, |(_, r)| *r);
+        // (F10 then says which version could not be made, not an earlier context's.)
+        record_made(library, false, None, refusals.into_iter().next().map(|(v, _)| v));
         return refused(&format!("the runtime refused it in every version it offers ({tried})"), last);
     };
     CREATED.fetch_add(1, Relaxed);
@@ -417,8 +445,7 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
             "{name}: the upscaler runs an older version: {first} could not be made on this card"
         );
     }
-    *FELL_BACK[library as usize].lock().unwrap_or_else(|e| e.into_inner()) = refusals.into_iter().next().map(|(v, _)| v);
-    *RUNNING[library as usize].lock().unwrap_or_else(|e| e.into_inner()) = running;
+    record_made(library, true, running, refusals.into_iter().next().map(|(v, _)| v));
     (Context { runtime: Some(Arc::new(Runtime { library, context: Mutex::new(context) })) }, ffx::OK)
 }
 

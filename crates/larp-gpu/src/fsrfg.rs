@@ -326,12 +326,12 @@ pub(crate) fn proxy_wanted(amd_card: bool, on_wine: bool, fsr_chosen: bool) -> b
 /// so that the two match; else none: the runtime's own pick, its newest
 /// (4.0.0 where the driver has it, which Driver-Assisted Frame Pacing
 /// takes; a 3.1.6 or later one the driver may raise to it).
-fn swap_chain_pick<'a>(offered: &'a [(u64, String)], fg_asked: Option<&str>) -> Option<&'a (u64, String)> {
+fn swap_chain_pick(offered: &[(u64, String)], fg_asked: Option<&str>) -> Option<(u64, String)> {
     // (`newest`, `default`: none; `FSR 3.1` is `3.1`, [`ffx::wanted`].)
     let asked = ffx::wanted(fg_asked?)?;
     let line = asked.split('.').take(2).collect::<Vec<_>>().join(".");
-    let dotted = format!("{line}.");
-    offered.iter().find(|(_, name)| *name == line || name.starts_with(&dotted))
+    // The line's first (newest) swap chain, matched as any pin is ([`ffx::pick`]).
+    ffx::pick(offered, &line)
 }
 
 /// The FSR input size and the scene's rectangle in it: the picture's own
@@ -445,7 +445,7 @@ pub(crate) fn wrap(swap_chain: IDXGISwapChain3, queue: &ID3D12CommandQueue) -> R
     let pick = swap_chain_pick(&offered, std::env::var("LARP_FSR_FG_VERSION").ok().as_deref());
     tracing::info!(
         offered = ?offered.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>(),
-        picked = pick.map_or("the runtime's", |(_, name)| name.as_str()),
+        picked = pick.as_ref().map_or("the runtime's", |(_, name)| name.as_str()),
         "FSR frame generation: AMD's swap chain versions"
     );
     // The layer's only reference goes in; the runtime releases it, and on
@@ -454,7 +454,7 @@ pub(crate) fn wrap(swap_chain: IDXGISwapChain3, queue: &ID3D12CommandQueue) -> R
     let mut version = SwapChainVersion { header: Header::new(ffx::CREATE_FGSWAPCHAIN_VERSION_DX12), version: SWAP_CHAIN_VERSION };
     let mut override_version = OverrideVersion {
         header: Header { kind: ffx::OVERRIDE_VERSION, next: &mut version.header },
-        id: pick.map_or(0, |(id, _)| *id),
+        id: pick.as_ref().map_or(0, |(id, _)| *id),
     };
     let chained: *mut Header = if pick.is_some() { &mut override_version.header } else { &mut version.header };
     let mut desc = WrapDx12 {

@@ -79,8 +79,17 @@ impl App {
     /// The Graphics page's AMD FSR card (AMD cards only): the FSR versions
     /// and AMD's frame generation switches, each "F10 menu decides" until
     /// picked here. Every switch is one `larp.exe` already reads.
-    fn amd_fsr_card(&mut self, ui: &mut egui::Ui, rdna4: bool) {
+    fn amd_fsr_card(&mut self, ui: &mut egui::Ui, rdna4: bool, amd: bool) {
         card(ui, Icon::Spark, "AMD FSR", |ui| {
+            // (Shown on another card only while one is set, so it can be put back.)
+            if !amd {
+                ui.label(
+                    RichText::new("Set while a Radeon was in. \"F10 menu decides\" on each puts it back.")
+                        .size(12.0)
+                        .color(WEAK),
+                );
+                ui.add_space(4.0);
+            }
             setting(
                 ui,
                 "FSR version",
@@ -1263,18 +1272,21 @@ impl App {
                 &self.settings.upscaler,
             ) {
                 ui.add_space(6.0);
-                callout(
-                    ui,
-                    Icon::Info,
-                    ACCENT,
+                // (Left automatic here, F10's own choice goes, which may be MVFG.)
+                let text = if self.settings.frame_generator.is_empty() {
+                    "Left automatic here and in F10, FSR and DittoSR make one picture between two of \
+                     the game's (2x), so this runs at 2x. For 3x to 6x pick MVFG as the frame \
+                     generator: it runs on any card."
+                } else {
                     "FSR and DittoSR make one picture between two of the game's (2x), so this runs at \
-                     2x. For 3x to 6x pick MVFG as the frame generator: it runs on any card.",
-                );
+                     2x. For 3x to 6x pick MVFG as the frame generator: it runs on any card."
+                };
+                callout(ui, Icon::Info, ACCENT, text);
             }
         });
 
-        if amd {
-            self.amd_fsr_card(ui, rdna4);
+        if amd || self.settings.amd_fsr_set() {
+            self.amd_fsr_card(ui, rdna4, amd);
         }
 
         card(ui, Icon::Bolt, "Start-up", |ui| {

@@ -183,7 +183,8 @@ pub fn checks(f: &Facts) -> Vec<Check> {
 
     let fsr_dir = f.fsr_dir.display();
     match (f.fsr_found, f.fsr_picked, f.amd) {
-        (true, _, _) if f.fsr_other => add(
+        // (Only where FSR is picked or the card is a Radeon is the checked set worth a fetch.)
+        (true, picked, amd) if f.fsr_other && (picked || amd) => add(
             Level::Note,
             "AMD FSR",
             format!(
@@ -192,6 +193,12 @@ pub fn checks(f: &Facts) -> Vec<Check> {
                  set in and keeps these in a previous-<date> folder there."
             ),
             Some(Fetch::Fsr),
+        ),
+        (true, _, _) if f.fsr_other => add(
+            Level::Ok,
+            "AMD FSR",
+            format!("FidelityFX files in {fsr_dir} (another set than AMD's signed SDK {FSR_SDK})."),
+            None,
         ),
         (true, _, _) => add(
             Level::Ok,
@@ -608,7 +615,8 @@ Write-Output "Installed Agility SDK $version in $To. Its licence is microsoft-d3
 /// downloaded and checked before any is moved in, so a download cut short
 /// never leaves the loader without the rest ([`FSR_FILES`]). Files already
 /// there that are not the checked ones are kept in `previous-<date>\`
-/// first, never deleted; if moving the new ones in fails, they go back.
+/// first, never deleted; if moving the new ones in fails, the ones moved in
+/// come out and every kept one goes back, so no mixed set is left.
 const FSR_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$To)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -637,6 +645,7 @@ try {
     }
     $keep = Join-Path $To ('previous-' + (Get-Date -Format 'yyyy-MM-dd-HHmmss'))
     $kept = @()
+    $placed = @()
     try {
         foreach ($name in $staged.Keys) {
             $dest = Join-Path $To $name
@@ -649,13 +658,19 @@ try {
         foreach ($name in $staged.Keys) {
             $dest = Join-Path $To $name
             Move-Item -LiteralPath $staged[$name] -Destination $dest -Force
+            $placed += $name
             $len = (Get-Item -LiteralPath $dest).Length; $size = if ($len -lt 1MB) { "{0:N0} KB" -f ($len / 1KB) } else { "{0:N1} MB" -f ($len / 1MB) }; Write-Output ("  {0}  {1} (checked)" -f $name, $size)
         }
     } catch {
+        # All as it was, never half one set and half the other: the new files out
+        # (fetched again at the next try), then every kept one back.
+        foreach ($name in $placed) { Remove-Item -LiteralPath (Join-Path $To $name) -Force -ErrorAction SilentlyContinue }
         foreach ($name in $kept) {
             $dest = Join-Path $To $name
             if (-not (Test-Path -LiteralPath $dest)) { Move-Item -LiteralPath (Join-Path $keep $name) -Destination $dest }
         }
+        # (The keep folder goes only if all went back: a folder delete that is not recursive.)
+        if ($kept.Count -gt 0) { try { [IO.Directory]::Delete($keep) } catch { } }
         throw
     }
     if ($kept.Count -gt 0) { Write-Output "  The files there before are kept in $keep" }
@@ -1192,6 +1207,17 @@ mod tests {
         assert!(note.text.contains("previous-"), "{}", note.text);
         // The first start fetches only what is missing: these stay.
         assert!(crate::firstrun::missing(&c).is_empty(), "{c:?}");
+        // Neither picked nor a Radeon: no 90 MB fetch is offered for them.
+        for (picked, amd) in [(true, false), (false, true), (false, false)] {
+            let f = Facts { fsr_other: true, fsr_picked: picked, amd, ..facts() };
+            let c = checks(&f).into_iter().find(|c| c.title == "AMD FSR").unwrap();
+            if picked || amd {
+                assert_eq!((c.level, c.fetch), (Level::Note, Some(Fetch::Fsr)), "{picked} {amd}");
+            } else {
+                assert_eq!((c.level, c.fetch), (Level::Ok, None));
+                assert!(!c.text.contains("(checked)"), "{}", c.text);
+            }
+        }
     }
 
     #[test]
@@ -1236,6 +1262,10 @@ mod tests {
         let back = pos("Move-Item -LiteralPath (Join-Path $keep $name) -Destination $dest");
         assert!(pos("$h -ne $files[$name]") < keep && keep < swap && swap < back);
         assert!(!FSR_PS1.contains("Remove-Item -LiteralPath $dest"));
+        // A failed swap leaves no mixed set: the new files moved in come out before the kept go back.
+        let out = pos("foreach ($name in $placed) { Remove-Item -LiteralPath (Join-Path $To $name)");
+        assert!(pos("$placed += $name") > swap && swap < out && out < back);
+        assert!(!FSR_PS1.contains("Delete($keep, $true)"), "the keep folder is never deleted with what is in it");
     }
 
     #[test]
