@@ -537,7 +537,7 @@ impl App {
                 // The button says "Copied" in place.
                 ctx.copy_text(url);
             }
-            Do::Switch(_, _) if self.update_holds_mods(ctx) => {}
+            Do::Switch(_, _) if self.mods_held(ctx) => {}
             Do::Switch(v, on) => {
                 let mut failed = None;
                 for f in lib::files_of(v, &self.mods) {
@@ -561,6 +561,8 @@ impl App {
                     ),
                 }
             }
+            // A mod added mid-hunt would stop its next round.
+            Do::Install(_) if self.hunt_going() && self.mods_held(ctx) => {}
             Do::Install(v) => match v.source {
                 Source::Fetch(f) => {
                     let to = self.mods_folder();

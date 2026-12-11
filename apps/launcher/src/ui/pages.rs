@@ -386,6 +386,7 @@ impl App {
                     }));
                 }
             }
+            self.hunt_mods_row(ui, on);
         });
 
         // Apply the chosen action outside the card's borrow of `self`.
@@ -394,7 +395,7 @@ impl App {
             self.go(super::Page::Mods, &ctx);
         }
         if let Some((i, en)) = toggle_mod
-            && !self.update_holds_mods(ui.ctx())
+            && !self.mods_held(ui.ctx())
         {
             if let Some(m) = self.mods.get(i) {
                 let _ = crate::modman::set_enabled(m, en);
@@ -408,13 +409,13 @@ impl App {
             let dir = self.mods_folder();
             Self::open_folder(&dir);
         }
-        if get_kerosene {
+        if get_kerosene && !self.mods_held(ui.ctx()) {
             let to = self.mods_folder();
             self.tool.spawn("Get Kerosene", self.wake.clone(), move || {
                 ready::fetch(ready::Fetch::Kerosene, &to)
             });
         }
-        if add_gg {
+        if add_gg && !self.mods_held(ui.ctx()) {
             let ctx = ui.ctx().clone();
             match modman::add_copy(&extras_src, &self.mods_folder()) {
                 Ok(_) => self.toast(&ctx, Icon::Check, GOOD, "GG Extras added to mods\\"),
@@ -489,6 +490,7 @@ impl App {
 
     pub(super) fn play_page(&mut self, ui: &mut egui::Ui) {
         self.savefind_banner(ui);
+        self.hunt_notice(ui);
         self.ended_notice(ui);
         self.autopilot_notice(ui);
         self.hero(ui);

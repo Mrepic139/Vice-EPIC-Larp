@@ -514,28 +514,28 @@ impl Saved {
             match key {
                 "version" => version = Some(value.to_owned()),
                 "round" => {
-                    round = Some(value.parse::<u32>().ok().filter(|r| *r >= 1).ok_or_else(|| bad("a round from 1"))?);
+                    round = Some(value.parse::<u32>().ok().filter(|r| *r >= 1).ok_or_else(|| bad("the round is not a number from 1"))?);
                 }
-                "step" => step = Some(parse_step(value).ok_or_else(|| bad("an unknown step"))?),
+                "step" => step = Some(parse_step(value).ok_or_else(|| bad("the step is not one the launcher writes"))?),
                 "mine" | "suspect" => {
-                    let name = mod_name(value).ok_or_else(|| bad("not a mod's name"))?;
+                    let name = mod_name(value).ok_or_else(|| bad("not a mod's file name"))?;
                     let list = if key == "mine" { &mut mine } else { &mut suspects };
                     if has(list, &name) {
-                        return Err(bad("a mod twice"));
+                        return Err(bad("a mod listed twice"));
                     }
                     list.push(name);
                 }
                 "need" => {
                     let (a, b) = value.split_once('>').ok_or_else(|| bad("a need without >"))?;
                     let (Some(a), Some(b)) = (mod_name(a.trim()), mod_name(b.trim())) else {
-                        return Err(bad("not a mod's name"));
+                        return Err(bad("not a mod's file name"));
                     };
                     needs.push((a, b));
                 }
                 "renamed" => {
-                    let (folder, name) = value.split_once(':').ok_or_else(|| bad("a file without its folder"))?;
-                    let folder = folder.parse::<usize>().ok().filter(|f| *f < folders).ok_or_else(|| bad("an unknown folder"))?;
-                    let name = mod_name(name).ok_or_else(|| bad("not a mod's name"))?;
+                    let (folder, name) = value.split_once(':').ok_or_else(|| bad("a renamed file without its folder"))?;
+                    let folder = folder.parse::<usize>().ok().filter(|f| *f < folders).ok_or_else(|| bad("a folder number the launcher does not have"))?;
+                    let name = mod_name(name).ok_or_else(|| bad("not a mod's file name"))?;
                     renamed.push((folder, name));
                 }
                 _ => return Err(bad(&format!("unknown key {key}"))),
@@ -707,7 +707,7 @@ pub fn put_back(dirs: &[PathBuf], renamed: &[Renamed]) -> (Vec<Renamed>, Vec<Str
 /// already turned off go back on and the round does not start. Err: the
 /// hunt as it is then (files that could not go back stay in its notes),
 /// and why, in words.
-pub fn begin_round(file: &Path, dirs: &[PathBuf], saved: &Saved) -> Result<Saved, (Saved, String)> {
+pub fn begin_round(file: &Path, dirs: &[PathBuf], saved: &Saved) -> Result<Saved, (Box<Saved>, String)> {
     begin_round_with(file, dirs, saved, modman::set_enabled)
 }
 
@@ -718,10 +718,10 @@ fn begin_round_with(
     dirs: &[PathBuf],
     saved: &Saved,
     mut switch: impl FnMut(&ModEntry, bool) -> std::io::Result<PathBuf>,
-) -> Result<Saved, (Saved, String)> {
+) -> Result<Saved, (Box<Saved>, String)> {
     let mut idle = saved.clone();
     let Step::Ready(h) = idle.hunt.step else {
-        return Err((idle, "No round is due.".into()));
+        return Err((Box::new(idle), "No round is due.".into()));
     };
     // Files an earlier round could not put back go first.
     if !idle.renamed.is_empty() {
@@ -729,12 +729,12 @@ fn begin_round_with(
         idle.renamed = still;
         let _ = save(file, &idle);
         if !idle.renamed.is_empty() {
-            return Err((idle, problems.join(" ")));
+            return Err((Box::new(idle), problems.join(" ")));
         }
     }
     if !same_set(&on_now(dirs), &idle.hunt.mine) {
         return Err((
-            idle,
+            Box::new(idle),
             "Your mods changed since the hunt began, so it cannot go on: stop the hunt, and start it again if you like."
                 .into(),
         ));
@@ -744,7 +744,7 @@ fn begin_round_with(
         let to = m.path.with_file_name(modman::disabled_name(&m.display));
         if exists(&to) {
             return Err((
-                idle,
+                Box::new(idle),
                 format!(
                     "{} is in {} both on and off: remove the copy you do not want, then start the round again. No mod was turned off.",
                     m.display,
@@ -757,7 +757,7 @@ fn begin_round_with(
     running.hunt.start();
     running.renamed = off.iter().map(|(i, m)| (*i, m.display.clone())).collect();
     if let Err(e) = save(file, &running) {
-        return Err((idle, format!("The hunt's notes could not be written ({e}), so no mod was turned off.")));
+        return Err((Box::new(idle), format!("The hunt's notes could not be written ({e}), so no mod was turned off.")));
     }
     for (n, (_, m)) in off.iter().enumerate() {
         if let Err(e) = switch(m, false) {
@@ -777,7 +777,7 @@ fn begin_round_with(
             if let Err(e) = save(file, &back) {
                 why.push_str(&format!(" The hunt's notes could not be written ({e})."));
             }
-            return Err((back, why));
+            return Err((Box::new(back), why));
         }
     }
     Ok(running)
@@ -808,14 +808,14 @@ pub fn answer(file: &Path, saved: &Saved, answer: Answer) -> (Saved, Option<Stri
 /// its notes go. Ok: what went wrong that leaves nothing to try again
 /// (a file gone). Err: files still off (the notes keep them, and the next
 /// start tries again), and what went wrong.
-pub fn finish(file: &Path, dirs: &[PathBuf], saved: &Saved) -> Result<Vec<String>, (Saved, Vec<String>)> {
+pub fn finish(file: &Path, dirs: &[PathBuf], saved: &Saved) -> Result<Vec<String>, (Box<Saved>, Vec<String>)> {
     let (still, mut problems) = put_back(dirs, &saved.renamed);
     if !still.is_empty() {
         let next = Saved { hunt: saved.hunt.clone(), renamed: still };
         if let Err(e) = save(file, &next) {
             problems.push(format!("The hunt's notes could not be written ({e})."));
         }
-        return Err((next, problems));
+        return Err((Box::new(next), problems));
     }
     if let Err(e) = clear(file) {
         problems.push(format!("The hunt's notes ({}) could not be removed ({e}).", file.display()));
@@ -1401,7 +1401,7 @@ mod tests {
                 panic!("refused");
             };
             assert!(why.contains("nocrashcam.asi") && why.contains("No mod was turned off"), "{why}");
-            assert_eq!(back, saved);
+            assert_eq!(*back, saved);
             assert_eq!(larp.snapshot(), before);
         }
     }
@@ -1425,7 +1425,7 @@ mod tests {
         let Err((back, why)) = result else { panic!("refused") };
         assert_eq!(n, 3);
         assert!(why.contains("nocrashcam.asi") && why.contains("Every mod is as it was"), "{why}");
-        assert_eq!(back, saved);
+        assert_eq!(*back, saved);
         // The notes say no round runs and nothing is off.
         assert_eq!(Saved::parse(&std::fs::read_to_string(larp.file()).unwrap(), 2), Ok(saved.clone()));
         let mut want = before.clone();
@@ -1507,7 +1507,7 @@ mod tests {
             panic!("damaged");
         };
         assert_eq!(kept.unwrap(), larp.root.join("mod-hunt.ini.bad2"));
-        assert_eq!(std::fs::read_to_string(&kept_first(&larp)).unwrap(), text);
+        assert_eq!(std::fs::read_to_string(kept_first(&larp)).unwrap(), text);
     }
 
     fn kept_first(larp: &Larp) -> PathBuf {

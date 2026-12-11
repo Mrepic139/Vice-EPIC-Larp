@@ -92,7 +92,7 @@ impl App {
             self.save_profiles(ui.ctx());
         }
         if let Some(p) = apply
-            && !self.update_holds_mods(ui.ctx())
+            && !self.mods_held(ui.ctx())
         {
             // Read the folders again: a mod may have been added since.
             self.refresh_mods();

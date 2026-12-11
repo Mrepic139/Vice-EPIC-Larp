@@ -11,6 +11,7 @@ mod language;
 mod modlib;
 mod discordcard;
 mod holdrow;
+mod hunt;
 mod pages;
 mod phonemap;
 mod potato;
@@ -220,6 +221,8 @@ pub struct App {
     whatsnew: whatsnew::WhatsNewView,
     /// The Updates card and the updater's threads (`updates`).
     updates: updates::UpdatesView,
+    /// The mod hunt (`hunt`): finding the mod that crashes the game.
+    hunt: hunt::HuntView,
 }
 
 struct Moving {
@@ -373,6 +376,7 @@ impl App {
             autopilot: autopilot::AutopilotView::default(),
             whatsnew: whatsnew::WhatsNewView::default(),
             updates: updates::UpdatesView::default(),
+            hunt: hunt::HuntView::default(),
         };
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),
@@ -413,6 +417,8 @@ impl App {
         app.count_cache();
         // Older copies of the cache Autopilot was deleting when it closed.
         app.autopilot_at_start();
+        // A mod hunt going, and the mods of a round cut short put back.
+        app.hunt_at_start();
         app.read_card_times();
         // The mod library's copy, asked for again when it is a day old.
         app.modlib_at_start();
@@ -1027,6 +1033,7 @@ impl App {
             let timed = std::mem::take(&mut self.settings.card_times);
             self.read_card_times();
             self.autopilot_after_run(ctx, &phase, played, figures.is_some(), &autopilot_switches);
+            self.hunt_offer_after(&phase);
             match &phase {
                 Phase::Ended { code: Some(0), .. } if timed => self.toast(
                     ctx,
@@ -1060,7 +1067,7 @@ impl App {
             match self.run_kind {
                 RunKind::Normal => {}
                 RunKind::Safe => self.safe_run_ended(ctx, &phase),
-                RunKind::Hunt => {}
+                RunKind::Hunt => self.hunt_round_ended(ctx, &phase),
             }
         }
         if running {
@@ -1597,6 +1604,9 @@ impl App {
             // The play time on the status line.
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
+        let hunt_words = self
+            .hunt_round_words()
+            .filter(|_| phase.busy() && self.run_kind == RunKind::Hunt);
         let detail = match &phase {
             _ if self.close_blocked && phase.busy() => {
                 "The launcher stays open while the game runs: stop the game, or close it in game, first.".into()
@@ -1604,6 +1614,7 @@ impl App {
             _ if phase.busy() && self.run_kind == RunKind::Safe => {
                 "This start only: every mod off, plain graphics, 60 fps cap. Nothing is saved.".into()
             }
+            _ if hunt_words.is_some() => hunt_words.unwrap_or_default(),
             Phase::Ended { zip: Some(zip), .. } => format!("Logs zipped: {}", zip.display()),
             Phase::Failed(e) => e.clone(),
             Phase::Ended { .. } if self.run_kind == RunKind::Safe => {
@@ -2015,7 +2026,8 @@ pub fn icon() -> egui::IconData {
 /// (mods, runs, graphics, controls, tools, about), and
 /// `LARPCITY_PREVIEW_MODLIB` is a mod library cache to show in place of
 /// `modlib.tsv` (the preview never asks GitHub). `LARPCITY_PREVIEW_SAFE`
-/// shows a safe-mode start (`safe`).
+/// shows a safe-mode start (`safe`), and `LARPCITY_PREVIEW_HUNT` the mod
+/// hunt in one of its states (`hunt::preview`).
 #[cfg(feature = "preview")]
 mod preview {
     use std::sync::OnceLock;
