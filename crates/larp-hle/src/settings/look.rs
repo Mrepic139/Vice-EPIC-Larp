@@ -118,7 +118,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         "look.tab.upscaling",
         &[
             ("look.section.upscaler", &["upscaler", "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
-            ("look.section.detail", &["taa", "texture_detail", "ray_tracing", "+graphics_preset", "+ultra_preset"]),
+            ("look.section.detail", &["taa", "texture_detail", "ray_tracing", "+graphics_preset", "+ultra_preset", "+potato_preset"]),
         ],
     ),
     (
@@ -2014,6 +2014,7 @@ fn start_live(key: &str) -> bool {
         "display_mode"
             | "graphics_preset"
             | "ultra_preset"
+            | "potato_preset"
             | "ds_trigger_strength"
             | "ds_lightbar"
             | "haptics_gain"

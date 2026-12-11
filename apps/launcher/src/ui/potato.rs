@@ -87,8 +87,11 @@ impl App {
                 );
                 ui.label(
                     RichText::new(
-                        "Turning it off puts your own values back (one you changed since stays). \
-                         If you turned on Ultra+ in F10, restore it there too.",
+                        "Lighter still, in game: F10, Upscaling, Potato preset lowers the game's own \
+                         shadows, reflections, fog, grass and object detail (never raises one), and \
+                         Restore previous puts them back. Turning this switch off puts your launcher \
+                         values back (one you changed since stays); if you turned on Ultra+ in F10, \
+                         restore it there too.",
                     )
                     .size(12.0)
                     .color(WEAK),

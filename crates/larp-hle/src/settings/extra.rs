@@ -202,6 +202,15 @@ pub(super) const STARTS: &[Start] = &[
         ],
         first: None,
     },
+    Start {
+        key: "potato_preset",
+        store: Store::Menu,
+        values: &[
+            ("potato", "menu.choice.potato"),
+            ("restore", "look.preset.performance.restore"),
+        ],
+        first: None,
+    },
     // The Problems tab: the switches the troubleshooting guide names, so a crash or
     // stutter can be answered from F10 instead of a launcher's environment line.
     Start {
@@ -632,11 +641,40 @@ const ULTRA_SETTINGS: &[(&str, &str)] = &[
     ("local_shadow_quality", "ultra"),
 ];
 
+/// Potato: the title's own costliest options down, for a card with 4 GB of
+/// its own memory and a processor with few cores (the launcher's Potato
+/// mode does the rest: render size, frame cap, textures). Shadows and
+/// reflections are the heaviest work on such a card and their maps the
+/// largest of what the title keeps on it; volumetrics and grass are next.
+/// Object detail distance goes only to 0.75, so buildings and cars do not
+/// pop in close. Like Ultra+, only options taken while the title runs or at
+/// its next frame reset, and nothing here was measured.
+const POTATO_SETTINGS: &[(&str, &str)] = &[
+    // Shadows.
+    ("directional_shadow_quality", "low"),
+    ("local_shadow_quality", "low"),
+    ("shadow_soft_shadows", "low"),
+    ("shadow_grass_shadows", "low"),
+    // Reflections.
+    ("reflection_quality", "low"),
+    ("mirror_quality", "low"),
+    ("ssro_sample_count", "2"),
+    ("water_reflection_res_x", "512"),
+    ("water_reflection_res_y", "256"),
+    // Fog and light shafts.
+    ("volumetrics_quality", "low"),
+    // Nearer grass and object detail, fewer cars in high detail.
+    ("grass_lod", "0.5"),
+    ("object_detail_distance", "0.75"),
+    ("vehicle_hd_count", "2"),
+];
+
 /// The presets of the F10 menu, each reversible to the values the player had.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Preset {
     Performance,
     Ultra,
+    Potato,
 }
 
 impl Preset {
@@ -644,6 +682,7 @@ impl Preset {
         match self {
             Preset::Performance => PERFORMANCE_SETTINGS,
             Preset::Ultra => ULTRA_SETTINGS,
+            Preset::Potato => POTATO_SETTINGS,
         }
     }
 
@@ -651,6 +690,7 @@ impl Preset {
         match self {
             Preset::Performance => "performance",
             Preset::Ultra => "ultra",
+            Preset::Potato => "potato",
         }
     }
 
@@ -658,6 +698,7 @@ impl Preset {
         match self {
             Preset::Performance => "look.preset.performance.applied",
             Preset::Ultra => "look.preset.ultra.applied",
+            Preset::Potato => "look.preset.potato.applied",
         }
     }
 }
@@ -674,7 +715,7 @@ fn performance_backup_key(key: &str) -> String {
 /// Every option a preset changes, each once: what a backup keeps.
 fn preset_keys() -> Vec<&'static str> {
     let mut keys: Vec<&'static str> = Vec::new();
-    for &(key, _) in PERFORMANCE_SETTINGS.iter().chain(ULTRA_SETTINGS) {
+    for &(key, _) in PERFORMANCE_SETTINGS.iter().chain(ULTRA_SETTINGS).chain(POTATO_SETTINGS) {
         if !keys.contains(&key) {
             keys.push(key);
         }
@@ -693,6 +734,7 @@ pub(super) fn applied_preset(s: &State) -> Option<Preset> {
     }
     Some(match menu::value(s, PRESET_APPLIED).as_deref() {
         Some("ultra") => Preset::Ultra,
+        Some("potato") => Preset::Potato,
         _ => Preset::Performance,
     })
 }
@@ -737,23 +779,36 @@ pub(super) fn apply_preset(s: &mut State, preset: Preset) {
         return;
     }
 
-    if performance_backup_available(s) {
+    let backed_up = performance_backup_available(s);
+    // Every option a preset changes is kept once, before any preset; a
+    // backup from before a preset had an option keeps that option's value
+    // now, which no preset has touched yet.
+    let mut kept: Vec<(String, String)> = Vec::new();
+    for key in missing_backups(&preset_keys(), |key| backed_up && menu::value(s, &performance_backup_key(key)).is_some()) {
+        let Some(opt) = s.opts.iter().find(|o| o.def.key == key) else {
+            continue;
+        };
+        let previous = opt.wanted.map_or_else(|| "default".to_owned(), |i| opt.def.choices[i].text.to_owned());
+        kept.push((performance_backup_key(key), previous));
+    }
+    menu::set_values(s, kept.iter().map(|(k, v)| (k.as_str(), Some(v.as_str()))));
+    if backed_up {
         put_back(s);
     } else {
-        let mut kept: Vec<(String, String)> = Vec::new();
-        for key in preset_keys() {
-            let Some(opt) = s.opts.iter().find(|o| o.def.key == key) else {
-                continue;
-            };
-            let previous = opt.wanted.map_or_else(|| "default".to_owned(), |i| opt.def.choices[i].text.to_owned());
-            kept.push((performance_backup_key(key), previous));
-        }
-        menu::set_values(s, kept.iter().map(|(k, v)| (k.as_str(), Some(v.as_str()))));
         menu::set_value(s, PERFORMANCE_BACKUP_MARKER, Some("1"));
     }
     menu::set_value(s, PRESET_APPLIED, Some(preset.word()));
 
     for (index, value) in targets {
+        // Potato only ever lowers: an option at or below its value already
+        // (the player's, or the title's own) stays as it is.
+        if preset == Preset::Potato {
+            let opt = &s.opts[index];
+            let now = opt.wanted.map(|i| opt.def.choices[i].value).or(opt.title);
+            if !lowers(value.map(|i| opt.def.choices[i].value), now) {
+                continue;
+            }
+        }
         menu::change(s, index, value);
     }
     s.menu.note = Some(larp_core::i18n::text(preset.applied_note()).to_owned());
@@ -773,6 +828,19 @@ pub(super) fn restore_preset(s: &mut State) {
     s.menu.note = Some(larp_core::i18n::text("look.preset.performance.restored").to_owned());
 }
 
+/// Whether `to` is below `now` (an unknown value now: yes, it is set).
+fn lowers(to: Option<f64>, now: Option<f64>) -> bool {
+    match (to, now) {
+        (Some(to), Some(now)) => to < now,
+        _ => true,
+    }
+}
+
+/// The options of `keys` whose value is not kept yet (`kept` says which are).
+fn missing_backups<'a>(keys: &[&'a str], kept: impl Fn(&str) -> bool) -> Vec<&'a str> {
+    keys.iter().copied().filter(|key| !kept(key)).collect()
+}
+
 /// The row's A button: `preset` on, or off again when it is the one on.
 pub(super) fn toggle_preset(s: &mut State, preset: Preset) {
     if applied_preset(s) == Some(preset) {
@@ -787,6 +855,7 @@ pub(super) fn row_preset(key: &str) -> Option<Preset> {
     match key {
         "graphics_preset" => Some(Preset::Performance),
         "ultra_preset" => Some(Preset::Ultra),
+        "potato_preset" => Some(Preset::Potato),
         _ => None,
     }
 }
@@ -1003,11 +1072,51 @@ mod tests {
             assert!(matches!(setting.when, When::Now | When::Reset), "{key}: {:?}", setting.when);
         }
         let keys = super::preset_keys();
-        for &(key, _) in PERFORMANCE_SETTINGS.iter().chain(ULTRA_SETTINGS) {
+        for &(key, _) in PERFORMANCE_SETTINGS.iter().chain(ULTRA_SETTINGS).chain(POTATO_SETTINGS) {
             assert_eq!(keys.iter().filter(|k| **k == key).count(), 1, "{key} kept once");
         }
         assert_eq!(super::row_preset("ultra_preset"), Some(super::Preset::Ultra));
         assert_eq!(super::row_preset("graphics_preset"), Some(super::Preset::Performance));
+        assert_eq!(super::row_preset("potato_preset"), Some(super::Preset::Potato));
+    }
+
+    #[test]
+    fn potato_preset_only_lowers_options_the_title_takes_while_it_runs() {
+        use larp_game::settings::{SETTINGS, When};
+        let mut seen = Vec::new();
+        for &(key, value) in POTATO_SETTINGS {
+            let setting = SETTINGS.iter().find(|setting| setting.key == key).unwrap_or_else(|| panic!("{key} is an option"));
+            assert!(super::super::parse(setting, value).is_some(), "{key} must offer {value}");
+            assert!(matches!(setting.when, When::Now | When::Reset), "{key}: {:?}", setting.when);
+            assert!(!seen.contains(&key), "{key} twice");
+            seen.push(key);
+            // Below what Ultra+ asks for wherever both set it.
+            if let Some(&(_, ultra)) = ULTRA_SETTINGS.iter().find(|(k, _)| *k == key) {
+                let at = |v: &str| setting.choices.iter().position(|c| c.text == v).unwrap();
+                assert!(at(value) < at(ultra), "{key}: {value} is not below {ultra}");
+            }
+        }
+        // Nothing the launcher's Potato mode or the Performance preset sets.
+        for key in ["upscaler_mode", "texture_detail", "resolution", "frame_rate"] {
+            assert!(!seen.contains(&key), "{key}");
+        }
+    }
+
+    #[test]
+    fn potato_never_raises_an_option() {
+        assert!(super::lowers(Some(0.0), Some(2.0)));
+        assert!(!super::lowers(Some(512.0), Some(256.0)), "a title at 256 keeps 256");
+        assert!(!super::lowers(Some(2.0), Some(2.0)));
+        assert!(super::lowers(Some(0.5), None), "the title's own value not read yet");
+    }
+
+    #[test]
+    fn a_backup_from_before_a_preset_had_an_option_takes_its_value_now() {
+        let keys = ["upscaler_mode", "texture_detail", "volumetrics_quality"];
+        let old_backup = |key: &str| key != "volumetrics_quality";
+        assert_eq!(super::missing_backups(&keys, old_backup), ["volumetrics_quality"]);
+        assert_eq!(super::missing_backups(&keys, |_| false), keys);
+        assert!(super::missing_backups(&keys, |_| true).is_empty());
     }
 
     #[test]

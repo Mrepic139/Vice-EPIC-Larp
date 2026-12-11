@@ -136,6 +136,14 @@ Also new:
   and puts them back, except one you changed since, which stays. No frame
   rate was measured on a 4 GB card: it is what lowers the load the most
   with the settings V2 has.
+- Potato preset (F10 -> Upscaling -> Potato preset), the in-game half: the
+  game's own sun and local-light shadows, soft and grass shadows,
+  reflections, mirrors, water reflection size, screen-space samples and
+  fog at low, grass detail at half distance, object detail at 0.75 (not
+  lower, so nothing pops in close) and two cars in high detail. It never
+  raises an option: one already at or below its value (yours or the
+  game's own) stays. Restore previous puts back your values; it shares the
+  one backup with the Performance preset and Ultra+.
 - First start sets itself up: a "Getting ready" card at the top of the
   Play page runs the steps that used to be separate, and shows each one
   live: finds the game on your drives, finds your saves, picks settings
