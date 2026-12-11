@@ -296,6 +296,32 @@ impl State {
     }
 }
 
+/// What a launcher starting does with the test `launcher.ini` kept.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AtStart {
+    /// Nothing to finish: the state as it was kept (idle for none).
+    Keep(State),
+    /// The test's game still runs: the test waits for it to close.
+    Wait(Running),
+    /// The test's game has closed: its report is put together now.
+    Collect(Running),
+}
+
+/// What to do with the test kept in `line` as the launcher starts, and
+/// what "Where frame time goes" goes back to (a launcher closed while the
+/// test's game ran kept it on for that run). `game_live`: whether the game
+/// still runs, asked only for a test whose game had not ended.
+pub fn at_start(line: &str, game_live: impl FnOnce() -> bool) -> (AtStart, Option<bool>) {
+    match State::parse(line) {
+        State::Running(r) if r.end.is_none() => {
+            let before = Some(r.card_times_before);
+            if game_live() { (AtStart::Wait(r), before) } else { (AtStart::Collect(r), before) }
+        }
+        State::Running(r) => (AtStart::Collect(r), None),
+        other => (AtStart::Keep(other), None),
+    }
+}
+
 /// The report's file name for a test written at `unix_secs`.
 pub fn report_name(unix_secs: u64) -> String {
     format!("vicelarp-test-{}.txt", crate::config::stamp(unix_secs))
@@ -490,6 +516,27 @@ mod tests {
             odd,
             State::Done(Done { file: "vicelarp-test-1.txt".into(), menu: true, ..Done::default() })
         );
+    }
+
+    #[test]
+    fn a_kept_test_is_finished_or_waited_for_at_start() {
+        let mut r = Running { shaders: "Already prepared for this build and driver.".into(), ..running() };
+        r.card_times_before = true;
+        let line = State::Running(r.clone()).to_line();
+        // The game still runs: wait, the switch back as the player had it.
+        assert_eq!(at_start(&line, || true), (AtStart::Wait(r.clone()), Some(true)));
+        // It has closed since: the report now, the switch back too.
+        assert_eq!(at_start(&line, || false), (AtStart::Collect(r.clone()), Some(true)));
+        // Its end was seen (the report was being written): the switch was
+        // put back then, and whether the game runs is not asked.
+        r.end = Some(End { at: 1_796_775_299, code: Some(0), seconds: 900, stopped: false });
+        let line = State::Running(r.clone()).to_line();
+        assert_eq!(at_start(&line, || panic!("not asked")), (AtStart::Collect(r), None));
+        // A finished test and no test are as they were.
+        let done = State::Done(Done { file: "vicelarp-test-1.txt".into(), menu: true, ..Done::default() });
+        assert_eq!(at_start(&done.to_line(), || panic!("not asked")), (AtStart::Keep(done), None));
+        assert_eq!(at_start("", || panic!("not asked")), (AtStart::Keep(State::Idle), None));
+        assert_eq!(at_start("running|launched=soon", || panic!("not asked")), (AtStart::Keep(State::Idle), None));
     }
 
     #[test]

@@ -158,6 +158,23 @@ pub struct Job {
     pub private: Private,
 }
 
+/// What the launcher knows of this PC itself: the card it found and the
+/// display's rate, and what Windows says of the rest.
+pub fn this_pc(card: Option<crate::gpu::Card>, refresh_hz: Option<u32>) -> Pc {
+    let launcher = match crate::BUILD_SHA {
+        Some(sha) => format!("{}, commit {}", crate::VERSION, sha.get(..12).unwrap_or(sha)),
+        None => crate::VERSION.to_owned(),
+    };
+    Pc {
+        card,
+        refresh_hz,
+        ram_gib: crate::gpu::ram_gib(),
+        cpu: crate::pccheck::cpu_name(),
+        windows: crate::pccheck::windows_version(),
+        launcher,
+    }
+}
+
 /// The test's report: its run's files found and read, written to `logs`.
 /// An error says why it could not be written.
 pub fn collect(job: &Job) -> Result<Done, String> {
@@ -214,7 +231,12 @@ pub fn log_name(path: &Path) -> String {
 /// test in the same second gets a number after the time.
 fn write(logs: &Path, now: u64, text: &str) -> Result<String, String> {
     let first = report_name(now);
-    let fail = |e: std::io::Error| format!("The report could not be written in logs\\ ({e}). Free some disk space or close what holds the folder, then press Try again.");
+    let fail = |e: std::io::Error| {
+        format!(
+            "The report could not be written in logs\\ ({e}). Free some disk space or close what \
+             holds the folder, then press Try again."
+        )
+    };
     std::fs::create_dir_all(logs).map_err(fail)?;
     let name = (1..100)
         .map(|n| if n == 1 { first.clone() } else { first.replace(".txt", &format!("-{n}.txt")) })
