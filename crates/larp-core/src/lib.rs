@@ -6,6 +6,7 @@
 //! * [`logging`]: one tracing setup for all binaries.
 //! * [`runinfo`]: facts about the run that the log's summaries repeat.
 //! * [`pacing`]: the frame rate asked for (`LARP_FRAME_RATE`), one parser.
+//! * [`uifont`]: the font library V2's own text is drawn in, and its keys.
 
 pub mod config;
 pub mod frametimes;
@@ -16,6 +17,7 @@ pub mod pad;
 pub mod policy;
 pub mod runinfo;
 pub mod switch;
+pub mod uifont;
 
 pub use config::Config;
 pub use policy::{PolicyError, ensure_outside_repo};
