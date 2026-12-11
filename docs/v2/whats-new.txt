@@ -47,6 +47,9 @@
   waits for the game's first frame before judging it.
 - Backups, restores and presets keep your settings safe; copying under Wine
   reads sizes correctly.
+- Autopilot never undoes Potato mode, counts compile workers by your PC's
+  memory as the game does, skips a texture change F10 already made, and
+  says plainly where the cache is when an Undo cannot finish.
 [Faster]
 - ViceLarp starts without asking GitHub anything; the mod library asks
   only when you open its page.
