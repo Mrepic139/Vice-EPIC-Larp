@@ -1877,8 +1877,11 @@ name = "larpcity-launcher"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "epaint_default_fonts",
+ "miniz_oxide 0.8.9",
  "raw-window-handle",
  "rfd",
+ "skrifa",
  "windows",
 ]
 

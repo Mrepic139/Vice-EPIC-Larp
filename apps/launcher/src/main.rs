@@ -8,25 +8,31 @@
 #![cfg_attr(not(windows), allow(dead_code, unused_mut, unused_imports))]
 
 mod advice;
+mod bench;
 mod cardtimes;
 mod config;
 mod detect;
 mod firstrun;
+mod discord;
+mod faces;
 mod fmt;
 mod modlib;
 mod modman;
 mod gpu;
+mod live;
 mod migrate;
 mod motion;
 mod profiles;
 mod palette;
 mod potato;
+mod presence;
 mod ready;
 mod run;
 mod runs;
 mod savefind;
 mod timeline;
 mod saves;
+mod share;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
 // Its `Source::ExtrasMods` and `Needs::ViceHook` wait for the first entry

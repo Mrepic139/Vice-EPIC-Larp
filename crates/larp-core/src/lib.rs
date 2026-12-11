@@ -6,10 +6,12 @@
 //! * [`logging`]: one tracing setup for all binaries.
 //! * [`runinfo`]: facts about the run that the log's summaries repeat.
 //! * [`pacing`]: the frame rate asked for (`LARP_FRAME_RATE`), one parser.
+//! * [`live`]: the game's frame rate now, in `logs\live.txt` for the launcher.
 
 pub mod config;
 pub mod frametimes;
 pub mod i18n;
+pub mod live;
 pub mod logging;
 pub mod pacing;
 pub mod pad;

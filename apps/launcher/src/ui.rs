@@ -7,11 +7,13 @@
 mod anim;
 mod firstrun;
 mod modlib;
+mod discordcard;
 mod pages;
 mod potato;
 mod profiles;
 mod runspage;
 mod savebanner;
+mod sharecard;
 mod theme;
 mod timeline;
 mod widgets;
@@ -146,6 +148,10 @@ pub struct App {
     profiles_view: profiles::ProfilesView,
     /// The first start's "Getting ready" card (`firstrun`).
     firstrun: firstrun::FirstRunView,
+    /// The Runs page's benchmark results and share card (`sharecard`).
+    share: sharecard::Sharing,
+    /// The frame rate now and the Discord status, on a thread of their own.
+    presence: Option<crate::presence::Presence>,
 }
 
 struct Moving {
@@ -253,7 +259,14 @@ impl App {
             profiles,
             profiles_view: profiles::ProfilesView::default(),
             firstrun: firstrun::FirstRunView::default(),
+            share: sharecard::Sharing::default(),
+            presence: None,
         };
+        app.presence = Some(crate::presence::Presence::start(
+            Arc::clone(&app.game),
+            app.paths.logs(),
+            app.wake.clone(),
+        ));
         #[cfg(feature = "preview")]
         if let Some(phase) = preview::phase() {
             if let Ok(mut p) = app.game.phase.lock() {
@@ -861,6 +874,7 @@ impl eframe::App for App {
         self.poll_modlib(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
+        self.sync_presence();
         // The game writes to the launcher's pipes: closing the launcher under
         // it would end its output mid-run, so the window waits for the game.
         if ctx.input(|i| i.viewport().close_requested()) && self.game.phase().busy() {
