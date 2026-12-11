@@ -1,0 +1,243 @@
+//! The window's side of [`crate::motion`]: whether motion is reduced, or
+//! may loop at all (not while the game runs), the page's entrance clock and
+//! the count its rows stagger by, and the small animated values widgets
+//! keep between frames. Everything here asks for frames only while
+//! something moves, so an idle launcher draws nothing.
+
+use eframe::egui::{self, Context, Id};
+
+use crate::motion;
+
+#[derive(Clone, Copy)]
+struct State {
+    reduced: bool,
+    ambient: bool,
+    /// When the page on show opened (the window's clock).
+    page_since: f64,
+    /// Rows and sections drawn so far this frame, for the stagger.
+    next: usize,
+    /// Sections drawn so far this frame, for their numbers.
+    section: usize,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            reduced: false,
+            ambient: true,
+            page_since: f64::NEG_INFINITY,
+            next: 0,
+            section: 0,
+        }
+    }
+}
+
+fn key() -> Id {
+    Id::unique("larpcity-motion")
+}
+
+fn state(ctx: &Context) -> State {
+    ctx.data(|d| d.get_temp(key())).unwrap_or_default()
+}
+
+fn put(ctx: &Context, s: State) {
+    ctx.data_mut(|d| d.insert_temp(key(), s));
+}
+
+pub fn now(ctx: &Context) -> f64 {
+    ctx.input(|i| i.time)
+}
+
+/// Once a frame, before anything is drawn: "Reduce motion", and whether
+/// loops that run for their own sake may run (not while the game runs, nor
+/// with motion reduced).
+pub fn configure(ctx: &Context, reduced: bool, ambient: bool) {
+    let mut s = state(ctx);
+    if s.reduced != reduced {
+        // egui's own fades: popups, tooltips, scroll bars.
+        let secs = motion::duration(motion::QUICK, reduced);
+        ctx.all_styles_mut(|st| st.animation_time = secs);
+    }
+    s.reduced = reduced;
+    s.ambient = ambient && !reduced;
+    put(ctx, s);
+}
+
+pub fn reduced(ctx: &Context) -> bool {
+    state(ctx).reduced
+}
+
+/// Whether a loop (a scan sweep, a busy tick) may move.
+pub fn ambient(ctx: &Context) -> bool {
+    state(ctx).ambient
+}
+
+/// `secs`, or none with motion reduced.
+pub fn secs(ctx: &Context, secs: f32) -> f32 {
+    motion::duration(secs, reduced(ctx))
+}
+
+/// Starts drawing the page that opened at `since`: its rows and sections
+/// are counted from here, for the stagger and the section numbers.
+pub fn begin_page(ctx: &Context, since: f64) {
+    let mut s = state(ctx);
+    s.page_since = since;
+    s.next = 0;
+    s.section = 0;
+    put(ctx, s);
+}
+
+/// Seconds since the page on show opened.
+pub fn page_age(ctx: &Context) -> f32 {
+    (now(ctx) - state(ctx).page_since) as f32
+}
+
+/// How far the page's next row or section has come in: 0 (not yet) to 1
+/// (in place). Keeps the window drawing until it is in.
+pub fn enter(ctx: &Context) -> f32 {
+    let mut s = state(ctx);
+    let index = s.next;
+    s.next += 1;
+    put(ctx, s);
+    let t = motion::entrance((now(ctx) - s.page_since) as f32, index, s.reduced);
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    t
+}
+
+/// The number of the page's next section: 1, 2, ...
+pub fn next_section(ctx: &Context) -> usize {
+    let mut s = state(ctx);
+    s.section += 1;
+    put(ctx, s);
+    s.section
+}
+
+/// 0 to 1 over `secs`, `delay` seconds after the page opened, eased out:
+/// gauges, bars and charts drawing in with their page.
+pub fn sweep(ctx: &Context, delay: f32, secs: f32) -> f32 {
+    let t = motion::progress(page_age(ctx) - delay, self::secs(ctx, secs));
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    if reduced(ctx) {
+        1.0
+    } else {
+        motion::ease_out(t)
+    }
+}
+
+/// 0 to 1 toward `on` over `secs`, eased out; egui keeps the window drawing
+/// while it moves.
+pub fn toward(ctx: &Context, id: Id, on: bool, secs: f32) -> f32 {
+    let t = ctx.animate_bool_with_time(id, on, self::secs(ctx, secs));
+    motion::ease_out(t)
+}
+
+/// A loop's phase, 0 to 1 over `period` seconds, while loops may run (then
+/// at about 30 frames a second); `None` when they may not.
+pub fn ambient_phase(ctx: &Context, period: f64) -> Option<f32> {
+    if !ambient(ctx) {
+        return None;
+    }
+    ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    Some((now(ctx) / period).fract() as f32)
+}
+
+/// Since when `id` has been on show without a break: its first frame after
+/// one without it. For reveals of what comes and goes (a notice, a callout).
+pub fn shown_since(ctx: &Context, id: Id) -> f64 {
+    let pass = ctx.cumulative_pass_nr();
+    let now = now(ctx);
+    ctx.data_mut(|d| {
+        let seen = d.get_temp_mut_or_insert_with(id, || (pass, now));
+        if seen.0 + 1 < pass {
+            seen.1 = now;
+        }
+        seen.0 = pass;
+        seen.1
+    })
+}
+
+/// 0 to 1 over `secs` from when `id` came on show, eased out.
+pub fn reveal(ctx: &Context, id: Id, secs: f32) -> f32 {
+    let since = shown_since(ctx, id);
+    let t = motion::progress((now(ctx) - since) as f32, self::secs(ctx, secs));
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    motion::ease_out(t)
+}
+
+#[derive(Clone)]
+struct Figure {
+    target: String,
+    from: String,
+    since: f64,
+    page: f64,
+}
+
+/// `target` as it should show now: counting up from nothing when its page
+/// opens, and from its old value when it changes (`motion::tween_figure`).
+pub fn figure(ctx: &Context, id: Id, target: &str) -> String {
+    let s = state(ctx);
+    let now = now(ctx);
+    let secs = self::secs(ctx, motion::SLOW);
+    let shown = |f: &Figure| {
+        let t = motion::ease_out(motion::progress((now - f.since) as f32, secs));
+        (motion::tween_figure(&f.from, &f.target, t), t)
+    };
+    let (text, t) = ctx.data_mut(|d| {
+        let f = d.get_temp_mut_or_insert_with(id, || Figure {
+            target: target.to_owned(),
+            from: String::new(),
+            since: now,
+            page: s.page_since,
+        });
+        if f.page != s.page_since {
+            *f = Figure {
+                target: target.to_owned(),
+                from: String::new(),
+                since: now.max(s.page_since),
+                page: s.page_since,
+            };
+        } else if f.target != target {
+            let (current, _) = shown(f);
+            *f = Figure {
+                target: target.to_owned(),
+                from: current,
+                since: now,
+                page: s.page_since,
+            };
+        }
+        shown(f)
+    });
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    text
+}
+
+/// Draws `add` with the page's entrance: fading in and rising into place,
+/// next in the stagger (`add` is given how far in it is). The space it
+/// takes does not move, so what follows does not jump.
+pub fn entering<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, f32) -> R) -> R {
+    let t = enter(ui.ctx());
+    let rise = (1.0 - t) * motion::RISE;
+    if rise > 0.0 {
+        ui.add_space(rise);
+    }
+    let r = ui
+        .scope(|ui| {
+            ui.multiply_opacity(t);
+            add(ui, t)
+        })
+        .inner;
+    if rise > 0.0 {
+        // Takes back the rise below, so the rows under it stay put; a
+        // negative space lets the next row overlap the rise.
+        ui.add_space(-rise);
+    }
+    r
+}

@@ -159,6 +159,10 @@ pub struct Settings {
     /// Copy the game's saves into `save-backups` before every start (the
     /// newest ten kept). On by default.
     pub backup_saves: bool,
+    /// The launcher's own animations off (pages, figures and switches
+    /// change at once). A launcher setting only: nothing is passed to the
+    /// game. Off by default.
+    pub reduce_motion: bool,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -214,6 +218,7 @@ impl Default for Settings {
             frametimes_csv: false,
             card_times: false,
             backup_saves: true,
+            reduce_motion: false,
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -316,6 +321,7 @@ impl Settings {
                 "frametimes_csv" => toggle(&mut s.frametimes_csv),
                 "card_times" => toggle(&mut s.card_times),
                 "backup_saves" => toggle(&mut s.backup_saves),
+                "reduce_motion" => toggle(&mut s.reduce_motion),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -382,6 +388,7 @@ impl Settings {
         put("frametimes_csv", flag(self.frametimes_csv));
         put("card_times", flag(self.card_times));
         put("backup_saves", flag(self.backup_saves));
+        put("reduce_motion", flag(self.reduce_motion));
         for line in self
             .extra_env
             .lines()
@@ -995,6 +1002,26 @@ mod tests {
         assert_eq!(Settings::parse(&text), s);
         let found = Settings { saves_found: "D:\\Games\\Larp\\data".into(), ..s };
         assert_eq!(Settings::parse(&found.to_ini()), found);
+    }
+
+    #[test]
+    fn reduce_motion_is_off_by_default_round_trips_and_is_not_passed_to_the_game() {
+        assert!(!Settings::default().reduce_motion);
+        let s = Settings {
+            reduce_motion: true,
+            ..Settings::default()
+        };
+        let ini = s.to_ini();
+        assert!(ini.contains("\nreduce_motion=1\n"), "{ini}");
+        // Under [launcher], with the other launcher switches.
+        let launcher = ini.split("[stats]").next().unwrap_or_default();
+        assert!(launcher.contains("reduce_motion=1"));
+        assert!(Settings::parse(&ini).reduce_motion);
+        assert!(!Settings::parse(&Settings::default().to_ini()).reduce_motion);
+        assert_eq!(
+            s.environment(&layout()),
+            Settings::default().environment(&layout())
+        );
     }
 
     #[test]

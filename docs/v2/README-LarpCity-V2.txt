@@ -336,6 +336,16 @@ found nothing is not repeated by itself for a day; Tools > Save backups >
 "Find my saves" runs one whenever you like. With saves here, the launcher
 only looks beside this folder, and offers newer saves it finds there.
 
+The launcher's look: a dark window with one amber colour for what you can
+press, the pages along the top (Ctrl+1 to Ctrl+6, or Tab to a page name and
+the arrow keys), the last run in large figures with its change against the
+run before in green or red, and thin bars to compare runs. It moves a little
+when something changes (a page slides in, figures count up, a notice
+unfolds) and draws nothing while nothing changes; while the game runs it
+only keeps the play time going. Tools > Launcher > "Reduce motion" turns the
+animations off. It is kept in launcher.ini ([launcher], reduce_motion) and
+only changes the launcher's window, not the game.
+
 The old .bat launchers keep working: LarpCity.exe writes game-dir.txt too.
 In game: F11 GG Engine, F9 GG Mod, F10 settings, F2 overlay, F7 first person,
 Alt+Enter fullscreen.
