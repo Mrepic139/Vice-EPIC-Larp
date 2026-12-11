@@ -258,13 +258,13 @@ fn paint_frame(ui: &egui::Ui, rect: Rect, age: f32, reduced: bool) {
     let mark = pos2(rect.left() + PAD + 30.0, band.top() + 58.0);
     for i in 0..8 {
         let r = 70.0 - i as f32 * 8.0;
-        p.circle_filled(mark, r, ACCENT.gamma_multiply(0.018));
+        p.circle_filled(mark, r, LOGO_PINK.gamma_multiply(0.018));
     }
     // A big, faint V in the band's right side, cut by its lower edge.
     let big = 170.0;
     let clip = Rect::from_min_max(pos2(band.center().x, band.top() + 1.0), pos2(band.right() - 20.0, band.bottom()));
     let faint = ui.painter().with_clip_rect(clip);
-    paint_v(&faint, pos2(band.right() - 40.0 - big * 0.8, band.top() + 18.0), big, ACCENT.gamma_multiply(0.06));
+    paint_v(&faint, pos2(band.right() - 40.0 - big * 0.8, band.top() + 18.0), big, LOGO_PINK.gamma_multiply(0.05));
     // The band's edge, and a light running along it as the card comes up
     // (again every few seconds while loops may run).
     p.rect_filled(
@@ -311,9 +311,8 @@ fn header(ui: &egui::Ui, rect: Rect, content: &Content, entries: &[Entry], age: 
     let c = pos2(rect.left() + PAD + 30.0, rect.top() + 58.0);
     if tile > 1.0 {
         let r = Rect::from_center_size(c, vec2(tile, tile));
-        p.rect_filled(r, tile * 0.22, BG);
-        p.rect_stroke(r, tile * 0.22, Stroke::new(1.0, EDGE_HI), StrokeKind::Inside);
-        paint_v(p, r.min, tile, ACCENT);
+        let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        p.image(super::logo(ui.ctx()).id(), r, full, Color32::WHITE);
     }
     let x = rect.left() + PAD + 78.0;
     let (eyebrow, title, line) = match content {

@@ -1081,23 +1081,13 @@ impl App {
             HAIRLINE,
         );
 
-        // The mark: the icon's V (`crate::icon_art`), as two arms, and the name.
-        let s = 20.0;
-        let at = |x: f32, y: f32| pos2(bar.left() + (x - 0.20) * s, cy + (y - 0.51) * s);
-        for arm in [
-            [(0.20, 0.22), (0.37, 0.22), (0.585, 0.80), (0.415, 0.80)],
-            [(0.63, 0.22), (0.80, 0.22), (0.585, 0.80), (0.415, 0.80)],
-        ] {
-            p.add(egui::Shape::convex_polygon(
-                arm.iter().map(|&(x, y)| at(x, y)).collect(),
-                ACCENT,
-                Stroke::NONE,
-            ));
-        }
-        // ViceLarp: "Vice" in the text's colour, "Larp" in the accent.
+        // The mark: the icon itself (`crate::icon_art`), and the name.
+        let mark = Rect::from_center_size(pos2(bar.left() + 14.0, cy), vec2(30.0, 30.0));
+        p.image(logo(ui.ctx()).id(), mark, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        // ViceLarp: "Vice" in the text's colour, "Larp" in the logo's pink.
         let word = widgets::paint_caps(
             &p,
-            pos2(bar.left() + 24.0, cy),
+            pos2(mark.right() + 9.0, cy),
             Align2::LEFT_CENTER,
             "Vice",
             15.0,
@@ -1109,7 +1099,7 @@ impl App {
             Align2::LEFT_CENTER,
             "Larp",
             15.0,
-            ACCENT,
+            LOGO_PINK,
         );
         ui.interact(word.union(v2), Id::unique("wordmark"), Sense::hover())
             .on_hover_text(format!("ViceLarp, launcher {}", crate::VERSION));
@@ -1627,7 +1617,21 @@ fn status_line(phase: &Phase) -> (Color32, &'static str, String) {
     }
 }
 
-/// The window's icon: ViceLarp's amber V on its dark tile, 64 x 64.
+/// The logo (`crate::icon_art`) as a texture, drawn once and kept, sharp
+/// up to 64 points across at twice the pixels.
+pub fn logo(ctx: &egui::Context) -> egui::TextureHandle {
+    let id = Id::unique("vicelarp-logo");
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t;
+    }
+    const N: usize = 128;
+    let image = egui::ColorImage::from_rgba_unmultiplied([N, N], &crate::icon_art::draw(N as u32));
+    let t = ctx.load_texture("vicelarp-logo", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    t
+}
+
+/// The window's icon: ViceLarp's logo, 64 x 64.
 pub fn icon() -> egui::IconData {
     // The exe's own icon is the same drawing (`crate::icon_art`, build.rs).
     const N: u32 = 64;

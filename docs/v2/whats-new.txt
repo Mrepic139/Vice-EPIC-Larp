@@ -10,8 +10,8 @@
 
 == 2026-12-11.1 | ViceLarp
 [New]
-- The launcher is ViceLarp now: its own name and an icon on the exe, the
-  taskbar and your shortcuts. Your settings come with it; an old
+- The launcher is ViceLarp now: its own name and logo (a neon V over a
+  synthwave sunset) on the exe, the taskbar and your shortcuts. Your settings come with it; an old
   LarpCity.exe beside it becomes LarpCity.exe.old.
 - Updates in one click: put a newer ViceLarp zip in Downloads and this card
   offers it (or Tools -> Updates). Every file is checked first, swapped

@@ -32,6 +32,8 @@ pub const FAINT: Color32 = rgb(palette::FAINT);
 pub const ACCENT: Color32 = rgb(palette::AMBER);
 /// The accent under the pointer.
 pub const ACCENT_HI: Color32 = Color32::from_rgb(0xFF, 0xB8, 0x45);
+/// The logo's neon pink (`crate::icon_art`), for "Larp" in the name.
+pub const LOGO_PINK: Color32 = Color32::from_rgb(0xFF, 0x3E, 0xBF);
 /// Text on the accent.
 pub const INK: Color32 = rgb(palette::BG);
 pub const GOOD: Color32 = rgb(palette::GREEN);
