@@ -69,8 +69,19 @@ pub fn changes() -> u64 {
 
 /// The family V2's text is drawn in now: the one picked, Cairo in Arabic;
 /// none in another language with none picked (the built-in look).
+///
+/// A family picked whose files are not there (no `fonts` folder, a bad
+/// file) leaves English in the built-in look too; Arabic, which the
+/// built-in glyphs do not join, is drawn in Windows' own face in its place
+/// (`textdraw::face`). Where no line can be drawn at all, every language
+/// keeps the built-in look.
 pub fn family() -> Option<&'static str> {
-    choice().family_for(i18n::is_rtl())
+    let rtl = i18n::is_rtl();
+    let family = choice().family_for(rtl)?;
+    if !textdraw::works() || (!rtl && !textdraw::available(family)) {
+        return None;
+    }
+    Some(family)
 }
 
 /// Whether V2's text is drawn as whole lines by this module now.

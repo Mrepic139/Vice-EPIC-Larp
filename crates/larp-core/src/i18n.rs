@@ -65,9 +65,16 @@ fn select_index<T: AsRef<str>>(
     }
     let idx = match non_empty(explicit).or_else(|| non_empty(env)) {
         Some(tag) if !tag.eq_ignore_ascii_case("auto") && !tag.eq_ignore_ascii_case("system") => find_index(tag),
-        _ => system.into_iter().find_map(|tag| find_index(tag.as_ref())),
+        _ => from_system(system),
     };
     idx.unwrap_or(ENGLISH)
+}
+
+/// The first of Windows' languages with a catalog, Arabic left out: V2's
+/// text turns right to left only when Arabic is picked (in F10, the
+/// launcher or `LARP_LANGUAGE`), never by itself; else English.
+fn from_system<T: AsRef<str>>(system: impl IntoIterator<Item = T>) -> Option<usize> {
+    system.into_iter().filter(|tag| !is_rtl_tag(tag.as_ref())).find_map(|tag| find_index(tag.as_ref()))
 }
 
 pub fn initialize(explicit: Option<&str>) {
@@ -85,7 +92,7 @@ pub fn set_language(tag: Option<&str>) {
         Some(t) if !t.eq_ignore_ascii_case("auto") && !t.eq_ignore_ascii_case("system") => {
             find_index(t).unwrap_or(ENGLISH)
         }
-        _ => system_languages().into_iter().find_map(|t| find_index(&t)).unwrap_or(ENGLISH),
+        _ => from_system(system_languages()).unwrap_or(ENGLISH),
     };
     SELECTED.store(idx, Ordering::Release);
 }
@@ -338,6 +345,12 @@ mod tests {
         assert_eq!(tag(select_index(None, Some("SYSTEM"), ["de-DE"])), "de");
         // An unknown explicit tag falls back to English rather than picking a different language.
         assert_eq!(tag(select_index(Some("xx-YY"), Some("zh-CN"), ["zh-CN"])), "en");
+        // Arabic only when picked: Windows in Arabic keeps English (or its
+        // next language with a catalog).
+        assert_eq!(tag(select_index(None, None, ["ar-SA"])), "en");
+        assert_eq!(tag(select_index(None, Some("system"), ["ar-EG", "fr-FR"])), "fr");
+        assert_eq!(tag(select_index(Some("ar"), None, ["en-US"])), "ar");
+        assert_eq!(tag(select_index(None, Some("ar-SA"), ["en-US"])), "ar");
     }
 
     #[test]

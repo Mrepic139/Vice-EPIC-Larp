@@ -119,7 +119,7 @@ impl App {
         if lang.is_empty() {
             ui.add(
                 Label::new(
-                    RichText::new("Until one is picked here, V2 follows the F10 menu's language, then Windows'.")
+                    RichText::new("Until one is picked here, V2 follows the F10 menu's language, then Windows' (never Arabic unless picked).")
                         .size(12.5)
                         .color(WEAK),
                 )
@@ -350,12 +350,18 @@ fn tile(ui: &mut egui::Ui, width: f32, f: &'static Family, wide: bool, on: bool)
         let (size, latin) = if wide { (28.0, 15.0) } else { (20.0, 13.0) };
         let latin_base = inner.bottom() - 2.0;
         let arabic_base = latin_base - if wide { 34.0 } else { 26.0 };
+        // On Windows a family whose files are not there would come out in
+        // Windows' own face: said so, rather than shown under its name.
+        let there = !cfg!(windows) || textdraw::available(f.name);
         let ask = Ask::new(ui.ctx(), WELCOME, f.name, size, 400, TEXT, false);
-        if !paint_line(ui, ask, inner.right(), arabic_base, true, inner.width()) {
+        if !there {
+            let words = "Not in the fonts folder: Arabic in it is drawn in Segoe UI";
+            ui.painter().text(pos2(inner.right(), arabic_base - 8.0), Align2::RIGHT_CENTER, words, regular(12.0), FAINT);
+        } else if !paint_line(ui, ask, inner.right(), arabic_base, true, inner.width()) {
             not_drawn(ui, pos2(inner.right(), arabic_base - 8.0), true);
         }
         let ask = Ask::new(ui.ctx(), LATIN, f.name, latin, 400, SOFT, false);
-        if !paint_line(ui, ask, inner.left(), latin_base, false, inner.width()) {
+        if !there || !paint_line(ui, ask, inner.left(), latin_base, false, inner.width()) {
             ui.painter().text(pos2(inner.left(), latin_base), Align2::LEFT_BOTTOM, LATIN, regular(latin), SOFT);
         }
     }
@@ -476,7 +482,8 @@ fn drawn(ctx: &egui::Context, ask: &Ask) -> Option<Arc<Drawn>> {
     if kept.len() >= KEEP {
         kept.clear();
     }
-    let made = draw(ask).map(|line| {
+    // A line with nothing in it (or measures that make no picture) is no line.
+    let made = draw(ask).filter(|line| line.width > 0 && line.height > 0).map(|line| {
         let texture = ctx.load_texture(format!("language-line-{}", kept.len()), picture(ask, &line), TextureOptions::LINEAR);
         Arc::new(Drawn {
             texture,
@@ -557,6 +564,12 @@ fn stand_in(ask: &Ask) -> Option<Line> {
         println!("preview sample missing\t{name}\t{}\t{}\t{}\t{}", ask.family, ask.px, ask.weight, ask.text);
         return None;
     };
+    sample(&bytes, ask.px)
+}
+
+/// A stand-in line's file read: `None` for anything but a whole one.
+#[cfg(not(windows))]
+fn sample(bytes: &[u8], px: u32) -> Option<Line> {
     let mut at = 0;
     let mut head = Vec::new();
     for _ in 0..4 {
@@ -569,8 +582,10 @@ fn stand_in(ask: &Ask) -> Option<Line> {
     let (&[origin, baseline, advance], &[w, h], "P5") = (measures.as_slice(), size.as_slice(), head[0]) else {
         return None;
     };
-    let cover = bytes.get(at..at + (w * h) as usize)?.to_vec();
-    Some(Line::from_cover(cover, (w, h), origin, baseline, advance, ask.px))
+    // Sizes from the file: none, or one past a page's worth, is no line.
+    let area = (w as usize).checked_mul(h as usize).filter(|&a| a > 0 && a <= 1 << 24)?;
+    let cover = bytes.get(at..at.checked_add(area)?)?.to_vec();
+    Some(Line::from_cover(cover, (w, h), origin, baseline, advance, px))
 }
 
 /// A stand-in line's file name: FNV-1a of what it draws.
@@ -579,4 +594,30 @@ fn sample_name(ask: &Ask) -> String {
     let key = format!("{}|{}|{}|{}", ask.family, ask.px, ask.weight, ask.text);
     let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}.pgm")
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::sample;
+
+    fn file(head: &str, cover: &[u8]) -> Vec<u8> {
+        let mut bytes = head.as_bytes().to_vec();
+        bytes.extend_from_slice(cover);
+        bytes
+    }
+
+    #[test]
+    fn a_whole_sample_is_read_and_a_bad_one_is_no_line() {
+        let line = sample(&file("P5\n# larp 2 9 5\n3 2\n255\n", &[0, 128, 255, 0, 64, 0]), 12).expect("a whole sample");
+        assert_eq!((line.width, line.height, line.origin, line.baseline, line.advance), (3, 2, 2, 9, 5));
+        assert_eq!(line.cover, [0, 128, 255, 0, 64, 0]);
+        // Cut short, sizes of nothing or past any page, no header, not a PGM:
+        // none of them a line, and none of them a panic.
+        assert!(sample(&file("P5\n# larp 2 9 5\n3 2\n255\n", &[0, 1, 2]), 12).is_none());
+        assert!(sample(&file("P5\n# larp 2 9 5\n0 2\n255\n", &[]), 12).is_none());
+        assert!(sample(&file("P5\n# larp 2 9 5\n4294967295 4294967295\n255\n", &[0; 8]), 12).is_none());
+        assert!(sample(&file("P5\n3 2\n255\n", &[0; 6]), 12).is_none());
+        assert!(sample(&file("P6\n# larp 2 9 5\n3 2\n255\n", &[0; 6]), 12).is_none());
+        assert!(sample(b"", 12).is_none());
+    }
 }

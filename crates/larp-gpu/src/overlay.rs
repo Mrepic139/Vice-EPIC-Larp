@@ -629,13 +629,20 @@ fn draw_lines(
         };
         let mid = look.scale * (top as f32 + (GLYPH_H * big) as f32 / 2.0);
         let y0 = (mid - line.middle(em)).round() as i32;
-        let start = if rtl {
-            look.px(look.margin + (columns - column.min(columns)) * CELL_W) as i32 - line.advance as i32
-        } else {
-            look.px(look.margin + column * CELL_W) as i32
-        };
-        blend_line(pixels, (width, height), &line, (start - line.origin as i32, y0), colour, shadow, inside);
+        blend_line(pixels, (width, height), &line, (line_left(look, columns, column, &line, rtl), y0), colour, shadow, inside);
     }
+}
+
+/// Where the mask of a span's `line` starts, from the picture's left: its
+/// text at the span's column, or in a right-to-left language mirrored,
+/// ending where the span would start.
+fn line_left(look: &Look, columns: u32, column: u32, line: &text::Line, rtl: bool) -> i32 {
+    let start = if rtl {
+        look.px(look.margin + (columns - column.min(columns)) * CELL_W) as i32 - line.advance as i32
+    } else {
+        look.px(look.margin + column * CELL_W) as i32
+    };
+    start - line.origin as i32
 }
 
 /// `line`'s mask laid over the picture with its top left at `at` in
@@ -1784,30 +1791,26 @@ mod tests {
         }
     }
 
-    /// Drawn in the library's font, a span stands at its column in a language written left to
-    /// right, and is mirrored across the panel in one written right to left: a label at the
-    /// first column ends at the right margin.
-    #[cfg(windows)]
+    /// In a right-to-left language a span's line is mirrored: the first
+    /// column's text ends at the right margin, a later column's further in;
+    /// in English it starts at its column. (Measured on a line of the test's
+    /// own: nothing is drawn, so it holds wherever the tests run.)
     #[test]
     fn spans_drawn_as_lines_are_mirrored_right_to_left() {
-        use super::{BACKGROUND, Look, draw_lines, size};
-        let text = "مرحبا بك";
-        let panel = Panel { columns: 40, rows: vec![row(&[(0, text)])] };
+        use super::{CELL_W, Look, line_left, text};
         let look = Look::menu(1);
-        let (w, h) = size(&panel, &look);
-        for rtl in [false, true] {
-            let mut pixels = vec![BACKGROUND; (w * h) as usize];
-            let texts = [(0u32, look.margin, 1u32, text, [255u8, 255, 255])];
-            draw_lines(&mut pixels, (w, h), &panel, &look, ("Cairo", rtl), &texts, (0, w as i32));
-            let inked: Vec<u32> = (0..w * h).filter(|&i| pixels[i as usize] != BACKGROUND).map(|i| i % w).collect();
-            let (lo, hi) = (inked.iter().min().copied(), inked.iter().max().copied());
-            let (Some(lo), Some(hi)) = (lo, hi) else { panic!("nothing drawn (rtl {rtl})") };
-            if rtl {
-                assert!(lo > w / 2 && hi <= w - look.margin + 4, "{lo}..{hi} of {w}");
-            } else {
-                assert!(hi < w / 2 && lo + 4 >= look.margin, "{lo}..{hi} of {w}");
-            }
-        }
+        let line = text::Line::from_cover(vec![0; 60 * 20], (60, 20), 6, 14, 48, 16);
+        let columns = 40;
+        let right = look.px(look.margin + columns * CELL_W) as i32;
+        // Mirrored: the text (origin..origin + advance) ends at the right margin.
+        assert_eq!(line_left(&look, columns, 0, &line, true) + 6 + 48, right);
+        let fourth = look.px(look.margin + (columns - 4) * CELL_W) as i32;
+        assert_eq!(line_left(&look, columns, 4, &line, true) + 6 + 48, fourth);
+        // In English the text starts at its column.
+        assert_eq!(line_left(&look, columns, 0, &line, false) + 6, look.px(look.margin) as i32);
+        assert_eq!(line_left(&look, columns, 4, &line, false) + 6, look.px(look.margin + 4 * CELL_W) as i32);
+        // A column past the panel's end is held at its edge, not wrapped.
+        assert_eq!(line_left(&look, columns, 99, &line, true) + 6 + 48, look.px(look.margin) as i32);
     }
 
 }

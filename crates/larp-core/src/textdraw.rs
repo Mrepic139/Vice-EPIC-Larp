@@ -32,7 +32,9 @@ pub struct Line {
 impl Line {
     /// A line from its cover, `width` x `height`, with the halo grown for
     /// an em of `px` pixels.
-    pub fn from_cover(cover: Vec<u8>, (width, height): (u32, u32), origin: u32, baseline: u32, advance: u32, px: u32) -> Line {
+    /// A cover of another size is cut or filled to `width` x `height`.
+    pub fn from_cover(mut cover: Vec<u8>, (width, height): (u32, u32), origin: u32, baseline: u32, advance: u32, px: u32) -> Line {
+        cover.resize(width as usize * height as usize, 0);
         let halo = grow(&cover, width as usize, height as usize, reach(px));
         Line { width, height, origin, baseline, advance, cover, halo }
     }
@@ -56,6 +58,35 @@ pub fn face(family: &str) -> String {
     #[cfg(not(windows))]
     {
         family.to_owned()
+    }
+}
+
+/// Whether `family` itself is there to draw with: its files loaded from
+/// the package's `fonts` folder (or installed) and Windows giving it when
+/// asked. Off Windows, no.
+pub fn available(family: &str) -> bool {
+    #[cfg(windows)]
+    {
+        gdi::face(family).eq_ignore_ascii_case(family)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = family;
+        false
+    }
+}
+
+/// Whether lines can be drawn here at all: one short line drawn once, in
+/// Windows' own face. Off Windows, no.
+pub fn works() -> bool {
+    #[cfg(windows)]
+    {
+        static WORKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *WORKS.get_or_init(|| gdi::draw("Aa", gdi::FALLBACK, 16, 400).is_some_and(|l| l.cover.iter().any(|&c| c > 0)))
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 
@@ -155,7 +186,7 @@ mod gdi {
     /// Drawn at this many times the size asked, then averaged down.
     const UP: usize = 2;
     /// What is drawn where a family is not there.
-    const FALLBACK: &str = "Segoe UI";
+    pub(super) const FALLBACK: &str = "Segoe UI";
 
     /// Loads the library's files for this process only (`FR_PRIVATE`), once:
     /// from the package's `fonts` folder beside the program or one up.
@@ -203,7 +234,9 @@ mod gdi {
         let face = if has(family) {
             family.to_owned()
         } else {
-            tracing::warn!("fonts: {family} is not there; {FALLBACK} is drawn in its place");
+            tracing::warn!(
+                "fonts: {family} is not there (no fonts folder, or a bad file): Arabic is drawn in {FALLBACK}, other text keeps V2's own faces"
+            );
             FALLBACK.to_owned()
         };
         found.lock().unwrap_or_else(|e| e.into_inner()).insert(family.to_owned(), face.clone());
@@ -387,6 +420,10 @@ mod tests {
         assert_eq!(reach(60), 3);
         let line = Line::from_cover(cover, (5, 5), 1, 4, 3, 14);
         assert_eq!(line.halo, halo, "a line from its cover has the same halo");
+        // A cover of the wrong size is made the size given, not read past.
+        let short = Line::from_cover(vec![255; 3], (2, 3), 0, 2, 2, 14);
+        assert_eq!(short.cover, vec![255, 255, 255, 0, 0, 0]);
+        assert_eq!(short.halo.len(), 6);
     }
 
     #[test]
