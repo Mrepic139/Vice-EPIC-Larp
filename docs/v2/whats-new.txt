@@ -8,6 +8,17 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-11.3 | Arabic in the game
+[New]
+- The game itself in Arabic: the story's subtitles, the menus and the
+  phone, in one of four Arabic fonts. Language, Game text: pick Arabic and
+  the launcher gets Tetn_5's Arabic pack (about 19 MB, every file checked
+  by SHA-256). From the next start; game build 1.0.2.1. Also in F10
+  (Display, Language).
+[Better]
+- The Language page says which part is ViceLarp's menus and which is the
+  game's own text.
+
 == 2026-12-11.2 | New look
 [New]
 - A new logo: a white and neon V over a synthwave sunset, palms and a

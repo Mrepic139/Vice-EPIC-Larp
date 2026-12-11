@@ -84,7 +84,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.hdr", &["hdr", "hdr_paper_white", "hdr_peak_nits"]),
             ("look.section.effects", &["vignette", "film_grain", "lens_flares"]),
             ("look.section.fov", &["fov_third_on_foot", "fov_third_vehicle", "fov_first_on_foot", "fov_first_vehicle"]),
-            ("look.section.language", &["language", "+font", "+font_size", "+numerals", "+text_shadow"]),
+            ("look.section.language", &["language", "game_text", "+font", "+font_size", "+numerals", "+text_shadow"]),
             ("look.section.weather", &["weather_fix"]),
             ("look.section.output", &["+stretch"]),
             ("look.section.menu", &["*style", "*see", "*text", "*export", "*import", "*restart"]),

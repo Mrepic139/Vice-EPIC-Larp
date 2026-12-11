@@ -56,9 +56,20 @@ pub fn is_on(text: &str) -> bool {
 /// the `[picture]` section, else that section at the end. Every other line
 /// stays as it is, as the F10 menu's own save keeps them.
 pub fn with_value(text: &str, on: bool) -> String {
-    let line = format!("{KEY} = {}", if on { "on" } else { "off" });
+    with_entry(text, KEY, if on { "on" } else { "off" })
+}
+
+/// The value of `key` in the settings file's `text`: its last line, as the
+/// game reads it.
+pub fn value_of<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines().rev().filter_map(entry).find(|(k, _)| *k == key).map(|(_, v)| v)
+}
+
+/// [`with_value`] for any key of the `[picture]` section.
+pub fn with_entry(text: &str, key: &str, value: &str) -> String {
+    let line = format!("{key} = {value}");
     let mut lines: Vec<String> = text.trim_start_matches('\u{FEFF}').lines().map(str::to_owned).collect();
-    if let Some(i) = lines.iter().rposition(|l| entry(l).is_some_and(|(k, _)| k == KEY)) {
+    if let Some(i) = lines.iter().rposition(|l| entry(l).is_some_and(|(k, _)| k == key)) {
         let comment = lines[i].split_once('=').and_then(|(_, v)| v.find([';', '#']).map(|at| v[at..].trim_end().to_owned()));
         lines[i] = match comment {
             Some(c) => format!("{line} {c}"),

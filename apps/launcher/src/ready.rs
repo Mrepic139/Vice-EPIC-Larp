@@ -36,6 +36,11 @@ pub enum Fetch {
     /// release `Achievements.dll` into `mods\`, pinned by size and SHA-256,
     /// with its licence in `mods\Meritline\` (mod library, not a ready check).
     Meritline,
+    /// Tetn_5's Arabic localization (v0.5): its release zip, pinned by
+    /// size and SHA-256, of which only the strings pack and the four fonts
+    /// (each pinned too) and its README go into `arabic\` beside `bin\`,
+    /// where larp's `game_text` option reads them. Never its scripts.
+    Arabic,
 }
 
 impl Fetch {
@@ -45,6 +50,7 @@ impl Fetch {
             Fetch::Fsr => "AMD FSR files",
             Fetch::Kerosene => "Kerosene",
             Fetch::Meritline => "Meritline",
+            Fetch::Arabic => "Arabic pack",
         }
     }
 }
@@ -721,6 +727,102 @@ pub fn meritline_script() -> String {
         .replace("@LICENSE@", MERITLINE_LICENSE.trim_end())
 }
 
+/// The Arabic pack ViceLarp installs: Tetn_5's release v0.5 of
+/// github.com/Tetn5/GTA6-Arabic, read whole before it was pinned: data only
+/// (the strings pack, four font patches, a preview picture) beside a batch
+/// file and scripts that patch and rebuild a port's source, which are never
+/// taken. larp reads the pack itself (`larp_hle::gametext`).
+pub const ARABIC_VERSION: &str = "0.5";
+pub const ARABIC_ZIP_SIZE: u64 = 19_902_596;
+pub const ARABIC_ZIP_SHA256: &str = "1491D104BC1290FEA4C280624F9538E12F6C0A4CF8690980299C96216F86B401";
+/// The files taken from the zip, each with its SHA-256 (the README for its
+/// credits and licence words; the rest is what larp reads).
+pub const ARABIC_FILES: [(&str, &str); 6] = [
+    ("ar_strings_packed.bin", "A9E13B16E0C08A5CAC44B5E5F0FA900DE2F965BF31843CC730213A1F02F8BD5D"),
+    ("fonts/ar_font_ibm_plex.bin", "379B07B93E0C4AAA1A8D47758C1BEB9CFEC40E049F46514F53F7710EBFF1116A"),
+    ("fonts/ar_font_thmanyah_sans.bin", "04092D4FD769C5978A8F44DDF5A322EF2CAE3637D73F25D9B9963F53DFB3B6B1"),
+    ("fonts/ar_font_thmanyah_serif.bin", "55389A562A1333F0386E6A6FDA9AD76DC637C7E96C901AB43214987A240DCF62"),
+    ("fonts/ar_font_tahoma.bin", "A6A39A6A3562B376766E7C7A856C55AE8D889A77A29BFF923DED757B642EE433"),
+    ("README.md", "721D2B9EF2391027D5997CA112C39A33D53BC07D7467F6970096681488B03845"),
+];
+
+/// Downloads the Arabic pack's release zip into a temporary file, checks its
+/// size and SHA-256, and extracts only the pinned files into `-To`, each
+/// checked before it is moved in. Nothing else of the zip is written.
+const ARABIC_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$To)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$version = '@VERSION@'
+$size = @SIZE@
+$zipHash = '@ZIPHASH@'
+$files = @{
+@FILES@
+}
+$url = "https://github.com/Tetn5/GTA6-Arabic/releases/download/v$version/GTA6-Arabic-v$version.zip"
+New-Item -ItemType Directory -Force $To | Out-Null
+$root = [IO.Path]::GetFullPath($To).TrimEnd('\') + '\'
+Write-Output "Downloading the Arabic pack v$version by Tetn_5 from its GitHub release (about 19 MB)..."
+$part = Join-Path ([IO.Path]::GetTempPath()) "vicelarp-arabic-$PID.zip.part"
+try {
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe --location --fail --silent --show-error --output $part $url
+        if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
+    } else {
+        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
+    }
+    $len = (Get-Item $part).Length
+    if ($len -ne $size) { throw "The zip is $len bytes, expected $size (the release changed: nothing installed)" }
+    $hash = (Get-FileHash $part -Algorithm SHA256).Hash
+    if ($hash -ne $zipHash) { throw "Zip SHA-256 $hash, expected $zipHash (the release changed: nothing installed)" }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($part)
+    $done = @{}
+    try {
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName.Replace('\', '/')
+            if (-not $files.ContainsKey($name)) { continue }
+            $dest = [IO.Path]::GetFullPath((Join-Path $root $name.Replace('/', '\')))
+            if (-not $dest.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw "Unsafe path in the zip: $name" }
+            New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+            $tmp = "$dest.part"
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
+            $h = (Get-FileHash $tmp -Algorithm SHA256).Hash
+            if ($h -ne $files[$name]) { Remove-Item $tmp -Force; throw "$name SHA-256 $h, expected $($files[$name])" }
+            Move-Item $tmp $dest -Force
+            $done[$name] = $true
+            Write-Output "  $name (checked)"
+        }
+    } finally { $zip.Dispose() }
+} finally { Remove-Item $part -Force -ErrorAction SilentlyContinue }
+foreach ($name in $files.Keys) { if (-not $done.ContainsKey($name)) { throw "The zip had no $name" } }
+Write-Output "Installed the Arabic pack in $root. Pick Arabic under Game text, then play."
+"#;
+
+/// The Arabic pack script with its pinned version, size and hashes.
+pub fn arabic_script() -> String {
+    let files = ARABIC_FILES
+        .iter()
+        .map(|(name, hash)| format!("    '{name}' = '{hash}'"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    ARABIC_PS1
+        .replace("@VERSION@", ARABIC_VERSION)
+        .replace("@SIZE@", &ARABIC_ZIP_SIZE.to_string())
+        .replace("@ZIPHASH@", ARABIC_ZIP_SHA256)
+        .replace("@FILES@", &files)
+}
+
+/// Where larp reads the Arabic pack: `arabic\` in the Larp folder.
+pub fn arabic_dir(root: &Path) -> PathBuf {
+    root.join("arabic")
+}
+
+/// Whether the pack's files larp reads are all in `dir`.
+pub fn arabic_installed(dir: &Path) -> bool {
+    ARABIC_FILES.iter().filter(|(name, _)| name.ends_with(".bin")).all(|(name, _)| dir.join(name).is_file())
+}
+
 /// Runs the download for `fetch` into `to` through Windows PowerShell and
 /// returns what it printed.
 pub fn fetch(fetch: Fetch, to: &Path) -> String {
@@ -735,6 +837,10 @@ pub fn fetch(fetch: Fetch, to: &Path) -> String {
         Fetch::Meritline => {
             built = meritline_script();
             ("meritline", built.as_str())
+        }
+        Fetch::Arabic => {
+            built = arabic_script();
+            ("arabic", built.as_str())
         }
     };
     let file = std::env::temp_dir().join(format!("larpcity-get-{tag}-{}.ps1", std::process::id()));

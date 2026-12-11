@@ -23,6 +23,7 @@ mod modlib;
 mod modman;
 mod gpu;
 mod live;
+mod gametext;
 mod holdswitch;
 #[cfg(any(windows, feature = "preview"))]
 mod icon_art;

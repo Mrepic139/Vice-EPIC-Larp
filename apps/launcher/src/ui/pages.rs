@@ -805,6 +805,9 @@ impl App {
                                     ready::Fetch::Meritline => {
                                         "Meritline's release Achievements.dll from its GitHub page, checked by SHA-256, into mods\\"
                                     }
+                                    ready::Fetch::Arabic => {
+                                        "Tetn_5's Arabic pack v0.5 from its GitHub release, checked by SHA-256, into arabic\\"
+                                    }
                                 })
                                 .clicked()
                         {
@@ -838,6 +841,7 @@ impl App {
             ready::Fetch::Agility => ready::agility_dir(&self.paths.larp_exe),
             ready::Fetch::Fsr => ready::upscaler_dirs(&env, &self.paths.larp_exe).0,
             ready::Fetch::Kerosene | ready::Fetch::Meritline => self.mods_folder(),
+            ready::Fetch::Arabic => ready::arabic_dir(&self.paths.root),
         };
         self.tool.spawn(
             &format!("Get {}", f.label()),

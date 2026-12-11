@@ -160,7 +160,9 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     let seeks = seek_penalty(&file);
     tracing::debug!(path = name, iid = iid_text(iid), seek_penalty = ?seeks, "dstorage: file opened");
     let id = store::FileId::of(&name, &file);
-    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File::new(file, seeks, id));
+    let mut file = File::new(file, seeks, id);
+    file.fonts = crate::gametext::fonts_from(&name);
+    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), file);
     put(out, file)
 }
 
@@ -297,13 +299,16 @@ struct File {
     /// What the decoded-result store knows it by (`None`: its size and
     /// time could not be read; nothing of it is stored).
     id: Option<store::FileId>,
+    /// The title's `data.rpf` with the Arabic font on: its font library's
+    /// chunks are swapped as they are written (`crate::gametext`).
+    fonts: bool,
 }
 
 impl File {
     /// `seeks`: whether the drive under `file` pays for seeks (`None`: the
     /// host can't tell). Reads go side by side only where it's known not to.
     fn new(file: std::fs::File, seeks: Option<bool>, id: Option<store::FileId>) -> Self {
-        File { file, readers: Mutex::new(Vec::new()), no_readers: AtomicBool::new(seeks != Some(false)), id }
+        File { file, readers: Mutex::new(Vec::new()), no_readers: AtomicBool::new(seeks != Some(false)), id, fonts: false }
     }
 
     /// A handle of its own for one read: a returned one, else `file`
@@ -1711,7 +1716,11 @@ fn into_destination(
             // bytes, at least `len`, and the request's hold keeps them until
             // it has run.
             let out = unsafe { std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), len) };
-            return fill(out).map(drop);
+            let done = fill(out);
+            if let Ok(n) = done {
+                font_chunk(request, &mut out[..n.min(len)]);
+            }
+            return done.map(drop);
         }
         // (None: a page destination, which `execute` fails before.)
         Some(Destination::Refused) | None => return Err(E_INVALIDARG),
@@ -1724,12 +1733,30 @@ fn into_destination(
     // least `len`, and nothing else writes it until completion.
     let out = unsafe { std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), len) };
     let done = fill(out);
+    if let Ok(n) = done {
+        font_chunk(request, &mut out[..n.min(len)]);
+    }
     // The GPU side is told the bytes changed once they are in: `fill` reads
     // the file and decodes, and told before it a submission or a texture
     // drain that began meanwhile took the destination half written, with
     // nothing to tell it again. (After a failure too: part may be written.)
     larp_gpu::kernel_wrote(request.destination as usize, len);
     done.map(drop)
+}
+
+/// A request's result, from the title's `data.rpf` with the Arabic font on:
+/// a chunk of the font library becomes the pack font's (`crate::gametext`).
+/// Written after the decode and after the store kept its copy, so the store
+/// holds the title's bytes.
+fn font_chunk(request: &Request, out: &mut [u8]) {
+    if !crate::gametext::fonts_on() || request.options & MEMORY_SOURCE != 0 || request.source.is_null() {
+        return;
+    }
+    // SAFETY: a file object we created; `QueuedRequest` holds a reference on
+    // it until the request finishes.
+    if unsafe { &*request.source.cast::<Instance<File>>() }.state.fonts {
+        crate::gametext::font_chunk(request.offset, out);
+    }
 }
 
 /// Slots by the 2020 order, which the argument shapes at
@@ -1818,6 +1845,7 @@ mod queue_tests {
             readers: Mutex::new(Vec::new()),
             no_readers: AtomicBool::new(false),
             id: None,
+            fonts: false,
         };
         let (mut a, mut b) = (state.reader().unwrap(), state.reader().unwrap());
         let handles = [state.file.as_raw_handle(), a.as_raw_handle(), b.as_raw_handle()];
@@ -1898,6 +1926,7 @@ mod queue_tests {
             readers: Mutex::new(Vec::new()),
             no_readers: AtomicBool::new(false),
             id: None,
+            fonts: false,
         };
         assert!(state.reader().is_none());
         assert!(state.no_readers.load(Ordering::Relaxed));

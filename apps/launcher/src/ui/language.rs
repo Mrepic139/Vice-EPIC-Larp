@@ -38,8 +38,8 @@ const LATIN: &str = "ViceLarp · 120 fps";
 /// Arabic, in Arabic.
 const ARABIC: &str = "العربية";
 /// What Arabic covers, in both languages: one line each.
-const NOTE: &str = "The game's own subtitles use the game's languages; Arabic covers ViceLarp's menus and panels.";
-const NOTE_AR: &str = "تظهر ترجمات اللعبة نفسها بلغات اللعبة؛ أما العربية فتشمل قوائم ViceLarp ولوحاته.";
+const NOTE: &str = "This is ViceLarp's menus and panels. The game's own subtitles and menus are under Game text.";
+const NOTE_AR: &str = "هذه لقوائم ViceLarp ولوحاته. أما ترجمة اللعبة نفسها وقوائمها ففي «نص اللعبة».";
 /// The live example: rows of the F10 menu as they read in Arabic.
 const ROWS: [(&str, &str); 3] =
     [("حد معدل الإطارات", "120 fps"), ("توليد الإطارات", "FSR 3.1 · 2x"), ("الدقة", "2560x1440")];
@@ -69,6 +69,7 @@ impl App {
             "The language and the font of ViceLarp's menus and panels in game. Changes here take effect at the next start; F10 changes them in game at once.",
         );
         card(ui, Icon::Globe, "Language", |ui| self.language_choice(ui));
+        card(ui, Icon::Display, "Game text", |ui| self.game_text_card(ui));
         let mut back_to_default = false;
         let picked = self.settings.text.family.is_some();
         card_with(
@@ -180,6 +181,53 @@ impl App {
         }
         if let Some(f) = pick {
             self.settings.text.family = Some(f);
+        }
+    }
+
+    /// The game's own text: English, or Arabic from Tetn_5's pack in one of
+    /// its fonts (the F10 menu's `game_text`), and the pack itself.
+    fn game_text_card(&mut self, ui: &mut egui::Ui) {
+        use crate::gametext::CHOICES;
+        self.game_text.refresh(&self.settings, &self.paths);
+        let dir = crate::ready::arabic_dir(&self.paths.root);
+        let have = crate::ready::arabic_installed(&dir);
+        let running = self.game.phase().busy();
+        let fetching = self.tool.is_busy();
+        let about = match (self.game_text.error(), self.game_text.file()) {
+            (Some(error), _) => error.to_owned(),
+            (None, None) => "Start the game once first: this is kept in its F10 settings, which the first start makes.".to_owned(),
+            (None, Some(_)) if running => "While the game runs, pick it in F10 (Display, Language). It takes effect at the next start.".to_owned(),
+            (None, Some(_)) => "The story's subtitles, the menus and the phone, in the font you pick. From the next start; game build 1.0.2.1.".to_owned(),
+        };
+        let can = self.game_text.file().is_some() && !running;
+        let mut get = false;
+        setting(ui, "Subtitles and menus", &about, |ui| {
+            let mut value = CHOICES[self.game_text.choice()].0.to_owned();
+            ui.add_enabled_ui(can, |ui| {
+                if combo(ui, "game-text", &mut value, &CHOICES, COMBO_W).changed()
+                    && let Some(i) = CHOICES.iter().position(|(word, _)| *word == value)
+                {
+                    self.game_text.set(i);
+                    // Arabic picked without its pack: get the pack too.
+                    get = i > 0 && !have;
+                }
+            });
+        });
+        divider(ui);
+        let pack_about = if have {
+            "Installed in arabic\\. Translation, shaping and fonts by Tetn_5 (github.com/Tetn5/GTA6-Arabic); larp reads it as the game streams its text."
+        } else {
+            "Tetn_5's Arabic localization, v0.5: about 19 MB from its GitHub release, every file checked by SHA-256, into arabic\\. Only its text and fonts; never its scripts."
+        };
+        setting(ui, "Arabic pack", pack_about, |ui| {
+            if have {
+                widgets::icon_line(ui, Icon::Check, "Installed", GOOD);
+            } else if button(ui, None, if fetching { "Getting it…" } else { "Get the Arabic pack" }, true, !fetching).clicked() {
+                get = true;
+            }
+        });
+        if get && !fetching {
+            self.fetch_runtime(crate::ready::Fetch::Arabic);
         }
     }
 

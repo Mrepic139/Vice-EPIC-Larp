@@ -85,6 +85,10 @@ pub enum Target {
     /// The title's stuck weather put right (`larp_hle::weather`): 0 off,
     /// 1 on.
     WeatherFix,
+    /// The game's own text (subtitles, menus, phone) from a language pack
+    /// (`larp_hle::gametext`): 0 the title's English, 1 to 4 Arabic with
+    /// one of the pack's fonts.
+    GameText,
     /// The frame-rate hold (`larp_hle` `settings::hold`, its decisions
     /// `larp_core::hold`): 0 off, 1 on.
     HoldFrameRate,
@@ -125,6 +129,7 @@ impl Target {
             Target::Vignette | Target::FilmGrain | Target::LensFlares => Some("on"),
             Target::Fov(_) => Some("the title's own"),
             Target::WeatherFix => Some("off"),
+            Target::GameText => Some("english"),
             Target::HoldFrameRate => Some("off"),
         }
     }
@@ -149,6 +154,7 @@ impl Target {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::WeatherFix
+            | Target::GameText
             | Target::HoldFrameRate
             | Target::NvapiCvv
             | Target::RayTracing
@@ -249,6 +255,15 @@ const fn c(text: &'static str, value: f64) -> Choice {
 }
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
+/// The game's text: its own English, or the Arabic pack in one of its four
+/// fonts (`larp_hle::gametext::FONTS`, in this order).
+pub const GAME_TEXT: &[Choice] = &[
+    c("english", 0.0),
+    c("arabic", 1.0),
+    c("arabic-sans", 2.0),
+    c("arabic-serif", 3.0),
+    c("arabic-tahoma", 4.0),
+];
 /// The title's quality levels offered in the file and menu. Its enum table
 /// (`0x146D70D18`) also has `Custom` (4) and `Special` (5), kept in
 /// [`QUALITY_EXTRA`] so they are named when read from the title without
@@ -682,6 +697,16 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_WEATHER_FIX"),
     },
     Setting {
+        key: "game_text",
+        page: Page::Picture,
+        label: "Game text",
+        about: "Arabic: the story's subtitles, the menus and the phone in Arabic, from Tetn_5's Arabic pack in the arabic folder (the launcher gets it), in the font you pick. English is the game's own. Game build 1.0.2.1 only.",
+        target: Target::GameText,
+        choices: GAME_TEXT,
+        when: When::Start("the pack is read and the text hooks placed once, before the title starts"),
+        env: None,
+    },
+    Setting {
         key: "scaling_mode",
         page: Page::Picture,
         label: "Render scale (title's)",
@@ -966,6 +991,22 @@ mod weather_fix_tests {
         // The layer's own: nothing of it goes into the title's settings block.
         assert!(!s.target.in_block());
         assert!(s.target.layer_default().is_some());
+    }
+}
+
+#[cfg(test)]
+mod game_text_tests {
+    use super::{SETTINGS, Target, When};
+
+    #[test]
+    fn game_text_is_read_at_start_from_the_file_only() {
+        let s = SETTINGS.iter().find(|s| s.key == "game_text").expect("game_text is no option");
+        assert_eq!((s.target, s.env), (Target::GameText, None));
+        assert_eq!(s.choices[0].text, "english");
+        assert_eq!(s.choices.len(), 5);
+        assert!(matches!(s.when, When::Start(_)));
+        assert!(!s.target.in_block());
+        assert_eq!(s.target.layer_default(), Some("english"));
     }
 }
 

@@ -156,6 +156,7 @@ pub struct App {
     timeline: timeline::TimelineView,
     /// "Hold my frame rate" on the Graphics page (`holdrow`).
     hold: crate::holdswitch::Switch,
+    game_text: crate::gametext::GameText,
     /// Mod profiles (`crate::profiles`) and their row on the Mods card.
     profiles: crate::profiles::Store,
     profiles_view: profiles::ProfilesView,
@@ -283,6 +284,7 @@ impl App {
             savefind: crate::savefind::Finder::default(),
             timeline: timeline::TimelineView::default(),
             hold: Default::default(),
+            game_text: Default::default(),
             profiles,
             profiles_view: profiles::ProfilesView::default(),
             firstrun: firstrun::FirstRunView::default(),
