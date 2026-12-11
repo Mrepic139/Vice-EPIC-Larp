@@ -965,6 +965,7 @@ pub(crate) fn compiled_so_far() -> u64 {
     blobs::MADE.load(std::sync::atomic::Ordering::Relaxed)
 }
 pub(crate) use blobs::{WindowsIdentity, set_windows_identity};
+mod catalog;
 mod created;
 pub(crate) mod host;
 mod known;
