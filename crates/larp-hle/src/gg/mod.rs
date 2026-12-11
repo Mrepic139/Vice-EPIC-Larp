@@ -1217,7 +1217,11 @@ fn mod_view(cid: usize, v: &mut RowView) {
     let r = api::registry();
     if let Some(c) = r.controls.get(cid) {
         v.label = c.label.clone();
-        v.about = if c.about.is_empty() {
+        v.about = if let Some(why) = &c.off {
+            // Greyed out by the mod (`set_disabled`): why, in its place.
+            v.dim = true;
+            why.clone()
+        } else if c.about.is_empty() {
             r.mods.get(c.m).map(|m| m.about.clone()).unwrap_or_default()
         } else {
             c.about.clone()

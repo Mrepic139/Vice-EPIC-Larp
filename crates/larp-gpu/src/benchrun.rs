@@ -97,8 +97,10 @@ pub(crate) fn tick() {
         }
         None if shown < u64::MAX - 1 => {
             SHOWN_SECONDS.store(u64::MAX, Ordering::Relaxed);
-            if SAID.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
-                crate::overlay::hide_status();
+            // The window is over: a line said meanwhile again, or nothing.
+            match SAID.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
+                Some(text) => crate::overlay::show_status(text),
+                None => crate::overlay::hide_status(),
             }
         }
         None => {}

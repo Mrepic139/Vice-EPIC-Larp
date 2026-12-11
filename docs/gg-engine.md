@@ -143,10 +143,13 @@ const GgApi *gg = get ? get() : NULL;
 | `menu_open()`, `fps()`, `log(text)` | Whether a GG menu (F11 or F9) is open, the measured frame rate, a line in larp's log. |
 | `set_page(mod, page)` *(version 2)* | The GG Mod page the mod's next rows go on: `"Player"`, `"Vehicle"`, `"Weapons"`, `"Teleport"`, `"World"`, `"Fun"`, `"Missions"`, `"Photo"`, `"Benchmark"` (any case); another name makes a page of the mod's own under Addons; `NULL` or `""` puts the next rows back on the Mods tab. Adding a row the mod already has moves it to the current page. |
 | `bench_begin(seconds, scene)` *(version 3)* | A benchmark window of 5 to 600 seconds of the game's frames, measured by larp from the next frame presented; when it fills, larp writes `logs\benchmark-YYYYMMDD-HHMMSS.txt` (game and shown frames, average and game fps, 1% low from the 99th percentile, longest frame, frames over 50 ms; the format the launcher's share card reads). `scene` says what the run did: `"auto-drive, clear, 12:00"` or `"manual drive"`. A countdown shows in the top right corner. 1 if started, 0 if one is running. |
-| `bench_end()` *(version 3)* | Ends the window: 1 if it had filled and the result is written; 0 if it was cut short (an abort: nothing is written) or none ran. The window counts frames from the next present, so call it a moment after `seconds` (2 s is plenty). |
+| `bench_end()` *(version 3)* | Ends the window: 1 if it had filled and the result is written; 0 if it was cut short (an abort: nothing is written) or none ran. The window counts the game's frames from the next present, not the mod's clock: wait for `bench_left()` to say 0 first. |
+| `bench_left()` *(version 3)* | The seconds left of the window: above 0 while it waits for its first frame or runs, 0 once it has filled (call `bench_end` now), -1 while none is asked for. |
+| `bench_say(text)` *(version 3)* | A line in the countdown's corner, top right: a run's 3-2-1 before `bench_begin` (*Benchmark in 3, drive*). NULL or `""` takes it away; `bench_begin` does too. |
 | `overlay_hidden(hidden)` *(version 3)* | 1 hides V2's own panels (the performance panel, the pipelines' progress, notices, a benchmark's countdown) for photo mode; 0 shows them again. A menu opened by its key (F9, F11, F10) still shows. |
 | `photo()` *(version 3)* | A photo of the next frame presented, as the player sees it but with none of V2's panels, saved on a thread of its own to `Pictures\LarpCity V2\photo-YYYYMMDD-HHMMSS.png`; *Photo saved* shows. With frame generation on, that one frame is presented plainly, so the photo is the game's own frame and never a generated one. HDR is brought back to SDR: paper white just under white, brighter highlights rolled off. 1 if asked, 0 if a photo is waiting already. |
 | `photo_filter(filter)` *(version 3)* | A colour filter over the picture, drawn only while `overlay_hidden` is on: 0 none, 1 Warm, 2 Cool, 3 Noir (black and white), 4 Vivid, 5 Film. Photos have it; frame generation steps aside while one is drawn. |
+| `set_disabled(control, reason)` *(version 3)* | Greys a control out when what it needs is missing (a native the game build lacks), `reason` shown as its description; changing it is refused with that reason. NULL or `""` makes it usable again, and so does adding the control again. 1 if there is such a control. |
 
 ```c
 if (gg->version >= 2) {
@@ -159,7 +162,7 @@ if (gg->version >= 2) {
 A mod whose rows are all on GG Mod pages shows one row on the Mods tab, *In
 GG Mod (F9)*, with how many rows it has there. Version 1 and 2 mods keep
 working unchanged: version 2 only adds `set_page` at the end of the table,
-version 3 the five entries after it. Check an entry with `GG_HAS(api, entry)`
+version 3 the eight entries after it. Check an entry with `GG_HAS(api, entry)`
 before calling it, so a mod built with the newer header still runs, without
 them, on a larp with an older table:
 

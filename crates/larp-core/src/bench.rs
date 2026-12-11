@@ -289,6 +289,10 @@ impl Capture {
         }
     }
 
+    fn filled(&self) -> bool {
+        matches!(*self.state(), State::Done)
+    }
+
     fn frame(&self, us: u32, shown_now: impl Fn() -> Option<u64>, context: impl FnOnce() -> Context) {
         if !self.active.load(Relaxed) {
             return;
@@ -357,6 +361,12 @@ pub fn end() -> Ended {
 /// it waits for its first present); `None` while none is.
 pub fn remaining() -> Option<Duration> {
     CAPTURE.remaining()
+}
+
+/// Whether a window has filled and is not yet ended: its result is (being)
+/// written, and [`end`] keeps it.
+pub fn filled() -> bool {
+    CAPTURE.filled()
 }
 
 /// Whether a window is asked for or running.
@@ -586,6 +596,7 @@ mod tests {
             frame(10_000);
         }
         assert_eq!(c.remaining(), Some(Duration::from_secs(4)));
+        assert!(!c.filled());
         assert_eq!(c.end(), Ended::CutShort);
         assert_eq!(c.remaining(), None);
         assert!(c.begin(1.0, "")); // clamped to SHORTEST
@@ -594,8 +605,10 @@ mod tests {
             frame(10_000);
         }
         assert_eq!(c.remaining(), None, "filled at 500 frames of 10 ms");
+        assert!(c.filled());
         frame(10_000); // past the window: not counted
         assert_eq!(c.end(), Ended::Written);
+        assert!(!c.filled(), "ended");
         // The file is written on a thread of its own: wait for it by its
         // presence, with no timing asserted.
         let mut written = None;

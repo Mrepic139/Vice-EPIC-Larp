@@ -107,6 +107,13 @@ pub struct GgApi {
     /// Version 3: ends the window; 1 if it had filled and its result is
     /// written, 0 if it was cut short (nothing written) or none ran.
     pub bench_end: unsafe extern "C" fn() -> i32,
+    /// Version 3: the seconds left of the window (above 0 while it waits
+    /// for its first present or runs), 0 once it has filled (end it now),
+    /// -1 while none is asked for.
+    pub bench_left: unsafe extern "C" fn() -> f32,
+    /// Version 3: a line in the countdown's corner (a run's 3-2-1 before
+    /// its window opens); null or empty takes it away.
+    pub bench_say: unsafe extern "C" fn(text: *const c_char),
     /// Version 3: hides (1) or shows again (0) V2's own panels: the
     /// performance panel, the pipelines' progress, notices, a benchmark's
     /// countdown. Menus opened by their keys still show.
@@ -118,6 +125,9 @@ pub struct GgApi {
     /// Version 3: a colour filter over the picture while `overlay_hidden`
     /// is on (photo mode): 0 none, 1 Warm, 2 Cool, 3 Noir, 4 Vivid, 5 Film.
     pub photo_filter: unsafe extern "C" fn(filter: i32),
+    /// Version 3: greys a control out, `reason` shown as its description
+    /// (a change is refused with it); null or empty makes it usable again.
+    pub set_disabled: unsafe extern "C" fn(control: i32, reason: *const c_char) -> i32,
 }
 
 static API: GgApi = GgApi {
@@ -139,9 +149,12 @@ static API: GgApi = GgApi {
     set_page: c_set_page,
     bench_begin: super::shots::c_bench_begin,
     bench_end: super::shots::c_bench_end,
+    bench_left: super::shots::c_bench_left,
+    bench_say: super::shots::c_bench_say,
     overlay_hidden: super::shots::c_overlay_hidden,
     photo: super::shots::c_photo,
     photo_filter: super::shots::c_photo_filter,
+    set_disabled: c_set_disabled,
 };
 
 /// The table, for a mod that asks larp.exe for it by name.
@@ -184,6 +197,8 @@ pub(super) struct Control {
     pub value: f32,
     /// The GG Mod page it shows on; none for the F11 Mods tab.
     pub page: Option<String>,
+    /// Greyed out by the mod (`set_disabled`), and why.
+    pub off: Option<String>,
     call: Call,
     /// The value kept from the last run was looked for.
     restored: bool,
@@ -415,6 +430,10 @@ fn add(m: i32, label: &str, about: &str, kind: Kind, initial: f32, call: Call) -
         {
             r.controls[id].call = call;
             r.controls[id].kind = kind;
+            // Usable again until the mod says otherwise.
+            if r.controls[id].off.take().is_some() {
+                CHANGES.fetch_add(1, Ordering::Relaxed);
+            }
             if r.controls[id].page != page {
                 r.controls[id].page = page;
                 CHANGES.fetch_add(1, Ordering::Relaxed);
@@ -428,6 +447,7 @@ fn add(m: i32, label: &str, about: &str, kind: Kind, initial: f32, call: Call) -
             kind,
             value: initial,
             page,
+            off: None,
             call,
             restored: false,
         };
@@ -498,12 +518,16 @@ fn clamp(c: &Control, v: f32) -> f32 {
 }
 
 /// Sets control `id` from the menu: kept in the file, the mod called.
-/// The value as shown after, or none for no such control.
+/// The value as shown after (for a control the mod greyed out, why it is
+/// not changed), or none for no such control.
 pub(super) fn set_from_menu(id: usize, value: f32) -> Option<String> {
     let (call, v, key, shown) = {
         let mut r = registry();
         let key = r.controls.get(id)?.store_key(&r.mods);
         let c = r.controls.get_mut(id)?;
+        if let Some(why) = &c.off {
+            return Some(why.clone());
+        }
         let v = clamp(c, value);
         if matches!(c.kind, Kind::Button) {
             (c.call, 0.0, None, c.shown())
@@ -746,6 +770,25 @@ unsafe extern "C" fn c_set_value(control: i32, value: f32) -> i32 {
     1
 }
 
+unsafe extern "C" fn c_set_disabled(control: i32, reason: *const c_char) -> i32 {
+    // SAFETY: as in `c_register_mod`.
+    let reason = unsafe { text(reason) }.filter(|t| !t.is_empty());
+    let mut r = registry();
+    match usize::try_from(control)
+        .ok()
+        .and_then(|c| r.controls.get_mut(c))
+    {
+        Some(c) => {
+            if c.off != reason {
+                c.off = reason;
+                CHANGES.fetch_add(1, Ordering::Relaxed);
+            }
+            1
+        }
+        None => 0,
+    }
+}
+
 unsafe extern "C" fn c_notify(text_ptr: *const c_char) {
     // SAFETY: as in `c_register_mod`.
     if let Some(t) = unsafe { text(text_ptr) }.filter(|t| !t.is_empty()) {
@@ -832,6 +875,7 @@ mod tests {
             kind,
             value,
             page: None,
+            off: None,
             call: Call::None,
             restored: true,
         }
@@ -887,8 +931,8 @@ mod tests {
         assert_eq!(api.version, VERSION);
         assert_eq!(api.size as usize, size_of::<GgApi>());
         assert!(std::ptr::eq(gg_get_api(), api));
-        // As include/gg_engine.h lays it out: two u32, then nineteen pointers.
-        assert_eq!(size_of::<GgApi>(), 8 + 19 * size_of::<usize>());
+        // As include/gg_engine.h lays it out: two u32, then twenty-two pointers.
+        assert_eq!(size_of::<GgApi>(), 8 + 22 * size_of::<usize>());
         assert_eq!(
             std::mem::offset_of!(GgApi, log),
             8 + 12 * size_of::<usize>()
@@ -901,9 +945,30 @@ mod tests {
         // table is a prefix of this one.
         assert_eq!(std::mem::offset_of!(GgApi, bench_begin), 8 + 14 * size_of::<usize>());
         assert_eq!(std::mem::offset_of!(GgApi, bench_end), 8 + 15 * size_of::<usize>());
-        assert_eq!(std::mem::offset_of!(GgApi, overlay_hidden), 8 + 16 * size_of::<usize>());
-        assert_eq!(std::mem::offset_of!(GgApi, photo), 8 + 17 * size_of::<usize>());
-        assert_eq!(std::mem::offset_of!(GgApi, photo_filter), 8 + 18 * size_of::<usize>());
+        assert_eq!(std::mem::offset_of!(GgApi, bench_left), 8 + 16 * size_of::<usize>());
+        assert_eq!(std::mem::offset_of!(GgApi, bench_say), 8 + 17 * size_of::<usize>());
+        assert_eq!(std::mem::offset_of!(GgApi, overlay_hidden), 8 + 18 * size_of::<usize>());
+        assert_eq!(std::mem::offset_of!(GgApi, photo), 8 + 19 * size_of::<usize>());
+        assert_eq!(std::mem::offset_of!(GgApi, photo_filter), 8 + 20 * size_of::<usize>());
+        assert_eq!(std::mem::offset_of!(GgApi, set_disabled), 8 + 21 * size_of::<usize>());
+    }
+
+    #[test]
+    fn a_greyed_control_refuses_changes_with_its_reason_until_made_usable() {
+        let m = register_mod("disabled test mod", "1", "", "");
+        let t = add(m, "Free camera", "", Kind::Toggle, 0.0, Call::None);
+        assert_eq!(unsafe { c_set_disabled(t, c"No camera renders here".as_ptr()) }, 1);
+        assert_eq!(set_from_menu(t as usize, 1.0).as_deref(), Some("No camera renders here"));
+        assert_eq!(unsafe { c_get_value(t) }, 0.0, "not changed");
+        // (A change that goes through would write the menu's file: only
+        // the state is looked at.)
+        assert_eq!(unsafe { c_set_disabled(t, c"  ".as_ptr()) }, 1);
+        assert_eq!(registry().controls[t as usize].off, None, "blank: usable");
+        // Disabled again, then added again (the mod set up anew): usable.
+        assert_eq!(unsafe { c_set_disabled(t, c"x".as_ptr()) }, 1);
+        assert_eq!(add(m, "Free camera", "", Kind::Toggle, 0.0, Call::None), t);
+        assert_eq!(registry().controls[t as usize].off, None);
+        assert_eq!(unsafe { c_set_disabled(9999, c"x".as_ptr()) }, 0);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Photos and benchmarks from the GG menus: the GG API's version-3 entries
-//! (`bench_begin`, `bench_end`, `overlay_hidden`, `photo`, `photo_filter`),
+//! (`bench_begin`, `bench_end`, `bench_left`, `bench_say`, `overlay_hidden`,
+//! `photo`, `photo_filter`; `set_disabled` is the registry's, in `api`),
 //! and the benchmark built into V2, a row of the GG Mod menu's (F9)
 //! Benchmark page that needs no mod: a 3-2-1, then a 60-second window of
 //! the player's own driving, its result written to
@@ -172,7 +173,7 @@ fn run() {
 
 // ------------------------------------------------------- the API's entries
 
-/// The scene a mod names, or "manual drive".
+/// A mod's string (a scene, a line to show), empty for null.
 ///
 /// # Safety
 /// `p` is null or a NUL-terminated string.
@@ -194,7 +195,12 @@ pub(super) unsafe extern "C" fn c_bench_begin(seconds: f32, scene_label: *const 
     }
     // SAFETY: the header asks for a NUL-terminated string or null.
     let scene = unsafe { scene(scene_label) };
-    i32::from(bench::begin(seconds, &scene))
+    let begun = bench::begin(seconds, &scene);
+    if begun {
+        // The countdown takes the corner from a 3-2-1 said before.
+        larp_gpu::benchrun::say(None);
+    }
+    i32::from(begun)
 }
 
 pub(super) unsafe extern "C" fn c_bench_end() -> i32 {
@@ -204,6 +210,25 @@ pub(super) unsafe extern "C" fn c_bench_end() -> i32 {
         return 0;
     }
     i32::from(bench::end() == Ended::Written)
+}
+
+pub(super) unsafe extern "C" fn c_bench_left() -> f32 {
+    match bench::remaining() {
+        // Never 0 while it runs: 0 says it has filled.
+        Some(left) => left.as_secs_f32().max(0.001),
+        None if bench::filled() => 0.0,
+        None => -1.0,
+    }
+}
+
+pub(super) unsafe extern "C" fn c_bench_say(text: *const c_char) {
+    // The built-in run's corner is its own while it runs.
+    if RUNNING.load(Ordering::Acquire) {
+        return;
+    }
+    // SAFETY: the header asks for a NUL-terminated string or null.
+    let text: String = unsafe { scene(text) }.trim().chars().take(80).collect();
+    larp_gpu::benchrun::say((!text.is_empty()).then_some(text.as_str()));
 }
 
 pub(super) unsafe extern "C" fn c_overlay_hidden(hidden: i32) {

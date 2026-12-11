@@ -106,9 +106,17 @@ typedef struct GgApi {
     int32_t (*bench_begin)(float seconds, const char *scene);
     /* Ends the benchmark: 1 if its window had filled and the result is
      * written, 0 if it was cut short (an abort: nothing is written) or none
-     * ran. Call it a little after `seconds` (the window opens at the next
-     * present and counts frames, not the mod's clock): 2 seconds is plenty. */
+     * ran. Wait for bench_left to say 0 first: the window opens at the next
+     * present and counts the game's frames, not the mod's clock. */
     int32_t (*bench_end)(void);
+    /* The seconds left of the benchmark's window: above 0 while it waits for
+     * its first frame or runs, 0 once it has filled (call bench_end now), -1
+     * while none is asked for. */
+    float (*bench_left)(void);
+    /* A line in the countdown's corner, top right, such as a run's 3-2-1
+     * before bench_begin ("Benchmark in 3, drive"); NULL or "" takes it away.
+     * bench_begin takes it away too. */
+    void (*bench_say)(const char *text);
     /* Hides (1) or shows again (0) larp's own panels: the performance panel,
      * the pipelines' progress, notices, a benchmark's countdown (a photo's
      * "Photo saved" still shows). A GG menu or the F10 menu opened by its key
@@ -125,6 +133,11 @@ typedef struct GgApi {
      * (photo mode): 0 none, 1 Warm, 2 Cool, 3 Noir (black and white), 4 Vivid,
      * 5 Film. Photos have it. Frame generation steps aside while one is drawn. */
     void (*photo_filter)(int32_t filter);
+    /* Greys a control out when what it needs is missing (a native this game
+     * build lacks): `reason` shows as its description, and a change of it is
+     * refused with that reason. NULL or "" makes it usable again; adding the
+     * control again does too. 1 if there is such a control. */
+    int32_t (*set_disabled)(int32_t control, const char *reason);
 } GgApi;
 
 #ifdef __cplusplus
