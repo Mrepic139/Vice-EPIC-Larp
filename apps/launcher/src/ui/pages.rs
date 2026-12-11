@@ -87,7 +87,7 @@ impl App {
                 if rdna4 {
                     "Newest runs FSR 4, AMD's machine-learning upscaler, on your RX 9000. FSR 3.1 is the older one."
                 } else {
-                    "Newest takes the newest AMD's runtime offers your card. FSR 3.1 takes less of each frame."
+                    "Newest takes the newest version AMD's runtime offers your card. FSR 3.1 takes less of each frame."
                 },
                 |ui| {
                     combo(
@@ -1267,7 +1267,8 @@ impl App {
                     ui,
                     Icon::Info,
                     ACCENT,
-                    "FSR and DittoSR make one picture between two of the game's (2x), so this runs                      at 2x. For 3x to 6x pick MVFG as the frame generator: it runs on any card.",
+                    "FSR and DittoSR make one picture between two of the game's (2x), so this runs at \
+                     2x. For 3x to 6x pick MVFG as the frame generator: it runs on any card.",
                 );
             }
         });
