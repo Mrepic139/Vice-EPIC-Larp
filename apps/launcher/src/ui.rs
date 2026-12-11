@@ -12,6 +12,7 @@ mod modlib;
 mod discordcard;
 mod holdrow;
 mod pages;
+mod phonemap;
 mod potato;
 mod profiles;
 mod prepcard;

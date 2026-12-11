@@ -189,6 +189,12 @@ pub struct Settings {
     pub prep_before_play: bool,
     /// `larp prep` below normal priority. On by default.
     pub prep_low_priority: bool,
+    /// "Your phone becomes the map" (`crate::phonemap`): a link for a phone
+    /// on the same Wi-Fi while the game runs. Off by default.
+    pub phone_map: bool,
+    /// GG Extras offers to put you back where you left off
+    /// (`crate::quickresume`). Off by default.
+    pub offer_resume: bool,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -259,6 +265,8 @@ impl Default for Settings {
             discord_app_id: String::new(),
             prep_before_play: false,
             prep_low_priority: true,
+            phone_map: false,
+            offer_resume: false,
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -373,6 +381,8 @@ impl Settings {
                 "discord_app_id" => s.discord_app_id = value.to_owned(),
                 "prep_before_play" => toggle(&mut s.prep_before_play),
                 "prep_low_priority" => toggle(&mut s.prep_low_priority),
+                "phone_map" => toggle(&mut s.phone_map),
+                "offer_resume" => toggle(&mut s.offer_resume),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -465,6 +475,8 @@ impl Settings {
         put("discord_app_id", self.discord_app_id.trim());
         put("prep_before_play", flag(self.prep_before_play));
         put("prep_low_priority", flag(self.prep_low_priority));
+        put("phone_map", flag(self.phone_map));
+        put("offer_resume", flag(self.offer_resume));
         for line in self
             .extra_env
             .lines()

@@ -1,0 +1,582 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0E0D0C">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>LarpCity map</title>
+<style nonce="{{NONCE}}">
+:root {
+  --bg: #0E0D0C; --panel: #161513; --raised: #1F1D1A; --hair: #2A2724; --edge: #3B3732;
+  --text: #EDE8E0; --soft: #C9C3B9; --weak: #A39D93; --faint: #6E6960;
+  --amber: #F5A524; --green: #5BD18B; --red: #FF5D5D;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace;
+  --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.35 var(--sans);
+  overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+#map { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+[hidden] { display: none !important; }
+
+#bar { position: fixed; left: 0; right: 0; top: 0; padding: calc(var(--top) + 10px) 14px 10px;
+  display: flex; align-items: center; gap: 10px; background: rgba(22, 21, 19, 0.94);
+  border-bottom: 1px solid var(--hair); }
+.brand { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.brand b { font-weight: 650; letter-spacing: 0.01em; }
+.brand span { color: var(--weak); font-size: 13px; white-space: nowrap; }
+.mark { width: 9px; height: 9px; background: var(--amber); border-radius: 2px; align-self: center; flex: none; }
+.status { margin-left: auto; display: flex; align-items: center; gap: 7px; padding: 5px 10px 5px 9px;
+  border: 1px solid var(--edge); border-radius: 999px; font-size: 13px; color: var(--soft); white-space: nowrap; }
+.status i { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.status.live i { background: var(--green); }
+.status.wait i { background: var(--amber); }
+.status.bad i { background: var(--red); }
+
+#north { position: fixed; right: 14px; top: calc(var(--top) + 64px); width: 34px; height: 34px;
+  border-radius: 50%; background: rgba(22, 21, 19, 0.9); border: 1px solid var(--hair);
+  display: grid; place-items: center; font: 600 12px var(--sans); color: var(--soft); }
+#north svg { position: absolute; top: 3px; }
+#north span { margin-top: 7px; }
+
+#scale { position: fixed; left: 14px; top: calc(var(--top) + 70px); display: flex; flex-direction: column; gap: 3px;
+  font: 12px var(--mono); color: var(--weak); }
+#scale-bar { height: 6px; border: 1.5px solid var(--weak); border-top: 0; width: 80px; }
+
+#tools { position: fixed; right: 14px; bottom: calc(var(--bottom) + 128px); display: flex; flex-direction: column; gap: 10px; }
+.tool { width: 48px; height: 48px; border-radius: 14px; border: 1px solid var(--edge); background: var(--raised);
+  color: var(--text); display: grid; place-items: center; padding: 0; font: 500 24px/1 var(--sans); }
+.tool:active { background: var(--hair); }
+.tool svg { width: 24px; height: 24px; }
+.tool.on { background: var(--amber); border-color: var(--amber); color: var(--bg); }
+
+#card { position: fixed; left: 12px; right: 12px; bottom: calc(var(--bottom) + 12px); padding: 12px 14px;
+  background: rgba(22, 21, 19, 0.96); border: 1px solid var(--hair); border-radius: 16px; }
+.row { display: flex; align-items: baseline; gap: 8px; }
+.row + .row { margin-top: 6px; align-items: center; }
+#speed { font: 600 30px/1 var(--mono); letter-spacing: -0.02em; }
+#unit { color: var(--weak); font-size: 13px; }
+#clock { margin-left: auto; font: 15px var(--mono); color: var(--soft); }
+#clock small { color: var(--faint); font: 12px var(--sans); margin-right: 6px; }
+#target { color: var(--soft); font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#target b { color: var(--green); font-weight: 600; }
+.ghost { margin-left: auto; flex: none; height: 32px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--edge);
+  background: transparent; color: var(--soft); font: 500 13px var(--sans); }
+.ghost:active { background: var(--hair); }
+
+#sheet { position: fixed; left: 0; right: 0; bottom: 0; padding: 18px 16px calc(var(--bottom) + 16px);
+  background: var(--raised); border-top: 1px solid var(--edge); border-radius: 18px 18px 0 0; }
+#sheet h2 { margin: 0 0 4px; font-size: 18px; font-weight: 650; }
+#sheet p { margin: 0 0 16px; color: var(--weak); font-size: 14px; }
+.buttons { display: flex; gap: 10px; }
+.buttons button { flex: 1; height: 48px; border-radius: 12px; font: 600 15px var(--sans); border: 1px solid var(--edge);
+  background: var(--panel); color: var(--text); }
+.buttons .go { background: var(--amber); border-color: var(--amber); color: var(--bg); }
+.buttons button:active { opacity: 0.85; }
+
+#hint { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--bottom) + 128px);
+  padding: 7px 12px; border-radius: 999px; background: rgba(31, 29, 26, 0.94); border: 1px solid var(--hair);
+  color: var(--soft); font-size: 13px; white-space: nowrap; }
+#toast { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--top) + 64px); max-width: calc(100% - 120px);
+  padding: 9px 14px; border-radius: 12px; background: var(--text); color: var(--bg); font: 500 14px var(--sans); text-align: center; }
+
+#ended { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; padding: 32px; text-align: center; }
+#ended h2 { margin: 0 0 8px; font-size: 20px; }
+#ended p { margin: 0 auto; color: var(--weak); max-width: 30ch; }
+</style>
+</head>
+<body>
+<canvas id="map" aria-label="Map"></canvas>
+
+<header id="bar">
+  <div class="brand"><i class="mark"></i><b>LarpCity</b><span>phone map</span></div>
+  <div id="status" class="status"><i></i><span id="status-text">Connecting</span></div>
+</header>
+
+<div id="scale"><div id="scale-bar"></div><span id="scale-text"></span></div>
+<div id="north" aria-label="North is up">
+  <svg width="10" height="7" viewBox="0 0 10 7"><path d="M5 0 L10 7 L0 7 Z" fill="#F5A524"/></svg><span>N</span>
+</div>
+
+<div id="tools">
+  <button class="tool" id="zoom-in" aria-label="Zoom in">+</button>
+  <button class="tool" id="zoom-out" aria-label="Zoom out">&minus;</button>
+  <button class="tool on" id="follow" aria-label="Follow me" aria-pressed="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>
+      <path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg>
+  </button>
+</div>
+
+<div id="hint">Drag to look around. Tap to drop a pin.</div>
+
+<section id="card">
+  <div class="row"><span id="speed">--</span><span id="unit"></span><span id="clock"></span></div>
+  <div class="row"><span id="target">Waiting for the game</span><button class="ghost" id="clear" hidden>Clear pin</button></div>
+</section>
+
+<section id="sheet" hidden>
+  <h2>Drop a waypoint pin here?</h2>
+  <p id="sheet-text">It shows on the game's map and radar.</p>
+  <div class="buttons"><button id="cancel">Cancel</button><button class="go" id="drop">Drop pin</button></div>
+</section>
+
+<div id="toast" hidden></div>
+
+<section id="ended" hidden>
+  <div><h2>This link has ended</h2>
+  <p>The launcher makes a new link each time the game starts. Open the one it shows now.</p></div>
+</section>
+
+<script nonce="{{NONCE}}">
+'use strict';
+(function () {
+  const C = { bg: '#0E0D0C', panel: '#161513', raised: '#1F1D1A', hair: '#2A2724', edge: '#3B3732', text: '#EDE8E0',
+    soft: '#C9C3B9', weak: '#A39D93', faint: '#6E6960', amber: '#F5A524', green: '#5BD18B', red: '#FF5D5D',
+    minor: '#1A1917', major: '#25231F' };
+  const SANS = getComputedStyle(document.documentElement).getPropertyValue('--sans');
+  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('map');
+  const g = canvas.getContext('2d');
+
+  let W = 0, H = 0, dpr = 1, dirty = true;
+  const MIN_S = 0.006, MAX_S = 6;
+  const view = { x: 0, y: 0, s: 0.5, target: 0.5 };   // centre in metres, CSS pixels per metre
+  let follow = true;
+  let data = null;            // the last state answer
+  const me = { known: false, x: 0, y: 0, h: 0, fx: 0, fy: 0, fh: 0, tx: 0, ty: 0, th: 0, t0: 0, dur: 400, moving: false };
+  const trail = { x: [], y: [], f: [], next: 0 };
+  let pick = null;            // the point the sheet asks about
+  let ghost = null;           // a pin sent, until the game shows it
+  let lastAnswer = 0;
+
+  // ---- drawing ------------------------------------------------------------------------------
+  const sx = (x) => W / 2 + (x - view.x) * view.s;
+  const sy = (y) => H / 2 - (y - view.y) * view.s;
+  const wx = (px) => view.x + (px - W / 2) / view.s;
+  const wy = (py) => view.y - (py - H / 2) / view.s;
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 3);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    dirty = true;
+  }
+
+  const NICE = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
+  function gridStep(px) { return NICE.find((n) => n * view.s >= px) || 20000; }
+
+  function drawGrid() {
+    const minor = gridStep(56), major = NICE.find((n) => n >= minor * 4) || minor * 5;
+    for (const [step, colour] of [[minor, C.minor], [major, C.major]]) {
+      g.strokeStyle = colour; g.lineWidth = 1; g.beginPath();
+      for (let x = Math.floor(wx(0) / step) * step; x <= wx(W); x += step) {
+        const X = Math.round(sx(x)) + 0.5; g.moveTo(X, 0); g.lineTo(X, H);
+      }
+      for (let y = Math.floor(wy(H) / step) * step; y <= wy(0); y += step) {
+        const Y = Math.round(sy(y)) + 0.5; g.moveTo(0, Y); g.lineTo(W, Y);
+      }
+      g.stroke();
+    }
+  }
+
+  function trailStyle(car) {
+    g.setLineDash(car ? [] : [0.1, 6]);
+    g.lineWidth = car ? 3.5 : 3;
+    g.strokeStyle = car ? 'rgba(245, 165, 36, 0.78)' : 'rgba(201, 195, 185, 0.6)';
+  }
+
+  function drawTrail() {
+    const n = trail.x.length;
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    let open = false, kind = -1;
+    const finish = () => { if (open) { trailStyle(kind === 1); g.stroke(); open = false; } };
+    for (let i = 0; i < n; i++) {
+      const k = trail.f[i] & 1, gap = (trail.f[i] & 2) || i === 0;
+      const X = sx(trail.x[i]), Y = sy(trail.y[i]);
+      if (gap) { finish(); g.beginPath(); g.moveTo(X, Y); open = true; kind = k; continue; }
+      if (k !== kind) { finish(); g.beginPath(); g.moveTo(sx(trail.x[i - 1]), sy(trail.y[i - 1])); open = true; kind = k; }
+      g.lineTo(X, Y);
+    }
+    // On to where the arrow is now.
+    if (open && me.known && n > 0 && Math.hypot(me.x - trail.x[n - 1], me.y - trail.y[n - 1]) < 300) g.lineTo(sx(me.x), sy(me.y));
+    finish();
+    g.setLineDash([]);
+  }
+
+  function label(text, X, Y, colour, align) {
+    g.font = '600 12px ' + SANS; g.textAlign = align || 'center'; g.textBaseline = 'top';
+    g.lineWidth = 4; g.strokeStyle = C.bg; g.lineJoin = 'round'; g.strokeText(text, X, Y);
+    g.fillStyle = colour; g.fillText(text, X, Y);
+  }
+
+  function drawMarker(kind, x, y) {
+    const X = sx(x), Y = sy(y);
+    g.save(); g.translate(X, Y);
+    g.beginPath(); g.arc(0, 0, 11, 0, Math.PI * 2);
+    g.fillStyle = C.raised; g.fill(); g.lineWidth = 1.5;
+    g.strokeStyle = kind === 'death' ? C.red : C.edge; g.stroke();
+    g.lineWidth = 1.6; g.lineCap = 'round'; g.lineJoin = 'round';
+    if (kind === 'car') {
+      g.strokeStyle = C.soft; g.beginPath();
+      g.moveTo(-6, 2); g.lineTo(-6, -0.5); g.lineTo(-3.5, -4.5); g.lineTo(3.5, -4.5); g.lineTo(6, -0.5); g.lineTo(6, 2); g.closePath();
+      g.stroke(); g.fillStyle = C.soft;
+      g.beginPath(); g.arc(-3.5, 3.2, 1.6, 0, Math.PI * 2); g.arc(3.5, 3.2, 1.6, 0, Math.PI * 2); g.fill();
+    } else if (kind === 'death') {
+      g.strokeStyle = C.red; g.beginPath(); g.moveTo(-4, -4); g.lineTo(4, 4); g.moveTo(4, -4); g.lineTo(-4, 4); g.stroke();
+    } else {
+      g.strokeStyle = C.soft; g.fillStyle = C.soft; g.beginPath(); g.moveTo(-3.5, 6); g.lineTo(-3.5, -6); g.stroke();
+      g.beginPath(); g.moveTo(-3.5, -6); g.lineTo(5, -3); g.lineTo(-3.5, 0); g.closePath(); g.fill();
+    }
+    g.restore();
+    if (view.s > 0.2) label({ car: 'Your car', death: 'Died here', spot: 'Saved spot' }[kind] || '', X, Y + 15, C.weak);
+  }
+
+  function drawPin(x, y, faint) {
+    const X = sx(x), Y = sy(y);
+    g.save(); g.translate(X, Y); g.globalAlpha = faint ? 0.55 : 1;
+    g.beginPath(); g.moveTo(0, 0);
+    g.bezierCurveTo(-2.5, -7, -10, -11, -10, -20); g.arc(0, -20, 10, Math.PI, 0); g.bezierCurveTo(10, -11, 2.5, -7, 0, 0);
+    g.closePath(); g.fillStyle = C.green; g.fill(); g.lineWidth = 2; g.strokeStyle = C.bg; g.stroke();
+    g.beginPath(); g.arc(0, -20, 3.6, 0, Math.PI * 2); g.fillStyle = C.bg; g.fill();
+    g.restore();
+  }
+
+  function drawWaypoint(x, y) {
+    const X = sx(x), Y = sy(y);
+    g.save(); g.translate(X, Y); g.rotate(Math.PI / 4);
+    g.lineWidth = 4; g.strokeStyle = C.bg; g.strokeRect(-7, -7, 14, 14);
+    g.lineWidth = 2.2; g.strokeStyle = C.green; g.strokeRect(-7, -7, 14, 14);
+    g.fillStyle = C.green; g.fillRect(-2.5, -2.5, 5, 5);
+    g.restore();
+    label('Waypoint', X, Y + 13, C.green);
+  }
+
+  function drawMe() {
+    if (!me.known) return;
+    const live = data && data.live;
+    g.save(); g.translate(sx(me.x), sy(me.y));
+    g.beginPath(); g.arc(0, 0, 21, 0, Math.PI * 2);
+    g.fillStyle = live ? 'rgba(245, 165, 36, 0.16)' : 'rgba(110, 105, 96, 0.2)'; g.fill();
+    // Heading in radians: 0 faces north, turning toward the west.
+    g.rotate(-me.h);
+    g.beginPath(); g.moveTo(0, -13); g.lineTo(9.5, 10); g.lineTo(0, 5); g.lineTo(-9.5, 10); g.closePath();
+    g.lineJoin = 'round'; g.lineWidth = 3; g.strokeStyle = C.bg; g.stroke();
+    g.fillStyle = live ? C.amber : C.faint; g.fill();
+    g.restore();
+  }
+
+  // An arrow at the screen's edge for what is off it.
+  function edge(x, y, colour, text) {
+    const X = sx(x), Y = sy(y);
+    const L = 22, T = 120, R = W - 22, B = H - 150;
+    if (X >= L && X <= R && Y >= T && Y <= B) return;
+    const cx = W / 2, cy = (T + B) / 2, dx = X - cx, dy = Y - cy;
+    const k = Math.min(dx ? ((dx > 0 ? R : L) - cx) / dx : Infinity, dy ? ((dy > 0 ? B : T) - cy) / dy : Infinity);
+    const ex = cx + dx * k, ey = cy + dy * k, a = Math.atan2(dy, dx);
+    g.save(); g.translate(ex, ey); g.rotate(a);
+    g.beginPath(); g.moveTo(10, 0); g.lineTo(-6, -8); g.lineTo(-2, 0); g.lineTo(-6, 8); g.closePath();
+    g.lineWidth = 3; g.strokeStyle = C.bg; g.lineJoin = 'round'; g.stroke(); g.fillStyle = colour; g.fill();
+    g.restore();
+    const lx = ex - Math.cos(a) * 18, ly = ey - Math.sin(a) * 18 - 6;
+    label(text, Math.min(Math.max(lx, 40), W - 40), ly, colour);
+  }
+
+  function target() {
+    if (ghost) return { x: ghost.x, y: ghost.y, name: 'Pin' };
+    if (data && data.pin) return { x: data.pin[0], y: data.pin[1], name: 'Pin' };
+    if (data && data.wp) return { x: data.wp[0], y: data.wp[1], name: 'Waypoint' };
+    return null;
+  }
+
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = C.bg; g.fillRect(0, 0, W, H);
+    drawGrid();
+    drawTrail();
+    const t = target();
+    if (t && me.known) {
+      g.setLineDash([6, 6]); g.lineWidth = 1.6; g.strokeStyle = 'rgba(91, 209, 139, 0.55)';
+      g.beginPath(); g.moveTo(sx(me.x), sy(me.y)); g.lineTo(sx(t.x), sy(t.y)); g.stroke(); g.setLineDash([]);
+    }
+    if (data && data.marks) for (const m of data.marks) drawMarker(m[0], m[1], m[2]);
+    const pin = data && data.pin;
+    if (data && data.wp && !(pin && Math.hypot(data.wp[0] - pin[0], data.wp[1] - pin[1]) < 5)) drawWaypoint(data.wp[0], data.wp[1]);
+    if (pin) drawPin(pin[0], pin[1], false);
+    if (ghost) drawPin(ghost.x, ghost.y, true);
+    if (pick) {
+      g.beginPath(); g.arc(sx(pick.x), sy(pick.y), 14, 0, Math.PI * 2);
+      g.lineWidth = 2; g.strokeStyle = C.green; g.setLineDash([4, 4]); g.stroke(); g.setLineDash([]);
+      g.beginPath(); g.arc(sx(pick.x), sy(pick.y), 3, 0, Math.PI * 2); g.fillStyle = C.green; g.fill();
+    }
+    drawMe();
+    if (t) edge(t.x, t.y, C.green, t.name + ' ' + (me.known ? distance(t.x - me.x, t.y - me.y) : ''));
+    if (me.known && !follow) edge(me.x, me.y, C.amber, 'You');
+    drawScale();
+  }
+
+  function drawScale() {
+    const m = NICE.find((n) => n * view.s >= 70) || 20000;
+    $('scale-bar').style.width = Math.round(m * view.s) + 'px';
+    $('scale-text').textContent = m >= 1000 ? (m / 1000) + ' km' : m + ' m';
+  }
+
+  // ---- words --------------------------------------------------------------------------------
+  function distance(dx, dy) {
+    const d = Math.hypot(dx, dy);
+    return d < 1000 ? Math.max(10, Math.round(d / 10) * 10) + ' m' : (d / 1000).toFixed(d < 10000 ? 1 : 0) + ' km';
+  }
+  function bearing(dx, dy) {
+    const names = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+    const a = (Math.atan2(dx, dy) * 180 / Math.PI + 360 + 22.5) % 360;
+    return names[Math.floor(a / 45)];
+  }
+  function short(dir) { return dir.split('-').map((w) => w[0].toUpperCase()).join(''); }
+
+  function setStatus(kind, text) {
+    $('status').className = 'status ' + kind;
+    $('status-text').textContent = text;
+  }
+
+  let toastTimer = 0;
+  function toast(text) {
+    const t = $('toast'); t.textContent = text; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2800);
+  }
+
+  function readout() {
+    const speed = $('speed'), unit = $('unit');
+    if (!data || !data.p) {
+      speed.textContent = '--'; unit.textContent = '';
+    } else if (data.car) {
+      speed.textContent = Math.round((data.speed || 0) * 3.6); unit.textContent = 'km/h';
+    } else {
+      speed.textContent = 'On foot'; unit.textContent = '';
+    }
+    const clock = $('clock'); clock.textContent = '';
+    if (data && data.clock) {
+      const s = document.createElement('small'); s.textContent = 'In game';
+      clock.append(s, data.clock);
+    }
+    const tg = $('target'); tg.textContent = '';
+    const t = target();
+    if (!data || !data.p) {
+      tg.textContent = data && data.age !== undefined ? 'The game stopped sending' : 'Waiting for the game';
+    } else if (t) {
+      const b = document.createElement('b'); b.textContent = t.name;
+      const dx = t.x - me.tx, dy = t.y - me.ty;
+      tg.append(b, ' ' + distance(dx, dy) + ' ' + short(bearing(dx, dy)) + (ghost ? ', sending' : ''));
+    } else {
+      tg.textContent = 'Tap the map to drop a waypoint pin';
+    }
+    $('clear').hidden = !(data && data.pin);
+  }
+
+  // ---- the PC -------------------------------------------------------------------------------
+  let fails = 0, ended = false;
+  function end() {
+    ended = true; $('ended').hidden = false; setStatus('bad', 'Link ended');
+  }
+
+  function apply(j) {
+    const t = j.trail;
+    if (t && Array.isArray(t.pts)) {
+      if (t.next < trail.next) { trail.x.length = trail.y.length = trail.f.length = 0; }
+      const p = t.pts;
+      for (let i = 0; i + 2 < p.length; i += 3) {
+        let f = p[i + 2] | 0;
+        if (i === 0 && t.from !== trail.next) f |= 2;
+        trail.x.push(+p[i]); trail.y.push(+p[i + 1]); trail.f.push(f);
+      }
+      if (trail.x.length > 40000) { trail.x.splice(0, 10000); trail.y.splice(0, 10000); trail.f.splice(0, 10000); trail.f[0] |= 2; }
+      trail.next = t.next;
+    }
+    data = j;
+    if (Array.isArray(j.p)) {
+      const [x, y, , h] = j.p;
+      const now = performance.now();
+      if (!me.known || reduce || Math.hypot(x - me.x, y - me.y) > 300) {
+        Object.assign(me, { known: true, x, y, h, tx: x, ty: y, th: h, moving: false });
+        if (follow) { view.x = x; view.y = y; }
+      } else {
+        Object.assign(me, { fx: me.x, fy: me.y, fh: me.h, tx: x, ty: y, th: h, t0: now,
+          dur: Math.min(900, Math.max(150, now - lastAnswer)), moving: true });
+      }
+      lastAnswer = now;
+    }
+    if (ghost && j.pin && Math.hypot(j.pin[0] - ghost.x, j.pin[1] - ghost.y) < 5) ghost = null;
+    if (ghost && performance.now() - ghost.at > 6000) {
+      ghost = null; toast('No pin yet. Is GG Extras running in the game?');
+    }
+    if (j.live) setStatus('live', 'Live');
+    else if (j.p) setStatus('wait', j.age !== undefined && j.age < 600 ? 'No update for ' + Math.round(j.age) + ' s' : 'Paused');
+    else setStatus('wait', 'Waiting for the game');
+    readout();
+    dirty = true;
+  }
+
+  async function poll() {
+    if (ended) return;
+    try {
+      const r = await fetch('state?since=' + trail.next, { cache: 'no-store', credentials: 'omit' });
+      if (r.status === 404) { end(); return; }
+      if (r.ok) { fails = 0; apply(await r.json()); }
+      else if (r.status !== 429) throw new Error(String(r.status));
+    } catch (e) {
+      if (++fails >= 3) setStatus('bad', 'PC not answering');
+    }
+    setTimeout(poll, document.hidden ? 2000 : 400);
+  }
+
+  async function send(body) {
+    try {
+      const r = await fetch('waypoint', { method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (r.status === 404) { end(); return false; }
+      if (r.status === 429) { toast('One moment, then try again'); return false; }
+      if (!r.ok) { toast('The PC did not take it (' + r.status + ')'); return false; }
+      return true;
+    } catch (e) {
+      toast('The PC is not answering'); return false;
+    }
+  }
+
+  // ---- touch --------------------------------------------------------------------------------
+  const pointers = new Map();
+  let gesture = null;   // {kind:'pan'|'pinch'|'tap', ...}
+
+  function setFollow(on) {
+    follow = on;
+    const b = $('follow'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    dirty = true;
+  }
+
+  function zoomAbout(px, py, s) {
+    s = Math.min(MAX_S, Math.max(MIN_S, s));
+    if (follow && me.known) { view.s = s; view.target = s; dirty = true; return; }
+    const x = wx(px), y = wy(py);
+    view.s = s; view.target = s;
+    view.x = x - (px - W / 2) / s; view.y = y + (py - H / 2) / s;
+    dirty = true;
+  }
+
+  function hideHint() { $('hint').hidden = true; }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    hideHint();
+    if (pointers.size === 1) {
+      gesture = { kind: 'tap', x0: e.clientX, y0: e.clientY, t0: performance.now(), lx: e.clientX, ly: e.clientY };
+    } else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      gesture = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, s0: view.s };
+    }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!gesture) return;
+    if (gesture.kind === 'pinch' && pointers.size >= 2) {
+      const [a, b] = [...pointers.values()];
+      zoomAbout((a.x + b.x) / 2, (a.y + b.y) / 2, gesture.s0 * Math.hypot(a.x - b.x, a.y - b.y) / gesture.d0);
+      return;
+    }
+    if (gesture.kind === 'tap' && Math.hypot(e.clientX - gesture.x0, e.clientY - gesture.y0) > 8) {
+      gesture.kind = 'pan'; setFollow(false);
+    }
+    if (gesture.kind === 'pan') {
+      view.x -= (e.clientX - gesture.lx) / view.s; view.y += (e.clientY - gesture.ly) / view.s;
+      dirty = true;
+    }
+    gesture.lx = e.clientX; gesture.ly = e.clientY;
+  });
+  function up(e) {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.delete(e.pointerId);
+    if (gesture && gesture.kind === 'tap' && e.type === 'pointerup' && performance.now() - gesture.t0 < 600) {
+      openSheet(wx(e.clientX), wy(e.clientY));
+    }
+    if (pointers.size === 0) gesture = null;
+    else if (gesture && gesture.kind === 'pinch') gesture = { kind: 'done' };
+  }
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault(); hideHint();
+    zoomAbout(e.clientX, e.clientY, view.s * Math.exp(-e.deltaY * 0.0016));
+  }, { passive: false });
+
+  function stepZoom(k) {
+    view.target = Math.min(MAX_S, Math.max(MIN_S, view.target * k));
+    if (reduce) zoomAbout(W / 2, H / 2, view.target);
+    dirty = true;
+  }
+  $('zoom-in').addEventListener('click', () => stepZoom(1.8));
+  $('zoom-out').addEventListener('click', () => stepZoom(1 / 1.8));
+  $('follow').addEventListener('click', () => setFollow(!follow));
+
+  function openSheet(x, y) {
+    if (Math.abs(x) > 30000 || Math.abs(y) > 30000) return;
+    pick = { x, y };
+    const where = me.known ? distance(x - me.tx, y - me.ty) + ' ' + bearing(x - me.tx, y - me.ty) + ' of you. ' : '';
+    $('sheet-text').textContent = where + "It shows on the game's map and radar.";
+    $('sheet').hidden = false; $('card').hidden = true; $('tools').hidden = true;
+    dirty = true;
+  }
+  function closeSheet() {
+    pick = null; $('sheet').hidden = true; $('card').hidden = false; $('tools').hidden = false; dirty = true;
+  }
+  $('cancel').addEventListener('click', closeSheet);
+  $('drop').addEventListener('click', async () => {
+    if (!pick) return;
+    const p = { x: Math.round(pick.x * 10) / 10, y: Math.round(pick.y * 10) / 10 };
+    closeSheet();
+    if (await send(p)) { ghost = { x: p.x, y: p.y, at: performance.now() }; toast('Pin sent to the game'); readout(); dirty = true; }
+  });
+  $('clear').addEventListener('click', async () => {
+    if (await send({ clear: true })) { ghost = null; toast('Pin cleared'); }
+  });
+
+  // ---- the frame loop -----------------------------------------------------------------------
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (me.moving) {
+      const k = Math.min(1, (now - me.t0) / me.dur);
+      me.x = me.fx + (me.tx - me.fx) * k; me.y = me.fy + (me.ty - me.fy) * k;
+      let dh = me.th - me.fh; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+      me.h = me.fh + dh * k;
+      if (k >= 1) me.moving = false;
+      dirty = true;
+    }
+    if (view.target !== view.s) {
+      const goal = view.target, near = Math.abs(goal / view.s - 1) < 0.002;
+      zoomAbout(W / 2, H / 2, reduce || near ? goal : view.s * Math.pow(goal / view.s, 0.3));
+      view.target = goal;
+    }
+    if (follow && me.known && (view.x !== me.x || view.y !== me.y)) {
+      const dx = me.x - view.x, dy = me.y - view.y;
+      if (reduce || Math.hypot(dx, dy) * view.s < 0.5) { view.x = me.x; view.y = me.y; }
+      else { view.x += dx * 0.3; view.y += dy * 0.3; }
+      dirty = true;
+    }
+    if (!dirty) return;
+    dirty = false;
+    draw();
+  }
+
+  window.addEventListener('resize', resize);
+  document.addEventListener('visibilitychange', () => { dirty = true; });
+  setTimeout(hideHint, 9000);
+  resize();
+  readout();
+  requestAnimationFrame(frame);
+  poll();
+})();
+</script>
+</body>
+</html>

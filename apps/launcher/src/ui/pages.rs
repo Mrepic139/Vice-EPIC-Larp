@@ -463,6 +463,7 @@ impl App {
         self.ready_card(ui);
         self.prep_card(ui);
         self.mods_card(ui);
+        self.phone_map_card(ui);
 
         let ctx = ui.ctx().clone();
         let mut apply = false;

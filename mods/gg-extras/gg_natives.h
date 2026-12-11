@@ -282,6 +282,35 @@ inline void TASK_VEHICLE_DRIVE_WANDER(Entity p, Entity v, float speed) {
     call<void>(id::TASK_VEHICLE_DRIVE_WANDER, p, v, speed, 0u, false);
 }
 
+// ---- Phone map and Quick Resume (1.2.0). Each of these is called by Kerosene the same way (ids and argument shapes as
+// in ViceHook's natives.h); the notes say where.
+// MAP / HUD: blips take a style hash first. Kerosene adds, moves and removes its map markers with exactly these
+// (src/engine_vicehook.cpp, tested with its lab's blip commands). REMOVE_BLIP takes the address of a 16-byte cell
+// holding the id, never the bare id (a small number read as an address would crash the game).
+inline int BLIP_ADD_FOR_COORDS(uint32_t style, Vec3 at) { return call<int>(0x09692FFDAAB262ACull, style, at); }  // corroborated
+inline bool DOES_BLIP_EXIST(int blip) { return call<bool>(0xBF7F4C4E327D05E8ull, blip); }        // corroborated
+inline bool SET_BLIP_COORDS(int blip, Vec3 at) { return call<bool>(0x1DC2B631B0098B0Aull, blip, at); }  // corroborated
+inline void REMOVE_BLIP(int* blip) {                                                               // corroborated
+    alignas(16) uint64_t cell[2] = {uint64_t(uint32_t(*blip)), 0};
+    call<void>(0xB8555AB50D3C3625ull, reinterpret_cast<uint64_t>(cell));
+    *blip = 0;
+}
+// ENTITY / STREAMING: model keys are the game's 64-bit keys, passed and returned whole (Kerosene's game.cpp).
+inline uint64_t GET_ENTITY_MODEL(Entity e) { return call<uint64_t>(0x6DEF2C9A2589560Cull, e); }  // corroborated
+inline bool IS_MODEL_A_VEHICLE(uint64_t key) { return call<bool>(0xD21824F5CAB09D98ull, key); }  // corroborated
+inline void REQUEST_MODEL(uint64_t key) { call<void>(0x9DB903CF05D701C5ull, key, false); }        // corroborated
+inline bool HAS_MODEL_LOADED(uint64_t key) { return call<bool>(0x622A2E49ED7C4747ull, key); }    // corroborated
+inline void SET_MODEL_AS_NO_LONGER_NEEDED(uint64_t key) { call<void>(0xD742B065B5269106ull, key); }  // corroborated
+// CAM / HUD / PLAYER: is the player in plain play (no fade, loading screen or character switch)?
+inline bool IS_SCREEN_FADED_IN() { return call<bool>(0x0430B50DC8065BD9ull); }                  // corroborated
+inline bool GET_IS_LOADING_SCREEN_ACTIVE() { return call<bool>(0x6F9A64F38E2B40A7ull); }        // corroborated
+inline bool IS_PLAYER_SWITCH_IN_PROGRESS() { return call<bool>(0xAD6886E212DF34E0ull); }        // corroborated
+// MISC: the weather now is GET_NEXT_WEATHER_TYPE_HASH_NAME above (Kerosene's "shown" weather); setting one the cycle's way: (hash, now, not persistent, no
+// transition, 0 s, 0, 0) jumps to it in the weather cycle, which then carries on (Kerosene's weather.cpp).
+inline void SET_WEATHER_TYPE_IN_CYCLE(uint32_t hash) {                                             // verified-high (as above)
+    call<void>(0x01F6A4A5A6E8B0E5ull, hash, true, false, false, 0.0f, false, false);
+}
+
 // The game's lowercase one-at-a-time hash (joaat), as ViceHook computes it for weather and loadout names.
 constexpr uint32_t joaat(const char* s) {
     uint32_t h = 0;
