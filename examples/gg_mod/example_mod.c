@@ -55,7 +55,8 @@ static DWORD WINAPI ticker(LPVOID unused) {
 
 __declspec(dllexport) void gg_mod_init(const GgApi *api) {
     static const char *const moods[] = {"Calm", "Hyped", "Sleepy"};
-    if (!api || api->version < GG_API_VERSION || api->size < sizeof(GgApi)) return;
+    /* The entries of version 1; GG_HAS checks a later one before it is called. */
+    if (!api || api->version < 1 || !GG_HAS(api, log)) return;
     gg = api;
     int32_t me = gg->register_mod("GG example", "1.0", "LarpCity V2", "Shows every kind of GG Engine control.");
     gg->add_toggle(me, "Greetings", "Says so when switched.", 1, on_toggle, NULL);

@@ -87,7 +87,7 @@ glow along the bottom. Its pages:
 | Page | Rows |
 |---|---|
 | **Quick** | Rows pinned from any page (F / Y). |
-| **Player**, **Vehicle**, **Weapons**, **Teleport**, **World**, **Fun**, **Missions** | The rows mods put there with `set_page`. With two or more mods on a page, each mod's rows sit under its name. |
+| **Player**, **Vehicle**, **Weapons**, **Teleport**, **World**, **Fun**, **Missions**, **Photo**, **Benchmark** | The rows mods put there with `set_page`. With two or more mods on a page, each mod's rows sit under its name. Benchmark also has V2's own row: *Run benchmark (60 s, you drive)*, which needs no mod (a 3-2-1, then 60 seconds of your driving measured; the row again or Esc stops it, and a stopped run writes nothing). |
 | **Addons** | Pages a mod named itself (any other name given to `set_page`), each under the mod's name. |
 | **Settings** | Open with, the controller chord, dock side (right, left, middle), size, glass opacity, animation, FPS / GPU chips, key hints, change notices, reopening on the last page, the start hint; open GG Engine, clear Quick, reset these preferences. |
 
@@ -116,7 +116,8 @@ static const GgApi *gg;
 static void on_fov(float value, void *user) { /* apply it */ }
 
 __declspec(dllexport) void gg_mod_init(const GgApi *api) {
-    if (!api || api->version < GG_API_VERSION || api->size < sizeof(GgApi)) return;
+    /* The entries of version 1; GG_HAS checks a later one before it is called. */
+    if (!api || api->version < 1 || !GG_HAS(api, log)) return;
     gg = api;
     int32_t me = gg->register_mod("My mod", "1.0", "me", "What it does.");
     gg->add_slider(me, "Field of view", "Degrees.", 50.0f, 110.0f, 1.0f, 70.0f, on_fov, NULL);
@@ -140,7 +141,12 @@ const GgApi *gg = get ? get() : NULL;
 | `get_value`, `set_value` | A control's value (set from the mod: kept and shown, no callback). |
 | `notify(text)` | A notice: in the menu, or at the top of the screen while it is closed. |
 | `menu_open()`, `fps()`, `log(text)` | Whether a GG menu (F11 or F9) is open, the measured frame rate, a line in larp's log. |
-| `set_page(mod, page)` *(version 2)* | The GG Mod page the mod's next rows go on: `"Player"`, `"Vehicle"`, `"Weapons"`, `"Teleport"`, `"World"`, `"Fun"`, `"Missions"` (any case); another name makes a page of the mod's own under Addons; `NULL` or `""` puts the next rows back on the Mods tab. Adding a row the mod already has moves it to the current page. |
+| `set_page(mod, page)` *(version 2)* | The GG Mod page the mod's next rows go on: `"Player"`, `"Vehicle"`, `"Weapons"`, `"Teleport"`, `"World"`, `"Fun"`, `"Missions"`, `"Photo"`, `"Benchmark"` (any case); another name makes a page of the mod's own under Addons; `NULL` or `""` puts the next rows back on the Mods tab. Adding a row the mod already has moves it to the current page. |
+| `bench_begin(seconds, scene)` *(version 3)* | A benchmark window of 5 to 600 seconds of the game's frames, measured by larp from the next frame presented; when it fills, larp writes `logs\benchmark-YYYYMMDD-HHMMSS.txt` (game and shown frames, average and game fps, 1% low from the 99th percentile, longest frame, frames over 50 ms; the format the launcher's share card reads). `scene` says what the run did: `"auto-drive, clear, 12:00"` or `"manual drive"`. A countdown shows in the top right corner. 1 if started, 0 if one is running. |
+| `bench_end()` *(version 3)* | Ends the window: 1 if it had filled and the result is written; 0 if it was cut short (an abort: nothing is written) or none ran. The window counts frames from the next present, so call it a moment after `seconds` (2 s is plenty). |
+| `overlay_hidden(hidden)` *(version 3)* | 1 hides V2's own panels (the performance panel, the pipelines' progress, notices, a benchmark's countdown) for photo mode; 0 shows them again. A menu opened by its key (F9, F11, F10) still shows. |
+| `photo()` *(version 3)* | A photo of the next frame presented, as the player sees it but with none of V2's panels, saved on a thread of its own to `Pictures\LarpCity V2\photo-YYYYMMDD-HHMMSS.png`; *Photo saved* shows. With frame generation on, that one frame is presented plainly, so the photo is the game's own frame and never a generated one. HDR is brought back to SDR: paper white just under white, brighter highlights rolled off. 1 if asked, 0 if a photo is waiting already. |
+| `photo_filter(filter)` *(version 3)* | A colour filter over the picture, drawn only while `overlay_hidden` is on: 0 none, 1 Warm, 2 Cool, 3 Noir (black and white), 4 Vivid, 5 Film. Photos have it; frame generation steps aside while one is drawn. |
 
 ```c
 if (gg->version >= 2) {
@@ -151,8 +157,17 @@ if (gg->version >= 2) {
 ```
 
 A mod whose rows are all on GG Mod pages shows one row on the Mods tab, *In
-GG Mod (F9)*, with how many rows it has there. Version 1 mods keep working
-unchanged: version 2 only adds `set_page` at the end of the table.
+GG Mod (F9)*, with how many rows it has there. Version 1 and 2 mods keep
+working unchanged: version 2 only adds `set_page` at the end of the table,
+version 3 the five entries after it. Check an entry with `GG_HAS(api, entry)`
+before calling it, so a mod built with the newer header still runs, without
+them, on a larp with an older table:
+
+```c
+if (GG_HAS(gg, photo)) {
+    gg->photo();
+}
+```
 
 Values are kept in `menu_style.ini` as `gg_mod.<mod>.<label>`; when the
 settings are read, a control whose kept value differs from its initial one

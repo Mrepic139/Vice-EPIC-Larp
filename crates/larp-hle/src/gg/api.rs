@@ -16,12 +16,13 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use crate::settings::gg_bridge;
 
 /// The table's version; a mod checks `version >= 1` and `size` before using an
-/// entry (`set_page` came with 2).
-pub const VERSION: u32 = 2;
+/// entry (`set_page` came with 2; the benchmark and photo entries with 3).
+pub const VERSION: u32 = 3;
 
 /// The GG Mod menu's pages a mod can put its controls on, as `set_page` names
 /// them (any case). A name not among them puts them on the Addons page.
-pub const PAGES: [&str; 7] = ["Player", "Vehicle", "Weapons", "Teleport", "World", "Fun", "Missions"];
+pub const PAGES: [&str; 9] =
+    ["Player", "Vehicle", "Weapons", "Teleport", "World", "Fun", "Missions", "Photo", "Benchmark"];
 
 /// The page `name` means: none for an empty one (the F11 Mods tab), one of
 /// [`PAGES`] as it is written there, or the name as given (the Addons page).
@@ -99,6 +100,24 @@ pub struct GgApi {
     pub log: unsafe extern "C" fn(text: *const c_char),
     /// Version 2: the GG Mod page the mod's next controls go on.
     pub set_page: unsafe extern "C" fn(m: i32, page: *const c_char) -> i32,
+    /// Version 3: a benchmark window of `seconds` from the next present on,
+    /// `scene` saying what it does (`larp_core::bench`); 1 if it started, 0
+    /// if one is running.
+    pub bench_begin: unsafe extern "C" fn(seconds: f32, scene: *const c_char) -> i32,
+    /// Version 3: ends the window; 1 if it had filled and its result is
+    /// written, 0 if it was cut short (nothing written) or none ran.
+    pub bench_end: unsafe extern "C" fn() -> i32,
+    /// Version 3: hides (1) or shows again (0) V2's own panels: the
+    /// performance panel, the pipelines' progress, notices, a benchmark's
+    /// countdown. Menus opened by their keys still show.
+    pub overlay_hidden: unsafe extern "C" fn(hidden: i32),
+    /// Version 3: a photo of the next frame presented, without V2's panels,
+    /// saved to `Pictures\LarpCity V2\photo-YYYYMMDD-HHMMSS.png`; 1 if
+    /// asked, 0 if one is waiting already.
+    pub photo: unsafe extern "C" fn() -> i32,
+    /// Version 3: a colour filter over the picture while `overlay_hidden`
+    /// is on (photo mode): 0 none, 1 Warm, 2 Cool, 3 Noir, 4 Vivid, 5 Film.
+    pub photo_filter: unsafe extern "C" fn(filter: i32),
 }
 
 static API: GgApi = GgApi {
@@ -118,6 +137,11 @@ static API: GgApi = GgApi {
     fps: c_fps,
     log: c_log,
     set_page: c_set_page,
+    bench_begin: super::shots::c_bench_begin,
+    bench_end: super::shots::c_bench_end,
+    overlay_hidden: super::shots::c_overlay_hidden,
+    photo: super::shots::c_photo,
+    photo_filter: super::shots::c_photo_filter,
 };
 
 /// The table, for a mod that asks larp.exe for it by name.
@@ -863,8 +887,8 @@ mod tests {
         assert_eq!(api.version, VERSION);
         assert_eq!(api.size as usize, size_of::<GgApi>());
         assert!(std::ptr::eq(gg_get_api(), api));
-        // As include/gg_engine.h lays it out: two u32, then fourteen pointers.
-        assert_eq!(size_of::<GgApi>(), 8 + 14 * size_of::<usize>());
+        // As include/gg_engine.h lays it out: two u32, then nineteen pointers.
+        assert_eq!(size_of::<GgApi>(), 8 + 19 * size_of::<usize>());
         assert_eq!(
             std::mem::offset_of!(GgApi, log),
             8 + 12 * size_of::<usize>()
@@ -873,11 +897,20 @@ mod tests {
             std::mem::offset_of!(GgApi, set_page),
             8 + 13 * size_of::<usize>()
         );
+        // Version 3's entries after version 2's, so a version-2 mod's
+        // table is a prefix of this one.
+        assert_eq!(std::mem::offset_of!(GgApi, bench_begin), 8 + 14 * size_of::<usize>());
+        assert_eq!(std::mem::offset_of!(GgApi, bench_end), 8 + 15 * size_of::<usize>());
+        assert_eq!(std::mem::offset_of!(GgApi, overlay_hidden), 8 + 16 * size_of::<usize>());
+        assert_eq!(std::mem::offset_of!(GgApi, photo), 8 + 17 * size_of::<usize>());
+        assert_eq!(std::mem::offset_of!(GgApi, photo_filter), 8 + 18 * size_of::<usize>());
     }
 
     #[test]
     fn pages_are_named_in_any_case_and_others_go_to_addons() {
         assert_eq!(page_of("teleport").as_deref(), Some("Teleport"));
+        assert_eq!(page_of("photo").as_deref(), Some("Photo"));
+        assert_eq!(page_of("BENCHMARK").as_deref(), Some("Benchmark"));
         assert_eq!(page_of("  PLAYER ").as_deref(), Some("Player"));
         assert_eq!(page_of("My Stuff").as_deref(), Some("My Stuff"));
         assert_eq!(page_of(""), None);

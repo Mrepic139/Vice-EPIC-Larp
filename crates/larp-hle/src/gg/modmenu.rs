@@ -291,7 +291,7 @@ enum TabKind {
     Settings,
 }
 
-const TABS: [Tab; 10] = [
+const TABS: [Tab; 12] = [
     Tab {
         icon: '\u{E735}',
         letter: 'Q',
@@ -347,6 +347,20 @@ const TABS: [Tab; 10] = [
         label: "Missions",
         about: "Missions and saving, where a mod can reach them.",
         kind: TabKind::Page("Missions"),
+    },
+    Tab {
+        icon: '\u{E722}',
+        letter: 'C',
+        label: "Photo",
+        about: "Photo mode: a free camera, filters and the time of day; photos without the menus.",
+        kind: TabKind::Page("Photo"),
+    },
+    Tab {
+        icon: '\u{E916}',
+        letter: 'B',
+        label: "Benchmark",
+        about: "A 60-second measured run; its result is in logs for the launcher's share card.",
+        kind: TabKind::Page("Benchmark"),
     },
     Tab {
         icon: '\u{EA86}',

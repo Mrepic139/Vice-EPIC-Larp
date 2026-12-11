@@ -20,6 +20,7 @@ mod api;
 mod gdi;
 mod modmenu;
 mod paint;
+mod shots;
 mod tabs;
 
 pub use api::{GgApi, gg_get_api, init_mod, loaded, table};
@@ -907,6 +908,9 @@ fn open_from_other() {
 /// pad buttons held, `vks` the keys held. Whether the title gets nothing
 /// from this poll.
 pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
+    // Photos' notice and the built-in benchmark row; Esc stops that run.
+    shots::start();
+    shots::input(vks);
     // Menu off: the title gets the whole poll, nothing is swallowed.
     if !enabled() {
         return false;
