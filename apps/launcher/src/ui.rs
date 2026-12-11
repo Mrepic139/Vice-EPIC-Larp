@@ -19,6 +19,7 @@ mod prepcard;
 mod runspage;
 mod savebanner;
 mod sharecard;
+mod testcard;
 mod theme;
 mod timeline;
 mod whatsnew;
@@ -195,6 +196,8 @@ pub struct App {
     firstrun: firstrun::FirstRunView,
     /// The Runs page's benchmark results and share card (`sharecard`).
     share: sharecard::Sharing,
+    /// "Test my PC" (`testcard`).
+    testpc: testcard::TestView,
     /// The frame rate now and the Discord status, on a thread of their own.
     presence: Option<crate::presence::Presence>,
     /// The Shaders card: `larp prep` and older caches (`prepcard`).
@@ -351,6 +354,7 @@ impl App {
             profiles_view: profiles::ProfilesView::default(),
             firstrun: firstrun::FirstRunView::default(),
             share: sharecard::Sharing::default(),
+            testpc: testcard::TestView::default(),
             presence: None,
             prepcard: prepcard::PrepCard::default(),
             autopilot: autopilot::AutopilotView::default(),
@@ -389,6 +393,8 @@ impl App {
         // Older copies of the cache Autopilot was deleting when it closed.
         app.autopilot_at_start();
         app.read_card_times();
+        // A PC test a launcher closed during: its report, or a wait for its game.
+        app.testpc_at_start();
         // The mod library's copy, asked for again when it is a day old.
         app.modlib_at_start();
         // No saves here (and none moved in above)? Look for them on every drive.
@@ -848,6 +854,7 @@ impl App {
         if self.still_moving(ctx)
             || self.update_holds_play(ctx)
             || self.import_holds_play(ctx)
+            || self.test_holds_play(ctx)
             || self.prep_holds_play(ctx)
         {
             return;
@@ -874,11 +881,15 @@ impl App {
         if self.still_moving(ctx)
             || self.update_holds_play(ctx)
             || self.import_holds_play(ctx)
+            || self.test_holds_play(ctx)
             || !self.ready()
             || self.game.phase().busy()
         {
             return;
         }
+        // The PC test's run has "Where frame time goes" on, before its
+        // switches are read.
+        let test = self.test_before_launch();
         // Read now, as larp.exe takes them at its start: what the F10 menu
         // changes during the run counts for the next one.
         self.run_switches = Some(runs::switches_at_start(&self.settings, &self.paths, |k| {
@@ -890,6 +901,11 @@ impl App {
             self.settings.clone(),
             self.wake.clone(),
         );
+        if let Some(test) = test {
+            self.test_launched(test, self.run_switches.clone().unwrap_or_default());
+            self.toast(ctx, Icon::Play, GOOD, "Starting the game for the PC test");
+            return;
+        }
         self.toast(ctx, Icon::Play, GOOD, "Starting the game");
     }
 
@@ -959,9 +975,18 @@ impl App {
             // A diagnostic run is one run: its timings are in play.log, and
             // the next start is a normal one again.
             let timed = std::mem::take(&mut self.settings.card_times);
+            // The PC test's run: the switch goes back to what the player
+            // had, and the report is put together.
+            let test = self.test_game_ended(ctx, &phase, played);
             self.read_card_times();
             self.autopilot_after_run(ctx, &phase, played, figures.is_some(), &autopilot_switches);
             match &phase {
+                Phase::Ended { code: Some(0), .. } if test => self.toast(
+                    ctx,
+                    Icon::Clock,
+                    ACCENT,
+                    "Game closed. Putting your PC test report together (Runs page).",
+                ),
                 Phase::Ended { code: Some(0), .. } if timed => self.toast(
                     ctx,
                     Icon::Check,
@@ -986,6 +1011,16 @@ impl App {
         }
         if matches!(phase, Phase::Failed(_)) && !matches!(self.last_phase, Phase::Failed(_)) {
             self.toast(ctx, Icon::Cross, BAD, "The game could not start");
+        }
+        // A start that ended before the game ran (Cancel, a failure), or a
+        // game that ended before a frame saw it run.
+        if matches!(self.last_phase, Phase::Preparing) && !phase.busy() {
+            match &phase {
+                Phase::Ended { .. } => {
+                    self.test_game_ended(ctx, &phase, 0);
+                }
+                _ => self.test_start_ended(&phase),
+            }
         }
         if running {
             // The play time on the status line.
@@ -1137,6 +1172,7 @@ impl eframe::App for App {
         self.poll_firstrun(&ctx);
         self.poll_modlib(&ctx);
         self.poll_prep(&ctx);
+        self.poll_test(&ctx);
         self.poll_updates(&ctx);
         // No tool starts while an update replaces the files it uses.
         self.tool.hold(self.updating());
@@ -1497,10 +1533,12 @@ impl App {
             // The play time on the status line.
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
+        let test_hint = self.test_hint(&phase);
         let detail = match &phase {
             _ if self.close_blocked && phase.busy() => {
                 "The launcher stays open while the game runs: stop the game, or close it in game, first.".into()
             }
+            Phase::Running { .. } if test_hint.is_some() => test_hint.unwrap_or_default(),
             Phase::Ended { zip: Some(zip), .. } => format!("Logs zipped: {}", zip.display()),
             Phase::Failed(e) => e.clone(),
             _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),

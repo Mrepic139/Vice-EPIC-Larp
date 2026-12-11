@@ -83,6 +83,46 @@ impl PrepCard {
     pub fn end(&self) {
         self.prep.end_now();
     }
+
+    /// Whether Play waits (for the check, or for a prep).
+    pub(super) fn waiting(&self) -> bool {
+        self.waiting != Waiting::No
+    }
+
+    /// Whether Play waits for a prep: one ran for it.
+    pub(super) fn waiting_for_prep(&self) -> bool {
+        self.waiting == Waiting::Prep
+    }
+
+    /// The shared prep, for its progress.
+    pub(super) fn prep_shared(&self) -> Arc<Prep> {
+        Arc::clone(&self.prep)
+    }
+
+    /// Play stops waiting and the game does not start: a prep Play started
+    /// is asked to stop (one the player started goes on).
+    pub(super) fn stop_waiting(&mut self, wake: &crate::run::Wake) {
+        if self.waiting == Waiting::Prep && self.waiting_auto {
+            self.prep.cancel(wake);
+        }
+        self.waiting = Waiting::No;
+        self.waiting_auto = false;
+    }
+
+    /// What the shaders are as a game starts now, in words for the PC
+    /// test's report (`crate::testpc::shaders_words`). `prepared`: a prep
+    /// ran for that start.
+    pub(super) fn shaders_words(&self, prepared: bool, settings: &crate::config::Settings) -> String {
+        let check = self.prep.check();
+        let held = match &check {
+            Some(Check::Known { identity, need, .. }) if need.wanted() && held_back(identity, &settings.prep_failed) => {
+                Some(settings.prep_failed_why.as_str())
+            }
+            _ => None,
+        };
+        let ran = if prepared { self.last.as_ref() } else { None };
+        crate::testpc::shaders_words(ran, check.as_ref(), held)
+    }
 }
 
 impl Drop for PrepCard {
@@ -136,6 +176,12 @@ fn held_back(identity: &Identity, failed: &str) -> bool {
 }
 
 impl App {
+    /// Whether Play prepares first when the cache needs it: "Prepare
+    /// automatically before Play", or the PC test starting (`testcard`).
+    fn prep_first(&self) -> bool {
+        self.settings.prep_before_play || self.test_starting()
+    }
+
     /// What the check depends on: the game and the variables of a run.
     fn check_key(&self) -> String {
         format!("{:?}{:?}", self.settings.game_exe(), self.settings.environment(&self.paths))
@@ -169,7 +215,7 @@ impl App {
         // extra variables changes them at every key). Asked only when Play
         // prepares first or the player used the card: the check makes the
         // card's device.
-        let asks = self.settings.prep_before_play || self.prepcard.engaged;
+        let asks = self.prep_first() || self.prepcard.engaged;
         let key = self.check_key();
         if self.prepcard.checked_for.as_deref() != Some(key.as_str()) && !held && !prep.is_running() {
             if !asks {
@@ -255,13 +301,13 @@ impl App {
 
         // "Prepare automatically" turned off while Play waits for what it
         // started: Play goes ahead (a prep is asked to stop first).
-        if self.prepcard.waiting != Waiting::No && self.prepcard.waiting_auto && !self.settings.prep_before_play {
+        if self.prepcard.waiting != Waiting::No && self.prepcard.waiting_auto && !self.prep_first() {
             self.skip_wait(ctx);
         }
         match self.prepcard.waiting {
             Waiting::Check if !matches!(prep.check(), Some(Check::Checking)) => {
                 let wanted = matches!(gate(Waiting::No, false, true, prep.check().as_ref(), &self.settings.prep_failed), Gate::Prepare);
-                if wanted && self.settings.prep_before_play && self.start_prep(ctx) {
+                if wanted && self.prep_first() && self.start_prep(ctx) {
                     self.prepcard.waiting = Waiting::Prep;
                 } else {
                     self.play_now(ctx);
@@ -281,7 +327,7 @@ impl App {
 
     /// Play stops waiting: at once when it waits for the check (which ends
     /// by itself), when the prep it waits for has stopped (asked to now).
-    fn skip_wait(&mut self, ctx: &egui::Context) {
+    pub(super) fn skip_wait(&mut self, ctx: &egui::Context) {
         match self.prepcard.waiting {
             Waiting::No => {}
             Waiting::Check => self.play_now(ctx),
@@ -338,19 +384,21 @@ impl App {
     /// it starts or that is going), false to start the game now.
     pub(super) fn prep_holds_play(&mut self, ctx: &egui::Context) -> bool {
         let prep = Arc::clone(&self.prepcard.prep);
-        let auto = self.settings.prep_before_play && self.ready() && !self.game.phase().busy();
+        let auto = self.prep_first() && self.ready() && !self.game.phase().busy();
+        // The PC test waits on the Runs page, where its card shows the wait.
+        let page = if self.test_starting() { self.page } else { Page::Play };
         let check = prep.check();
         match gate(self.prepcard.waiting, prep.is_running(), auto, check.as_ref(), &self.settings.prep_failed) {
             Gate::Go => false,
             Gate::Waiting => {
-                self.go(Page::Play, ctx);
+                self.go(page, ctx);
                 self.toast(ctx, Icon::Clock, ACCENT, "Play is waiting for the shaders; Skip this time starts the game now");
                 true
             }
             Gate::WaitPrep => {
                 self.prepcard.waiting = Waiting::Prep;
                 self.prepcard.waiting_auto = false;
-                self.go(Page::Play, ctx);
+                self.go(page, ctx);
                 self.toast(ctx, Icon::Clock, ACCENT, "The game starts when the shaders are prepared; Skip this time starts it now");
                 true
             }
@@ -365,7 +413,7 @@ impl App {
                 }
                 self.prepcard.waiting = Waiting::Check;
                 self.prepcard.waiting_auto = true;
-                self.go(Page::Play, ctx);
+                self.go(page, ctx);
                 true
             }
             Gate::Prepare => {
@@ -374,7 +422,7 @@ impl App {
                 }
                 self.prepcard.waiting = Waiting::Prep;
                 self.prepcard.waiting_auto = true;
-                self.go(Page::Play, ctx);
+                self.go(page, ctx);
                 self.toast(ctx, Icon::Clock, ACCENT, "Preparing shaders first; the game starts when they are done");
                 true
             }
@@ -605,7 +653,7 @@ impl App {
     }
 
     /// The stage, its bar, how far and how long, while a prep runs.
-    fn prep_progress(&self, ui: &mut egui::Ui, prep: &Prep) {
+    pub(super) fn prep_progress(&self, ui: &mut egui::Ui, prep: &Prep) {
         let p = prep.progress();
         let Some(stage) = p.stage else {
             icon_line(ui, Icon::Clock, "Starting larp prep", SOFT);
