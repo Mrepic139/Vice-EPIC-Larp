@@ -218,6 +218,11 @@ pub fn run(
     larp_hle::modules::placement::start();
     // The settings file before the hooks that read it.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
+    // A new install: the recommended settings for this PC are offered once
+    // (asked, never applied unasked).
+    if execute {
+        larp_hle::settings::recommend::offer();
+    }
     if let Some(res) = larp_hle::settings::requested_resolution() {
         let series_s = matches!(console, Console::SeriesS);
         if uses_native_ultrawide(res) {
@@ -327,6 +332,7 @@ pub fn run(
     // SAFETY: imports are bound; from here on we run title code.
     let main =
         unsafe { image.clone().spawn_main(dlls, larp_hle::modules::placement::title_thread)? };
+    larp_hle::playtime::track(&main, settings.with_file_name("playtime.txt"));
     let code = main
         .join()
         .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;

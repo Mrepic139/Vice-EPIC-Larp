@@ -2177,6 +2177,27 @@ const HOLD_EMPTY_LISTED: Duration = Duration::from_secs(1);
 /// creation of a pipeline ([`holding_input`]).
 const MENU_BATCH: Duration = Duration::from_secs(4);
 
+/// When the menu's hold ended ([`holding_input`]); unset until then. Set
+/// once and never cleared: the title is held once a process.
+static INPUT_GIVEN: OnceLock<Instant> = OnceLock::new();
+
+/// Ends the menu's hold: opens the world-load window ([`note_hold_ended`]),
+/// gives the title its input, and only then publishes the moment
+/// ([`input_given_at`]), so whoever sees the moment also sees the hold over.
+fn end_hold() {
+    note_hold_ended();
+    HOLD.store(false, Ordering::Relaxed);
+    let _ = INPUT_GIVEN.set(Instant::now());
+}
+
+/// When the title got its input: the end of the menu's hold
+/// ([`holding_input`]), however long the pipelines took. `None` while the
+/// hold has not ended, or not begun; it begins at the title's first
+/// creation of a pipeline. Once `Some`, [`holding_input`] reads `false`.
+pub fn input_given_at() -> Option<Instant> {
+    INPUT_GIVEN.get().copied()
+}
+
 /// The title's render phases are built ([`wait_until_all_made`] returned):
 /// its creations from then are in play.
 static PHASES_DONE: AtomicBool = AtomicBool::new(false);
@@ -2337,8 +2358,7 @@ fn progress() {
                     && LISTED_QUEUED.load(Ordering::Relaxed)
                     && since.elapsed() >= hold_empty(LISTED_ANY.load(Ordering::Relaxed), held_for())
                 {
-                    note_hold_ended();
-                    HOLD.store(false, Ordering::Relaxed);
+                    end_hold();
                     if drawn {
                         // Under the queue's lock, then every worker looks at
                         // its role again ([`next`]).
@@ -2406,8 +2426,7 @@ fn progress() {
     });
     if let Err(e) = spawned {
         tracing::warn!(error = %e, "pipelines: no thread for their progress, the title is not held at its menu");
-        note_hold_ended();
-        HOLD.store(false, Ordering::Relaxed);
+        end_hold();
     }
 }
 

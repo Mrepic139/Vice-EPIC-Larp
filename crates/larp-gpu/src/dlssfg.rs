@@ -3636,14 +3636,17 @@ fn present_on(host: &Host, swap_chain: &IDXGISwapChain3) {
     // (`nvwgf2umx.dll` crash #4785 / #2568).
     let called = Instant::now();
     crate::submitzones::present_called(called);
-    crate::host::presented(host.present_swap_chain(swap_chain));
+    let took = crate::host::presented(host.present_swap_chain(swap_chain));
     let part = if ON_PACER.with(std::cell::Cell::get) {
         crate::submitzones::PRESENT_PACER
     } else {
         crate::submitzones::PRESENT_SWAP
     };
     crate::submitzones::present_part(part, called);
-    PRESENTED.fetch_add(1, Relaxed);
+    // Only a present the swap chain took is counted (#5120).
+    if took {
+        PRESENTED.fetch_add(1, Relaxed);
+    }
 }
 
 /// Before a picture's time, the pacer waits on [`WAITING`] up to this much
