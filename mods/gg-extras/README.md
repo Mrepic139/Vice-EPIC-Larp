@@ -66,8 +66,9 @@ right is dropped, never half used.
 **Your phone becomes the map.** While the launcher's server runs, it keeps `phone-map\on` fresh (one older than 30 s
 counts as off). Then GG Extras writes `phone-map\state.txt` about five times a second: where you are (or your vehicle),
 your heading and speed, the game clock, the map waypoint, its own pin, and three markers (your last vehicle when on
-foot, where you last died, your saved spot). A tap on the phone comes back as `phone-map\command.txt`; GG Extras reads
-and deletes it, checks the spot is on the map, and drops a waypoint-style pin there (EXP), on the game's map and radar.
+foot, where you last died, your saved spot). A tap on the phone comes back as `phone-map\command.txt`; GG Extras takes
+it (renames it to `command.taken`, then reads and deletes that, so a tap that comes meanwhile waits for the next look),
+checks the spot is on the map, and drops a waypoint-style pin there (EXP), on the game's map and radar.
 **Clear pin** on the phone takes it away, and so does switching the phone map off.
 
 **Quick Resume Lite** (EXP). With "Offer to resume where I left off" on, GG Extras keeps `quick-resume\resume.txt` about
@@ -76,8 +77,9 @@ wanted level. At the next start it reads last session's spot before writing anyt
 free roam for five seconds (screen faded in, no loading screen, no character switch, no wanted level), and asks:
 **F9 > Teleport**, *Yes, resume* or *No, start here* (or F3 > Addons > GG Extras > Teleport+). It never moves you on its
 own; the offer ends after five minutes, or at once if you start within 50 m of the spot. *Yes* lands you there the way
-every GG Extras teleport lands, sets the time and the weather (within the weather cycle, so it carries on changing) and,
-on foot, asks ViceHook for a vehicle of the same model beside you. No save file is read or written.
+every GG Extras teleport lands, sets the time and the weather (within the weather cycle, so it carries on changing;
+only a weather of the **World** page's list, any other is left as it is) and, on foot, asks ViceHook for a vehicle of
+the same model beside you. No save file is read or written.
 
 **Missions & Save**
 

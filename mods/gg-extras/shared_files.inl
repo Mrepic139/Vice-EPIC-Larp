@@ -3,7 +3,9 @@
 //   %LOCALAPPDATA%\larp\phone-map\on            the launcher: the phone map is on (rewritten every 5 s; older than
 //                                               30 s counts as off, so a launcher that went away leaves nothing on)
 //   %LOCALAPPDATA%\larp\phone-map\state.txt     GG Extras: the position, about five times a second
-//   %LOCALAPPDATA%\larp\phone-map\command.txt   the launcher: a pin tapped on the phone (read, then deleted)
+//   %LOCALAPPDATA%\larp\phone-map\command.txt   the launcher: a pin tapped on the phone (taken: renamed to
+//                                               command.taken, then read and deleted, so a tap written meanwhile is
+//                                               a new command.txt for the next look, never deleted unread)
 //   %LOCALAPPDATA%\larp\quick-resume\on         the launcher: "Offer to resume where I left off" is on
 //   %LOCALAPPDATA%\larp\quick-resume\resume.txt GG Extras: where you are, about every ten seconds
 //
@@ -209,6 +211,14 @@ bool parseCommand(const char* s, size_t len, PhoneCommand* out) {
     return true;
 }
 
+// `h` when it is the hash of a weather GG Extras knows the game has (kWeathers, the ones F9 > World sets), else 0:
+// Quick Resume never hands the game a weather hash read from a file that it doesn't know.
+uint32_t knownWeather(uint64_t h) {
+    for (const char* name : kWeathers)
+        if (n::joaat(name) == h) return uint32_t(h);
+    return 0;
+}
+
 struct ResumeSpot {
     uint64_t saved = 0;
     double x = 0, y = 0, z = 0, heading = 0;
@@ -239,7 +249,7 @@ bool parseResume(const char* s, size_t len, ResumeSpot* out) {
         if (is(w, 0, "weather")) {
             uint64_t h;
             if (w.count != 2 || !hexNum(w, 1, 8, &h)) return false;
-            r.weather = uint32_t(h);
+            r.weather = knownWeather(h);  // one the game may not have: the resume leaves the weather as it is
             return true;
         }
         if (is(w, 0, "end") && w.count == 1) {
@@ -257,7 +267,7 @@ bool parseResume(const char* s, size_t len, ResumeSpot* out) {
 namespace shared {
 // Built once, before the thread starts, and never changed after: the thread reads them without a lock.
 struct Paths {
-    std::wstring phoneOn, state, stateTmp, command, resumeOn, resume, resumeTmp;
+    std::wstring phoneOn, state, stateTmp, command, commandTaken, resumeOn, resume, resumeTmp;
 };
 Paths g_path;
 bool g_paths = false;
@@ -297,6 +307,7 @@ bool paths() {
     g_path.state = phone + L"state.txt";
     g_path.stateTmp = phone + L"state.txt.tmp";
     g_path.command = phone + L"command.txt";
+    g_path.commandTaken = phone + L"command.taken";
     g_path.resumeOn = resume + L"on";
     g_path.resume = resume + L"resume.txt";
     g_path.resumeTmp = resume + L"resume.txt.tmp";
@@ -397,20 +408,21 @@ DWORD WINAPI run(void* self) {
             DeleteFileW(g_path.stateTmp.c_str());
         }
         phoneWas = phone;
+        // The tap is taken whole first: renamed to a name of GG Extras' own (one rename, which the launcher's rename
+        // of a new tap over command.txt can't split), then read and deleted. A tap the launcher writes meanwhile is a
+        // new command.txt, there for the next look.
         if (phone && now() - lastCommand >= 0.2) {
             lastCommand = now();
-            static char buf[512];
-            size_t len = 0;
-            if (readSmall(g_path.command, buf, sizeof buf, &len)) {
-                DeleteFileW(g_path.command.c_str());
+            if (MoveFileExW(g_path.command.c_str(), g_path.commandTaken.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                static char buf[512];
+                size_t len = 0;
                 PhoneCommand c;
-                if (parseCommand(buf, len, &c)) {
+                if (readSmall(g_path.commandTaken, buf, sizeof buf, &len) && parseCommand(buf, len, &c)) {
                     Lock l;
                     g_command = c;
                     g_commandNew = true;
                 }
-            } else if (GetFileAttributesW(g_path.command.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                DeleteFileW(g_path.command.c_str());  // too big to be one: not read
+                DeleteFileW(g_path.commandTaken.c_str());  // read, or too big or wrong to be one: gone either way
             }
         }
     }
