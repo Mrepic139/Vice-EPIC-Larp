@@ -50,6 +50,10 @@
 - Autopilot never undoes Potato mode, counts compile workers by your PC's
   memory as the game does, skips a texture change F10 already made, and
   says plainly where the cache is when an Undo cannot finish.
+- Phone map: a slow or stuck device on your Wi-Fi can no longer lock your
+  phone out, two quick taps never mix into one, it picks your Wi-Fi or
+  cable address over a VPN's and follows it when it changes, and Quick
+  Resume only sets a weather the game has.
 [Faster]
 - ViceLarp starts without asking GitHub anything; the mod library asks
   only when you open its page.
