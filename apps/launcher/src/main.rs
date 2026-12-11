@@ -23,6 +23,8 @@ mod modman;
 mod gpu;
 mod live;
 mod holdswitch;
+#[cfg(any(windows, feature = "preview"))]
+mod icon_art;
 mod migrate;
 mod motion;
 mod oldname;

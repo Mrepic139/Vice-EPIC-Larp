@@ -14,6 +14,11 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+# build.rs writes the exe's icon and version details: its largest icon
+# image is a PNG, whose zlib stream this makes.
+[build-dependencies]
+miniz_oxide = "0.8.9"
+
 # The share card is drawn in software on every host (its tests run on
 # Linux): glyph outlines through skrifa, which egui reads fonts with; egui's
 # bundled face when a launcher face is missing; the PNG's zlib stream. The

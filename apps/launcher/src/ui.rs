@@ -1579,39 +1579,14 @@ fn status_line(phase: &Phase) -> (Color32, &'static str, String) {
     }
 }
 
-/// The window's icon: the level-meter mark in the accent on a near-black
-/// tile, 64 x 64.
+/// The window's icon: ViceLarp's amber V on its dark tile, 64 x 64.
 pub fn icon() -> egui::IconData {
-    const N: usize = 64;
-    let mut rgba = vec![0u8; N * N * 4];
-    let radius = 12.0f32;
-    let bars = [(16.0f32, 22.0f32), (28.0, 36.0), (40.0, 28.0)];
-    let base = 48.0f32;
-    for y in 0..N {
-        for x in 0..N {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            // Rounded square coverage.
-            let dx = (fx - (N as f32 / 2.0)).abs() - (N as f32 / 2.0 - radius);
-            let dy = (fy - (N as f32 / 2.0)).abs() - (N as f32 / 2.0 - radius);
-            let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() - radius;
-            let cover = (0.5 - outside).clamp(0.0, 1.0);
-            if cover <= 0.0 {
-                continue;
-            }
-            let mut c = RAISED;
-            for (x0, h) in bars {
-                if fx >= x0 && fx < x0 + 8.0 && fy >= base - h && fy < base {
-                    c = ACCENT;
-                }
-            }
-            let at = (y * N + x) * 4;
-            rgba[at..at + 4].copy_from_slice(&[c.r(), c.g(), c.b(), (cover * 255.0) as u8]);
-        }
-    }
+    // The exe's own icon is the same drawing (`crate::icon_art`, build.rs).
+    const N: u32 = 64;
     egui::IconData {
-        rgba,
-        width: N as u32,
-        height: N as u32,
+        rgba: crate::icon_art::draw(N),
+        width: N,
+        height: N,
     }
 }
 
