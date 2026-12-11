@@ -946,6 +946,10 @@ pub fn load(path: PathBuf) {
             );
         }
     }
+    // V2's own text: the library's font, its size, the digits and the dark edge, kept in the
+    // menu's own file (the F10 rows, and the launcher's Language page before it starts us).
+    let kept = menu_values(&path);
+    larp_gpu::overlay::text::configure(larp_core::uifont::Choice::from_values(|k| kept.get(k).cloned()));
     let file = file::File::parse(&text);
     let mut opts: Vec<Opt> = SETTINGS
         .iter()

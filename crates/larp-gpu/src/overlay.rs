@@ -18,6 +18,7 @@ mod font;
 pub mod perf;
 mod painted;
 pub mod panels;
+pub mod text;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -515,6 +516,12 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         }
         y += rh;
     }
+    if let Some(family) = text::family() {
+        let inside = (px(look.margin / 2) as i32, (width - px(look.margin / 2)) as i32);
+        let rtl = larp_core::i18n::is_rtl();
+        draw_lines(&mut pixels, (width, height), panel, &look, (family, rtl), &texts, inside);
+        return Picture { width, height, pixels, rgba: None };
+    }
     let is_zh_tw = larp_core::i18n::language() == "zh-TW";
     for (column, top, big, text, colour) in texts {
         let mut col = column;
@@ -592,6 +599,79 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         height,
         pixels,
         rgba: None,
+    }
+}
+
+/// The spans' text (`raster`'s: column, top before scaling, size, text,
+/// colour) drawn as whole lines in the library's `family` ([`text::line`])
+/// in place of the grid's glyphs, cut to the picture's columns `inside`. In
+/// a right-to-left language (`rtl`) each span is mirrored across the panel: it ends
+/// where it would start, so labels stand at the right and the values held
+/// against the right edge at the left; a line with Arabic in it is read
+/// from the right. Bar and meter rows keep their sides.
+fn draw_lines(
+    pixels: &mut [[u8; 3]],
+    (width, height): (u32, u32),
+    panel: &Panel,
+    look: &Look,
+    (family, rtl): (&str, bool),
+    texts: &[(u32, u32, u32, &str, [u8; 3])],
+    inside: (i32, i32),
+) {
+    let (size, shadow) = (text::size(), text::shadow());
+    let columns = u32::from(panel.columns);
+    for &(column, top, big, words, colour) in texts {
+        let shown = text::shown(words);
+        // The em a little under the grid's cell, as the glyphs' letters are.
+        let em = ((GLYPH_H * big) as f32 * 0.78 * look.scale * size).round().max(6.0) as u32;
+        let Some(line) = text::line(&shown, family, em, if big > 1 { 700 } else { 400 }) else {
+            continue;
+        };
+        let mid = look.scale * (top as f32 + (GLYPH_H * big) as f32 / 2.0);
+        let y0 = (mid - line.middle(em)).round() as i32;
+        let start = if rtl {
+            look.px(look.margin + (columns - column.min(columns)) * CELL_W) as i32 - line.advance as i32
+        } else {
+            look.px(look.margin + column * CELL_W) as i32
+        };
+        blend_line(pixels, (width, height), &line, (start - line.origin as i32, y0), colour, shadow, inside);
+    }
+}
+
+/// `line`'s mask laid over the picture with its top left at `at` in
+/// `colour`, over a dark edge where `shadow`, cut to the columns `inside`.
+fn blend_line(
+    pixels: &mut [[u8; 3]],
+    (width, height): (u32, u32),
+    line: &text::Line,
+    (x0, y0): (i32, i32),
+    colour: [u8; 3],
+    shadow: bool,
+    (lo, hi): (i32, i32),
+) {
+    let over = |under: [u8; 3], colour: [u8; 3], a: f32| -> [u8; 3] {
+        std::array::from_fn(|n| (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * a).round() as u8)
+    };
+    let (lo, hi) = (lo.max(0), hi.min(width as i32));
+    for my in 0..line.height as i32 {
+        let y = y0 + my;
+        if y < 0 || y >= height as i32 {
+            continue;
+        }
+        for mx in 0..line.width as i32 {
+            let x = x0 + mx;
+            if x < lo || x >= hi {
+                continue;
+            }
+            let i = (my * line.width as i32 + mx) as usize;
+            let at = (y as u32 * width + x as u32) as usize;
+            if shadow && line.halo[i] > 0 {
+                pixels[at] = over(pixels[at], [0, 0, 0], f32::from(line.halo[i]) / 255.0 * 0.7);
+            }
+            if line.cover[i] > 0 {
+                pixels[at] = over(pixels[at], colour, f32::from(line.cover[i]) / 255.0);
+            }
+        }
     }
 }
 
@@ -1703,4 +1783,31 @@ mod tests {
             eprintln!("{label}: old={old_us:7.1} us, new={new_us:7.1} us ({:.2}x)", old_us / new_us);
         }
     }
+
+    /// Drawn in the library's font, a span stands at its column in a language written left to
+    /// right, and is mirrored across the panel in one written right to left: a label at the
+    /// first column ends at the right margin.
+    #[cfg(windows)]
+    #[test]
+    fn spans_drawn_as_lines_are_mirrored_right_to_left() {
+        use super::{BACKGROUND, Look, draw_lines, size};
+        let text = "مرحبا بك";
+        let panel = Panel { columns: 40, rows: vec![row(&[(0, text)])] };
+        let look = Look::menu(1);
+        let (w, h) = size(&panel, &look);
+        for rtl in [false, true] {
+            let mut pixels = vec![BACKGROUND; (w * h) as usize];
+            let texts = [(0u32, look.margin, 1u32, text, [255u8, 255, 255])];
+            draw_lines(&mut pixels, (w, h), &panel, &look, ("Cairo", rtl), &texts, (0, w as i32));
+            let inked: Vec<u32> = (0..w * h).filter(|&i| pixels[i as usize] != BACKGROUND).map(|i| i % w).collect();
+            let (lo, hi) = (inked.iter().min().copied(), inked.iter().max().copied());
+            let (Some(lo), Some(hi)) = (lo, hi) else { panic!("nothing drawn (rtl {rtl})") };
+            if rtl {
+                assert!(lo > w / 2 && hi <= w - look.margin + 4, "{lo}..{hi} of {w}");
+            } else {
+                assert!(hi < w / 2 && lo + 4 >= look.margin, "{lo}..{hi} of {w}");
+            }
+        }
+    }
+
 }

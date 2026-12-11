@@ -238,6 +238,43 @@ pub(super) const STARTS: &[Start] = &[
     // The title's submissions sent on a thread of their own: off unless turned on, until it
     // has been seen working with frame generation on players' cards (`larp_gpu::submitahead`).
     Start { key: "submit_ahead", store: Store::Menu, values: OFF_ON, first: Some("LARP_SUBMIT_AHEAD") },
+    // V2's own text (`larp_core::uifont`): the library's font, its size, the digits and the dark
+    // edge, at once (`larp_gpu::overlay::text`). The launcher's Language page writes them too.
+    Start { key: "font", store: Store::Menu, values: FONTS, first: None },
+    Start {
+        key: "font_size",
+        store: Store::Menu,
+        values: &[("90", "90%"), ("100", "100%"), ("110", "110%"), ("120", "120%"), ("130", "130%"), ("140", "140%"), ("150", "150%")],
+        first: None,
+    },
+    Start {
+        key: "numerals",
+        store: Store::Menu,
+        values: &[("western", "look.numerals.western"), ("arabic", "look.numerals.arabic")],
+        first: None,
+    },
+    Start { key: "text_shadow", store: Store::Menu, values: ON_OFF, first: None },
+];
+
+/// The `font` row's values: the default (Cairo in Arabic, the menus' own faces otherwise), then
+/// the library's families as `larp_core::uifont::LIBRARY` lists them.
+const FONTS: &[(&str, &str)] = &[
+    ("", "look.font.default"),
+    ("Cairo", "Cairo"),
+    ("Tajawal", "Tajawal"),
+    ("Almarai", "Almarai"),
+    ("IBM Plex Sans Arabic", "IBM Plex Sans Arabic"),
+    ("Noto Sans Arabic", "Noto Sans Arabic"),
+    ("Readex Pro", "Readex Pro"),
+    ("Alexandria", "Alexandria"),
+    ("Noto Kufi Arabic", "Noto Kufi Arabic"),
+    ("Changa", "Changa"),
+    ("Reem Kufi", "Reem Kufi"),
+    ("Noto Naskh Arabic", "Noto Naskh Arabic"),
+    ("Amiri", "Amiri"),
+    ("El Messiri", "El Messiri"),
+    ("Lalezar", "Lalezar"),
+    ("Baloo Bhaijaan 2", "Baloo Bhaijaan 2"),
 ];
 
 /// Start options whose switch acts on an AMD card only: hidden on another, where the row
@@ -250,14 +287,21 @@ pub(super) fn start(key: &str) -> Option<usize> {
     STARTS.iter().position(|s| s.key == key)
 }
 
-/// Whether the start option `i` is shown on this host ([`AMD_ONLY`]). Asked as the menu is
-/// drawn, after the host device has said its vendor.
+/// Whether the start option `i` is shown on this host ([`AMD_ONLY`]) and in the language shown
+/// (the digits' row in a right-to-left one only). Asked as the menu is drawn, after the host
+/// device has said its vendor.
 pub(super) fn shown(i: usize) -> bool {
-    shown_on(STARTS[i].key, larp_shader::emit::host_is_amd())
+    shown_on(STARTS[i].key, larp_shader::emit::host_is_amd()) && shown_in(STARTS[i].key, larp_core::i18n::is_rtl())
 }
 
 fn shown_on(key: &str, amd: bool) -> bool {
     amd || !AMD_ONLY.contains(&key)
+}
+
+/// Whether the row `key` is shown in a language written right to left or not: the digits are
+/// chosen in Arabic only (in every other language they are 0-9).
+fn shown_in(key: &str, rtl: bool) -> bool {
+    rtl || key != larp_core::uifont::NUMERALS_KEY
 }
 
 /// A value's name as shown.
@@ -455,10 +499,14 @@ fn match_first_value(o: &Start, raw: &str) -> Option<usize> {
     }
 }
 
-/// The value an option has when the file has none: the first, but for the panels' size, whose
-/// default (100 %) is in the middle so that smaller sizes come before it.
+/// The value an option has when the file has none: the first, but for the panels' and the text's
+/// sizes, whose default (100 %) is in the middle so that smaller sizes come before it.
 fn default_of(o: &Start) -> usize {
-    if o.key == "panel_scale" { o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0) } else { 0 }
+    if o.key == "panel_scale" || o.key == larp_core::uifont::SIZE_KEY {
+        o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0)
+    } else {
+        0
+    }
 }
 
 /// Whether what goes first (the environment, the command line) fixes the option.
@@ -524,6 +572,12 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
             );
             return;
         }
+    }
+    if larp_core::uifont::KEYS.contains(&o.key) {
+        // At once: the menu and the panels are drawn again with it.
+        larp_gpu::overlay::text::set(o.key, value);
+        println!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
+        return;
     }
     if o.key.starts_with("panel_") {
         // At once: the panels read it at their next painting.
@@ -953,6 +1007,44 @@ mod tests {
         }
         for key in AMD_ONLY {
             assert!(start(key).is_some(), "{key} is no start option");
+        }
+    }
+
+    /// The text's rows: the font row offers the default and every family of the library in its
+    /// order, each kept value is one the text reads, the size's default is 100 % in the middle,
+    /// and the digits' row shows in a right-to-left language only.
+    #[test]
+    fn the_text_rows_offer_the_library_and_values_the_text_reads() {
+        use larp_core::uifont;
+        assert_eq!(FONTS[0].0, "");
+        let names: Vec<&str> = FONTS[1..].iter().map(|(v, _)| *v).collect();
+        let library: Vec<&str> = uifont::LIBRARY.iter().map(|f| f.name).collect();
+        assert_eq!(names, library);
+        for (v, shown) in &FONTS[1..] {
+            assert_eq!(v, shown, "a family is shown by its own name");
+        }
+        for key in uifont::KEYS {
+            let o = &STARTS[start(key).unwrap_or_else(|| panic!("{key} is no start option"))];
+            assert_eq!(o.store, Store::Menu, "{key}");
+            assert_eq!(o.first, None, "{key}: no variable fixes it");
+        }
+        let size = &STARTS[start(uifont::SIZE_KEY).unwrap()];
+        assert_eq!(size.values[default_of(size)].0, "100");
+        for (v, _) in size.values {
+            assert_eq!(uifont::parse_size(v).map(|n| n.to_string()).as_deref(), Some(*v));
+        }
+        for (v, _) in STARTS[start(uifont::NUMERALS_KEY).unwrap()].values {
+            assert_eq!(larp_core::i18n::Numerals::parse(v).map(|n| n.key()), Some(*v));
+        }
+        for (v, _) in STARTS[start(uifont::SHADOW_KEY).unwrap()].values {
+            assert!(uifont::parse_shadow(v).is_some(), "{v}");
+        }
+        assert_eq!(default_of(&STARTS[start(uifont::SHADOW_KEY).unwrap()]), 0);
+        assert!(uifont::parse_shadow(STARTS[start(uifont::SHADOW_KEY).unwrap()].values[0].0).unwrap());
+        assert!(shown_in(uifont::NUMERALS_KEY, true));
+        assert!(!shown_in(uifont::NUMERALS_KEY, false));
+        for key in [uifont::FONT_KEY, uifont::SIZE_KEY, uifont::SHADOW_KEY] {
+            assert!(shown_in(key, false) && shown_in(key, true), "{key}");
         }
     }
 

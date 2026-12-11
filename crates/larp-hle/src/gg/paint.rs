@@ -125,6 +125,14 @@ pub(super) struct Cached<G> {
     pub glyphs: G,
     masks: HashMap<(String, Font), std::rc::Rc<Mask>>,
     widths: HashMap<(String, Font), f32>,
+    /// The text's look the masks were made for ([`look_now`]).
+    look: (u64, bool),
+}
+
+/// What changes every letter's look: the choice of V2's text (font, size, digits) and the
+/// language's direction.
+fn look_now() -> (u64, bool) {
+    (larp_gpu::overlay::text::changes(), larp_core::i18n::is_rtl())
 }
 
 impl<G: Glyphs> Cached<G> {
@@ -133,10 +141,22 @@ impl<G: Glyphs> Cached<G> {
             glyphs,
             masks: HashMap::new(),
             widths: HashMap::new(),
+            look: look_now(),
+        }
+    }
+
+    /// Forgets what was made for another look of the text.
+    fn renew(&mut self) {
+        let now = look_now();
+        if now != self.look {
+            self.look = now;
+            self.masks.clear();
+            self.widths.clear();
         }
     }
 
     fn width(&mut self, text: &str, font: Font) -> f32 {
+        self.renew();
         if self.widths.len() > 4096 {
             self.widths.clear();
         }
@@ -149,6 +169,7 @@ impl<G: Glyphs> Cached<G> {
     }
 
     fn mask(&mut self, text: &str, font: Font) -> Option<std::rc::Rc<Mask>> {
+        self.renew();
         if self.masks.len() > 1024 {
             self.masks.clear();
         }
