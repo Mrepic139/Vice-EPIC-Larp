@@ -3,42 +3,13 @@
 //! `miniz_oxide`'s zlib, every chunk with its CRC-32.
 
 use super::raster::Canvas;
-
-/// The CRC-32 (IEEE, reflected) PNG puts after every chunk.
-pub fn crc32(parts: &[&[u8]]) -> u32 {
-    const TABLE: [u32; 256] = {
-        let mut table = [0u32; 256];
-        let mut n = 0;
-        while n < 256 {
-            let mut c = n as u32;
-            let mut k = 0;
-            while k < 8 {
-                c = if c & 1 != 0 {
-                    0xEDB8_8320 ^ (c >> 1)
-                } else {
-                    c >> 1
-                };
-                k += 1;
-            }
-            table[n] = c;
-            n += 1;
-        }
-        table
-    };
-    let mut c = 0xFFFF_FFFFu32;
-    for part in parts {
-        for &b in *part {
-            c = TABLE[((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8);
-        }
-    }
-    c ^ 0xFFFF_FFFF
-}
+use crate::crc32;
 
 fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(kind);
     out.extend_from_slice(data);
-    out.extend_from_slice(&crc32(&[kind, data]).to_be_bytes());
+    out.extend_from_slice(&crc32::of(&[kind, data]).to_be_bytes());
 }
 
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
@@ -149,7 +120,7 @@ pub mod tests {
             let kind: [u8; 4] = png[at + 4..at + 8].try_into().unwrap();
             let data = &png[at + 8..at + 8 + len];
             let crc = u32::from_be_bytes(png[at + 8 + len..at + 12 + len].try_into().unwrap());
-            if crc != crc32(&[&kind, data]) {
+            if crc != crc32::of(&[&kind, data]) {
                 return Err(format!("bad CRC on {}", String::from_utf8_lossy(&kind)));
             }
             match &kind {
@@ -199,13 +170,6 @@ pub mod tests {
             }
         }
         Ok((w, h, rgb))
-    }
-
-    #[test]
-    fn crc32_matches_the_standard_check_value() {
-        assert_eq!(crc32(&[b"123456789"]), 0xCBF4_3926);
-        assert_eq!(crc32(&[b"1234", b"56789"]), 0xCBF4_3926);
-        assert_eq!(crc32(&[b"IEND"]), 0xAE42_6082);
     }
 
     #[test]

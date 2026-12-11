@@ -205,8 +205,8 @@ pub struct Settings {
     /// The newest "What's new" entry shown (`crate::whatsnew`): the card
     /// opens only for entries after it.
     pub whats_new_seen: String,
-    /// The update (its commit) the player chose to skip: the card does not
-    /// offer that one again.
+    /// The commit of a newer ViceLarp zip the player chose to skip: not
+    /// offered again (`App::newer_update`). Empty: none skipped.
     pub update_skipped: String,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
@@ -1205,6 +1205,16 @@ mod tests {
         assert_eq!(Settings::parse(&text), s);
         let found = Settings { saves_found: "D:\\Games\\Larp\\data".into(), ..s };
         assert_eq!(Settings::parse(&found.to_ini()), found);
+    }
+
+    #[test]
+    fn a_skipped_update_is_kept() {
+        assert!(Settings::default().update_skipped.is_empty());
+        let s = Settings {
+            update_skipped: "5e6f7a8b00000000000000000000000000000000".into(),
+            ..Settings::default()
+        };
+        assert_eq!(Settings::parse(&s.to_ini()), s);
     }
 
     #[test]

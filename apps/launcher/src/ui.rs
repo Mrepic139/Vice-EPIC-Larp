@@ -22,6 +22,7 @@ mod sharecard;
 mod theme;
 mod timeline;
 mod whatsnew;
+mod updates;
 mod widgets;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -168,6 +169,8 @@ pub struct App {
     autopilot: autopilot::AutopilotView,
     /// The "What's new" card over everything (`whatsnew`).
     whatsnew: whatsnew::WhatsNewView,
+    /// The Updates card and the updater's threads (`updates`).
+    updates: updates::UpdatesView,
 }
 
 struct Moving {
@@ -285,6 +288,7 @@ impl App {
             prepcard: prepcard::PrepCard::default(),
             autopilot: autopilot::AutopilotView::default(),
             whatsnew: whatsnew::WhatsNewView::default(),
+            updates: updates::UpdatesView::default(),
         };
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),
@@ -324,6 +328,8 @@ impl App {
         app.saves_at_start();
         // A new build's first start: what changed, in a card over the rest.
         app.whatsnew_at_start(cc.egui_ctx.input(|i| i.time), first_start);
+        // What an update left, cleaned up; the zips in Downloads, looked at once.
+        app.updates_at_start(&cc.egui_ctx);
         // Nothing picked yet? Start sweeping the drives straight away, so a
         // suggestion is ready by the time the player looks at the Play page.
         if config::clean_path(&app.settings.game_dir).is_none() {
@@ -566,7 +572,8 @@ impl App {
     /// Writes `launcher.ini` (and `game-dir.txt` for the batch launchers)
     /// when anything changed.
     fn save_if_changed(&mut self, ctx: &egui::Context) {
-        if self.settings == self.saved {
+        // After an update the new launcher has started: launcher.ini is its.
+        if self.settings == self.saved || self.updates.handed_over() {
             return;
         }
         let first = self.saved.game_dir == "\u{0}";
@@ -681,7 +688,7 @@ impl App {
     fn start_game(&mut self, ctx: &egui::Context) {
         // Before the Shaders card's gate: no prep starts while the old
         // cache is copied in.
-        if self.still_moving(ctx) || self.prep_holds_play(ctx) {
+        if self.still_moving(ctx) || self.update_holds_play(ctx) || self.prep_holds_play(ctx) {
             return;
         }
         self.launch_game(ctx);
@@ -703,7 +710,11 @@ impl App {
 
     /// Starts the game, past the Shaders card's gate.
     fn launch_game(&mut self, ctx: &egui::Context) {
-        if self.still_moving(ctx) || !self.ready() || self.game.phase().busy() {
+        if self.still_moving(ctx)
+            || self.update_holds_play(ctx)
+            || !self.ready()
+            || self.game.phase().busy()
+        {
             return;
         }
         // Read now, as larp.exe takes them at its start: what the F10 menu
@@ -906,6 +917,16 @@ impl App {
         true
     }
 
+    /// The window's place and size into the settings, for the next start;
+    /// false when it is not known.
+    fn keep_window(&mut self) -> bool {
+        let Some([x, y, w, h]) = self.window_now else {
+            return false;
+        };
+        self.settings.window = format!("{x:.0},{y:.0},{w:.0},{h:.0}");
+        true
+    }
+
     /// The window's place and size this frame, kept for the next start.
     fn track_window(&mut self, ctx: &egui::Context) {
         let (minimized, outer, inner) = ctx.input(|i| {
@@ -938,6 +959,7 @@ impl eframe::App for App {
         self.poll_firstrun(&ctx);
         self.poll_modlib(&ctx);
         self.poll_prep(&ctx);
+        self.poll_updates(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         self.sync_presence();
@@ -947,6 +969,10 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
             self.close_blocked = true;
+        }
+        // Files half swapped: the window waits the moment it takes.
+        if ctx.input(|i| i.viewport().close_requested()) && self.update_holds_close() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
 
         egui::Panel::top("top_bar")
@@ -1019,8 +1045,12 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // A prep or a check going is ended with the launcher.
         self.prepcard.end();
-        if let Some([x, y, w, h]) = self.window_now {
-            self.settings.window = format!("{x:.0},{y:.0},{w:.0},{h:.0}");
+        // After an update the new launcher has started and has launcher.ini:
+        // this one saved before starting it.
+        if self.updates.handed_over() {
+            return;
+        }
+        if self.keep_window() {
             let _ = config::write_replacing(&self.paths.settings_file(), self.settings.to_ini());
         }
     }

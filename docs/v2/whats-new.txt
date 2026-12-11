@@ -13,6 +13,10 @@
 - The launcher is ViceLarp now: its own name and an icon on the exe, the
   taskbar and your shortcuts. Your settings come with it; an old
   LarpCity.exe beside it becomes LarpCity.exe.old.
+- Updates in one click: put a newer ViceLarp zip in Downloads and this card
+  offers it (or Tools -> Updates). Every file is checked first, swapped
+  only while the game is closed and all put back if one cannot be; then
+  ViceLarp restarts. Your saves, settings and shaders are never touched.
 - This card: what changed, the first time a new build starts.
 - Autopilot: after a crash or a slow run it names the likely cause and the
   known fix. It asks first, and Undo puts everything back.

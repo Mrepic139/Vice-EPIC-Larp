@@ -131,8 +131,9 @@ impl App {
         }
     }
 
-    /// The game or a shader prep runs: both use the cache and the settings.
-    fn autopilot_busy(&self) -> bool {
+    /// The game or a shader prep runs: both use the cache and the settings
+    /// (and the files an update replaces, `updates`).
+    pub(super) fn autopilot_busy(&self) -> bool {
         self.game.phase().busy() || self.prepcard.running()
     }
 

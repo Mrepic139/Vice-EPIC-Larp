@@ -19,10 +19,11 @@ use crate::whatsnew::{self, Entry, Kind};
 /// A newer build to install, as the updater found it.
 #[derive(Clone, Debug)]
 pub struct Offer {
-    /// Its version and short commit, as the card names it ("2.0.0-amd, 1a2b3c4d").
+    /// Its version and short commit, as the card names it ("2.0.0-amd · 1a2b3c4d").
     pub name: String,
     /// Its commit, to skip it.
     pub commit: String,
+    pub candidate: crate::update::Candidate,
 }
 
 enum Content {
@@ -50,6 +51,8 @@ pub struct WhatsNewView {
     leaving: Option<f64>,
     /// An update found while the What's new card was up: shown next.
     queued: Option<(Vec<Entry>, Offer)>,
+    /// A newer zip was offered this start already.
+    offered: bool,
     /// The update's install was refused or failed: why, on the card.
     problem: Option<String>,
 }
@@ -61,13 +64,7 @@ const PAD: f32 = 30.0;
 /// How long it takes to go.
 const LEAVE: f32 = 0.16;
 
-// The Update side is ready for the zip updater, not part of this build yet.
-#[allow(dead_code)]
 impl WhatsNewView {
-    pub fn is_open(&self) -> bool {
-        self.content.is_some()
-    }
-
     fn open(&mut self, content: Content, now: f64) {
         self.content = Some(content);
         self.since = now;
@@ -119,6 +116,29 @@ impl App {
         }
     }
 
+    /// The updater's first look found its zips: the newest newer one not
+    /// skipped comes up in the card, with what it says changed since this
+    /// build's newest entry.
+    pub(super) fn offer_update(&mut self, ctx: &egui::Context) {
+        if self.whatsnew.offered {
+            return;
+        }
+        self.whatsnew.offered = true;
+        let Some(candidate) = self.newer_update() else {
+            return;
+        };
+        let ours = whatsnew::parse(whatsnew::BUILT_IN);
+        let ours = whatsnew::newest(&ours).unwrap_or_default().to_owned();
+        let theirs = whatsnew::parse(candidate.whats_new.as_deref().unwrap_or_default());
+        let entries: Vec<Entry> = theirs.into_iter().filter(|e| e.id.as_str() > ours.as_str()).collect();
+        let offer = Offer {
+            name: format!("{}  ·  {}", candidate.version, candidate.short()),
+            commit: candidate.commit.clone(),
+            candidate,
+        };
+        self.whatsnew.show_update(entries, offer, anim::now(ctx));
+    }
+
     /// What a click on the card asked for.
     pub(super) fn whatsnew_act(&mut self, ctx: &egui::Context, act: Act) {
         match act {
@@ -128,10 +148,13 @@ impl App {
         }
     }
 
-    /// Update now: the updater takes it from here (`crate::update`).
-    fn install_update(&mut self, _ctx: &egui::Context, offer: Offer) {
-        let _ = offer;
-        self.whatsnew.refuse("The updater is not part of this build.".to_owned());
+    /// Update now: the updater takes it from here (`crate::update`); the
+    /// card goes, or says why it could not start.
+    fn install_update(&mut self, ctx: &egui::Context, offer: Offer) {
+        match self.start_update(ctx, offer.candidate) {
+            Ok(()) => self.whatsnew.leaving = Some(anim::now(ctx)),
+            Err(why) => self.whatsnew.refuse(why),
+        }
     }
 
     /// Once a frame, over everything else; what a click asked for comes back.
@@ -374,8 +397,8 @@ fn body(ui: &mut egui::Ui, rect: Rect, entries: &[Entry], update: bool, age: f32
                 if entries.is_empty() && update {
                     ui.label(
                         egui::RichText::new(
-                            "This zip does not say what changed (it is older than ViceLarp's What's new). \
-                             It is newer than the build you run.",
+                            "This zip does not list what changed since your build, \
+                             but it is a newer build than the one you run.",
                         )
                         .font(regular(14.0))
                         .color(SOFT),
