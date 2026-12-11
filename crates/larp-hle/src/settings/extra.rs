@@ -739,17 +739,24 @@ pub(super) fn applied_preset(s: &State) -> Option<Preset> {
     })
 }
 
-/// Puts back the values kept before the first preset; the backup stays.
+/// Puts back the values kept before the first preset, for the options the
+/// preset applied now set and that still have its value; the backup stays.
+/// An option the player changed since keeps the player's value, and one the
+/// preset does not set is not touched (the backup keeps every preset's
+/// options, so without this a restore after Performance would also undo
+/// the player's own shadow or reflection settings).
 fn put_back(s: &mut State) {
-    let previous: Vec<(usize, super::Pick)> = preset_keys()
-        .into_iter()
-        .filter_map(|key| {
+    let set: &[(&str, &str)] = applied_preset(s).map_or(&[], Preset::settings);
+    let previous: Vec<(usize, super::Pick)> = set
+        .iter()
+        .filter_map(|&(key, preset_value)| {
             let value = menu::value(s, &performance_backup_key(key))?;
             let index = s.opts.iter().position(|o| o.def.key == key)?;
-            if s.opts[index].env.is_some() {
+            let opt = &s.opts[index];
+            if opt.env.is_some() || opt.wanted != super::parse(opt.def, preset_value)? {
                 return None;
             }
-            Some((index, super::parse(s.opts[index].def, &value)?))
+            Some((index, super::parse(opt.def, &value)?))
         })
         .collect();
     for (index, value) in previous {
@@ -1117,6 +1124,53 @@ mod tests {
         assert_eq!(super::missing_backups(&keys, old_backup), ["volumetrics_quality"]);
         assert_eq!(super::missing_backups(&keys, |_| false), keys);
         assert!(super::missing_backups(&keys, |_| true).is_empty());
+    }
+
+    /// "Restore previous" puts back only what the preset applied now set and
+    /// the player has not changed since: the backup keeps every preset's
+    /// options, but a restore after Performance must not undo the player's
+    /// own shadow setting, nor a Performance option they changed afterwards.
+    #[test]
+    fn a_restore_leaves_options_the_preset_did_not_set_or_the_player_changed() {
+        let _globals = super::super::test_globals();
+        let dir = std::env::temp_dir().join(format!("larp-extra-preset-restore-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let mut s = State {
+            path: dir.join("settings.ini"),
+            file: super::super::file::File::parse(""),
+            opts: super::super::SETTINGS
+                .iter()
+                .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
+                .collect(),
+            menu: super::super::menu::Menu::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        let at = |s: &State, key: &str| s.opts.iter().position(|o| o.def.key == key).expect(key);
+        let pick = |s: &State, key: &str, text: &str| super::super::parse(s.opts[at(s, key)].def, text).expect(text);
+        let (shadows, upscaler, texture) =
+            (at(&s, "directional_shadow_quality"), at(&s, "upscaler_mode"), at(&s, "texture_detail"));
+
+        // Performance sets the render size and texture detail.
+        apply_preset(&mut s, Preset::Performance);
+        assert_eq!(applied_preset(&s), Some(Preset::Performance));
+        assert_eq!(s.opts[upscaler].wanted, pick(&s, "upscaler_mode", "ultra performance"));
+        assert_eq!(s.opts[texture].wanted, pick(&s, "texture_detail", "2 levels down"));
+        // The player then sets an option Performance does not set (the
+        // sun's shadows; taken at the next start here, nothing live), and
+        // changes one it did set (the render size, likewise).
+        let low = pick(&s, "directional_shadow_quality", "low");
+        menu::change(&mut s, shadows, low);
+        let mine = pick(&s, "upscaler_mode", "balanced");
+        menu::change(&mut s, upscaler, mine);
+
+        restore_preset(&mut s);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(applied_preset(&s), None);
+        assert_eq!(s.opts[texture].wanted, None, "the preset's own value goes back");
+        assert_eq!(s.opts[shadows].wanted, low, "an option the preset did not set stays the player's");
+        assert_eq!(s.opts[upscaler].wanted, mine, "a change made after the preset stays");
     }
 
     #[test]

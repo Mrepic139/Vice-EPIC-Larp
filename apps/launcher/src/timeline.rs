@@ -146,13 +146,16 @@ impl Restored {
 /// Puts `entry` back as its title's saves (`<data>\<title>\saves`). The
 /// backup is copied in beside them first; then the saves there now are backed
 /// up ([`Kind::BeforeRestore`]); then the two are swapped by renames. If the
-/// swap fails the saves are put back as they were. Only for a closed game.
+/// swap fails the saves are put back as they were. Old backups are pruned
+/// only once the swap is done: before it, pruning could remove `entry`
+/// itself, and a failed swap would then lose it. Only for a closed game.
 pub fn restore(entry: &Entry, data: &Path, stamp: &str, keep: usize) -> io::Result<Restored> {
     let title = data.join(&entry.title);
     let saves_dir = title.join("saves");
     let incoming = title.join(format!(".restoring-{stamp}"));
     let _ = std::fs::remove_dir_all(&incoming);
-    // Copied first: the backup below may prune `entry` itself when it is the oldest.
+    // Copied first, and the backup below does not prune: `entry` stays
+    // until the swap is done.
     let (files, _) = match saves::copy_dir(&entry.dir, &incoming) {
         Ok(n) => n,
         Err(e) => {
@@ -161,7 +164,7 @@ pub fn restore(entry: &Entry, data: &Path, stamp: &str, keep: usize) -> io::Resu
         }
     };
     let kept = if has_any(&saves_dir) {
-        match saves::backup_title(&saves_dir, stamp, keep, Kind::BeforeRestore) {
+        match saves::backup_title(&saves_dir, stamp, usize::MAX, Kind::BeforeRestore) {
             Ok(done) => done.folders.into_iter().next(),
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&incoming);
@@ -193,6 +196,8 @@ pub fn restore(entry: &Entry, data: &Path, stamp: &str, keep: usize) -> io::Resu
     }
     // Its contents are in `kept`.
     let _ = std::fs::remove_dir_all(&replaced);
+    // The oldest beyond `keep` go now; a failure here changes nothing restored.
+    let _ = saves::prune(&title.join("save-backups"), keep);
     Ok(Restored { files, kept })
 }
 

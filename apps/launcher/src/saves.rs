@@ -305,6 +305,11 @@ pub(crate) fn copy_dir(src: &Path, dst: &Path) -> io::Result<(u64, u64)> {
 
 /// Remove the oldest backup folders in `root` beyond `keep`; returns how many
 /// went. Only names [`is_backup_name`] accepts are counted or removed.
+///
+/// Backups made while playing ([`Kind::WhilePlaying`]) are counted among
+/// themselves, the rest among themselves: a long session's many new saves
+/// never push out the copies from before a start, a restore or "Back up
+/// now", which are the ones to go back to when a save went bad.
 pub fn prune(root: &Path, keep: usize) -> io::Result<usize> {
     let mut names: Vec<String> = std::fs::read_dir(root)?
         .flatten()
@@ -313,11 +318,17 @@ pub fn prune(root: &Path, keep: usize) -> io::Result<usize> {
         .filter(|n| is_backup_name(n))
         .collect();
     names.sort_by(|a, b| backup_order(a).cmp(&backup_order(b)));
-    let extra = names.len().saturating_sub(keep);
-    for n in &names[..extra] {
-        std::fs::remove_dir_all(root.join(n))?;
+    let (playing, rest): (Vec<String>, Vec<String>) =
+        names.into_iter().partition(|n| Kind::of(&root.join(n)) == Kind::WhilePlaying);
+    let mut gone = 0;
+    for group in [playing, rest] {
+        let extra = group.len().saturating_sub(keep);
+        for n in &group[..extra] {
+            std::fs::remove_dir_all(root.join(n))?;
+        }
+        gone += extra;
     }
-    Ok(extra)
+    Ok(gone)
 }
 
 /// Sort key: the stamp, then the `-N` suffix as a number (`…-10` after `…-9`).
@@ -409,6 +420,40 @@ mod tests {
             ("LARP_DATA_DIR".to_owned(), "  ".to_owned()),
         ];
         assert_eq!(data_dir(&env, &layout), PathBuf::from("D:\\Saves"));
+    }
+
+    #[test]
+    fn backups_made_while_playing_never_push_out_the_others() {
+        let t = Temp::new("prune-kinds");
+        let saves = t.0.join("T").join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("a.sav"), b"x").unwrap();
+        backup_title(&saves, "20261210-090000", 2, Kind::BeforeStart).unwrap();
+        backup_title(&saves, "20261210-091000", 2, Kind::Manual).unwrap();
+        // A long session: many new saves, each backed up while playing.
+        for m in 0..5 {
+            backup_title(&saves, &format!("20261210-10{m}000"), 2, Kind::WhilePlaying).unwrap();
+        }
+        let root = t.0.join("T").join("save-backups");
+        let mut left: Vec<(String, Kind)> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), Kind::of(&e.path())))
+            .collect();
+        left.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            left,
+            vec![
+                ("20261210-090000".to_owned(), Kind::BeforeStart),
+                ("20261210-091000".to_owned(), Kind::Manual),
+                ("20261210-103000".to_owned(), Kind::WhilePlaying),
+                ("20261210-104000".to_owned(), Kind::WhilePlaying),
+            ]
+        );
+        // The rest are pruned among themselves too.
+        backup_title(&saves, "20261210-110000", 2, Kind::BeforeStart).unwrap();
+        assert!(!root.join("20261210-090000").exists());
+        assert!(root.join("20261210-091000").exists() && root.join("20261210-110000").exists());
     }
 
     #[test]
