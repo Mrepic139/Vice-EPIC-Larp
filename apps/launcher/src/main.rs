@@ -8,20 +8,26 @@
 #![cfg_attr(not(windows), allow(dead_code, unused_mut, unused_imports))]
 
 mod advice;
+mod bench;
 mod cardtimes;
 mod config;
 mod detect;
+mod discord;
+mod faces;
 mod fmt;
 mod modman;
 mod gpu;
+mod live;
 mod migrate;
 mod motion;
 mod palette;
+mod presence;
 mod ready;
 mod run;
 mod runs;
 mod savefind;
 mod saves;
+mod share;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
 #[allow(dead_code)] // read by the mod library page (ui/modlib.rs)

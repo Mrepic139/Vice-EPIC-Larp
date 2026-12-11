@@ -209,9 +209,11 @@ impl App {
         let kept = self.settings.runs.clone();
         let found = self.found_card_times();
         let now = fmt::now();
+        self.share_section(ui);
         self.advice_card(ui, &kept, found.as_ref());
         self.compare_card(ui, &kept, found.as_ref(), now);
         self.card_times_card(ui, found.as_ref(), now);
+        self.bench_card(ui);
         self.kept_card(ui, &kept, now);
     }
 
@@ -535,6 +537,7 @@ impl App {
             .fold(0.0, f64::max)
             .max(1.0);
         let mut pick = None;
+        let mut share = None;
         card_with(
             ui,
             Icon::Clock,
@@ -552,7 +555,7 @@ impl App {
                         divider(ui);
                     }
                     ui.horizontal(|ui| {
-                        let right = 120.0;
+                        let right = 200.0;
                         ui.vertical(|ui| {
                             ui.set_width((ui.available_width() - right).max(200.0));
                             ui.spacing_mut().item_spacing.y = 4.0;
@@ -573,6 +576,12 @@ impl App {
                             run_bar(ui, &run.report, most, row, i == last);
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if button(ui, None, "Share", false, true)
+                                .on_hover_text("A picture of this run's figures to post")
+                                .clicked()
+                            {
+                                share = Some(i);
+                            }
                             if i == last {
                                 chip(ui, "Latest", ACCENT);
                             } else if Some(i) == compared {
@@ -590,6 +599,9 @@ impl App {
         );
         if let Some(i) = pick {
             self.compare_with = Some(i);
+        }
+        if let Some(run) = share.and_then(|i| kept.get(i)) {
+            self.share_run(run);
         }
     }
 }

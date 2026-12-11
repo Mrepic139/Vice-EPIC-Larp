@@ -347,6 +347,7 @@ impl App {
         self.savefind_banner(ui);
         self.ended_notice(ui);
         self.hero(ui);
+        self.live_strip(ui);
         self.last_run_strip(ui);
         self.stats_row(ui);
 
@@ -1483,6 +1484,8 @@ impl App {
                 },
             );
         });
+
+        self.discord_card(ui);
 
         card(ui, Icon::Globe, "Advanced", |ui| {
             setting(ui, "Language", "The game's text and the F10 menu.", |ui| {

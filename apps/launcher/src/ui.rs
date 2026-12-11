@@ -5,9 +5,11 @@
 //! with the game's state and the Play button.
 
 mod anim;
+mod discordcard;
 mod pages;
 mod runspage;
 mod savebanner;
+mod sharecard;
 mod theme;
 mod widgets;
 
@@ -124,6 +126,10 @@ pub struct App {
     card_times_busy: Arc<AtomicBool>,
     /// "Find my saves": the Play page's notice and its search (`savebanner`).
     savefind: crate::savefind::Finder,
+    /// The Runs page's benchmark results and share card (`sharecard`).
+    share: sharecard::Sharing,
+    /// The frame rate now and the Discord status, on a thread of their own.
+    presence: Option<crate::presence::Presence>,
 }
 
 struct Moving {
@@ -212,7 +218,14 @@ impl App {
             card_times: Arc::new(Mutex::new(None)),
             card_times_busy: Arc::new(AtomicBool::new(false)),
             savefind: crate::savefind::Finder::default(),
+            share: sharecard::Sharing::default(),
+            presence: None,
         };
+        app.presence = Some(crate::presence::Presence::start(
+            Arc::clone(&app.game),
+            app.paths.logs(),
+            app.wake.clone(),
+        ));
         #[cfg(feature = "preview")]
         if let Some(phase) = preview::phase() {
             if let Ok(mut p) = app.game.phase.lock() {
@@ -793,6 +806,7 @@ impl eframe::App for App {
         self.poll_saves(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
+        self.sync_presence();
         // The game writes to the launcher's pipes: closing the launcher under
         // it would end its output mid-run, so the window waits for the game.
         if ctx.input(|i| i.viewport().close_requested()) && self.game.phase().busy() {

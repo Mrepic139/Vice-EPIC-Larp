@@ -163,6 +163,13 @@ pub struct Settings {
     /// change at once). A launcher setting only: nothing is passed to the
     /// game. Off by default.
     pub reduce_motion: bool,
+    /// "Playing on LarpCity V2" in Discord while the game runs, under the
+    /// player's own Discord application (`crate::discord`). A launcher
+    /// setting only. On by default; it does nothing until an ID is set.
+    pub discord_status: bool,
+    /// That application's ID (digits from discord.com/developers; not a
+    /// secret). Empty by default: no status is sent.
+    pub discord_app_id: String,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -219,6 +226,8 @@ impl Default for Settings {
             card_times: false,
             backup_saves: true,
             reduce_motion: false,
+            discord_status: true,
+            discord_app_id: String::new(),
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -322,6 +331,8 @@ impl Settings {
                 "card_times" => toggle(&mut s.card_times),
                 "backup_saves" => toggle(&mut s.backup_saves),
                 "reduce_motion" => toggle(&mut s.reduce_motion),
+                "discord_status" => toggle(&mut s.discord_status),
+                "discord_app_id" => s.discord_app_id = value.to_owned(),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -389,6 +400,8 @@ impl Settings {
         put("card_times", flag(self.card_times));
         put("backup_saves", flag(self.backup_saves));
         put("reduce_motion", flag(self.reduce_motion));
+        put("discord_status", flag(self.discord_status));
+        put("discord_app_id", self.discord_app_id.trim());
         for line in self
             .extra_env
             .lines()
@@ -1022,6 +1035,26 @@ mod tests {
             s.environment(&layout()),
             Settings::default().environment(&layout())
         );
+    }
+
+    #[test]
+    fn the_discord_status_round_trips_and_is_not_passed_to_the_game() {
+        let d = Settings::default();
+        assert!(d.discord_status && d.discord_app_id.is_empty());
+        let s = Settings {
+            discord_status: false,
+            discord_app_id: " 123456789012345678 ".into(),
+            ..Settings::default()
+        };
+        let ini = s.to_ini();
+        let launcher = ini.split("[stats]").next().unwrap_or_default();
+        assert!(launcher.contains("\ndiscord_status=0\ndiscord_app_id=123456789012345678\n"), "{ini}");
+        let back = Settings::parse(&ini);
+        assert_eq!((back.discord_status, back.discord_app_id.as_str()), (false, "123456789012345678"));
+        // A file from before the setting: on, with no ID.
+        let old = Settings::parse("[launcher]\nreduce_motion=1\n");
+        assert!(old.discord_status && old.discord_app_id.is_empty());
+        assert_eq!(s.environment(&layout()), d.environment(&layout()));
     }
 
     #[test]

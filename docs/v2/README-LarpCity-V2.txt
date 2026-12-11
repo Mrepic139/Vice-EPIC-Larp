@@ -110,6 +110,13 @@ Also new:
 - Save finder: if copying the saves in stops partway, the notice now names
   the file it stopped at, says how many files were already copied, and
   where your previous saves were backed up, so you can put them back.
+- Share card: every kept run and every benchmark result on the Runs page
+  has a Share button that makes a picture of its own figures, to save to
+  Pictures\LarpCity V2 or copy into a chat (see "Sharing a run" below).
+- Discord status: while the game runs, Discord can show "Playing on
+  LarpCity V2" with your card, frame rate and time played. It needs your
+  own Discord Application ID once (Tools page). The Play page shows the
+  frame rate now while the game runs.
 
 Over 60 fps
 -----------
@@ -172,6 +179,31 @@ run, or a button to time one, and it says whether the change since the
 run compared was faster, slower or within noise. A line that maps to a
 launcher setting has a button that sets just that setting for the next
 start.
+
+Sharing a run: Share (Runs page) on a kept run or a benchmark result
+draws a 2400 x 1260 picture with its figures: the average large (with
+frame generation, the shown and the game's own rates, each named), the
+1% low, the longest freeze, the card, resolution, upscaler, frame
+generation, scene, date and build. A figure the run did not keep is left
+off rather than guessed: a kept run has no longest freeze or build, and
+its card is the one the launcher finds now. Save image writes it to
+Pictures\LarpCity V2; Copy image puts it on the clipboard; Open folder
+opens that folder. Benchmark results are the benchmark-*.txt files in
+logs\.
+
+Discord status (Tools page): Discord shows a status only for an app you
+register, once: open discord.com/developers/applications, click New
+Application, name it LarpCity V2 and create it, then copy its Application
+ID (General Information) into the launcher. The ID is not a secret. To
+show a picture beside the status, upload one named logo under Rich
+Presence, Art Assets. While the game runs the launcher tells the Discord
+app on your PC "Playing on LarpCity V2", your card and the game's frame
+rate (with frame generation, also what reaches the screen), and the time
+played, at most every 15 seconds, and clears it when the game closes.
+Nothing is sent when the ID is empty or the switch is off, and nothing
+happens when Discord is not running. The frame rate comes from
+logs\live.txt, which larp rewrites every 5 seconds while the game runs
+and removes when it closes.
 
 Smooth at speed (driving or flying fast): streamed textures are now
 unpacked on a thread of V2's own instead of the game's, and the process

@@ -92,72 +92,14 @@ pub fn display_strong(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(DISPLAY_STRONG.into()))
 }
 
-/// One face to load: the first of `files` that is there, at a weight when
-/// the file is a variable font (`wght` is ignored by a static one).
-struct Face {
-    name: &'static str,
-    files: Vec<(std::path::PathBuf, Option<f32>)>,
-}
-
 /// The faces Windows ships, read from its Fonts folder at start so none are
-/// bundled: Segoe UI, Bahnschrift (a variable font, at three weights) and
-/// Cascadia Mono or Consolas. Elsewhere (the preview) Inter, Inter Display
-/// and JetBrains Mono stand in when installed. Whatever is missing falls
-/// back along each family and then to egui's own fonts, so every family is
-/// always defined.
+/// bundled (`crate::faces`, which the share card draws with too): Segoe UI,
+/// Bahnschrift (a variable font, at three weights) and Cascadia Mono or
+/// Consolas. Elsewhere (the preview) Inter, Inter Display and JetBrains Mono
+/// stand in when installed. Whatever is missing falls back along each family
+/// and then to egui's own fonts, so every family is always defined.
 pub fn install_fonts(ctx: &egui::Context) {
-    let windows = std::env::var_os("WINDIR")
-        .map(|w| std::path::PathBuf::from(w).join("Fonts"))
-        .unwrap_or_else(|| std::path::PathBuf::from("C:\\Windows\\Fonts"));
-    let win = |name: &str, weight: Option<f32>| (windows.join(name), weight);
-    let inter = |name: &str| {
-        (
-            std::path::PathBuf::from("/usr/share/fonts/opentype/inter").join(name),
-            None,
-        )
-    };
-    let faces = [
-        Face {
-            name: "ui-regular",
-            files: vec![win("segoeui.ttf", None), inter("Inter-Regular.otf")],
-        },
-        Face {
-            name: "ui-semibold",
-            files: vec![win("seguisb.ttf", None), inter("Inter-SemiBold.otf")],
-        },
-        Face {
-            name: "ui-mono",
-            files: vec![
-                win("CascadiaMono.ttf", None),
-                win("consola.ttf", None),
-                (
-                    "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf".into(),
-                    None,
-                ),
-            ],
-        },
-        Face {
-            name: "disp-regular",
-            files: vec![
-                win("bahnschrift.ttf", Some(400.0)),
-                inter("InterDisplay-Regular.otf"),
-            ],
-        },
-        Face {
-            name: "disp-light",
-            files: vec![
-                win("bahnschrift.ttf", Some(300.0)),
-                inter("InterDisplay-Light.otf"),
-            ],
-        },
-        Face {
-            name: "disp-strong",
-            files: vec![
-                win("bahnschrift.ttf", Some(600.0)),
-                inter("InterDisplay-SemiBold.otf"),
-            ],
-        },
-    ];
+    let faces = crate::faces::launcher_faces();
 
     let mut fonts = FontDefinitions::default();
     let fallback_prop = fonts
