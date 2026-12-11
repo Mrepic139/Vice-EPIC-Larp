@@ -1,12 +1,25 @@
 ; What changed in each ViceLarp build, newest first. ViceLarp shows the
 ; entries you have not seen yet, once, in a card when a new build first
-; starts; a newer ViceLarp zip in Downloads shows its own entries in the
-; same card, before you install it. This file ships as WHATS-NEW.txt.
+; starts; a newer ViceLarp zip (found on this PC or downloaded from GitHub)
+; shows its own entries in the same card, before you install it. This file ships as WHATS-NEW.txt.
 ;
 ; An entry starts with "== <id> | <title>", the id a date and a number
 ; (2026-12-11.1), so that a later entry always sorts after an earlier one.
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
+
+== 2026-12-11.5 | Updates from GitHub
+[New]
+- Updates from GitHub: at a start, every 6 hours at most, ViceLarp reads
+  the newest release on github.com/XcCVc/ViceLarp-releases. A newer build
+  is downloaded into the updates folder, checked by size and SHA-256, and
+  offered here; nothing is installed without your click. Tools, Updates:
+  "Check GitHub", a download button, and "New builds on GitHub" (check
+  and download, check only, or off).
+[Better]
+- The zips on this PC are looked for on the Desktop and in the Larp
+  folder's updates folder too, besides Downloads and the Larp folder; the
+  card says where the newest one is.
 
 == 2026-12-11.4 | Pick your Arabic font, and a Windows check
 [New]

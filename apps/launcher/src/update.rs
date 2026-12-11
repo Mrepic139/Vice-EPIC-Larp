@@ -1,6 +1,8 @@
-//! The updater: installs a newer ViceLarp from the zip the player
-//! downloaded, in place of copying it over the Larp folder by hand. There is
-//! no online check; the builds are not published anywhere it could look.
+//! The updater: installs a newer ViceLarp from a zip, in place of copying it
+//! over the Larp folder by hand. The zip is one the player downloaded (looked
+//! for in Downloads, on the Desktop, in the Larp folder and its `updates\`:
+//! [`places`]) or one [`github`] fetched from the newest release on GitHub
+//! into `updates\`; either way it is installed the same way.
 //!
 //! A package is a zip with `build.txt` (which build it is) and
 //! `manifest.sha256` (every other file's SHA-256) at its root, or in one
@@ -28,6 +30,7 @@
 //! Everything that touches the disk takes the folders as arguments, for the
 //! tests (`update/tests.rs`), which build real zips in temporary folders.
 
+pub mod github;
 mod sha256;
 #[cfg(test)]
 mod tests;
@@ -1120,4 +1123,45 @@ pub fn downloads() -> Option<PathBuf> {
 #[cfg(not(windows))]
 pub fn downloads() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Downloads"))
+}
+
+/// The player's Desktop.
+#[cfg(windows)]
+pub fn desktop() -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::FOLDERID_Desktop;
+    crate::share::export::known_folder(&FOLDERID_Desktop, "Desktop").ok()
+}
+
+/// Elsewhere (the preview): `~/Desktop`.
+#[cfg(not(windows))]
+pub fn desktop() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Desktop"))
+}
+
+/// Where the zips are looked for: `downloads`, the `desktop`, the Larp
+/// folder `root` and its `updates\` (where [`github`] puts them), each once.
+pub fn places(downloads: Option<PathBuf>, desktop: Option<PathBuf>, root: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for dir in downloads.into_iter().chain(desktop).chain([root.join(github::FOLDER), root.to_owned()]) {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// Which of [`places`] `zip` is in, in a few words.
+pub fn place_of(zip: &Path, downloads: Option<&Path>, desktop: Option<&Path>, root: &Path) -> &'static str {
+    let dir = zip.parent();
+    if dir == Some(root.join(github::FOLDER).as_path()) {
+        "From GitHub"
+    } else if dir.is_some() && dir == downloads {
+        "In Downloads"
+    } else if dir.is_some() && dir == desktop {
+        "On the Desktop"
+    } else if dir == Some(root) {
+        "In the Larp folder"
+    } else {
+        "Chosen zip"
+    }
 }

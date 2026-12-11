@@ -24,9 +24,23 @@ delete that file. Photos and share cards still go to Pictures\LarpCity V2.
 
 Updating
 --------
-Download the newer ViceLarp zip into Downloads (or put it beside
-ViceLarp.exe) and start ViceLarp: Tools -> Updates shows this build and the
-newest zip it found (file, commit, date). "Install update..." asks once
+ViceLarp looks for a newer build in two places, so none is missed:
+
+- On GitHub. At a start (every 6 hours at most) it reads the newest
+  release of github.com/XcCVc/ViceLarp-releases, a public page that holds
+  only the release zips and their notes. Its build.txt is read first, so a
+  zip is only downloaded when it is newer than the build you run. It goes
+  into the updates\ folder inside your Larp folder, through a .part file
+  that is checked by size and against the release's SHA256SUMS.txt before
+  it keeps its name; then the card below offers it. Tools -> Updates, "New
+  builds on GitHub": "Check and download new builds" (the default),
+  "Check, and ask before downloading", or "Off". "Check GitHub" checks now.
+  Nothing is installed without your click.
+- On this PC. A ViceLarp zip in Downloads, on the Desktop, in the Larp
+  folder or in its updates\ folder.
+
+Tools -> Updates shows this build, the newest zip found (where, commit,
+date) and the newest release on GitHub. "Install update..." asks once
 more ("Install <commit> now? This closes ViceLarp and restarts it"); click
 again within 6 seconds. "Choose a zip..." installs a zip from anywhere.
 It does nothing while the game or a shader prep runs. First every file is
@@ -38,10 +52,12 @@ if the PC stops mid-swap, the next start puts them back (update-state.txt).
 A mod you turned off (.off) gets its update and stays off. Your cache\,
 data\, saves, logs and settings are never in a package and never touched.
 A zip from before the updater (without build.txt and manifest.sha256) is
-copied over the folder by hand, once. There is no online check: these
-builds are not published anywhere ViceLarp could look.
+copied over the folder by hand, once. Of the zips GitHub brought into
+updates\, the newest two are kept; older ones the build you run is past
+are removed. Zips anywhere else are never removed.
 On the first start of a new build a card says what changed; a newer zip
-found in Downloads shows its own changes in the same card, with Update now.
+(found or downloaded) shows its own changes in the same card, with Update
+now. "Skip this build" also stops GitHub downloading that one.
 
 Started it from another folder by mistake (an unzipped copy beside or
 inside your Larp folder)? If that folder has no saves, ViceLarp.exe finds

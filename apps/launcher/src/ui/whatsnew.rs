@@ -92,6 +92,12 @@ impl WhatsNewView {
     pub fn refuse(&mut self, why: String) {
         self.problem = Some(why);
     }
+
+    /// A newer zip came since the first look (GitHub's): the next look's
+    /// newest is offered again.
+    pub fn offer_again(&mut self) {
+        self.offered = false;
+    }
 }
 
 impl App {

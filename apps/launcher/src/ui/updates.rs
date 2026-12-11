@@ -1,10 +1,15 @@
 //! The Updates card on the Tools page: which build this is, the newest
-//! ViceLarp zip in Downloads (or beside the launcher), and its install in
-//! two clicks, the work on a thread (`crate::update`), then the new
-//! launcher started and this one closed.
+//! ViceLarp zip on this PC (Downloads, the Desktop, the Larp folder and its
+//! `updates\`), the newest release on GitHub, and an install in two clicks,
+//! the work on a thread (`crate::update`), then the new launcher started and
+//! this one closed.
 //!
 //! At every start, what an update left is cleaned up on a thread (and one a
 //! power cut stopped is undone first), and the zips are looked for once.
+//! GitHub is checked at a start when the last check is a few hours old
+//! (`update::github`); a newer build there is downloaded into `updates\` by
+//! itself (or on a click, as the player chose), checked, and then offered
+//! like any zip found.
 //! Another card can start an install of its own with [`App::start_update`]
 //! (it is its own confirmation) and read [`App::newer_update`].
 
@@ -18,11 +23,13 @@ use eframe::egui::{self, RichText, ViewportCommand};
 use super::App;
 use super::pages::progress;
 use super::theme::*;
-use super::widgets::{self, Icon, bad_line, button, card_with, chip, setting, warn_line};
+use super::widgets::{self, Icon, bad_line, button, card_with, chip, combo, setting, warn_line};
 use crate::fmt;
 use crate::run::Wake;
+use crate::update::github::{self, Release};
 use crate::update::{self, Candidate, Relation, Stamp};
 
+const COMBO_W: f32 = 270.0;
 /// How long the first click of Install waits for the second.
 const ARM_SECS: f64 = 6.0;
 /// After `--updated`: how often, and how many times, the old launcher's
@@ -55,10 +62,18 @@ impl<T: Send + 'static> Pending<T> {
     }
 }
 
-/// What a look for zips found, and the Downloads folder it looked in.
+/// What a look for zips found, and the Downloads and Desktop folders it
+/// looked in.
 struct Look {
     downloads: Option<PathBuf>,
+    desktop: Option<PathBuf>,
     found: Vec<Candidate>,
+}
+
+/// A release's zip coming down from GitHub.
+struct Fetching {
+    release: Release,
+    done: Pending<Result<PathBuf, String>>,
 }
 
 /// What the start's clean-up did.
@@ -99,6 +114,19 @@ pub struct UpdatesView {
     updated: bool,
     /// The new launcher was started: this one writes no more settings.
     handed_over: bool,
+    /// A zip came (from GitHub) while a look was going: look once more.
+    look_again: bool,
+    /// GitHub's newest release, or why it could not be read.
+    github: Option<Result<Release, String>>,
+    checking: Option<Pending<Result<Release, String>>>,
+    /// The check was a click (its answer is said), not the start's.
+    check_asked: bool,
+    /// A check's answer not acted on yet: it waits for the look, to know
+    /// whether its zip is here already.
+    github_new: bool,
+    fetching: Option<Fetching>,
+    /// The last download's failure.
+    fetch_failed: Option<String>,
 }
 
 impl UpdatesView {
@@ -176,6 +204,87 @@ impl App {
             _ => self.updates.updated = updated,
         }
         self.look_for_updates();
+        if self.settings.github_updates != "off" && github::due(self.settings.github_checked, fmt::now()) {
+            self.check_github(false);
+        }
+    }
+
+    /// Reads GitHub's newest release on a thread; `asked`: a click, whose
+    /// answer is said.
+    fn check_github(&mut self, asked: bool) {
+        if self.updates.checking.is_some() {
+            return;
+        }
+        self.updates.check_asked = asked;
+        self.updates.checking = Pending::spawn("update-github", self.wake.clone(), github::check);
+    }
+
+    /// Downloads `release`'s zip into `updates\` on a thread.
+    fn fetch_release(&mut self, release: Release) {
+        if self.updates.fetching.is_some() {
+            return;
+        }
+        let root = self.paths.root.clone();
+        let r = release.clone();
+        let done = Pending::spawn("update-download", self.wake.clone(), move || github::download(&r, &root));
+        self.updates.fetch_failed = None;
+        self.updates.fetching = done.map(|done| Fetching { release, done });
+    }
+
+    /// Whether a zip of `commit` is on this PC already (the last look's).
+    fn have_zip(&self, commit: &str) -> bool {
+        self.updates
+            .look
+            .as_ref()
+            .is_some_and(|l| l.found.iter().any(|c| c.commit.eq_ignore_ascii_case(commit)))
+    }
+
+    /// GitHub's answer, once the look is done: a newer build not here yet
+    /// is downloaded (when the player chose so) or said; a click's check
+    /// says it is up to date.
+    fn act_on_github(&mut self, ctx: &egui::Context) {
+        let u = &self.updates;
+        if !u.github_new || u.look.is_none() || u.looking.is_some() {
+            return;
+        }
+        self.updates.github_new = false;
+        let asked = std::mem::take(&mut self.updates.check_asked);
+        let release = match &self.updates.github {
+            Some(Ok(r)) => r.clone(),
+            Some(Err(e)) => {
+                if asked {
+                    self.toast(ctx, Icon::Cross, BAD, format!("GitHub not checked: {e}"));
+                }
+                return;
+            }
+            None => return,
+        };
+        let running = update::running();
+        let relation = update::relation(running.as_ref(), &release.build.commit, release.build.time);
+        let short = update::short(&release.build.commit).to_owned();
+        let skipped = release.build.commit.eq_ignore_ascii_case(self.settings.update_skipped.trim());
+        match relation {
+            Relation::Newer if self.have_zip(&release.build.commit) => {
+                if asked {
+                    self.toast(ctx, Icon::Check, GOOD, format!("{short} is on GitHub, and its zip is here already"));
+                }
+            }
+            Relation::Newer if self.settings.github_updates == "download" && (!skipped || asked) => {
+                self.toast(ctx, Icon::Disk, ACCENT, format!("Downloading ViceLarp {short} from GitHub"));
+                self.fetch_release(release);
+            }
+            Relation::Newer if !skipped || asked => {
+                self.toast(ctx, Icon::Disk, WARN, format!("ViceLarp {short} is on GitHub: Tools, Updates to get it"));
+            }
+            Relation::Newer => {}
+            Relation::Same | Relation::Older if asked => {
+                self.toast(ctx, Icon::Check, GOOD, "Up to date: this is the newest ViceLarp on GitHub");
+            }
+            Relation::Unknown if asked => {
+                self.toast(ctx, Icon::Disk, WARN, format!("{short} is the newest on GitHub (this local build is not compared)"));
+            }
+            _ => {}
+        }
     }
 
     /// Looks for ViceLarp zips in Downloads and the launcher's folder.
@@ -185,12 +294,15 @@ impl App {
         }
         let root = self.paths.root.clone();
         self.updates.looking = Pending::spawn("update-look", self.wake.clone(), move || {
-            let downloads = update::downloads();
-            let dirs: Vec<PathBuf> = downloads.iter().cloned().chain([root]).collect();
-            Look {
-                found: update::candidates(&dirs),
-                downloads,
+            let (downloads, desktop) = (update::downloads(), update::desktop());
+            let mut found = update::candidates(&update::places(downloads.clone(), desktop.clone(), &root));
+            // GitHub's zips the running build is past: all but the newest two go.
+            let old = github::old_downloads(&found, &root, update::running().as_ref());
+            for path in &old {
+                let _ = std::fs::remove_file(path);
             }
+            found.retain(|c| !old.contains(&c.path));
+            Look { downloads, desktop, found }
         });
     }
 
@@ -207,6 +319,44 @@ impl App {
         // The first look's newer zip comes up in the What's new card.
         if looked {
             self.offer_update(ctx);
+            if std::mem::take(&mut self.updates.look_again) {
+                self.look_for_updates();
+            }
+        }
+        let u = &mut self.updates;
+        if let Some(answer) = u.checking.as_ref().and_then(Pending::take) {
+            u.checking = None;
+            if answer.is_ok() {
+                self.settings.github_checked = fmt::now();
+            }
+            self.updates.github = Some(answer);
+            self.updates.github_new = true;
+        }
+        self.act_on_github(ctx);
+        if let Some(f) = &self.updates.fetching {
+            match f.done.take() {
+                Some(Ok(_)) => {
+                    let short = update::short(&f.release.build.commit).to_owned();
+                    self.updates.fetching = None;
+                    self.toast(ctx, Icon::Check, GOOD, format!("ViceLarp {short} downloaded and checked: ready to install"));
+                    // Offered in the What's new card once the look finds it,
+                    // unless the game or a prep is running.
+                    if !self.autopilot_busy() {
+                        self.whatsnew.offer_again();
+                    }
+                    if self.updates.looking.is_some() {
+                        self.updates.look_again = true;
+                    } else {
+                        self.look_for_updates();
+                    }
+                }
+                Some(Err(e)) => {
+                    self.updates.fetching = None;
+                    self.toast(ctx, Icon::Cross, BAD, format!("Not downloaded: {e}"));
+                    self.updates.fetch_failed = Some(e);
+                }
+                None => ctx.request_repaint_after(Duration::from_millis(250)),
+            }
         }
         let u = &mut self.updates;
         if let Some(chosen) = u.choosing.as_ref().and_then(Pending::take) {
@@ -447,9 +597,9 @@ impl App {
                 ui.add(
                     egui::Label::new(
                         RichText::new(
-                            "Installs a newer ViceLarp from the zip you downloaded. Every file is checked against \
-                             the zip's list first and swapped in with the game closed; if one cannot be replaced, \
-                             every file is put back. Your cache, saves and settings are never touched.",
+                            "Installs a newer ViceLarp from GitHub or from a zip you downloaded. Every file is \
+                             checked against the zip's list first and swapped in with the game closed; if one cannot \
+                             be replaced, every file is put back. Your cache, saves and settings are never touched.",
                         )
                         .size(13.0)
                         .color(SOFT),
@@ -460,6 +610,7 @@ impl App {
                 setting(ui, "This build", &this_build(running.as_ref()), |_| {});
                 let (title, line) = self.found_row(running.as_ref());
                 setting(ui, title, &line, |_| {});
+                self.github_row(ui, running.as_ref(), job.is_none() && installed_now.is_none());
 
                 if let Some((short, (stage, done, total))) = &job {
                     ui.add_space(4.0);
@@ -488,6 +639,9 @@ impl App {
                 }
                 if let Some(why) = &self.updates.failed {
                     bad_line(ui, why);
+                }
+                if let Some(why) = &self.updates.fetch_failed {
+                    bad_line(ui, &format!("Not downloaded from GitHub: {why}"));
                 }
                 if let Some(short) = &installed_now {
                     warn_line(
@@ -545,7 +699,7 @@ impl App {
                         self.choose_zip();
                     }
                     if button(ui, None, "Look again", false, idle && self.updates.looking.is_none())
-                        .on_hover_text("Looks in Downloads and the Larp folder again")
+                        .on_hover_text("Looks in Downloads, on the Desktop and in the Larp folder again")
                         .clicked()
                     {
                         self.updates.chosen = None;
@@ -553,7 +707,25 @@ impl App {
                         self.updates.armed = None;
                         self.look_for_updates();
                     }
+                    let checking = self.updates.checking.is_some() || self.updates.fetching.is_some();
+                    if button(ui, None, "Check GitHub", false, idle && !checking)
+                        .on_hover_text(format!("Reads the newest release on github.com/{}", github::REPO))
+                        .clicked()
+                    {
+                        self.updates.fetch_failed = None;
+                        self.check_github(true);
+                    }
                 });
+                setting(
+                    ui,
+                    "New builds on GitHub",
+                    "Checked when ViceLarp starts, every few hours at most. A newer build is downloaded into the \
+                     Larp folder's updates folder and checked before it is offered; nothing is installed without \
+                     your click.",
+                    |ui| {
+                        combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, COMBO_W);
+                    },
+                );
             },
         );
     }
@@ -568,7 +740,7 @@ impl App {
             return ("Chosen zip", zip_line(c, c.relation(running)));
         }
         let Some(look) = &u.look else {
-            return ("Newest zip", "Looking in Downloads…".to_owned());
+            return ("Newest zip", "Looking for ViceLarp zips on this PC…".to_owned());
         };
         let newest = match running {
             Some(_) => update::newest_newer(&look.found, running),
@@ -576,22 +748,89 @@ impl App {
         };
         match newest {
             Some(c) => {
-                let beside = look
-                    .downloads
-                    .as_deref()
-                    .is_none_or(|d| c.path.parent() != Some(d));
-                let title = if beside {
-                    "In the Larp folder"
-                } else {
-                    "In Downloads"
-                };
+                let title = update::place_of(
+                    &c.path,
+                    look.downloads.as_deref(),
+                    look.desktop.as_deref(),
+                    &self.paths.root,
+                );
                 (title, zip_line(c, c.relation(running)))
             }
             None if running.is_some() => (
                 "Newest zip",
-                "No newer ViceLarp zip in Downloads".to_owned(),
+                "No newer ViceLarp zip in Downloads, on the Desktop or in the Larp folder".to_owned(),
             ),
-            None => ("Newest zip", "No ViceLarp zip in Downloads".to_owned()),
+            None => ("Newest zip", "No ViceLarp zip in Downloads, on the Desktop or in the Larp folder".to_owned()),
+        }
+    }
+
+    /// The card's GitHub row: the newest release and how it compares, a
+    /// check or download going, or why GitHub could not be read; with a
+    /// Download button for a newer build not here yet.
+    fn github_row(&mut self, ui: &mut egui::Ui, running: Option<&Stamp>, idle: bool) {
+        let u = &self.updates;
+        if let Some(f) = &u.fetching {
+            let (got, size) = (github::downloaded(&f.release, &self.paths.root), f.release.zip.size);
+            let short = update::short(&f.release.build.commit);
+            setting(
+                ui,
+                "On GitHub",
+                &format!("Downloading {short}: {} of {}", fmt::bytes(got.min(size)), fmt::bytes(size)),
+                |_| {},
+            );
+            let pct = (got.min(size) * 100).checked_div(size).unwrap_or(0) as u32;
+            progress(ui, ui.available_width(), pct);
+            return;
+        }
+        let line = if u.checking.is_some() {
+            "Checking…".to_owned()
+        } else {
+            match &u.github {
+                None if self.settings.github_updates == "off" => "Not checked: turned off below".to_owned(),
+                None => "Not checked yet".to_owned(),
+                Some(Err(e)) => format!("Not reachable: {e}"),
+                Some(Ok(r)) => {
+                    let relation = update::relation(running, &r.build.commit, r.build.time);
+                    let short = update::short(&r.build.commit);
+                    let day = fmt::date(r.build.time);
+                    match relation {
+                        Relation::Newer if self.have_zip(&r.build.commit) => {
+                            format!("{short}  ·  {day}  ·  newer, downloaded: ready to install")
+                        }
+                        Relation::Newer => format!("{short}  ·  {day}  ·  {}  ·  newer", r.megabytes()),
+                        Relation::Same => format!("{short}  ·  {day}  ·  this build: up to date"),
+                        Relation::Older => format!("{short}  ·  {day}  ·  older than this build: up to date"),
+                        Relation::Unknown => format!("{short}  ·  {day}  ·  not compared: this is a local build"),
+                    }
+                }
+            }
+        };
+        let offer = match &u.github {
+            Some(Ok(r))
+                if !self.have_zip(&r.build.commit)
+                    && matches!(
+                        update::relation(running, &r.build.commit, r.build.time),
+                        Relation::Newer | Relation::Unknown
+                    ) =>
+            {
+                Some(r.clone())
+            }
+            _ => None,
+        };
+        let mut get = None;
+        setting(ui, "On GitHub", &line, |ui| {
+            if let Some(r) = &offer {
+                let label = format!("Download {}", update::short(&r.build.commit));
+                if button(ui, None, &label, true, idle)
+                    .on_hover_text(format!("{} from {}, checked by size and SHA-256", r.megabytes(), r.page))
+                    .clicked()
+                {
+                    get = Some(r.clone());
+                }
+            }
+        });
+        if let Some(r) = get {
+            self.fetch_release(r);
         }
     }
 }

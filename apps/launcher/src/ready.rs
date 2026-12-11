@@ -867,6 +867,29 @@ pub fn arabic_installed(dir: &Path) -> bool {
     ARABIC_FILES.iter().filter(|(name, _)| name.ends_with(".bin")).all(|(name, _)| dir.join(name).is_file())
 }
 
+/// Runs `script` through Windows PowerShell with `args` after it, from a
+/// file in the temporary folder named for `tag` (removed after); its exit
+/// code and what it printed.
+pub fn powershell(tag: &str, script: &str, args: &[std::ffi::OsString]) -> (Option<i32>, String) {
+    let file = std::env::temp_dir().join(format!("larpcity-get-{tag}-{}.ps1", std::process::id()));
+    if let Err(e) = std::fs::write(&file, script) {
+        return (None, format!("could not write {}: {e}", file.display()));
+    }
+    let mut all: Vec<std::ffi::OsString> = vec![
+        "-NoProfile".into(),
+        "-NonInteractive".into(),
+        "-ExecutionPolicy".into(),
+        "Bypass".into(),
+        "-File".into(),
+        file.clone().into(),
+    ];
+    all.extend(args.iter().cloned());
+    let dir = std::env::temp_dir();
+    let out = crate::run::capture(Path::new("powershell.exe"), &all, &[], &dir);
+    let _ = std::fs::remove_file(&file);
+    out
+}
+
 /// Runs the download for `fetch` into `to` through Windows PowerShell and
 /// returns what it printed.
 pub fn fetch(fetch: Fetch, to: &Path) -> String {
@@ -887,23 +910,7 @@ pub fn fetch(fetch: Fetch, to: &Path) -> String {
             ("arabic", built.as_str())
         }
     };
-    let file = std::env::temp_dir().join(format!("larpcity-get-{tag}-{}.ps1", std::process::id()));
-    if let Err(e) = std::fs::write(&file, script) {
-        return format!("could not write {}: {e}", file.display());
-    }
-    let args: Vec<std::ffi::OsString> = vec![
-        "-NoProfile".into(),
-        "-NonInteractive".into(),
-        "-ExecutionPolicy".into(),
-        "Bypass".into(),
-        "-File".into(),
-        file.clone().into(),
-        "-To".into(),
-        to.into(),
-    ];
-    let dir = std::env::temp_dir();
-    let (code, text) = crate::run::capture(Path::new("powershell.exe"), &args, &[], &dir);
-    let _ = std::fs::remove_file(&file);
+    let (code, text) = powershell(tag, script, &["-To".into(), to.into()]);
     match code {
         Some(0) => text,
         Some(c) => {

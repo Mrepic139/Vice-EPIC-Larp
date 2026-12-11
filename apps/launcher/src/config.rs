@@ -211,6 +211,13 @@ pub struct Settings {
     /// The commit of a newer ViceLarp zip the player chose to skip: not
     /// offered again (`App::newer_update`). Empty: none skipped.
     pub update_skipped: String,
+    /// New builds on GitHub (`crate::update::github::MODES`): `download`
+    /// (the default: checked at a start every few hours, a newer one
+    /// downloaded into `updates\` and offered), `check` (offered, downloaded
+    /// on a click) or `off`.
+    pub github_updates: String,
+    /// When GitHub was last checked, in seconds since 1970 (0: never).
+    pub github_checked: u64,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -291,6 +298,8 @@ impl Default for Settings {
             prep_failed_why: String::new(),
             whats_new_seen: String::new(),
             update_skipped: String::new(),
+            github_updates: "download".into(),
+            github_checked: 0,
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -421,6 +430,8 @@ impl Settings {
                 "prep_failed_why" => s.prep_failed_why = value.to_owned(),
                 "whats_new_seen" => s.whats_new_seen = value.to_owned(),
                 "update_skipped" => s.update_skipped = value.to_owned(),
+                "github_updates" => choice(&mut s.github_updates, crate::update::github::MODES),
+                "github_checked" => s.github_checked = value.parse().unwrap_or(0),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -536,6 +547,10 @@ impl Settings {
         }
         if !self.update_skipped.is_empty() {
             put("update_skipped", &one_line(&self.update_skipped));
+        }
+        put("github_updates", &self.github_updates);
+        if self.github_checked > 0 {
+            put("github_checked", &self.github_checked.to_string());
         }
         for line in self
             .extra_env
