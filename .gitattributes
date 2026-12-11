@@ -11,3 +11,6 @@ linux/*.sh text eol=lf
 linux/tests/*.sh text eol=lf
 linux/*.env text eol=lf
 docs/linux.md text eol=lf
+# The font library's fetch runs in bash on Windows CI and reads its list line by line.
+fonts/*.sh text eol=lf
+fonts/files.txt text eol=lf

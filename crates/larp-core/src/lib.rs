@@ -6,6 +6,9 @@
 //! * [`logging`]: one tracing setup for all binaries.
 //! * [`runinfo`]: facts about the run that the log's summaries repeat.
 //! * [`pacing`]: the frame rate asked for (`LARP_FRAME_RATE`), one parser.
+//! * [`uifont`]: the font library V2's own text is drawn in, and its keys.
+//! * [`textdraw`]: one line of that text drawn into a mask (GDI, Windows).
+//! * [`menufile`]: the F10 menu's own file, `menu_style.ini`.
 //! * [`live`]: the game's frame rate now, in `logs\live.txt` for the launcher.
 //! * [`prep`]: what `larp prep` and the launcher say to each other.
 //! * [`hold`]: the frame-rate hold's decisions ("Hold my frame rate").
@@ -19,6 +22,7 @@ pub mod hold;
 pub mod i18n;
 pub mod live;
 pub mod logging;
+pub mod menufile;
 pub mod pacing;
 pub mod pad;
 pub mod png;
@@ -26,6 +30,8 @@ pub mod policy;
 pub mod prep;
 pub mod runinfo;
 pub mod switch;
+pub mod textdraw;
+pub mod uifont;
 
 pub use config::Config;
 pub use policy::{PolicyError, ensure_outside_repo};

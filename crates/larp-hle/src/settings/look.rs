@@ -84,7 +84,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.hdr", &["hdr", "hdr_paper_white", "hdr_peak_nits"]),
             ("look.section.effects", &["vignette", "film_grain", "lens_flares"]),
             ("look.section.fov", &["fov_third_on_foot", "fov_third_vehicle", "fov_first_on_foot", "fov_first_vehicle"]),
-            ("look.section.language", &["language"]),
+            ("look.section.language", &["language", "+font", "+font_size", "+numerals", "+text_shadow"]),
             ("look.section.weather", &["weather_fix"]),
             ("look.section.output", &["+stretch"]),
             ("look.section.menu", &["*style", "*see", "*text", "*export", "*import", "*restart"]),
@@ -562,7 +562,29 @@ struct View {
     see: u8,
     /// The text's own scale (letters and button prompts, not the layout).
     text: f32,
+    /// V2's text drawn as whole lines in the library's font (a font picked, or Arabic).
+    font: Option<Lines>,
     words: Words,
+}
+
+/// How the text is drawn where a font of the library is used (`larp_gpu::overlay::text`): its
+/// family, its size (1 for 100 %), whether letters get a dark edge, and whether the picture is
+/// mirrored for a language written right to left (labels at the right, values and their
+/// chevrons at the left, the tabs running from the right).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lines {
+    family: &'static str,
+    size: f32,
+    shadow: bool,
+    mirror: bool,
+}
+
+impl Lines {
+    /// As the player chose now; none keeps the menu's own faces (English with no font picked).
+    fn now() -> Option<Lines> {
+        use larp_gpu::overlay::text;
+        Some(Lines { family: text::family()?, size: text::size(), shadow: text::shadow(), mirror: larp_core::i18n::is_rtl() })
+    }
 }
 
 /// The look's own words in the language shown.
@@ -660,6 +682,7 @@ fn view(s: &mut State) -> View {
         ask_reset: s.menu.look.ask_reset,
         see: menu::see(s),
         text: text_size(s).2,
+        font: Lines::now(),
         words: Words {
             options: t("look.options").to_owned(),
             buttons: [
@@ -1167,10 +1190,12 @@ struct Canvas {
     h: i32,
     fonts: HashMap<Font, *mut c_void>,
     chinese: bool,
+    /// Text in the library's font, as whole lines ([`Lines`]).
+    lines: Option<Lines>,
 }
 
 impl Canvas {
-    fn new(w: u32, h: u32, chinese: bool) -> Option<Canvas> {
+    fn new(w: u32, h: u32, chinese: bool, lines: Option<Lines>) -> Option<Canvas> {
         let info = BitmapInfo {
             header: BitmapInfoHeader {
                 size: size_of::<BitmapInfoHeader>() as u32,
@@ -1201,7 +1226,7 @@ impl Canvas {
             }
             let old = SelectObject(dc, bitmap);
             SetBkMode(dc, TRANSPARENT);
-            Some(Canvas { dc, bitmap, old, bits: bits.cast(), w: w as i32, h: h as i32, fonts: HashMap::new(), chinese })
+            Some(Canvas { dc, bitmap, old, bits: bits.cast(), w: w as i32, h: h as i32, fonts: HashMap::new(), chinese, lines })
         }
     }
 
@@ -1223,7 +1248,21 @@ impl Canvas {
         })
     }
 
+    /// Whether the picture is mirrored at the end ([`Lines`]).
+    fn mirrored(&self) -> bool {
+        self.lines.is_some_and(|l| l.mirror)
+    }
+
+    /// The em of `font` in the library's font: the size asked times the size chosen.
+    fn em(l: Lines, (_, px, _): Font) -> u32 {
+        (px as f32 * l.size).round().max(6.0) as u32
+    }
+
     fn width(&mut self, text: &str, font: Font) -> f32 {
+        if let Some(l) = self.lines {
+            use larp_gpu::overlay::text;
+            return text::advance(&text::shown(text), l.family, Self::em(l, font), font.2.clamp(100, 900) as u16) as f32;
+        }
         let f = self.font(font);
         let wide: Vec<u16> = text.encode_utf16().collect();
         let mut size = GdiSize { cx: 0, cy: 0 };
@@ -1237,6 +1276,10 @@ impl Canvas {
 
     /// Text at `x` with its middle at `mid`.
     fn text(&mut self, x: f32, mid: f32, text: &str, font: Font, (r, g, b): Rgb) {
+        if let Some(l) = self.lines {
+            self.text_line(l, x, mid, text, font, (r, g, b));
+            return;
+        }
         let f = self.font(font);
         let wide: Vec<u16> = text.encode_utf16().collect();
         let top = mid - font.1 as f32 * if font.0 == BODY_FACE { 0.70 } else { 0.62 };
@@ -1245,6 +1288,36 @@ impl Canvas {
             SelectObject(self.dc, f);
             SetTextColor(self.dc, u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16);
             TextOutW(self.dc, x.round() as i32, top.round() as i32, wide.as_ptr(), wide.len() as i32);
+        }
+    }
+
+    /// Text in the library's font as one shaped line, its start at `x` as the layout has it: in
+    /// a mirrored picture its mask is laid in reversed, so that it reads right once the picture
+    /// is turned ([`Canvas::finish`]). A light letter gets a dark edge when asked for.
+    fn text_line(&mut self, l: Lines, x: f32, mid: f32, text: &str, font: Font, rgb: Rgb) {
+        use larp_gpu::overlay::text;
+        let em = Self::em(l, font);
+        let Some(line) = text::line(&text::shown(text), l.family, em, font.2.clamp(100, 900) as u16) else {
+            return;
+        };
+        let top = (mid - line.middle(em)).round() as i32;
+        let (lw, origin, advance) = (line.width as i32, line.origin as i32, line.advance as i32);
+        let left = if l.mirror { x.round() as i32 - lw + origin + advance } else { x.round() as i32 - origin };
+        let light = u32::from(rgb.0) * 3 + u32::from(rgb.1) * 6 + u32::from(rgb.2) > 1000;
+        let edge = l.shadow && light;
+        let (w, h) = (self.w, self.h);
+        let px = self.px();
+        for my in 0..line.height as i32 {
+            for mx in 0..lw {
+                let i = (my * lw + mx) as usize;
+                let at = left + if l.mirror { lw - 1 - mx } else { mx };
+                if edge && line.halo[i] > 0 {
+                    Self::put(px, w, h, at, top + my, (0x14, 0x00, 0x20), f32::from(line.halo[i]) / 255.0 * 0.55, true);
+                }
+                if line.cover[i] > 0 {
+                    Self::put(px, w, h, at, top + my, rgb, f32::from(line.cover[i]) / 255.0, true);
+                }
+            }
         }
     }
 
@@ -1393,9 +1466,18 @@ impl Canvas {
         self.line((x + w / 2.0, y), (x - w / 2.0, y + h / 2.0), t, rgb);
     }
 
-    /// The picture as RGBA: GDI's letters (alpha left at 0) made solid.
+    /// The picture as RGBA: GDI's letters (alpha left at 0) made solid; turned left for right
+    /// when mirrored.
     fn finish(mut self) -> Vec<[u8; 4]> {
-        self.px().chunks_exact(4).map(|p| [p[2], p[1], p[0], if p[3] == 0 { 255 } else { p[3] }]).collect()
+        let (w, mirror) = (self.w.max(1) as usize, self.mirrored());
+        let mut out: Vec<[u8; 4]> =
+            self.px().chunks_exact(4).map(|p| [p[2], p[1], p[0], if p[3] == 0 { 255 } else { p[3] }]).collect();
+        if mirror {
+            for row in out.chunks_exact_mut(w) {
+                row.reverse();
+            }
+        }
+        out
     }
 }
 
@@ -1544,7 +1626,7 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     if w < 64 || h < 36 {
         return None;
     }
-    let mut c = Canvas::new(w, h, v.chinese)?;
+    let mut c = Canvas::new(w, h, v.chinese, v.font)?;
     let k = (w as f32 / 1920.0).min(h as f32 / 1080.0);
     let geo = Geo { k, ox: (w as f32 - 1920.0 * k) / 2.0, oy: (h as f32 - 1080.0 * k) / 2.0, text: v.text };
     // The background: the plum gradient (darkest bottom left, lightest top right), see-through.
@@ -1705,7 +1787,8 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     if counter.0 > 0 {
         let (cf, cy) = ((BODY_FACE, geo.px(23.0), 400), geo.y(879.0));
         let here = counter.0.to_string();
-        let rest = format!("  /  {}", counter.1);
+        // (Mirrored, what follows stands at the left: "24  /  17" read from the right.)
+        let rest = if c.mirrored() { format!("{}  /  ", counter.1) } else { format!("  /  {}", counter.1) };
         c.text(geo.x(lx0), cy, &here, cf, WHITE);
         let hw = c.width(&here, cf);
         c.text(geo.x(lx0) + hw, cy, &rest, cf, DIM);
@@ -1918,6 +2001,7 @@ mod tests {
             ask_reset,
             see: 20,
             text: 1.0,
+            font: None,
             words: Words {
                 options: "Options".into(),
                 buttons: [('Y', "RESET ALL"), ('X', "RESET"), ('T', "TAB"), ('A', "SELECT"), ('B', "BACK")].map(|(k, w)| (w.to_owned(), k)),
@@ -1983,6 +2067,26 @@ mod tests {
         assert!(px.iter().any(|p| p[3] == 204));
     }
 
+    /// In a language written right to left the picture is turned left for right: what the layout
+    /// puts at the left (the labels, the tabs) ends at the right. Drawn in the library's font, the
+    /// menu still paints, with its text where the faces of the library are missing (Segoe UI).
+    #[test]
+    fn a_mirrored_picture_is_turned_left_for_right() {
+        let mirror = Lines { family: "Cairo", size: 1.0, shadow: true, mirror: true };
+        let mut c = Canvas::new(4, 1, false, Some(mirror)).expect("canvas");
+        c.rect(0.0, 0.0, 1.0, 1.0, WHITE, 1.0, true);
+        let out = c.finish();
+        assert_eq!(out[3], [255, 255, 255, 255]);
+        assert_eq!(out[0], [0, 0, 0, 255]);
+        let mut c = Canvas::new(4, 1, false, Some(Lines { mirror: false, ..mirror })).expect("canvas");
+        c.rect(0.0, 0.0, 1.0, 1.0, WHITE, 1.0, true);
+        assert_eq!(c.finish()[0], [255, 255, 255, 255]);
+        for font in [Some(mirror), Some(Lines { mirror: false, ..mirror })] {
+            let (w, h, px) = paint(&View { font, ..sample(false) }, 1280, 720).expect("painted");
+            assert_eq!(px.len(), (w * h) as usize);
+        }
+    }
+
     #[test]
     fn the_tab_shown_is_solid_on_a_see_through_background() {
         let mut v = sample(false);
@@ -2022,6 +2126,7 @@ fn start_live(key: &str) -> bool {
             | "invert_y"
             | "wheel_invert"
     ) || key.starts_with("panel_")
+        || larp_core::uifont::KEYS.contains(&key)
         || (key == "ds_haptics" && crate::modules::gameinput::dualsense_haptics_live())
         || (key == "vehicle_auto_center" && crate::vehicle::auto_center_hook_active())
 }

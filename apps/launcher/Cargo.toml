@@ -16,11 +16,14 @@ workspace = true
 
 # The share card is drawn in software on every host (its tests run on
 # Linux): glyph outlines through skrifa, which egui reads fonts with; egui's
-# bundled face when a launcher face is missing; the PNG's zlib stream.
+# bundled face when a launcher face is missing; the PNG's zlib stream. The
+# font library, the digits and the drawn lines of the Language page's
+# examples, as the game draws them: larp-core.
 [dependencies]
 skrifa = { version = "0.49.0", default-features = false, features = ["std"] }
 epaint_default_fonts = "0.38.0"
 miniz_oxide = "0.8.9"
+larp-core.workspace = true
 
 # The window and its dialogs are Windows-only; on other hosts the crate builds
 # its settings and launch logic alone, for the tests.

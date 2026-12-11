@@ -37,6 +37,7 @@ mod savefind;
 mod timeline;
 mod saves;
 mod share;
+mod textstyle;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
 // Its `Source::ExtrasMods` and `Needs::ViceHook` wait for the first entry

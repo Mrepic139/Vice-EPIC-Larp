@@ -220,6 +220,8 @@ Also new:
   has Undo. If the same cause comes back, it offers the next change; when
   it has none left it says so. Tools -> Autopilot lists the last changes
   and has a switch to make them without asking (off by default).
+- Arabic for V2's own menus and panels, read right to left, and a library
+  of fifteen fonts to draw V2's text in (see "Language and fonts" below).
 
 Preparing shaders
 -----------------
@@ -440,6 +442,25 @@ only trim it: F10 -> Shadows has "Ray-traced distant lights" and
 "Ray-tracing structure quality". The GG Engine Home card shows whether
 ray tracing is on and your card's DXR tier.
 
+Language and fonts
+------------------
+V2's own text comes in English (the default), Arabic and the other
+languages in the list: launcher -> Language page (Ctrl+7), or F10 ->
+Display -> Language. The game's own subtitles use the game's languages;
+Arabic covers V2's menus and panels (F10, the notices and the corner
+panels), not the game's text. GG Engine (F11) and GG Mod (F9) keep their
+English words.
+
+In Arabic, letters are joined and lines run right to left, and F10's new
+look is mirrored. The text is drawn in a font from Larp\fonts\: fifteen
+families with Arabic and Latin letters, under the SIL Open Font License
+(fonts\README.txt lists them). Cairo is the default. The Language page
+shows an example in each and has, as F10 does: text size (90 to 150%),
+digits (Western or Arabic-Indic; names such as F10 or DX12 keep theirs)
+and a dark edge around the letters. A font picked is used in English
+too; with none picked, English keeps V2's own look. The small FPS
+readout in the corner keeps its own look in every language.
+
 GG Engine (F11)
 ---------------
 Press F11 in game (or RB + d-pad up on a controller) for the GG Engine
@@ -535,7 +556,7 @@ found nothing is not repeated by itself for a day; Tools > Save backups >
 only looks beside this folder, and offers newer saves it finds there.
 
 The launcher's look: a dark window with one amber colour for what you can
-press, the pages along the top (Ctrl+1 to Ctrl+7, or Tab to a page name and
+press, the pages along the top (Ctrl+1 to Ctrl+8, or Tab to a page name and
 the arrow keys), the last run in large figures with its change against the
 run before in green or red, and thin bars to compare runs. It moves a little
 when something changes (a page slides in, figures count up, a notice

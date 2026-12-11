@@ -1,12 +1,13 @@
 //! The launcher's window, drawn as an instrument panel: a bar across the
-//! top with the pages (Play, Mods, Runs, Graphics, Controls, Tools, About) and an
-//! indicator that slides to the one picked, pages whose sections come in one
-//! after another, notes that slide in at the corner, and a bar at the foot
-//! with the game's state and the Play button.
+//! top with the pages (Play, Mods, Runs, Graphics, Controls, Tools,
+//! Language, About) and an indicator that slides to the one picked, pages
+//! whose sections come in one after another, notes that slide in at the
+//! corner, and a bar at the foot with the game's state and the Play button.
 
 mod anim;
 mod autopilot;
 mod firstrun;
+mod language;
 mod modlib;
 mod discordcard;
 mod holdrow;
@@ -50,17 +51,19 @@ enum Page {
     Graphics,
     Controls,
     Tools,
+    Language,
     About,
 }
 
-const PAGES: [(Page, Icon, &str, &str); 7] = [
+const PAGES: [(Page, Icon, &str, &str); 8] = [
     (Page::Play, Icon::Play, "Play", "Ctrl+1"),
     (Page::Mods, Icon::Spark, "Mods", "Ctrl+2"),
     (Page::Runs, Icon::Gauge, "Runs", "Ctrl+3"),
     (Page::Graphics, Icon::Display, "Graphics", "Ctrl+4"),
     (Page::Controls, Icon::Pad, "Controls", "Ctrl+5"),
     (Page::Tools, Icon::Tools, "Tools", "Ctrl+6"),
-    (Page::About, Icon::Info, "About", "Ctrl+7"),
+    (Page::Language, Icon::Globe, "Language", "Ctrl+7"),
+    (Page::About, Icon::Info, "About", "Ctrl+8"),
 ];
 
 /// A note that slides in at the bottom right and fades after a while.
@@ -202,6 +205,7 @@ impl App {
             Ok("graphics") => Page::Graphics,
             Ok("controls") => Page::Controls,
             Ok("tools") => Page::Tools,
+            Ok("language") => Page::Language,
             Ok("about") => Page::About,
             _ => Page::Play,
         };
@@ -808,6 +812,7 @@ impl App {
             Key::Num5,
             Key::Num6,
             Key::Num7,
+            Key::Num8,
         ]
         .into_iter()
         .enumerate()
@@ -956,6 +961,7 @@ impl eframe::App for App {
                                         Page::Graphics => self.graphics_page(ui),
                                         Page::Controls => self.controls_page(ui),
                                         Page::Tools => self.tools_page(ui),
+                                        Page::Language => self.language_page(ui),
                                         Page::About => self.about_page(ui),
                                     }
                                 },

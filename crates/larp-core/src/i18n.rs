@@ -65,9 +65,16 @@ fn select_index<T: AsRef<str>>(
     }
     let idx = match non_empty(explicit).or_else(|| non_empty(env)) {
         Some(tag) if !tag.eq_ignore_ascii_case("auto") && !tag.eq_ignore_ascii_case("system") => find_index(tag),
-        _ => system.into_iter().find_map(|tag| find_index(tag.as_ref())),
+        _ => from_system(system),
     };
     idx.unwrap_or(ENGLISH)
+}
+
+/// The first of Windows' languages with a catalog, Arabic left out: V2's
+/// text turns right to left only when Arabic is picked (in F10, the
+/// launcher or `LARP_LANGUAGE`), never by itself; else English.
+fn from_system<T: AsRef<str>>(system: impl IntoIterator<Item = T>) -> Option<usize> {
+    system.into_iter().filter(|tag| !is_rtl_tag(tag.as_ref())).find_map(|tag| find_index(tag.as_ref()))
 }
 
 pub fn initialize(explicit: Option<&str>) {
@@ -85,7 +92,7 @@ pub fn set_language(tag: Option<&str>) {
         Some(t) if !t.eq_ignore_ascii_case("auto") && !t.eq_ignore_ascii_case("system") => {
             find_index(t).unwrap_or(ENGLISH)
         }
-        _ => system_languages().into_iter().find_map(|t| find_index(&t)).unwrap_or(ENGLISH),
+        _ => from_system(system_languages()).unwrap_or(ENGLISH),
     };
     SELECTED.store(idx, Ordering::Release);
 }
@@ -201,6 +208,100 @@ pub fn display_width(text: &str) -> usize {
     text.chars().map(char_width).sum()
 }
 
+/// Whether the language `tag` is written right to left (Arabic, and the
+/// other scripts of the Arabic and Hebrew blocks, should a catalog of
+/// theirs come): its primary subtag, any case, `ar-SA` or `ar_EG.UTF-8`.
+pub fn is_rtl_tag(tag: &str) -> bool {
+    let primary = tag.trim().split(['-', '_', '.', '@']).next().unwrap_or_default();
+    ["ar", "fa", "he", "ur", "ps", "ckb", "yi"]
+        .iter()
+        .any(|rtl| primary.eq_ignore_ascii_case(rtl))
+}
+
+/// Whether the language shown now is written right to left: V2's own text
+/// is then laid out from the right and drawn as whole shaped lines.
+pub fn is_rtl() -> bool {
+    is_rtl_tag(language())
+}
+
+/// Whether `c` is a letter of a right-to-left script (Hebrew, Arabic,
+/// Syriac, Thaana, N'Ko and their presentation forms).
+pub fn is_rtl_char(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)
+}
+
+/// Whether `text` holds any right-to-left letter: a line with one is read
+/// from the right (its Latin words and figures keep their own order inside).
+pub fn has_rtl(text: &str) -> bool {
+    text.chars().any(is_rtl_char)
+}
+
+/// Which digits V2's own figures are drawn in, in a right-to-left language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Numerals {
+    /// 0-9, as the game and every other language have them.
+    #[default]
+    Western,
+    /// ٠-٩ (U+0660 to U+0669).
+    ArabicIndic,
+}
+
+impl Numerals {
+    /// The value kept in the menu's file and `launcher.ini`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Numerals::Western => "western",
+            Numerals::ArabicIndic => "arabic",
+        }
+    }
+
+    /// A kept value, any case; none for one that is not.
+    pub fn parse(value: &str) -> Option<Numerals> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "western" | "latin" | "0-9" => Some(Numerals::Western),
+            "arabic" | "arabic-indic" | "eastern" => Some(Numerals::ArabicIndic),
+            _ => None,
+        }
+    }
+}
+
+/// `text` with its figures in Arabic-Indic digits (٠-٩): each run of
+/// digits 0-9 that is a figure of its own. A run that is part of a Latin
+/// name stays as it is, so keys, products and sizes keep their spelling
+/// (`F10`, `Ctrl+1`, `DX12`, `2560x1440`, `1440p`, `0x887A0005`): one that
+/// touches a Latin letter, or touches one through a single `+ . _ -`.
+pub fn arabic_digits(text: &str) -> Cow<'_, str> {
+    if !text.bytes().any(|b| b.is_ascii_digit()) {
+        return Cow::Borrowed(text);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let letter = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(|c| c.is_ascii_alphabetic());
+    let joiner = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(|c| matches!(c, '+' | '.' | '_' | '-'));
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii_digit() {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            i += 1;
+        }
+        let before = start.checked_sub(1);
+        let after = Some(i);
+        let named = letter(before)
+            || letter(after)
+            || (joiner(before) && letter(start.checked_sub(2)))
+            || (joiner(after) && letter(Some(i + 1)));
+        for &c in &chars[start..i] {
+            out.push(if named { c } else { char::from_u32(0x0660 + (c as u32 - '0' as u32)).unwrap_or(c) });
+        }
+    }
+    Cow::Owned(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,6 +345,12 @@ mod tests {
         assert_eq!(tag(select_index(None, Some("SYSTEM"), ["de-DE"])), "de");
         // An unknown explicit tag falls back to English rather than picking a different language.
         assert_eq!(tag(select_index(Some("xx-YY"), Some("zh-CN"), ["zh-CN"])), "en");
+        // Arabic only when picked: Windows in Arabic keeps English (or its
+        // next language with a catalog).
+        assert_eq!(tag(select_index(None, None, ["ar-SA"])), "en");
+        assert_eq!(tag(select_index(None, Some("system"), ["ar-EG", "fr-FR"])), "fr");
+        assert_eq!(tag(select_index(Some("ar"), None, ["en-US"])), "ar");
+        assert_eq!(tag(select_index(None, Some("ar-SA"), ["en-US"])), "ar");
     }
 
     #[test]
@@ -266,6 +373,49 @@ mod tests {
         assert_eq!(display_width("繁體中文"), 8);
     }
 
+    #[test]
+    fn arabic_is_right_to_left_by_its_tag_and_the_other_catalogs_are_not() {
+        for tag in ["ar", "AR", "ar-SA", "ar_EG.UTF-8", "ar-AE", "fa-IR", "he"] {
+            assert!(is_rtl_tag(tag), "{tag}");
+        }
+        for tag in ["en", "en-GB", "arn", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it", "", "auto"] {
+            assert!(!is_rtl_tag(tag), "{tag}");
+        }
+        for (tag, _) in languages() {
+            assert_eq!(is_rtl_tag(tag), tag == "ar", "{tag}");
+        }
+        assert_eq!(language_tag("ar-SA"), Some("ar"));
+        assert_eq!(language_tag("ar_EG.UTF-8"), Some("ar"));
+        assert_eq!(language_name("ar"), Some("العربية"));
+    }
+
+    #[test]
+    fn a_line_is_right_to_left_when_it_has_an_arabic_letter() {
+        assert!(has_rtl("اضغط F10 لفتح القائمة"));
+        assert!(has_rtl("FSR ٢x"));
+        assert!(has_rtl("ﻻ"), "presentation forms count");
+        assert!(!has_rtl("LarpCity V2 · 120 fps"));
+        assert!(!has_rtl("设置 Français Русский"));
+        assert!(!has_rtl(""));
+    }
+
+    #[test]
+    fn figures_become_arabic_indic_and_names_keep_their_digits() {
+        assert_eq!(arabic_digits("120 fps"), "١٢٠ fps");
+        assert_eq!(arabic_digits("16.7 ms, 1% low 56"), "١٦.٧ ms, ١% low ٥٦");
+        assert_eq!(arabic_digits("17  /  24"), "١٧  /  ٢٤");
+        assert_eq!(arabic_digits("-2 EV"), "-٢ EV");
+        for named in ["F10", "Ctrl+1", "DX12", "2560x1440", "1440p", "0x887A0005", "H.264", "v2", "4K", "FSR 3.1 FG 2x"] {
+            assert_eq!(arabic_digits(named), named.replace("3.1", "٣.١"), "{named}");
+        }
+        assert_eq!(arabic_digits("اضغط F10 ثم 3"), "اضغط F10 ثم ٣");
+        assert_eq!(arabic_digits("RTX 4090"), "RTX ٤٠٩٠", "a figure after a space is a figure");
+        assert!(matches!(arabic_digits("بدون أرقام"), Cow::Borrowed(_)));
+        assert_eq!(Numerals::parse("Arabic"), Some(Numerals::ArabicIndic));
+        assert_eq!(Numerals::parse(Numerals::Western.key()), Some(Numerals::Western));
+        assert_eq!(Numerals::parse("roman"), None);
+    }
+
     fn placeholders(text: &str) -> BTreeSet<&str> {
         let mut set = BTreeSet::new();
         let mut rest = text;
@@ -283,7 +433,7 @@ mod tests {
     #[test]
     fn every_catalog_is_sorted_unique_complete_and_keeps_english_placeholders() {
         let english = &CATALOGS[ENGLISH];
-        assert_eq!(CATALOGS.len(), 11, "expected 11 bundled languages");
+        assert_eq!(CATALOGS.len(), 12, "expected 12 bundled languages");
         let mut seen_names = Vec::<&str>::new();
         for locale in CATALOGS {
             for id in std::iter::once(locale.tag).chain(locale.aliases.iter().copied()) {

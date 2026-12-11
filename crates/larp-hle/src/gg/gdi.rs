@@ -151,6 +151,16 @@ impl Gdi {
         }
     }
 
+    /// The library's family, the em and the weight `font` is drawn at, where V2's text is drawn
+    /// in the library's font (`larp_gpu::overlay::text`: a font picked, or Arabic) as whole
+    /// shaped lines, an Arabic one read from the right; not the icons.
+    fn line_font(&self, font: Font) -> Option<(&'static str, u32, u16)> {
+        use larp_gpu::overlay::text;
+        let family = text::family().filter(|_| font.face != Face::Icon)?;
+        let weight = self.face(font.face).1.clamp(100, 900) as u16;
+        Some((family, (font.px as f32 * text::size()).round().max(6.0) as u32, weight))
+    }
+
     /// The font, selected into the DC, and its ascent.
     fn select(&mut self, font: Font) -> i32 {
         let (name, weight) = self.face(font.face);
@@ -189,6 +199,10 @@ impl Gdi {
 
 impl Glyphs for Gdi {
     fn width(&mut self, text: &str, font: Font) -> f32 {
+        if let Some((family, em, weight)) = self.line_font(font) {
+            use larp_gpu::overlay::text;
+            return text::advance(&text::shown(text), family, em, weight) as f32;
+        }
         self.select(font);
         let wide: Vec<u16> = text.encode_utf16().collect();
         let mut size = GdiSize { cx: 0, cy: 0 };
@@ -198,6 +212,11 @@ impl Glyphs for Gdi {
     }
 
     fn mask(&mut self, text: &str, font: Font) -> Option<Mask> {
+        if let Some((family, em, weight)) = self.line_font(font) {
+            use larp_gpu::overlay::text;
+            let line = text::line(&text::shown(text), family, em, weight)?;
+            return Some(line_mask(&line, em));
+        }
         let ascent = self.select(font);
         let wide: Vec<u16> = text.encode_utf16().collect();
         let mut size = GdiSize { cx: 0, cy: 0 };
@@ -276,6 +295,14 @@ impl Glyphs for Gdi {
         self.icons = Some(ok);
         ok
     }
+}
+
+/// A whole line's mask as the menus' own: its text two pixels in from the box's left edge.
+fn line_mask(line: &larp_gpu::overlay::text::Line, em: u32) -> Mask {
+    let lw = line.width as usize;
+    let cut = (line.origin as usize).saturating_sub(2).min(lw);
+    let cov = line.cover.chunks_exact(lw.max(1)).flat_map(|row| row[cut..].iter().copied()).collect();
+    Mask { w: lw - cut, h: line.height as usize, center: line.middle(em), cov }
 }
 
 fn px_at(cov: &[u8], w: usize, x: usize, y: usize) -> u8 {

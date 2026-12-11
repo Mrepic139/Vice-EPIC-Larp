@@ -112,6 +112,9 @@ pub const LANGUAGES: &[Choice] = &[
     ("tr", "Türkçe"),
     ("zh-CN", "简体中文"),
     ("zh-TW", "繁體中文"),
+    // In Latin letters: the window's text is not joined right to left (the
+    // Language page draws the Arabic name itself).
+    ("ar", "Arabic"),
 ];
 
 /// The words for `value` among `choices` (the value itself when unknown).
@@ -163,6 +166,10 @@ pub struct Settings {
     /// change at once). A launcher setting only: nothing is passed to the
     /// game. Off by default.
     pub reduce_motion: bool,
+    /// V2's text: the library's font, its size, the digits and the shadow
+    /// (the Language page). Not a variable: written into the F10 menu's own
+    /// file (`crate::textstyle`).
+    pub text: larp_core::uifont::Choice,
     /// Potato mode (`crate::potato`): smooth over sharp for a weak PC. Off
     /// by default; the page turns it on in two clicks.
     pub potato: bool,
@@ -245,6 +252,7 @@ impl Default for Settings {
             card_times: false,
             backup_saves: true,
             reduce_motion: false,
+            text: larp_core::uifont::Choice::default(),
             potato: false,
             potato_backup: String::new(),
             discord_status: true,
@@ -307,6 +315,7 @@ impl Settings {
     pub fn parse(text: &str) -> Self {
         let mut s = Self::default();
         let mut extra = Vec::new();
+        let mut text_kept: Vec<(String, String)> = Vec::new();
         for line in text.lines() {
             let line = line.trim_start_matches('\u{feff}').trim();
             if line.is_empty()
@@ -357,6 +366,7 @@ impl Settings {
                 "card_times" => toggle(&mut s.card_times),
                 "backup_saves" => toggle(&mut s.backup_saves),
                 "reduce_motion" => toggle(&mut s.reduce_motion),
+                k if larp_core::uifont::KEYS.contains(&k) => text_kept.push((k.to_owned(), value.to_owned())),
                 "potato" => toggle(&mut s.potato),
                 "potato_backup" => s.potato_backup = value.to_owned(),
                 "discord_status" => toggle(&mut s.discord_status),
@@ -383,6 +393,9 @@ impl Settings {
             }
         }
         s.extra_env = extra.join("\n");
+        s.text = larp_core::uifont::Choice::from_values(|key| {
+            text_kept.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+        });
         let extra = s.runs.len().saturating_sub(crate::runs::KEPT);
         s.runs.drain(..extra);
         let extra = s
@@ -440,6 +453,10 @@ impl Settings {
         put("card_times", flag(self.card_times));
         put("backup_saves", flag(self.backup_saves));
         put("reduce_motion", flag(self.reduce_motion));
+        put(larp_core::uifont::FONT_KEY, self.text.family.map_or("", |f| f.name));
+        put(larp_core::uifont::SIZE_KEY, &self.text.size.to_string());
+        put(larp_core::uifont::NUMERALS_KEY, self.text.numerals.key());
+        put(larp_core::uifont::SHADOW_KEY, flag(self.text.shadow));
         put("potato", flag(self.potato));
         if !self.potato_backup.is_empty() {
             put("potato_backup", &self.potato_backup);
@@ -1139,6 +1156,41 @@ mod tests {
             s.environment(&layout()),
             Settings::default().environment(&layout())
         );
+    }
+
+    #[test]
+    fn arabic_and_the_text_choice_round_trip_and_the_choice_is_no_variable() {
+        use larp_core::i18n::Numerals;
+        use larp_core::uifont::{self, Choice};
+
+        let fresh = Settings::parse(&Settings::default().to_ini());
+        assert_eq!(fresh.text, Choice::default());
+        assert_eq!(fresh.language, "", "Windows' language and the F10 menu decide until one is picked");
+        let s = Settings {
+            language: "ar".into(),
+            text: Choice {
+                family: uifont::family("Readex Pro"),
+                size: 130,
+                numerals: Numerals::ArabicIndic,
+                shadow: false,
+            },
+            ..Settings::default()
+        };
+        let ini = s.to_ini();
+        let launcher = ini.split("[stats]").next().unwrap_or_default();
+        for line in ["language=ar", "font=Readex Pro", "font_size=130", "numerals=arabic", "text_shadow=0"] {
+            assert!(launcher.contains(&format!("\n{line}\n")), "{line} in {ini}");
+        }
+        assert_eq!(Settings::parse(&ini), s);
+        // A family not in the library, or a size not offered, is not taken.
+        let edited = ini.replace("font=Readex Pro", "font=Comic Sans MS").replace("font_size=130", "font_size=500");
+        let read = Settings::parse(&edited);
+        assert_eq!((read.text.family, read.text.size), (None, 100));
+        // Only the language reaches larp.exe as a variable; the text's choice
+        // goes into the F10 menu's file.
+        let plain = Settings { language: "ar".into(), ..Settings::default() };
+        assert_eq!(s.environment(&layout()), plain.environment(&layout()));
+        assert!(s.environment(&layout()).contains(&("LARP_LANGUAGE".to_owned(), "ar".to_owned())));
     }
 
     #[test]
