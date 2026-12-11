@@ -87,8 +87,17 @@ mod hdr_tests {
 
         for pass in 0..PASSES {
             let source = format!("#define PASS {pass}\n{SOURCE}");
-            crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
-                .unwrap_or_else(|e| panic!("mvfg PASS={pass} failed to compile: {e}"));
+            match crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1")) {
+                Ok(_) => {}
+                // Wine's D3DCompile is vkd3d-shader's own HLSL compiler, which
+                // answers E_NOTIMPL (0x80004001) for what it does not support yet; the
+                // Windows job checks this with Microsoft's compiler. Any other
+                // error (a syntax or type error) fails here as well.
+                Err(e) if crate::host::on_wine() && e.code() == windows::core::HRESULT(0x8000_4001_u32 as i32) => {
+                    eprintln!("mvfg PASS={pass}: not checked under Wine ({e})");
+                }
+                Err(e) => panic!("mvfg PASS={pass} failed to compile: {e}"),
+            }
         }
     }
 }

@@ -34,7 +34,11 @@ pub(super) const DPAD_DOWN: u32 = 0x80;
 /// lines along the panel's top and bottom.
 const ACCENT: ((u8, u8, u8), (u8, u8, u8)) = ((168, 85, 247), (249, 115, 22));
 
+#[cfg(not(test))]
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// Per thread under test, as the GG Engine menu's (`super::OpenFlag`).
+#[cfg(test)]
+static OPEN: super::OpenFlag = super::OpenFlag(1);
 static KEY_VK: AtomicU8 = AtomicU8::new(0x78);
 /// Whether the controller chord opens the menu (its preference), for
 /// [`chord_held`].

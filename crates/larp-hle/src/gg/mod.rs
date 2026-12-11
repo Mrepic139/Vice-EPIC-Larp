@@ -26,7 +26,9 @@ pub use api::{GgApi, gg_get_api, init_mod, loaded, table};
 pub use modmenu::{input as mod_input, is_open as mod_is_open, key_vk as mod_key_vk};
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+#[cfg(not(test))]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -76,7 +78,10 @@ const SWALLOW_MAX: Duration = Duration::from_secs(2);
 /// How long a second press of an action that asks is waited for.
 const ARMED_FOR: Duration = Duration::from_secs(3);
 
+#[cfg(not(test))]
 static OPEN: AtomicBool = AtomicBool::new(false);
+#[cfg(test)]
+static OPEN: OpenFlag = OpenFlag(0);
 static KEY_VK: AtomicU8 = AtomicU8::new(0x7A);
 /// The frame rate as last measured (f32 bits; NaN before the first).
 static FPS: AtomicU32 = AtomicU32::new(0x7FC0_0000);
@@ -88,6 +93,30 @@ static WORKER: OnceLock<std::thread::Thread> = OnceLock::new();
 /// Whether the menu is open.
 pub fn is_open() -> bool {
     OPEN.load(Ordering::Relaxed)
+}
+
+/// A menu's open flag under test (0: this menu, 1: GG Mod), kept per thread.
+/// The flag is what `settings::is_open` reads, and the mouse tests send clicks
+/// that it refuses while a menu is open: the harness runs tests on parallel
+/// threads, and a menu a test makes for itself (`Gg::new`) must not read as
+/// open to the test beside it. The game keeps one flag for all its threads.
+#[cfg(test)]
+struct OpenFlag(usize);
+
+#[cfg(test)]
+thread_local! {
+    static OPEN_FLAGS: [std::cell::Cell<bool>; 2] = const { [std::cell::Cell::new(false), std::cell::Cell::new(false)] };
+}
+
+#[cfg(test)]
+impl OpenFlag {
+    fn load(&self, _: Ordering) -> bool {
+        OPEN_FLAGS.with(|f| f[self.0].get())
+    }
+
+    fn store(&self, open: bool, _: Ordering) {
+        OPEN_FLAGS.with(|f| f[self.0].set(open));
+    }
 }
 
 /// The key that opens the menu (its virtual-key code): the title is never given
