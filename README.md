@@ -2,7 +2,7 @@
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 
-**LarpCity V2** is an unofficial build of [LarpCity](https://github.com/larpcity/larp)
+**ViceLarp** is an unofficial build of [LarpCity](https://github.com/larpcity/larp)
 that merges the RDNA 4 fixes of [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd)
 and graphics-fidelity fixes from [Androtim/MiniXS](https://github.com/Androtim/MiniXS),
 adds frame rates above 60, starts faster, and ships a launcher (`ViceLarp.exe`, called `LarpCity.exe` before).
@@ -239,3 +239,8 @@ Huge thanks to everyone whose PRs, debugging, DRED/RGD captures, and hardware te
 
 Licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE).
 
+This project doesnt touch Rockstar Games at all.
+This project is protected.
+This project does not offer illegal services.
+This project doesnt attack or bypass any policy.
+All legal.
