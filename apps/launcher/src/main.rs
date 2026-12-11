@@ -24,6 +24,8 @@ mod savefind;
 mod saves;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
+#[allow(dead_code)] // read by the mod library page (ui/modlib.rs)
+mod vetted;
 
 /// The build's version as it is shown and logged: `LARP_BUILD` where the
 /// build sets it (the release build does, as `bin\larp.exe`'s log header

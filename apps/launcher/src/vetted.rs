@@ -1,0 +1,132 @@
+//! The mods LarpCity V2 has checked itself: the "Tested" sign in the mod
+//! library. Every other mod the library lists comes from GitHub as it is and
+//! carries the "Not tested" sign.
+//!
+//! A mod is listed here only after:
+//! - its whole source was read at `commit`, with nothing found that reaches
+//!   the network (unless that is what the mod is for, and it says so), starts
+//!   programs, or reads or writes outside its own files and the game's;
+//! - V2's CI built it from that commit (never a prebuilt binary from its
+//!   releases), and the zip carries what was built, under `extras\mods\`;
+//! - its way of loading was checked against larp's mod loader
+//!   (`apps/larp/src/mods.rs`) or ViceHook's.
+//!
+//! "Tested" does not mean played: `tested` says, for each, exactly what was
+//! checked, and the library shows it.
+
+/// Where a tested mod's files come from when the player turns it on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The Kerosene download (`ready::Fetch::Kerosene`, pinned by SHA-256).
+    Kerosene,
+    /// Files the zip carries under `extras\` (GG Extras: `extras\GG-Extras.asi`),
+    /// copied into `mods\`.
+    Extras(&'static [&'static str]),
+    /// Files the zip carries under `extras\mods\`, copied into `mods\`.
+    ExtrasMods(&'static [&'static str]),
+}
+
+/// What a tested mod needs besides larp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Needs {
+    /// It loads from `mods\` by itself.
+    Nothing,
+    /// ViceHook, which comes with Kerosene.
+    ViceHook,
+    /// The Kerosene menu (an addon for it).
+    Kerosene,
+}
+
+/// A mod V2 has checked.
+#[derive(Debug, Clone, Copy)]
+pub struct Vetted {
+    /// GitHub `owner/name`, matched against the library's entries without
+    /// regard to case. Empty for one that lives in this repository.
+    pub repo: &'static str,
+    /// The GitHub repository id, matched when `repo` is empty or renamed.
+    pub github_id: u64,
+    /// Shown name.
+    pub name: &'static str,
+    /// What it does, in one line, in V2's words.
+    pub what: &'static str,
+    /// The commit its source was read at and built from (or the pinned
+    /// release, for Kerosene).
+    pub commit: &'static str,
+    pub source: Source,
+    pub needs: Needs,
+    /// Its license (SPDX).
+    pub license: &'static str,
+    /// The keys it uses in game.
+    pub keys: &'static str,
+    /// Exactly what was checked, for the Tested sign's tooltip.
+    pub tested: &'static str,
+}
+
+pub const VETTED: &[Vetted] = &[
+    Vetted {
+        repo: "ACDevkit/Kerosene",
+        github_id: 0,
+        name: "Kerosene",
+        what: "The mod menu and trainer: player, vehicles, weapons, world, teleports. Brings ViceHook, which loads ViceHook plugins.",
+        commit: "0.10.1-alpha (larp zip, SHA-256 pinned in ready.rs)",
+        source: Source::Kerosene,
+        needs: Needs::Nothing,
+        license: "MIT",
+        keys: "F3 menu, Home clean mode, F4 ghost, End noclip, F12 first person",
+        tested: "Release zip pinned by SHA-256 and checked before it is unpacked; its keys moved off LarpCity's F5 to F11; V2's own patches built in CI.",
+    },
+    Vetted {
+        repo: "",
+        github_id: 0,
+        name: "GG Extras",
+        what: "LarpCity V2's own addon for Kerosene: player, vehicle, weapon, world and fun pages, also shown in GG Mod (F9).",
+        commit: "this repository (mods/gg-extras)",
+        source: Source::Extras(&["GG-Extras.asi"]),
+        needs: Needs::Kerosene,
+        license: "GPL-3.0-or-later",
+        keys: "In Kerosene's menu: Addons > GG Extras; F9 GG Mod",
+        tested: "Written in this repository and built by V2's CI with MSVC from it.",
+    },
+];
+
+/// The tested entry for a GitHub repository, if V2 has checked it.
+pub fn find(repo: &str, github_id: u64) -> Option<&'static Vetted> {
+    VETTED.iter().find(|v| {
+        (!v.repo.is_empty() && v.repo.eq_ignore_ascii_case(repo))
+            || (v.github_id != 0 && v.github_id == github_id)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn found_by_name_in_any_case_or_by_id() {
+        assert_eq!(find("acdevkit/kerosene", 1).map(|v| v.name), Some("Kerosene"));
+        assert!(find("someone/else", 7).is_none());
+        // An entry of this repository matches no GitHub name.
+        assert!(find("", 0).is_none());
+    }
+
+    #[test]
+    fn every_entry_says_what_was_tested_and_where_its_files_come_from() {
+        for v in VETTED {
+            assert!(!v.tested.is_empty() && !v.what.is_empty() && !v.license.is_empty(), "{}", v.name);
+            match v.source {
+                Source::Extras(files) | Source::ExtrasMods(files) => {
+                    assert!(!files.is_empty(), "{}", v.name);
+                    assert!(
+                        files.iter().all(|f| {
+                            let f = f.to_ascii_lowercase();
+                            f.ends_with(".dll") || f.ends_with(".asi")
+                        }),
+                        "{}",
+                        v.name
+                    );
+                }
+                Source::Kerosene => {}
+            }
+        }
+    }
+}
