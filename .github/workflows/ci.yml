@@ -267,6 +267,9 @@ jobs:
           cp -r target/shader-replace dist/bin/shader-replace
           cp target/release/vicelarp.exe dist/ViceLarp.exe
           cp docs/v2/README-ViceLarp.txt dist/
+          # The licence, and where each release's source is (GPL-3.0).
+          cp LICENSE dist/LICENSE.txt
+          cp docs/v2/SOURCE.txt dist/SOURCE.txt
           # What changed, build by build: the launcher's What's new card reads
           # a newer zip's copy before it installs it.
           cp docs/v2/whats-new.txt dist/WHATS-NEW.txt

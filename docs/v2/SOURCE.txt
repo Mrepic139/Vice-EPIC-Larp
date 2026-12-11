@@ -1,0 +1,28 @@
+Source code
+-----------
+ViceLarp (ViceLarp.exe, bin\larp.exe, the shaders in bin\shader-replace\
+and GG Extras) is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the Free
+Software Foundation, version 3 or (at your option) any later version. Its
+text is LICENSE.txt, beside this file. It comes with NO WARRANTY.
+
+The other programs and files in this zip keep their own licences, each
+beside them:
+- extras\mods\nocrashcam.asi: AzaelMew's nocrashcam, GPL-3.0-only
+  (extras\mods\nocrashcam\LICENSE.txt), built unchanged from its source.
+- mods\Kerosene.asi: Kerosene with ViceLarp's fixes, MIT licence
+  (mods\Kerosene\LICENSE-kerosene.txt).
+- fonts\: SIL Open Font License families (fonts\OFL-*.txt).
+
+Where to get the source
+-----------------------
+Every release on https://github.com/XcCVc/ViceLarp-releases/releases has
+the complete source of the programs in its zip attached, at no charge:
+- ViceLarp-<commit>-source.tar.gz: ViceLarp's source at a commit. A zip
+  can hold programs built from more than one commit; the release notes say
+  which program was built from which, and there is one archive for each.
+  build.txt in this zip names the commit of its ViceLarp.exe.
+- nocrashcam-<commit>-source.tar.gz: nocrashcam's source at the commit it
+  was built from (extras\mods\nocrashcam\README.txt names it).
+The Rust crates ViceLarp uses are pinned by Cargo.lock in the source and
+come from crates.io.
