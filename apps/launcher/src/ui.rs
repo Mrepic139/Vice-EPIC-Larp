@@ -1037,14 +1037,18 @@ impl App {
             HAIRLINE,
         );
 
-        // The mark: three bars of a level meter, and the name.
-        for (i, h) in [8.0, 14.0, 11.0].iter().enumerate() {
-            let x = bar.left() + i as f32 * 5.0;
-            p.rect_filled(
-                Rect::from_min_max(pos2(x, cy + 7.0 - h), pos2(x + 3.0, cy + 7.0)),
-                0.0,
+        // The mark: the icon's V (`crate::icon_art`), as two arms, and the name.
+        let s = 20.0;
+        let at = |x: f32, y: f32| pos2(bar.left() + (x - 0.20) * s, cy + (y - 0.51) * s);
+        for arm in [
+            [(0.20, 0.22), (0.37, 0.22), (0.585, 0.80), (0.415, 0.80)],
+            [(0.63, 0.22), (0.80, 0.22), (0.585, 0.80), (0.415, 0.80)],
+        ] {
+            p.add(egui::Shape::convex_polygon(
+                arm.iter().map(|&(x, y)| at(x, y)).collect(),
                 ACCENT,
-            );
+                Stroke::NONE,
+            ));
         }
         // ViceLarp: "Vice" in the text's colour, "Larp" in the accent.
         let word = widgets::paint_caps(
