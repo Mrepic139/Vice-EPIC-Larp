@@ -19,7 +19,7 @@ GG Mod is LarpCity's game mod menu, separate from GG Engine (F11, the performanc
 | Player | God mode, Heal and restore vitals, Never wanted, Clear wanted level, Wanted level + Set wanted level, Police ignore you, Everyone ignores you, No ragdoll, Invisible, Unlimited stamina, Fast run + Run speed |
 | Vehicle | Repair and clean, Indestructible, Auto repair, Engine power, Speed boost, Stop, Flip upright, Fix tyres, Engine on, Seatbelt, Into the nearest vehicle |
 | Weapons | Infinite ammo, Weapon set + Give weapon set |
-| Teleport | Teleport to waypoint, Auto teleport to waypoint (the same switch as in F3), Blink forward, Sky drop, Drop to ground, Back to where I died, Teleport to last vehicle, Save this spot, Go to saved spot, Go back |
+| Teleport | Resume where you left off (Yes, resume / No, start here; see below), Teleport to waypoint, Auto teleport to waypoint (the same switch as in F3), Blink forward, Sky drop, Drop to ground, Back to where I died, Teleport to last vehicle, Save this spot, Go to saved spot, Go back |
 | World | Hour +1 / -1, Morning, Noon, Evening, Midnight, Freeze clock, Follow PC clock, Weather + Apply / Keep / Normal, Traffic, Pedestrians, No random police, Clear the area |
 | Fun | Super jump, Launch, Gravity, Slow motion, Pedestrians flee |
 | Missions | Skip mission, Unlock all missions, Force save: **N/A** rows that say what to use instead |
@@ -47,10 +47,34 @@ so. Blink distance and sky drop height are set in F3 (Addons > GG Extras > Telep
 | Back to Where I Died (EXP) | Your last spot before you died this session |
 | Teleport to Last Vehicle (EXP) | Into the driver seat of the vehicle you last drove; a free passenger seat if the driver seat is taken, beside it if it is full |
 | Go Back | Undoes GG Extras' last move (keeps 10). Kerosene's own teleports keep using Kerosene's Undo Last Teleport |
+| Resume Where I Left Off (EXP) | Quick Resume's Yes (see below); **Where You Left Off** says what it would do |
 
 Every move that crosses ground lands the way Kerosene's teleports do: you are held over the spot while the collision
 loads, put on the ground or the water, and watched for 2.5 s. If you sink through, you are put back on top. If the ground
 never loads (off the map), you go back where you were.
+
+### With the LarpCity launcher (1.2.0)
+
+Two switches on the launcher's Play page (**Phone map and resume**), both **off** by default. With both off, GG Extras
+starts no thread and writes no file for them. They talk through small files in `%LOCALAPPDATA%\larp\`: each is written
+whole (a `.tmp` beside it, then renamed over it), read with a size limit and checked line by line; a file that isn't
+right is dropped, never half used.
+
+**Your phone becomes the map.** While the launcher's server runs, it keeps `phone-map\on` fresh (one older than 30 s
+counts as off). Then GG Extras writes `phone-map\state.txt` about five times a second: where you are (or your vehicle),
+your heading and speed, the game clock, the map waypoint, its own pin, and three markers (your last vehicle when on
+foot, where you last died, your saved spot). A tap on the phone comes back as `phone-map\command.txt`; GG Extras reads
+and deletes it, checks the spot is on the map, and drops a waypoint-style pin there (EXP), on the game's map and radar.
+**Clear pin** on the phone takes it away, and so does switching the phone map off.
+
+**Quick Resume Lite** (EXP). With "Offer to resume where I left off" on, GG Extras keeps `quick-resume\resume.txt` about
+every ten seconds: your spot and heading, your vehicle's model, the time and the weather, and only while you have no
+wanted level. At the next start it reads last session's spot before writing anything, waits until you have been in
+free roam for five seconds (screen faded in, no loading screen, no character switch, no wanted level), and asks:
+**F9 > Teleport**, *Yes, resume* or *No, start here* (or F3 > Addons > GG Extras > Teleport+). It never moves you on its
+own; the offer ends after five minutes, or at once if you start within 50 m of the spot. *Yes* lands you there the way
+every GG Extras teleport lands, sets the time and the weather (within the weather cycle, so it carries on changing) and,
+on foot, asks ViceHook for a vehicle of the same model beside you. No save file is read or written.
 
 **Missions & Save**
 
@@ -88,6 +112,12 @@ interface). The ViceHook import library is made from `third_party/ViceHook-impor
 - Back to Where I Died remembers the spot only for this session.
 - GG Mod's Indestructible covers the vehicle you're in; when you leave it, it can be damaged again.
 - Save this spot keeps one spot until the game closes.
+- Phone map: the pin is a map and radar marker in the waypoint style, not the game's own waypoint (no native sets
+  that), so there is no route line to it.
+- Quick Resume: the game gives a plugin no way to tell a mission from free roam, so it can offer during one: answer
+  *No, start here*. Paint is not kept (no colour getter a plugin can use). The vehicle comes from ViceHook's
+  `spawnVehicle`, which Kerosene's changelog (0.3.0) reports failing on this game build ("no vehicle task type"; Kerosene
+  spawns through its own code instead). If it fails, you resume on foot and are told so.
 - Auto Teleport waits for the game clock to move. If the clock runs while the map is open, the move can happen with the
   map still open; if the ground can't load there, you're put back where you were.
 

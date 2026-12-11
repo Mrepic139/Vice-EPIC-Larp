@@ -7,13 +7,17 @@
 [NaVAWU](https://github.com/NaVAWU) (Kerosene pull request #30). MIT licence: `third_party/LICENSE-kerosene`.
 
 The teleport landing in `gg_extras.cpp` (hold heights, settle, water check, sink watch) follows Kerosene's
-`src/teleport.cpp` under the same licence.
+`src/teleport.cpp` under the same licence. In 1.2.0, the phone map's pin (a blip added, moved and removed the way
+Kerosene's map markers are, `src/engine_vicehook.cpp`), loading a vehicle model (`src/game.cpp`) and setting the weather
+within the weather cycle (`src/weather.cpp`) follow Kerosene the same way. The code is GG Extras' own.
 
 ## ViceHook (MIT)
 
 `third_party/ViceHook-imports.def` lists the names of seven functions ViceHook.dll exports, so an import library can be
 made without ViceHook's SDK. `gg_natives.h` calls them the way ViceHook's `nativecaller.h` does. No ViceHook code is
-included. ViceHook: Copyright (c) 2026 Ethan Aldrich, MIT, shipped with Kerosene's SDK (`sdk/vicehook`).
+included. ViceHook: Copyright (c) 2026 Ethan Aldrich, MIT, shipped with Kerosene's SDK (`sdk/vicehook`). Quick Resume
+(1.2.0) also looks up ViceHook's `spawnVehicle` export by name while the game runs (its signature as in the SDK's
+`main.h`); a ViceHook without it is fine: the vehicle is left out.
 
 The GG Mod (F9) features in `gg_extras.cpp` (which natives each one calls, with which arguments, what turning it off
 undoes, and what is re-applied every frame or every half second) follow ViceHook's sample menu
@@ -24,7 +28,7 @@ undoes, and what is re-applied every frame or every half second) follow ViceHook
 The native ids, argument shapes and confidence notes in `gg_natives.h` come from the NativeDB of
 [ScriptHook VI](https://github.com/modpapi/scripthook-vi), licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as carried in ViceHook's `natives.h` for game build 1.0.2.1.
-Changed: 79 entries picked and written as C++ wrappers. The licence covers only the rights its contributors hold in the
+Changed: 89 entries picked and written as C++ wrappers. The licence covers only the rights its contributors hold in the
 database; it grants nothing over the game or its publisher's material or trademarks.
 
 ## Menyoo

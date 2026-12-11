@@ -13,6 +13,9 @@
 // In LarpCity V2 it also fills the pages of larp's GG Mod menu (F9): Player, Vehicle, Weapons, Teleport, World, Fun and
 // Missions, through larp's GG Engine table (include/gg_engine.h, version 2). See "GG Mod (F9)" below.
 //
+// 1.2.0: the launcher's phone map (phone_map.inl) and Quick Resume (quick_resume.inl), both off unless switched on in
+// the launcher, through files in %LOCALAPPDATA%\larp (shared_files.inl).
+//
 // Needs Kerosene 0.10.0 or later (addon API 1.1) and ViceHook. Build with build.bat; copy GG-Extras.asi next to
 // Kerosene.asi in the mods folder.
 #define NOMINMAX
@@ -25,6 +28,7 @@
 #include <cmath>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string>
 #include <vector>
 
 using gg::Entity;
@@ -630,7 +634,7 @@ enum Cmd : int {
     cRepair, cFixTyres, cBoost, cStop, cFlip, cEngineOn, cNearestVehicle,
     cWaypoint, cBlink, cSky, cDrop, cDeathSpot, cLastVehicle, cSaveSpot, cSavedSpot, cGoBack,
     cHourUp, cHourDown, cMorning, cNoon, cEvening, cMidnight, cApplyWeather, cNormalWeather, cClearArea,
-    cSkipMission, cUnlockMissions, cForceSave, kCmdCount
+    cSkipMission, cUnlockMissions, cForceSave, cResumeYes, cResumeNo, kCmdCount
 };
 static_assert(kCmdCount <= 64, "one bit per button");
 
@@ -905,6 +909,10 @@ void everyHalfSecond(const Entity& p) {
     if (g_on[kNoCops]) n::SET_CREATE_RANDOM_COPS(false);
 }
 
+namespace resume {
+void answer(bool yes);
+}
+
 void button(int c, const Entity& p) {
     const Entity car = vehicleOf(p);
     const bool needsCar = c >= cRepair && c <= cEngineOn;
@@ -987,6 +995,8 @@ void button(int c, const Entity& p) {
     case cSkipMission: return onSkipMission(nullptr);
     case cUnlockMissions: return onUnlockMissions(nullptr);
     case cForceSave: return onForceSave(nullptr);
+    case cResumeYes: return resume::answer(true);
+    case cResumeNo: return resume::answer(false);
     default: return;
     }
 }
@@ -1022,6 +1032,10 @@ void ggTick() {
         everyHalfSecond(p);
     }
 }
+
+#include "shared_files.inl"
+#include "phone_map.inl"
+#include "quick_resume.inl"
 
 const GgApi* findGg() {
     using GetApi = const GgApi* (*)();
@@ -1065,7 +1079,7 @@ void ggRegister() {
     g_cmds.store(0);
     g_ggAuto = false;
     g_godCar = Entity{};
-    g_mod = g_gg->register_mod("GG Extras", "1.1.0", "LarpCity",
+    g_mod = g_gg->register_mod("GG Extras", "1.2.0", "LarpCity",
                                "Player, vehicle, weapon, teleport, world and fun rows, run through Kerosene.");
     if (g_mod < 0) return;
     // On before the rows: larp may call a row back with its kept value as soon as it is added.
@@ -1106,6 +1120,7 @@ void ggRegister() {
     buttonRow(cGiveWeapons, "Give weapon set", "EXP: the set chosen above.");
 
     page("Teleport");
+    resume::rows();
     buttonRow(cWaypoint, "Teleport to waypoint", "EXP: lands on the ground (or water) at the map waypoint.");
     flagRow(kAutoWaypoint, "Auto teleport to waypoint", "EXP: each new waypoint takes you there. Same switch as in F3.");
     buttonRow(cBlink, "Blink forward", "EXP: ahead by Blink Distance (F3 > Addons > GG Extras).");
@@ -1177,6 +1192,9 @@ void blinkTick() {
 }
 
 void KEROSENE_CALL onTick(void*, double) {
+    shared::tick();
+    phone::tick();
+    resume::tick();
     deathTick();
     watchTick();
     ggTick();
@@ -1201,7 +1219,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* o
     out->abi_minor = 1;
     snprintf(out->id, sizeof out->id, "io.github.larpcity.gg-extras");
     snprintf(out->name, sizeof out->name, "GG Extras");
-    snprintf(out->version, sizeof out->version, "1.1.0");
+    snprintf(out->version, sizeof out->version, "1.2.0");
     return KEROSENE_OK;
 }
 
@@ -1258,6 +1276,12 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     api->add_action(c, tp, "Go Back", "Undo GG Extras' last move (keeps 10). Kerosene's own teleports use its Undo Last Teleport.",
                     onGoBack, nullptr);
     api->add_info(c, tp, "Go Back Spots", "How many moves Go Back can undo.", infoBack, nullptr);
+    api->add_header(c, tp, "Resume");
+    markExp(api->add_action(c, tp, "Resume Where I Left Off",
+                            "Back to last session's spot, with its vehicle model, time and weather. Offered once you're in "
+                            "free roam when the LarpCity launcher's \"Offer to resume where I left off\" is on.",
+                            resume::onResume, nullptr));
+    api->add_info(c, tp, "Where You Left Off", "What Resume Where I Left Off would do.", resume::infoResume, nullptr);
 
     api->add_header(c, story, "Missions");
     markNa(api->add_action(c, story, "Skip Mission", "N/A in 1.0.2.1: select for what to use instead.", onSkipMission, nullptr));
@@ -1275,6 +1299,8 @@ KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
         g_kbRegistered = false;
     }
     g_live.store(false);
+    phone::shutdown();
+    shared::stop();
     ggUndoAll();
     g_autoWp = false;
     g_watch.on = false;

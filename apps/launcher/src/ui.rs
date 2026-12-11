@@ -7,6 +7,7 @@
 mod anim;
 mod firstrun;
 mod pages;
+mod phonemap;
 mod profiles;
 mod runspage;
 mod savebanner;

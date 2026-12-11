@@ -163,6 +163,12 @@ pub struct Settings {
     /// change at once). A launcher setting only: nothing is passed to the
     /// game. Off by default.
     pub reduce_motion: bool,
+    /// "Your phone becomes the map" (`crate::phonemap`): a link for a phone
+    /// on the same Wi-Fi while the game runs. Off by default.
+    pub phone_map: bool,
+    /// GG Extras offers to put you back where you left off
+    /// (`crate::quickresume`). Off by default.
+    pub offer_resume: bool,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -219,6 +225,8 @@ impl Default for Settings {
             card_times: false,
             backup_saves: true,
             reduce_motion: false,
+            phone_map: false,
+            offer_resume: false,
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -322,6 +330,8 @@ impl Settings {
                 "card_times" => toggle(&mut s.card_times),
                 "backup_saves" => toggle(&mut s.backup_saves),
                 "reduce_motion" => toggle(&mut s.reduce_motion),
+                "phone_map" => toggle(&mut s.phone_map),
+                "offer_resume" => toggle(&mut s.offer_resume),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -389,6 +399,8 @@ impl Settings {
         put("card_times", flag(self.card_times));
         put("backup_saves", flag(self.backup_saves));
         put("reduce_motion", flag(self.reduce_motion));
+        put("phone_map", flag(self.phone_map));
+        put("offer_resume", flag(self.offer_resume));
         for line in self
             .extra_env
             .lines()

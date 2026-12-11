@@ -19,6 +19,8 @@ mod migrate;
 mod motion;
 mod profiles;
 mod palette;
+mod phonemap;
+mod quickresume;
 mod ready;
 mod run;
 mod runs;

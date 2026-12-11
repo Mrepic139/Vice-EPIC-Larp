@@ -357,6 +357,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     *lock(&game.log) = Some(log_path.clone());
     game.push(format!("[launcher] log: {}", log_path.display()));
 
+    let _ = crate::quickresume::write_flag(settings.offer_resume);
     let mut child = quiet(&layout.larp_exe)
         .args(settings.run_args(&exe))
         .envs(env.iter().map(|(k, v)| (k, v)))
@@ -384,6 +385,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     .collect();
     *lock(&game.child) = Some(child);
     game.set(Phase::Running { pid, since }, wake);
+    let mut phone = crate::phonemap::Session::begin(settings.phone_map, wake.clone());
 
     // The save timeline: a backup each time the game has written a new save
     // (`crate::timeline`), looked for every five seconds.
@@ -405,6 +407,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
             }
         }
         ticks += 1;
+        phone.tick();
         if ticks.is_multiple_of(20)
             && let Some(w) = watch.as_mut()
         {
@@ -414,6 +417,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
         }
     };
     *lock(&game.child) = None;
+    drop(phone);
     // A save written just before the game closed: two looks, as it has stopped changing.
     if let Some(w) = watch.as_mut() {
         for _ in 0..2 {

@@ -136,6 +136,21 @@ Also new:
 - Save finder: if copying the saves in stops partway, the notice now names
   the file it stopped at, says how many files were already copied, and
   where your previous saves were backed up, so you can put them back.
+- Your phone becomes the map (Play -> Phone map and resume, off by
+  default): while the game runs, the Play page shows a link and a QR code.
+  Open it on a phone on the same Wi-Fi for a live map with where you are,
+  the waypoint and nearby markers; tap it to drop a waypoint pin in the
+  game (on the game's map and radar; there is no route line to it). Only
+  devices on your home network get an answer, and the link holds a new
+  secret each run. With the switch off, nothing listens. The first time,
+  Windows asks whether LarpCity may use the network: allow Private
+  networks. Needs Kerosene and GG Extras.
+- Offer to resume where I left off (same place, off by default): GG Extras
+  keeps your spot, vehicle model, time and weather every ten seconds while
+  you have no wanted level. At the next start, once you are in free roam,
+  F9 -> Teleport asks "Yes, resume" or "No, start here". It never moves you
+  on its own and reads or writes no save. It can't tell a mission from
+  free roam: answer No during one.
 
 Over 60 fps
 -----------
