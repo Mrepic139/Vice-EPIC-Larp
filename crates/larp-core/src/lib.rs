@@ -8,9 +8,11 @@
 //! * [`pacing`]: the frame rate asked for (`LARP_FRAME_RATE`), one parser.
 //! * [`live`]: the game's frame rate now, in `logs\live.txt` for the launcher.
 //! * [`prep`]: what `larp prep` and the launcher say to each other.
+//! * [`hold`]: the frame-rate hold's decisions ("Hold my frame rate").
 
 pub mod config;
 pub mod frametimes;
+pub mod hold;
 pub mod i18n;
 pub mod live;
 pub mod logging;

@@ -1444,6 +1444,8 @@ extern "system" fn ingame_ticking(state: usize) -> usize {
     #[cfg(windows)]
     larp_hle::antilag::tick_start();
     larp_hle::reflex::tick_begin();
+    // The frame-rate hold judges only frames of the game (`larp_core::hold`).
+    larp_core::hold::feed::game_ticked();
     let result = original(state);
     larp_hle::reflex::tick_end();
     result

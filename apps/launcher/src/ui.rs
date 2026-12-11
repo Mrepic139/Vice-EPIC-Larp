@@ -8,6 +8,7 @@ mod anim;
 mod firstrun;
 mod modlib;
 mod discordcard;
+mod holdrow;
 mod pages;
 mod potato;
 mod profiles;
@@ -144,6 +145,8 @@ pub struct App {
     savefind: crate::savefind::Finder,
     /// The save timeline on the Tools page (`timeline`).
     timeline: timeline::TimelineView,
+    /// "Hold my frame rate" on the Graphics page (`holdrow`).
+    hold: crate::holdswitch::Switch,
     /// Mod profiles (`crate::profiles`) and their row on the Mods card.
     profiles: crate::profiles::Store,
     profiles_view: profiles::ProfilesView,
@@ -259,6 +262,7 @@ impl App {
             upscaler_ran: Arc::new(Mutex::new(None)),
             savefind: crate::savefind::Finder::default(),
             timeline: timeline::TimelineView::default(),
+            hold: Default::default(),
             profiles,
             profiles_view: profiles::ProfilesView::default(),
             firstrun: firstrun::FirstRunView::default(),

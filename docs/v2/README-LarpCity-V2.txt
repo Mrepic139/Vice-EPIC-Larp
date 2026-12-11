@@ -184,8 +184,22 @@ Also new:
   update or a driver change, so the first start does not make them
   mid-game. Press Prepare after an update; with "Prepare automatically
   before Play" on (off by default), Play waits for it when needed ("Skip
-  this time" starts at once). It also finds the caches of older installs and copies in only
-  what this build can read. See "Preparing shaders" below.
+  this time" starts at once). It also finds the caches of older
+  installs and copies in only what this build can read. See "Preparing
+  shaders" below.
+- Hold my frame rate (experimental, off by default): Graphics page ->
+  Frame rate, or F10 -> Display. When frames come slower than your cap
+  for a second, it lowers one in-game detail option one step (screen-space
+  samples, volumetrics, grass and object detail distance), and raises it
+  back once there is room again; never above your own settings, and
+  switching it off gives them back. The render size of DLSS/FSR is
+  lowered only as a last resort, and only while the F10 menu is open or a
+  load is on screen, because changing it rebuilds the game's render
+  targets (a hitch). It is not true dynamic resolution: the game cannot
+  change its render size every frame without its shaders being changed.
+  Nothing of it was measured yet: how much it helps on your card is not
+  known. play.log says each step ("frame-rate hold:"), and the run's
+  frame-time line counts them.
 
 Preparing shaders
 -----------------

@@ -20,6 +20,7 @@
 
 mod extra;
 mod file;
+mod hold;
 mod look;
 mod menu;
 mod share;
@@ -498,7 +499,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::Vignette
         | Target::FilmGrain
         | Target::LensFlares
-        | Target::WeatherFix => switch_value(&text),
+        | Target::WeatherFix
+        | Target::HoldFrameRate => switch_value(&text),
         // Nits, any number of the variable's range (`larp_gpu::hdr`).
         Target::HdrPaperWhite => nits_value(&text, 80.0, 500.0),
         Target::HdrPeakNits => nits_value(&text, 200.0, 10_000.0),
@@ -576,12 +578,17 @@ fn env_values(s: &Setting) -> String {
         | Target::Vignette
         | Target::FilmGrain
         | Target::LensFlares
-        | Target::WeatherFix => "on, off, 1, 0, true, false, yes, no".to_owned(),
+        | Target::WeatherFix
+        | Target::HoldFrameRate => "on, off, 1, 0, true, false, yes, no".to_owned(),
         Target::HdrPaperWhite => format!("{}, or a number of nits from 80 to 500", names()),
         Target::HdrPeakNits => format!("{}, or a number of nits from 200 to 10000", names()),
         Target::Language => format!("auto, system, {}", names()),
     }
 }
+
+/// The render size's part of the output size with `upscaler_mode` at
+/// default (its layer default, "performance").
+const RENDER_SCALE: f64 = 0.5;
 
 /// Gives the layer the value of one of its own options that takes effect
 /// while the title runs (`None`: its default); nothing for the others.
@@ -598,7 +605,7 @@ fn ours(target: Target, value: Option<f64>) {
             larp_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
         Target::Upscaler => larp_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
-        Target::UpscalerScale => larp_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
+        Target::UpscalerScale => larp_gpu::dlss::ask_scale(value.unwrap_or(RENDER_SCALE)),
         Target::Sharpening => larp_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::Exposure => larp_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
         Target::HdrOutput => larp_gpu::hdr::ask_hdr(value.map(|v| v >= 0.5)),
@@ -616,6 +623,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::LensFlares => crate::screenfx::set(crate::screenfx::Effect::LensFlares, value == Some(0.0)),
         Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::WeatherFix => crate::weather::set(value.map(|v| v >= 0.5)),
+        Target::HoldFrameRate => hold::set(value.is_some_and(|v| v >= 0.5)),
         Target::Language => {
             const LANG_TAGS: [&str; 11] =
                 ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it"];
@@ -658,6 +666,17 @@ fn display_choice(target: Target, text: &str) -> String {
     key.map_or_else(|| text.to_owned(), |k| larp_core::i18n::text(k).to_owned())
 }
 
+/// The status line of an option's row: the frame-rate hold's step of it
+/// first, then how one of the layer's own options stands.
+fn opt_status(o: &Opt) -> String {
+    let ours = ours_status(o.def.target);
+    match hold::row_status(o) {
+        Some(held) if ours.is_empty() => held,
+        Some(held) => format!("{held} {ours}"),
+        None => ours,
+    }
+}
+
 /// How one of the layer's own options stands, where it can say: a line
 /// for the menu, empty with nothing to say.
 fn ours_status(target: Target) -> String {
@@ -674,6 +693,7 @@ fn ours_status(target: Target) -> String {
         Target::NvapiCvv => larp_gpu::nvapi::status(),
         Target::RayTracing => larp_gpu::ray_tracing_status(),
         Target::WeatherFix => crate::weather::status(),
+        Target::HoldFrameRate => hold::status(),
         Target::Language
         | Target::FirstPerson
         | Target::Vignette
@@ -1093,6 +1113,17 @@ pub fn lod_scale_at(at: usize) {
     LOD_SCALE_AT.store(at, Ordering::Relaxed);
 }
 
+/// The value [`lod_want`] is given for the [`LOD_KEY`] option `o`: the
+/// frame-rate hold's step of it, else ours; once the frame-rate hold has
+/// stepped it, the title's own value with none of ours, so that the hold's
+/// value does not stay in the global (whether the title's own apply puts its
+/// value back there is not known).
+fn lod_value(o: &Opt) -> Option<f64> {
+    hold::held(o.def.key)
+        .or_else(|| o.written())
+        .or_else(|| if hold::touched(o.def.key) { o.title } else { None })
+}
+
 /// The value the [`LOD_KEY`] option asks this run for, `None` for the
 /// title's own: as much of it as the hold needs (`0` = nothing asked).
 fn lod_want(want: Option<f64>) {
@@ -1295,6 +1326,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::WeatherFix
+            | Target::HoldFrameRate
             | Target::NvapiCvv
             | Target::RayTracing
             | Target::FirstPerson
@@ -1351,6 +1383,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::WeatherFix
+            | Target::HoldFrameRate
             | Target::NvapiCvv
             | Target::RayTracing
             | Target::FirstPerson
@@ -1382,7 +1415,7 @@ pub unsafe fn applying(block: *mut u8) {
     let mut own = Vec::new();
     for o in &mut s.opts {
         if o.def.key == LOD_KEY {
-            lod_want(o.written());
+            lod_want(lod_value(o));
         }
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
@@ -1391,7 +1424,8 @@ pub unsafe fn applying(block: *mut u8) {
         if first {
             own.push((o.def.key, o.number(was)));
         }
-        let effective = o.written();
+        // The frame-rate hold's step in place of ours or the title's.
+        let effective = hold::held(o.def.key).or_else(|| o.written());
         if o.def.key == "frame_rate" {
             // The cap the block takes: the frame clock follows it (120, 240
             // and `uncap` need a faster clock than the 60 Hz the title asks
@@ -1487,6 +1521,7 @@ pub unsafe fn updating(manager: usize) {
 /// `manager` must be the title's settings manager, at the entry of its
 /// update's condition.
 pub unsafe fn asking(manager: usize) {
+    hold::tick();
     // SAFETY: the caller's.
     unsafe { hand_over(manager) };
     lod_scale_once();
@@ -1526,6 +1561,7 @@ unsafe fn hand_over(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
+    let mut only_hold = true;
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
@@ -1536,14 +1572,17 @@ unsafe fn hand_over(manager: usize) {
         // ([`applying`]) follows to update it, e.g. `1` to `default` with the
         // title's own `1`.
         if o.def.key == LOD_KEY {
-            lod_want(o.written());
+            lod_want(lod_value(o));
         }
+        let by_hold = hold::handing_over(o.def.key);
         if o.def.target.in_block()
-            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
+            && let Some(v) = hold::held(o.def.key).or(pick.map(|i| o.def.choices[i].value)).or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
             given.push(format!("{}={}", o.def.key, o.number(v)));
+            // The frame-rate hold says its own steps (`hold`).
+            only_hold &= by_hold;
         }
     }
     QUEUED.store(false, Ordering::Release);
@@ -1562,6 +1601,9 @@ unsafe fn hand_over(manager: usize) {
     };
     #[cfg(feature = "diagnostics")]
     count::given(changed & 1 != 0);
+    if only_hold {
+        return;
+    }
     println!(
         "settings       given at once to the title's settings manager ({}): {}{}",
         thread(),

@@ -898,6 +898,9 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
     if opt.wanted == to {
         return;
     }
+    // The player's value is the frame-rate hold's ceiling from now on.
+    super::hold::changed(s, o);
+    let opt = &mut s.opts[o];
     let (was, def) = (opt.text(opt.wanted), opt.def);
     opt.wanted = to;
     let text = to.map_or("default", |i| def.choices[i].text);
@@ -1380,7 +1383,7 @@ fn show_classic(s: &State) {
                 let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
                     larp_core::i18n::format("menu.status.this_run", &[&o.display_text(o.running)])
                 } else {
-                    super::ours_status(o.def.target)
+                    super::opt_status(o)
                 };
                 (file::when_localized(when), tone, running)
             }

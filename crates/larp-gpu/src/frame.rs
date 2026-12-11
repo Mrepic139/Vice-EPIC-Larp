@@ -265,6 +265,10 @@ pub(crate) extern "system" fn wait(
         wait = Duration::ZERO;
     }
     crate::framewaits::slept(wait.min(limit).as_micros() as u64);
+    if origin {
+        // The frame's time to spare, for the frame-rate hold.
+        larp_core::hold::feed::waited(wait.min(limit).as_micros() as u64);
+    }
     let hr = if wait > limit {
         std::thread::sleep(limit);
         TIMEOUT

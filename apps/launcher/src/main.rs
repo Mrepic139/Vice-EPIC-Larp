@@ -21,6 +21,7 @@ mod modlib;
 mod modman;
 mod gpu;
 mod live;
+mod holdswitch;
 mod migrate;
 mod motion;
 mod profiles;
