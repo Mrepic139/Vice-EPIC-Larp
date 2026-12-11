@@ -537,7 +537,7 @@ impl App {
             return;
         }
         let first = self.saved.game_dir == "\u{0}";
-        let ini = std::fs::write(self.paths.settings_file(), self.settings.to_ini());
+        let ini = config::write_replacing(&self.paths.settings_file(), self.settings.to_ini());
         if self.settings.game_dir != self.saved.game_dir
             && let Some(dir) = config::clean_path(&self.settings.game_dir)
         {
@@ -966,7 +966,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if let Some([x, y, w, h]) = self.window_now {
             self.settings.window = format!("{x:.0},{y:.0},{w:.0},{h:.0}");
-            let _ = std::fs::write(self.paths.settings_file(), self.settings.to_ini());
+            let _ = config::write_replacing(&self.paths.settings_file(), self.settings.to_ini());
         }
     }
 }

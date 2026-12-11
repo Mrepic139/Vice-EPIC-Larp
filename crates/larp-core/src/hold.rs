@@ -40,7 +40,10 @@
 //! [`Tuning::useless`] in a row the hold gives every step back and takes none
 //! for [`Tuning::rest`] seconds. Such a limit is one no option moves: the
 //! display's refresh under a higher cap, the title's own pacing, an option
-//! that changes nothing on the card it runs on.
+//! that changes nothing on the card it runs on. Each give-up in a row doubles
+//! the rest (to at most [`MOST_REST_DOUBLINGS`] doublings), so a limit that
+//! stays is not stepped against every two minutes all evening; frames back on
+//! budget, a new budget or a release start the count again.
 //!
 //! The numbers of [`Tuning::DEFAULT`] are starting points chosen for these
 //! rules, not results of a measured run.
@@ -157,6 +160,10 @@ impl Tuning {
     };
 }
 
+/// The most times a give-up in a row doubles [`Tuning::rest`]: 16 rests,
+/// 32 minutes at the default.
+pub const MOST_REST_DOUBLINGS: u32 = 4;
+
 /// The hold's decisions over a run of samples (module comment).
 #[derive(Clone, Debug)]
 pub struct Governor {
@@ -181,6 +188,8 @@ pub struct Governor {
     /// is judged when the next is due.
     judged: Option<f64>,
     useless: u32,
+    /// Give-ups since the frames were last on budget (module comment).
+    gave_up: u32,
 }
 
 impl Governor {
@@ -203,6 +212,7 @@ impl Governor {
             resting: 0.0,
             judged: None,
             useless: 0,
+            gave_up: 0,
         }
     }
 
@@ -217,6 +227,7 @@ impl Governor {
             return;
         }
         self.budget_us = budget_us;
+        self.gave_up = 0;
         self.restart();
     }
 
@@ -273,6 +284,7 @@ impl Governor {
         self.up_after = self.tuning.up_after;
         self.resting = 0.0;
         self.useless = 0;
+        self.gave_up = 0;
         self.restart();
         any
     }
@@ -348,6 +360,7 @@ impl Governor {
             self.over_s = 0.0;
             self.judged = None;
             self.useless = 0;
+            self.gave_up = 0;
         }
         let room = on && self.stack.last().is_some_and(|&k| knobs.get(k).is_some_and(|n| self.room_for(n.cuts)));
         self.room_s = if room { self.room_s + dt } else { 0.0 };
@@ -366,7 +379,8 @@ impl Governor {
                     self.levels.iter_mut().for_each(|l| *l = 0);
                     self.stack.clear();
                     self.useless = 0;
-                    self.resting = t.rest;
+                    self.resting = t.rest * f64::from(1u32 << self.gave_up.min(MOST_REST_DOUBLINGS));
+                    self.gave_up = self.gave_up.saturating_add(1);
                     self.up_after = t.up_after;
                     self.over_s = 0.0;
                     self.room_s = 0.0;
@@ -844,6 +858,48 @@ mod tests {
             assert!(matches!(step, Some(Step::Down(_))), "{step:?}");
             ms -= 0.5;
         }
+    }
+
+    #[test]
+    fn give_ups_in_a_row_rest_longer_until_the_frames_are_on_budget_again() {
+        let k = knobs();
+        let t = Tuning::DEFAULT;
+        let mut g = warmed(&k);
+        // A limit no option moves: two useless steps, then a give-up.
+        let give_up = |g: &mut Governor| {
+            for _ in 0..2 {
+                assert!(matches!(until_step(g, &k, 16.7, 4000.0, Some(40.0), 0.0).0, Some(Step::Down(_))));
+            }
+            let (step, _) = until_step(g, &k, 16.7, 10.0, Some(40.0), 0.0);
+            assert_eq!(step, Some(Step::GaveUp));
+        };
+        give_up(&mut g);
+        // The rest after each give-up in a row: 1, 2, 4, 8, 16, 16 rests.
+        for doublings in [0u32, 1, 2, 3, 4, 4] {
+            let rest = t.rest * f64::from(1u32 << doublings);
+            let (step, secs) = until_step(&mut g, &k, 16.7, rest + 60.0, Some(40.0), 0.0);
+            assert!(matches!(step, Some(Step::Down(_))), "{step:?}");
+            assert!(secs >= rest - 0.1 && secs < rest + 1.0, "{doublings}: {secs}");
+            assert!(matches!(until_step(&mut g, &k, 16.7, 10.0, Some(40.0), 0.0).0, Some(Step::Down(_))));
+            assert_eq!(until_step(&mut g, &k, 16.7, 10.0, Some(40.0), 0.0).0, Some(Step::GaveUp));
+        }
+        // Frames on budget, however briefly, start the count again.
+        let rested = t.rest * f64::from(1u32 << MOST_REST_DOUBLINGS);
+        assert!(run(&mut g, &k, 8.0, rested + 1.0, Some(40.0), 0.0).is_empty());
+        give_up(&mut g);
+        let (step, secs) = until_step(&mut g, &k, 16.7, 4000.0, Some(40.0), 0.0);
+        assert!(matches!(step, Some(Step::Down(_))), "{step:?}");
+        assert!(secs >= t.rest - 0.1 && secs < t.rest + 1.0, "{secs}");
+        assert!(matches!(until_step(&mut g, &k, 16.7, 10.0, Some(40.0), 0.0).0, Some(Step::Down(_))));
+        assert_eq!(until_step(&mut g, &k, 16.7, 10.0, Some(40.0), 0.0).0, Some(Step::GaveUp));
+        // So does a release (the hold switched off and on).
+        g.release();
+        assert!(!g.resting());
+        assert!(run(&mut g, &k, 8.333, t.warm + 0.1, Some(70.0), 0.2).is_empty());
+        give_up(&mut g);
+        let (step, secs) = until_step(&mut g, &k, 16.7, 4000.0, Some(40.0), 0.0);
+        assert!(matches!(step, Some(Step::Down(_))), "{step:?}");
+        assert!(secs >= t.rest - 0.1 && secs < t.rest + 1.0, "{secs}");
     }
 
     #[test]

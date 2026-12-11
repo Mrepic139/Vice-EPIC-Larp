@@ -165,7 +165,7 @@ fn save(mut shot: Shot) {
         tell("Photo not saved: no Pictures folder", false);
         return;
     };
-    let path = folder.join(format!("photo-{}.png", stamp()));
+    let path = free_name(&folder, &stamp());
     let written = std::fs::create_dir_all(&folder).and_then(|()| {
         // A whole file or none: a temporary name, then renamed.
         let part = path.with_extension("png.part");
@@ -183,6 +183,20 @@ fn save(mut shot: Shot) {
             tell("Photo not saved: the file could not be written", false);
         }
     }
+}
+
+/// `photo-<stamp>.png` in `folder`, or `photo-<stamp>-2.png` and on when a
+/// photo of the same second is there already (photos are saved one at a
+/// time, on the photo thread, so no other save takes the name meanwhile).
+fn free_name(folder: &std::path::Path, stamp: &str) -> PathBuf {
+    let first = folder.join(format!("photo-{stamp}.png"));
+    if !first.exists() {
+        return first;
+    }
+    (2..1000)
+        .map(|n| folder.join(format!("photo-{stamp}-{n}.png")))
+        .find(|p| !p.exists())
+        .unwrap_or(first)
 }
 
 /// The local time as `YYYYMMDD-HHMMSS`.
@@ -223,4 +237,25 @@ fn folder() -> Option<PathBuf> {
     };
     let found = found.filter(|p| !p.is_empty());
     found.map(|p| PathBuf::from(p).join("LarpCity V2"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn photos_of_the_same_second_keep_each_other() {
+        let dir = std::env::temp_dir().join(format!("larp-photo-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stamp = "20261211-203000";
+        let first = free_name(&dir, stamp);
+        assert_eq!(first, dir.join("photo-20261211-203000.png"));
+        std::fs::write(&first, b"1").unwrap();
+        let second = free_name(&dir, stamp);
+        assert_eq!(second, dir.join("photo-20261211-203000-2.png"));
+        std::fs::write(&second, b"2").unwrap();
+        assert_eq!(free_name(&dir, stamp), dir.join("photo-20261211-203000-3.png"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

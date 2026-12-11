@@ -710,6 +710,27 @@ impl Layout {
     }
 }
 
+/// Writes `bytes` to `path` whole or not at all: into `<name>.new` beside
+/// it, flushed to the disk, then renamed over it, so a crash, a power cut or
+/// a full disk mid-write leaves the old file, never half of the new one.
+pub fn write_replacing(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut name = path.file_name().map(OsString::from).unwrap_or_default();
+    name.push(".new");
+    let tmp = path.with_file_name(name);
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(bytes.as_ref())?;
+        f.sync_all()
+    });
+    match written.and_then(|()| std::fs::rename(&tmp, path)) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
 /// `yyyymmdd-hhmmss` for seconds since 1970 (UTC), for log names.
 pub fn stamp(unix_secs: u64) -> String {
     let days = (unix_secs / 86_400) as i64;
@@ -734,6 +755,23 @@ pub fn stamp(unix_secs: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn write_replacing_swaps_the_whole_file_and_leaves_no_new_file() {
+        let dir = std::env::temp_dir().join(format!("larp-write-replacing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("launcher.ini");
+        write_replacing(&path, "a=1\r\n").unwrap();
+        write_replacing(&path, "b=2\r\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "b=2\r\n");
+        assert!(!dir.join("launcher.ini.new").exists());
+        // A folder in the way: the error comes back, the old file stays.
+        std::fs::create_dir_all(dir.join("x.ini")).unwrap();
+        assert!(write_replacing(&dir.join("x.ini"), "c=3").is_err());
+        assert!(!dir.join("x.ini.new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn layout() -> Layout {

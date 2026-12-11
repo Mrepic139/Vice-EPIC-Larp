@@ -937,13 +937,14 @@ fn open_from_other() {
 /// pad buttons held, `vks` the keys held. Whether the title gets nothing
 /// from this poll.
 pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
-    // Photos' notice and the built-in benchmark row; Esc stops that run.
-    shots::start();
-    shots::input(vks);
     // Menu off: the title gets the whole poll, nothing is swallowed.
     if !enabled() {
         return false;
     }
+    // Photos' notice and the built-in benchmark row; Esc stops that run
+    // (not an Esc that closes a menu: this poll is the menus' first).
+    shots::start();
+    shots::input(vks, crate::settings::is_open());
     let now = Instant::now();
     let opened;
     let (block, first, busy) = {

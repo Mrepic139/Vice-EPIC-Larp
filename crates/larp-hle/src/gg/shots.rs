@@ -10,7 +10,7 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, Once};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use larp_core::bench::{self, Ended};
 
@@ -39,8 +39,34 @@ static STATUS: AtomicI32 = AtomicI32::new(-1);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 /// Asked to stop by the row or Esc.
 static STOP: AtomicBool = AtomicBool::new(false);
-/// Esc was down at the last poll (a press is its going down).
-static ESC_DOWN: AtomicBool = AtomicBool::new(false);
+/// Esc at the polls (a press is its going down) and the menus over the game.
+static ESC: Mutex<EscWatch> = Mutex::new(EscWatch { down: false, menu_seen: None });
+
+/// After a menu over the game was last open, how long an Esc press is still
+/// taken for closing it (a menu closed by Esc this very poll, or by its own
+/// key a moment before), not for stopping a run.
+const MENU_GRACE: Duration = Duration::from_millis(400);
+
+/// Esc presses that stop a built-in run: not the one that closes the menu
+/// the run was started from.
+struct EscWatch {
+    down: bool,
+    menu_seen: Option<Instant>,
+}
+
+impl EscWatch {
+    /// One poll: whether Esc went down at it with no menu open now or within
+    /// [`MENU_GRACE`].
+    fn press(&mut self, esc_down: bool, menu_open: bool, now: Instant) -> bool {
+        if menu_open {
+            self.menu_seen = Some(now);
+        }
+        let pressed = esc_down && !self.down;
+        self.down = esc_down;
+        let menu_near = self.menu_seen.is_some_and(|t| now.saturating_duration_since(t) < MENU_GRACE);
+        pressed && !menu_near
+    }
+}
 
 fn register() {
     let api = super::api::table();
@@ -94,15 +120,15 @@ unsafe extern "C" fn pressed(_: *mut c_void) {
     }
 }
 
-/// Esc stops a built-in run (from the menus' share of the game's poll).
-pub(super) fn input(vks: &[u8]) {
-    let down = vks.contains(&VK_ESCAPE);
-    if down && !ESC_DOWN.swap(true, Ordering::Relaxed) {
-        if RUNNING.load(Ordering::Acquire) {
-            STOP.store(true, Ordering::Release);
-        }
-    } else if !down {
-        ESC_DOWN.store(false, Ordering::Relaxed);
+/// Esc stops a built-in run (from the menus' share of the game's poll),
+/// unless it closes a menu over the game (`menu_open`: one is open now).
+pub(super) fn input(vks: &[u8], menu_open: bool) {
+    let press = ESC
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .press(vks.contains(&VK_ESCAPE), menu_open, Instant::now());
+    if press && RUNNING.load(Ordering::Acquire) {
+        STOP.store(true, Ordering::Release);
     }
 }
 
@@ -241,4 +267,30 @@ pub(super) unsafe extern "C" fn c_photo() -> i32 {
 
 pub(super) unsafe extern "C" fn c_photo_filter(filter: i32) {
     larp_gpu::photofilter::set(u32::try_from(filter).unwrap_or(0));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn esc_that_closes_a_menu_does_not_stop_a_run() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut w = EscWatch { down: false, menu_seen: None };
+        // The run started from the F9 menu; Esc closes the menu.
+        assert!(!w.press(false, true, at(0)));
+        assert!(!w.press(true, true, at(10)));
+        // Held on: no new press.
+        assert!(!w.press(true, false, at(20)));
+        assert!(!w.press(false, false, at(30)));
+        // Pressed again right after the menu closed: still the menu's.
+        assert!(!w.press(true, false, at(200)));
+        assert!(!w.press(false, false, at(250)));
+        // Later, with no menu: a stop.
+        assert!(w.press(true, false, at(900)));
+        assert!(!w.press(true, false, at(910)));
+        assert!(!w.press(false, false, at(920)));
+        assert!(w.press(true, false, at(1000)));
+    }
 }

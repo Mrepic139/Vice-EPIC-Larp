@@ -128,7 +128,7 @@ impl Switch {
                 return;
             }
         };
-        match std::fs::write(&file, with_value(&text, on)) {
+        match crate::config::write_replacing(&file, with_value(&text, on)) {
             Ok(()) => {
                 self.on = on;
                 self.error = None;
