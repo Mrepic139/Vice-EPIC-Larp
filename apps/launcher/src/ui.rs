@@ -623,10 +623,18 @@ impl App {
     }
 
     fn toast(&mut self, ctx: &egui::Context, icon: Icon, colour: Color32, text: impl Into<String>) {
-        let born = ctx.input(|i| i.time);
+        let born = anim::now(ctx);
+        let text = text.into();
+        // The same note again (Play pressed twice): the one showing stays
+        // longer, without sliding in again or stacking a copy.
+        if let Some(t) = self.toasts.iter_mut().find(|t| t.text == text) {
+            t.born = t.born.max(born - f64::from(anim::secs(ctx, motion::MOVE)));
+            ctx.request_repaint();
+            return;
+        }
         let number = self.toasts.last().map_or(0, |t| t.number.wrapping_add(1));
         self.toasts.push(Toast {
-            text: text.into(),
+            text,
             icon,
             colour,
             born,
@@ -837,7 +845,11 @@ impl App {
     fn start_game(&mut self, ctx: &egui::Context) {
         // Before the Shaders card's gate: no prep starts while the old
         // cache is copied in.
-        if self.still_moving(ctx) || self.update_holds_play(ctx) || self.prep_holds_play(ctx) {
+        if self.still_moving(ctx)
+            || self.update_holds_play(ctx)
+            || self.import_holds_play(ctx)
+            || self.prep_holds_play(ctx)
+        {
             return;
         }
         self.launch_game(ctx);
@@ -861,6 +873,7 @@ impl App {
     fn launch_game(&mut self, ctx: &egui::Context) {
         if self.still_moving(ctx)
             || self.update_holds_play(ctx)
+            || self.import_holds_play(ctx)
             || !self.ready()
             || self.game.phase().busy()
         {

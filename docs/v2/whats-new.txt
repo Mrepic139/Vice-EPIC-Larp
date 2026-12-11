@@ -32,6 +32,8 @@
 - The phone map and resume switches flipped while the game is starting
   stay as you set them.
 - Escape no longer closes a card while you type in a text box.
+- Play waits while older shaders are still being imported or cleared,
+  and pressing it twice keeps one note on screen, not two.
 [Faster]
 - The save timeline is read on its own thread: no pause on the Tools page.
 - Fewer redraws while nothing moves (first start, the "copied" tick, the

@@ -292,9 +292,25 @@ impl App {
         }
     }
 
+    /// While older caches found here are imported or cleared: says so,
+    /// and true. The game does not start under that copying, as the
+    /// Import button does not start under the game.
+    pub(super) fn import_holds_play(&mut self, ctx: &egui::Context) -> bool {
+        if !self.prepcard.prep.moving.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.toast(
+            ctx,
+            Icon::Disk,
+            WARN,
+            "One moment: older shaders are still being imported or cleared (Play page, Shaders)",
+        );
+        true
+    }
+
     /// Starts a prep; false (and a toast) when it can't.
     fn start_prep(&mut self, ctx: &egui::Context) -> bool {
-        if self.game.phase().busy() || self.update_holds_play(ctx) {
+        if self.game.phase().busy() || self.update_holds_play(ctx) || self.import_holds_play(ctx) {
             return false;
         }
         if let Some(pct) = self.moving_percent() {
