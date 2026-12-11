@@ -90,6 +90,9 @@ Also new:
   right after ones you have drawn, are compiled in the background, so they
   no longer hitch at their first draw. The first session after this update
   fills the driver's cache with them; later sessions start from it.
+- Tested mod: Meritline by SumoNoir (MIT), story achievements in an
+  overlay (Ctrl+Shift+F8). The launcher downloads its author's release DLL,
+  pinned by SHA-256, into mods\ with its licence in mods\Meritline\.
 
 Over 60 fps
 -----------

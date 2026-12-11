@@ -32,6 +32,10 @@ pub enum Fetch {
     /// The Kerosene mod menu (0.10.1-alpha, larp zip) into `mods\`: ViceHook,
     /// Kerosene and its data folder only (Mod Manager, not a ready check).
     Kerosene,
+    /// Meritline 1.1.0, SumoNoir's achievement overlay (MIT): its author's
+    /// release `Achievements.dll` into `mods\`, pinned by size and SHA-256,
+    /// with its licence in `mods\Meritline\` (mod library, not a ready check).
+    Meritline,
 }
 
 impl Fetch {
@@ -40,6 +44,7 @@ impl Fetch {
             Fetch::Agility => "Direct3D 12 runtime",
             Fetch::Fsr => "AMD FSR files",
             Fetch::Kerosene => "Kerosene",
+            Fetch::Meritline => "Meritline",
         }
     }
 }
@@ -599,16 +604,137 @@ pub fn kerosene_script() -> String {
         .replace("@SETTINGS@", KEROSENE_SETTINGS.trim_end())
 }
 
+/// The Meritline release LarpCity installs: its author's own build of tag
+/// v1.1.0 (commit d33af30), pinned by size and SHA-256. Its source was read
+/// in full at that commit, and the DLL's imports and strings were checked
+/// against it. V2 does not build it: the overlay's images, built into the
+/// DLL, are not covered by its MIT licence, so the zip does not carry it.
+pub const MERITLINE_VERSION: &str = "1.1.0";
+pub const MERITLINE_SIZE: u64 = 2_323_456;
+pub const MERITLINE_SHA256: &str = "EF0A9709DEFBD341646112F527B5CF7514B3D1DBA03F80D5B9B1A13309ECE90C";
+
+/// Meritline's licence (the MIT text of its LICENSE file), written to
+/// `mods\Meritline\LICENSE.txt` beside the download, with its note on what
+/// the licence does not cover.
+pub const MERITLINE_LICENSE: &str = "MIT License
+
+Copyright (c) 2026 SumoNoir
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the \"Software\"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Note from Meritline's LICENSE file, in short: this licence covers the code.
+The achievement names and conditions come from a fan wiki (CC BY-SA 3.0).
+The achievement images belong to the game's rights holders and are not
+covered by this licence.
+
+Source: https://github.com/iamdopamine/Meritline (tag v1.1.0, commit
+d33af30a997427f66673c0508d158834da350a14). Installed by the LarpCity V2
+launcher from the author's release.
+";
+
+/// Downloads Meritline's `Achievements.dll` from its GitHub release into a
+/// temporary file, checks its size and SHA-256, and moves it into `-To`, the
+/// Larp `mods` folder, with its licence in `Meritline\LICENSE.txt`. Another
+/// `Achievements.dll` there (on or switched off) whose hash differs is never
+/// replaced: the script says so and changes nothing.
+const MERITLINE_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$To)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$version = '@VERSION@'
+$size = @SIZE@
+$sha = '@SHA256@'
+$file = '@FILE@'
+$url = "https://github.com/iamdopamine/Meritline/releases/download/v$version/$file"
+$License = @'
+@LICENSE@
+'@
+New-Item -ItemType Directory -Force $To | Out-Null
+$root = [IO.Path]::GetFullPath($To).TrimEnd('\') + '\'
+$dest = Join-Path $root $file
+# An Achievements.dll that is not this release (another build, or another mod of that name) is the player's: kept.
+foreach ($have in @($dest, "$dest.off")) {
+    if (Test-Path $have) {
+        $h = (Get-FileHash $have -Algorithm SHA256).Hash
+        if ($h -ne $sha) {
+            Write-Output "$(Split-Path $have -Leaf) is already in $root and is not Meritline $version (SHA-256 $h)."
+            Write-Output "Nothing was changed. Rename or remove it, then get Meritline again."
+            exit 2
+        }
+    }
+}
+Write-Output "Downloading Meritline $version ($file, about 2.2 MB) from its GitHub release..."
+$part = Join-Path ([IO.Path]::GetTempPath()) "larpcity-meritline-$PID.dll.part"
+$near = "$dest.part"
+try {
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe --location --fail --silent --show-error --output $part $url
+        if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
+    } else {
+        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
+    }
+    $len = (Get-Item $part).Length
+    if ($len -ne $size) { throw "$file is $len bytes, expected $size (the release changed: nothing installed)" }
+    $hash = (Get-FileHash $part -Algorithm SHA256).Hash
+    if ($hash -ne $sha) { throw "$file SHA-256 $hash, expected $sha (the release changed: nothing installed)" }
+    Write-Output "  $file (checked: $size bytes, SHA-256 $sha)"
+    $dir = Join-Path $root 'Meritline'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir 'LICENSE.txt'), ($License.TrimEnd() -replace "`r?`n", "`r`n") + "`r`n")
+    Write-Output "  Meritline\LICENSE.txt"
+    # Beside the target first (larp loads only .dll and .asi), then renamed into place.
+    Move-Item $part $near -Force
+    Move-Item $near $dest -Force
+    # A copy the Mod Manager switched off (the same release, checked above) would shadow the new one.
+    Remove-Item "$dest.off" -Force -ErrorAction SilentlyContinue
+} finally {
+    Remove-Item $part -Force -ErrorAction SilentlyContinue
+    Remove-Item $near -Force -ErrorAction SilentlyContinue
+}
+Write-Output "Installed Meritline $version in $root. In game: Ctrl+Shift+F8 or the controller's Guide button opens it."
+"#;
+
+/// The Meritline script with its pinned version, size, hash and licence
+/// filled in.
+pub fn meritline_script() -> String {
+    MERITLINE_PS1
+        .replace("@VERSION@", MERITLINE_VERSION)
+        .replace("@FILE@", crate::modman::MERITLINE)
+        .replace("@SIZE@", &MERITLINE_SIZE.to_string())
+        .replace("@SHA256@", MERITLINE_SHA256)
+        .replace("@LICENSE@", MERITLINE_LICENSE.trim_end())
+}
+
 /// Runs the download for `fetch` into `to` through Windows PowerShell and
 /// returns what it printed.
 pub fn fetch(fetch: Fetch, to: &Path) -> String {
-    let kerosene;
+    let built;
     let (tag, script) = match fetch {
         Fetch::Agility => ("agility", AGILITY_PS1),
         Fetch::Fsr => ("fsr", FSR_PS1),
         Fetch::Kerosene => {
-            kerosene = kerosene_script();
-            ("kerosene", kerosene.as_str())
+            built = kerosene_script();
+            ("kerosene", built.as_str())
+        }
+        Fetch::Meritline => {
+            built = meritline_script();
+            ("meritline", built.as_str())
         }
     };
     let file = std::env::temp_dir().join(format!("larpcity-get-{tag}-{}.ps1", std::process::id()));
@@ -842,5 +968,65 @@ mod tests {
         vals.sort_unstable();
         vals.dedup();
         assert_eq!(vals.len(), keys.len(), "no two hotkeys share a key");
+    }
+
+    #[test]
+    fn the_meritline_script_is_pinned_and_checks_before_it_moves_anything_in() {
+        assert_eq!(Fetch::Meritline.label(), "Meritline");
+        let s = meritline_script();
+        for p in ["@VERSION@", "@FILE@", "@SIZE@", "@SHA256@", "@LICENSE@"] {
+            assert!(!s.contains(p), "{p} left in the script");
+        }
+        assert_eq!(MERITLINE_SHA256.len(), 64);
+        assert!(MERITLINE_SHA256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_lowercase()));
+        assert!(s.contains(&format!("$sha = '{MERITLINE_SHA256}'")));
+        assert!(s.contains("$size = 2323456\n"));
+        assert!(s.contains("$version = '1.1.0'") && s.contains("$file = 'Achievements.dll'"));
+        assert!(s.contains("https://github.com/iamdopamine/Meritline/releases/download/v$version/$file"));
+        // The download goes to a temporary .part file; size and hash are checked
+        // before it comes anywhere near mods\.
+        assert!(s.contains("[IO.Path]::GetTempPath()) \"larpcity-meritline-$PID.dll.part\""));
+        let pos = |needle: &str| s.find(needle).unwrap_or_else(|| panic!("{needle} not in the script"));
+        let download = pos("& curl.exe");
+        let size = pos("if ($len -ne $size) { throw");
+        let hash = pos("if ($hash -ne $sha) { throw");
+        let licence = pos("WriteAllText((Join-Path $dir 'LICENSE.txt')");
+        let moved = pos("Move-Item $part $near -Force");
+        assert!(download < size && size < hash && hash < licence && licence < moved);
+        // Removing a switched-off copy comes after the move, and the temp files go either way.
+        assert!(moved < pos("Remove-Item \"$dest.off\""));
+        assert!(pos("} finally {\n    Remove-Item $part") > moved);
+    }
+
+    #[test]
+    fn get_meritline_keeps_another_achievements_dll_and_says_so() {
+        let s = meritline_script();
+        // Both the file and a switched-off copy are looked at before anything is downloaded.
+        let check = s.find("foreach ($have in @($dest, \"$dest.off\"))").expect("existing files are checked");
+        let stop = s.find("exit 2").expect("a foreign file stops the script");
+        let download = s.find("& curl.exe").expect("a download");
+        assert!(check < stop && stop < download);
+        assert!(s.contains("if ($h -ne $sha) {"));
+        assert!(s.contains("is not Meritline $version (SHA-256 $h)."));
+        assert!(s.contains("Nothing was changed. Rename or remove it, then get Meritline again."));
+    }
+
+    #[test]
+    fn the_meritline_licence_is_a_text_file_with_the_mit_text_only() {
+        let s = meritline_script();
+        // Written as mods\Meritline\LICENSE.txt: never a .dll beside the mod.
+        assert!(s.contains("$dir = Join-Path $root 'Meritline'"));
+        assert!(s.contains("Write-Output \"  Meritline\\LICENSE.txt\""));
+        assert!(MERITLINE_LICENSE.starts_with("MIT License\n\nCopyright (c) 2026 SumoNoir\n\nPermission is hereby granted"));
+        assert!(MERITLINE_LICENSE.contains("OTHER DEALINGS IN THE\nSOFTWARE.\n"));
+        // Its own note says what the licence leaves out, without a link.
+        assert!(MERITLINE_LICENSE.contains("not\ncovered by this licence."));
+        for word in ["GTA", "Grand Theft", "fandom", "://gta"] {
+            assert!(!MERITLINE_LICENSE.contains(word), "{word} in the licence text");
+        }
+        // The licence sits inside a here-string whose closing line is intact.
+        assert!(s.contains("Installed by the LarpCity V2\nlauncher from the author's release.\n'@\n"));
+        assert!(!MERITLINE_LICENSE.contains("\n'@"));
+        assert_eq!(crate::modman::MERITLINE, "Achievements.dll");
     }
 }

@@ -748,6 +748,9 @@ impl App {
                                     ready::Fetch::Kerosene => {
                                         "Kerosene's larp release from its GitHub page, checked by SHA-256, into mods\\"
                                     }
+                                    ready::Fetch::Meritline => {
+                                        "Meritline's release Achievements.dll from its GitHub page, checked by SHA-256, into mods\\"
+                                    }
                                 })
                                 .clicked()
                         {
@@ -773,7 +776,7 @@ impl App {
             let to = match f {
                 ready::Fetch::Agility => ready::agility_dir(&self.paths.larp_exe),
                 ready::Fetch::Fsr => ready::upscaler_dirs(&env, &self.paths.larp_exe).0,
-                ready::Fetch::Kerosene => self.mods_folder(),
+                ready::Fetch::Kerosene | ready::Fetch::Meritline => self.mods_folder(),
             };
             self.tool.spawn(
                 &format!("Get {}", f.label()),

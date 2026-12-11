@@ -88,6 +88,22 @@ pub const VETTED: &[Vetted] = &[
         keys: "In Kerosene's menu: Addons > GG Extras; F9 GG Mod",
         tested: "Written in this repository and built by V2's CI with MSVC from it.",
     },
+    Vetted {
+        repo: "iamdopamine/Meritline",
+        github_id: 0,
+        name: "Meritline",
+        what: "Achievements for the story: an overlay that lists them, tracks your progress and pops up when one unlocks.",
+        commit: "v1.1.0 (d33af30a997427f66673c0508d158834da350a14); the author's release DLL, SHA-256 pinned in ready.rs",
+        source: Source::Fetch(crate::ready::Fetch::Meritline),
+        needs: Needs::Nothing,
+        license: "MIT",
+        keys: "Ctrl+Shift+F8 or the controller's Guide button opens it; Q/E or LB/RB switch its tabs while open; \
+               Ctrl+Shift+Alt+T shows a sample pop-up; Ctrl+Shift+Alt+F8 opens its settings. \
+               Ctrl+Shift+F8 also counts as F8 for LarpCity (vehicle camera); its keys are changed in its settings.",
+        tested: "Source read in full at v1.1.0 (d33af30); the DLL is the author's release build, pinned by SHA-256, \
+                 its imports and strings checked against the source; loads from mods\\ through larp's mod loader \
+                 (checked by reading both, not run); not played by us.",
+    },
 ];
 
 /// The tested entry for a GitHub repository, if V2 has checked it.
