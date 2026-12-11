@@ -875,6 +875,22 @@ fn keep_graphics_pipelines() -> bool {
     KEEP_GRAPHICS_PIPELINES.get().copied().unwrap_or(false)
 }
 
+/// The pipeline worker count asked for in the settings file's `[layer]`
+/// `preload_threads`, set once at startup (`larp run` reads it there, as it
+/// reads `keep_graphics_pipelines`). `LARP_PRELOAD_THREADS` (or
+/// `LARP_PRELOAD_CPU`) still wins over it in [`worker_count`].
+static PRELOAD_THREADS: OnceLock<Option<String>> = OnceLock::new();
+
+/// Sets the settings file's pipeline worker count before any host pipelines
+/// are created, as [`configure_graphics_pipeline_residency`] sets residency.
+pub fn configure_preload_threads(value: Option<String>) {
+    let _ = PRELOAD_THREADS.set(value);
+}
+
+fn configured_preload_threads() -> Option<&'static str> {
+    PRELOAD_THREADS.get().and_then(|v| v.as_deref())
+}
+
 struct SystemCommit {
     used: u64,
     limit: u64,
@@ -2278,6 +2294,106 @@ fn finished(p: &Pending) {
     }
 }
 
+/// Whether a startup is warming from the blobs on disk or rebuilding them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WarmKind {
+    /// At least a quarter of all completed pipelines were created from their
+    /// blobs (or none had to be made: everything asked for was loaded).
+    WarmReuse,
+    /// Nothing was made and nothing was loaded: every listed pipeline's entry
+    /// was already on disk and the manifest passed it over undescribed. A
+    /// fully warm start, though `loaded` is 0.
+    ManifestSkip,
+    /// Almost nothing was loaded from a blob for this build, driver or shader
+    /// set: the pipelines are being made again, as after a one-time
+    /// invalidation.
+    ColdRebuild,
+}
+
+impl WarmKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::WarmReuse => "warm reuse",
+            Self::ManifestSkip => "manifest skip",
+            Self::ColdRebuild => "cold rebuild",
+        }
+    }
+}
+
+/// Classifies a start by `loaded` successful creations from blobs, `skipped`
+/// entries the manifest passed over because their file was already on disk,
+/// and `compiled` made without one. A cold rebuild makes nearly everything
+/// without a blob, as after a one-time blob-identity change; a warm start
+/// loads at least a quarter of all completed pipelines (`loaded + compiled`)
+/// from blobs, so `3 * loaded >= compiled`. Making nothing is warm too: a
+/// listed start whose entries were all on disk compiles nothing, and no load
+/// is needed when nothing is drawn or prefetched.
+fn warm_kind(loaded: u64, skipped: u64, compiled: u64) -> WarmKind {
+    if compiled == 0 {
+        return if loaded > 0 {
+            WarmKind::WarmReuse
+        } else if skipped > 0 {
+            WarmKind::ManifestSkip
+        } else {
+            WarmKind::ColdRebuild
+        };
+    }
+    if loaded > 0 && loaded.saturating_mul(3) >= compiled {
+        WarmKind::WarmReuse
+    } else {
+        WarmKind::ColdRebuild
+    }
+}
+
+/// The fields and message of the warm-start INFO line. `loaded` is successful
+/// `create(Some(&blob))` calls; `skipped` is entries found on disk and passed
+/// over without being created, which is not a reuse of the blob.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WarmReport {
+    loaded: u64,
+    skipped: u64,
+    compiled: u64,
+    kind: WarmKind,
+}
+
+impl WarmReport {
+    fn new(loaded: u64, skipped: u64, compiled: u64) -> Self {
+        Self {
+            loaded,
+            skipped,
+            compiled,
+            kind: warm_kind(loaded, skipped, compiled),
+        }
+    }
+
+    /// `pipelines: warm start reusing N blobs, K made without (...); S
+    /// already on disk and skipped`.
+    fn message(self) -> String {
+        format!(
+            "pipelines: warm start reusing {} blobs, {} made without ({}); {} already on disk and skipped",
+            self.loaded,
+            self.compiled,
+            self.kind.as_str(),
+            self.skipped
+        )
+    }
+}
+
+/// Whether the progress thread may publish the warm-start line. The listed
+/// scan runs in the background while the first created pipelines can already
+/// be made, so wait for it before classifying the whole start; after that,
+/// say it at the first drain or at most every 30 s while a long rebuild runs.
+fn should_say_warm_start(
+    hold: bool,
+    made: u64,
+    listed: bool,
+    due: bool,
+    drained: bool,
+    said: bool,
+) -> bool {
+    hold && made > 0 && listed && (due || (drained && !said))
+}
+
 /// Starts the thread that shows the queue's progress across the top of
 /// the picture while pipelines are being made, a bar and "made / of" for
 /// the batch since the queue was last empty (while the title is held, and
@@ -2290,6 +2406,8 @@ fn progress() {
     /// A batch smaller than this after the hold is not shown: a handful
     /// made in play would flash the bar.
     const SHOWN_FROM: u64 = 10;
+    /// How often the warm-start line may repeat while a long rebuild runs.
+    const WARM_EVERY: Duration = Duration::from_secs(30);
     let drawn = hold_drawn();
     let (counted, done) = if drawn { (&FIRST_WAITING, &FIRST_FINISHED) } else { (&WAITING, &FINISHED) };
     let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(move || {
@@ -2299,6 +2417,8 @@ fn progress() {
         let mut batch_loaded_from = super::blobs::LOADED.load(Ordering::Relaxed);
         let mut empty_since: Option<Instant> = None;
         let mut shown: Option<(u64, u64, bool)> = None;
+        let started = Instant::now();
+        let mut warm_at: Option<Instant> = None;
         let mut last_commit_sample = Instant::now();
         let mut commit_warning_active = false;
         // After a `drawn` hold: when it ended, and all that was finished then.
@@ -2352,6 +2472,32 @@ fn progress() {
             let loaded = super::blobs::LOADED.load(Ordering::Relaxed).saturating_sub(batch_loaded_from);
             let loading_cache = loaded > 0 && loaded >= compiled;
             let hold = HOLD.load(Ordering::Relaxed);
+            // Say once whether this start is reusing the blobs on disk, so a
+            // long queue from a one-time rebuild is not mistaken for a hang:
+            // at the first drain, or every 30 s while a long rebuild runs,
+            // but only once the whole listed queue has been published.
+            let drained = waiting == 0 && made > 0;
+            let due = warm_at.map_or(
+                started.elapsed() >= WARM_EVERY,
+                |at| at.elapsed() >= WARM_EVERY,
+            );
+            let listed = LISTED_QUEUED.load(Ordering::Relaxed);
+            if should_say_warm_start(hold, made, listed, due, drained, warm_at.is_some()) {
+                warm_at = Some(Instant::now());
+                let report = WarmReport::new(
+                    super::blobs::LOADED.load(Ordering::Relaxed),
+                    super::blobs::PASSED_OVER.load(Ordering::Relaxed),
+                    super::blobs::MADE.load(Ordering::Relaxed),
+                );
+                tracing::info!(
+                    loaded_from_blob = report.loaded,
+                    already_on_disk_skipped = report.skipped,
+                    made_without_blob = report.compiled,
+                    warm = report.kind.as_str(),
+                    "{}",
+                    report.message()
+                );
+            }
             if waiting == 0 {
                 let since = *empty_since.get_or_insert_with(Instant::now);
                 if hold
@@ -2984,6 +3130,13 @@ fn next(worker: usize, hold_role: Option<(usize, usize)>) -> Option<(Arc<Pending
     }
 }
 
+/// The asked-for worker count: the environment's value when it names one,
+/// else the settings file's (`preload_threads`, set by `larp run` before the
+/// title starts; see [`configure_preload_threads`]).
+fn resolve_asked_workers(env: Option<&str>, setting: Option<&str>, logical: usize) -> Option<Asked> {
+    asked_workers(env, logical).or_else(|| asked_workers(setting, logical))
+}
+
 /// How many workers make pipelines: three quarters of the logical
 /// processors, 2 to 24. A worker is busy for the whole of a compile (the
 /// driver's compiler runs on the calling thread), and the whole set is
@@ -3000,12 +3153,15 @@ fn next(worker: usize, hold_role: Option<(usize, usize)>) -> Option<(Arc<Pending
 /// Fewer on a PC with less memory ([`default_workers_for`]), and more
 /// while the title is held at its menu ([`hold_workers_for`]): the second
 /// count, of which those past the first leave when the hold ends.
+/// `LARP_PRELOAD_THREADS` (or `LARP_PRELOAD_CPU`) sets one count for both:
+/// `low`, `medium`, `high`, `max` or a number; where neither variable names
+/// a count, the settings file's `preload_threads` ([`resolve_asked_workers`])
+/// does, and where that asks for none the counts above stand.
 /// On AMD the default is capped at 8: the driver's compiler (amdxc64)
-/// crashes under parallel load (larp #208). The named levels of
-/// `LARP_PRELOAD_THREADS` (or `LARP_PRELOAD_CPU`) — `low`, `medium`,
-/// `high`, `max` — are capped there too: the shipped launchers set `high`
-/// for every vendor, which on a 16-thread Ryzen is 12 compiles at once,
-/// the load the cap is for. A number still wins as written.
+/// crashes under parallel load (larp #208). The named levels are capped
+/// there too: the shipped launchers set `high` for every vendor, which on
+/// a 16-thread Ryzen is 12 compiles at once, the load the cap is for. A
+/// number still wins as written.
 fn worker_count() -> (usize, usize) {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
     let ram_gib = total_ram_gib();
@@ -3013,7 +3169,7 @@ fn worker_count() -> (usize, usize) {
     let env_val = std::env::var("LARP_PRELOAD_THREADS")
         .or_else(|_| std::env::var("LARP_PRELOAD_CPU"))
         .ok();
-    let asked = asked_workers(env_val.as_deref(), logical);
+    let asked = resolve_asked_workers(env_val.as_deref(), configured_preload_threads(), logical);
     let (mut workers, mut while_held) = match asked {
         Some(Asked { workers, .. }) => (workers, workers),
         None => (default, hold_workers_for(logical, ram_gib)),
@@ -3025,7 +3181,7 @@ fn worker_count() -> (usize, usize) {
             workers,
             while_held,
             logical,
-            "host pipeline workers: AMD capped at 8 (amdxc64 compiler crashes, larp #208; a number in LARP_PRELOAD_THREADS wins)"
+            "host pipeline workers: AMD capped at 8 (amdxc64 compiler crashes, larp #208; a number in LARP_PRELOAD_THREADS or preload_threads wins)"
         );
     }
     tracing::info!(workers, while_held, logical, ram_gib = ?ram_gib, "host pipeline workers: started");
@@ -3035,7 +3191,7 @@ fn worker_count() -> (usize, usize) {
 /// The most pipeline workers on an AMD host unless a number is asked for ([`worker_count`]).
 const AMD_WORKER_CAP: usize = 8;
 
-/// A worker count `LARP_PRELOAD_THREADS` asks for.
+/// A worker count `LARP_PRELOAD_THREADS` or the settings file's `preload_threads` asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Asked {
     workers: usize,
@@ -3044,8 +3200,10 @@ struct Asked {
     named: bool,
 }
 
-/// What `LARP_PRELOAD_THREADS` (`value`) asks for on a PC of `logical` processors; `None`
-/// when unset or unreadable (the default count).
+/// What one asked-for value (`LARP_PRELOAD_THREADS`, or the settings file's
+/// `preload_threads`) names on a PC of `logical` processors: `low`, `medium`,
+/// `high`, `max` scale with them, a number is clamped to 1–32; `None` when
+/// unset or unreadable, `default` included (the default count).
 fn asked_workers(value: Option<&str>, logical: usize) -> Option<Asked> {
     let named = |workers| Some(Asked { workers, named: true });
     match value.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
@@ -4235,6 +4393,73 @@ mod tests {
     }
 
     #[test]
+    fn warm_kind_separates_reuse_from_a_cold_rebuild() {
+        // Nothing compiled and nothing loaded: either a cold rebuild with
+        // nothing done yet, or a fully manifest-warm start.
+        assert_eq!(warm_kind(0, 0, 0), WarmKind::ColdRebuild);
+        assert_eq!(warm_kind(0, 88_000, 0), WarmKind::ManifestSkip);
+        assert_eq!(warm_kind(0, 1, 0), WarmKind::ManifestSkip);
+        assert_eq!(warm_kind(5, 88_000, 0), WarmKind::WarmReuse);
+        assert_eq!(warm_kind(0, 0, 88_000), WarmKind::ColdRebuild);
+        assert_eq!(warm_kind(0, 2, 88_000), WarmKind::ColdRebuild);
+        // A quarter of all completed pipelines (loaded + compiled) is warm;
+        // one in five is not, even though it is one load per four compiles.
+        assert_eq!(warm_kind(1, 0, 3), WarmKind::WarmReuse);
+        assert_eq!(warm_kind(1, 0, 4), WarmKind::ColdRebuild);
+        assert_eq!(warm_kind(1, 0, 5), WarmKind::ColdRebuild);
+        assert_eq!(warm_kind(88_000, 0, 0), WarmKind::WarmReuse);
+        assert_eq!(warm_kind(88_000, 0, 4_000), WarmKind::WarmReuse);
+        assert_eq!(warm_kind(u64::MAX, 0, 0), WarmKind::WarmReuse);
+        assert_eq!(warm_kind(u64::MAX, u64::MAX, u64::MAX), WarmKind::WarmReuse);
+    }
+
+    #[test]
+    fn warm_report_keeps_loads_separate_from_skipped_entries() {
+        // Successful blob loads with few compiles are warm reuse.
+        let warm = WarmReport::new(880, 1, 20);
+        assert_eq!((warm.loaded, warm.skipped, warm.compiled), (880, 1, 20));
+        assert_eq!(warm.kind, WarmKind::WarmReuse);
+        assert_eq!(
+            warm.message(),
+            "pipelines: warm start reusing 880 blobs, 20 made without (warm reuse); 1 already on disk and skipped"
+        );
+
+        // Many entries on disk, nothing made and nothing loaded: the best
+        // possible warm start, not the cold rebuild this line exists to flag.
+        let skipped_only = WarmReport::new(0, 88_000, 0);
+        assert_eq!(skipped_only.kind, WarmKind::ManifestSkip);
+        assert_eq!(
+            skipped_only.message(),
+            "pipelines: warm start reusing 0 blobs, 0 made without (manifest skip); 88000 already on disk and skipped"
+        );
+
+        // No loads and many compiles is a cold rebuild.
+        let cold = WarmReport::new(0, 2, 88_000);
+        assert_eq!((cold.loaded, cold.skipped, cold.compiled), (0, 2, 88_000));
+        assert_eq!(cold.kind, WarmKind::ColdRebuild);
+        assert_eq!(
+            cold.message(),
+            "pipelines: warm start reusing 0 blobs, 88000 made without (cold rebuild); 2 already on disk and skipped"
+        );
+    }
+
+    #[test]
+    fn warm_start_waits_for_the_listed_scan_before_any_verdict() {
+        // `made` can be nonzero before `listed()` publishes its queue, and
+        // the 30 s due branch must not classify those partial counters.
+        assert!(!should_say_warm_start(true, 10, false, true, false, false));
+        assert!(!should_say_warm_start(true, 10, false, false, true, false));
+        // Once the list is published, the first drain or the 30 s tick says it.
+        assert!(should_say_warm_start(true, 10, true, true, false, false));
+        assert!(should_say_warm_start(true, 10, true, false, true, false));
+        // Only once at the first drain, and never without work or the hold.
+        assert!(!should_say_warm_start(true, 10, true, false, true, true));
+        assert!(!should_say_warm_start(true, 10, true, false, false, false));
+        assert!(!should_say_warm_start(false, 10, true, true, false, false));
+        assert!(!should_say_warm_start(true, 0, true, true, true, false));
+    }
+
+    #[test]
     fn a_warmed_pipeline_is_queued_again_only_for_the_world_load() {
         assert!(!queue_skips_warmed(false, false));
         assert!(!queue_skips_warmed(false, true));
@@ -4257,6 +4482,33 @@ mod tests {
         // Past the time limit: closed.
         assert!(in_world_load(true, false, false, ended, ended + WORLD_LOAD_WINDOW_MS - 1));
         assert!(!in_world_load(true, false, false, ended, ended + WORLD_LOAD_WINDOW_MS));
+    }
+
+    #[test]
+    fn asked_workers_names_the_modes_and_clamps_a_number() {
+        let n = |a: Option<Asked>| a.map(|a| a.workers);
+        assert_eq!(n(asked_workers(Some("low"), 16)), Some(4));
+        assert_eq!(n(asked_workers(Some(" LOW "), 16)), Some(4));
+        assert_eq!(n(asked_workers(Some("medium"), 16)), Some(8));
+        assert_eq!(n(asked_workers(Some("med"), 16)), Some(8));
+        assert_eq!(n(asked_workers(Some("high"), 16)), Some(12));
+        assert_eq!(n(asked_workers(Some("max"), 16)), Some(16));
+        assert_eq!(n(asked_workers(Some("full"), 16)), Some(16));
+        assert_eq!(n(asked_workers(Some("3"), 16)), Some(3));
+        assert_eq!(n(asked_workers(Some("0"), 16)), Some(1));
+        assert_eq!(n(asked_workers(Some("99"), 16)), Some(32));
+        assert_eq!(n(asked_workers(Some("default"), 16)), None);
+        assert_eq!(n(asked_workers(Some("garbage"), 16)), None);
+        assert_eq!(n(asked_workers(None, 16)), None);
+    }
+
+    #[test]
+    fn the_environment_wins_over_the_settings_file_asked_workers() {
+        let n = |a: Option<Asked>| a.map(|a| a.workers);
+        assert_eq!(n(resolve_asked_workers(Some("low"), Some("max"), 16)), Some(4));
+        assert_eq!(n(resolve_asked_workers(Some("garbage"), Some("low"), 16)), Some(4));
+        assert_eq!(n(resolve_asked_workers(None, Some("3"), 16)), Some(3));
+        assert_eq!(n(resolve_asked_workers(None, None, 16)), None);
     }
 
     #[test]

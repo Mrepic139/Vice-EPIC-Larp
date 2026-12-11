@@ -51,6 +51,7 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
@@ -180,16 +181,30 @@ struct Pool {
     heaps: Vec<Option<Heap>>,
     /// Said once: no more heaps of this kind can be made.
     refused: bool,
+    /// Out of memory at the last try: no heap of this kind is made before
+    /// then (its buffers are committed meanwhile), and the next made clears
+    /// it (upstream #4620: a transient shortage no longer commits the kind
+    /// for the rest of the run).
+    paused_until: Option<Instant>,
+}
+
+/// Give memory pressure time to ease before another 128 MiB heap is asked
+/// for.
+const HEAP_RETRY_DELAY: Duration = Duration::from_secs(1);
+
+impl Pool {
+    /// No heap of this kind is to be made now: refused for good, or paused
+    /// by a shortage until a moment not yet come (the clock is read only
+    /// then).
+    fn blocked(&self, now: impl FnOnce() -> Instant) -> bool {
+        self.refused || self.paused_until.is_some_and(|until| now() < until)
+    }
 }
 // SAFETY: D3D12 heaps are free-threaded.
 unsafe impl Send for Pool {}
 
-static POOLS: Mutex<[Pool; 4]> = Mutex::new([
-    Pool { heaps: Vec::new(), refused: false },
-    Pool { heaps: Vec::new(), refused: false },
-    Pool { heaps: Vec::new(), refused: false },
-    Pool { heaps: Vec::new(), refused: false },
-]);
+static POOLS: Mutex<[Pool; 4]> =
+    Mutex::new([const { Pool { heaps: Vec::new(), refused: false, paused_until: None } }; 4]);
 
 /// Buffers placed, buffers given back, pieces lost (a buffer that took no
 /// private data), heaps released.
@@ -222,10 +237,14 @@ fn create(device: &ID3D12Device, kind: Kind, latch: bool) -> Option<ID3D12Heap> 
     let mut heap: Option<ID3D12Heap> = None;
     // SAFETY: plain creation.
     let made = unsafe { device.CreateHeap(&desc, &mut heap) };
-    let Some(heap) = made.ok().and(heap) else {
-        refuse(&mut pools()[kind as usize], kind, latch);
+    let Some(heap) = made.as_ref().ok().and(heap) else {
+        let out_of_memory = made.as_ref().err().is_some_and(|e| e.code().0 == crate::object::E_OUTOFMEMORY);
+        refuse(&mut pools()[kind as usize], kind, latch, out_of_memory, Instant::now());
         return None;
     };
+    if latch && pools()[kind as usize].paused_until.take().is_some() {
+        tracing::info!(kind = kind as usize, "heaps for placed buffers are made again after a memory shortage");
+    }
     crate::made::at("heap of placed buffers", HEAP);
     crate::hostmem::heap_of_pieces(kind.place(), HEAP);
     crate::residency::set_heap(
@@ -238,9 +257,21 @@ fn create(device: &ID3D12Device, kind: Kind, latch: bool) -> Option<ID3D12Heap> 
 }
 
 /// A heap of `kind` the host refused to make: with `latch`, the kind is committed from then on
-/// (said once); without, said once and nothing else.
-fn refuse(pool: &mut Pool, kind: Kind, latch: bool) {
-    if latch {
+/// (said once), or for [`HEAP_RETRY_DELAY`] where the refusal was `out_of_memory` (said once a
+/// shortage); without, said once and nothing else.
+fn refuse(pool: &mut Pool, kind: Kind, latch: bool, out_of_memory: bool, now: Instant) {
+    if latch && out_of_memory {
+        let first = pool.paused_until.is_none();
+        pool.paused_until = Some(now + HEAP_RETRY_DELAY);
+        if first {
+            tracing::warn!(
+                kind = kind as usize,
+                pause = ?HEAP_RETRY_DELAY,
+                "out of memory making a heap for placed buffers: buffers of this kind are committed until one \
+                 can be made again"
+            );
+        }
+    } else if latch {
         if !pool.refused {
             pool.refused = true;
             tracing::warn!(kind = kind as usize, "no heap for placed buffers: buffers of this kind are committed from now on");
@@ -289,7 +320,7 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64, may_make: bool) -> Option<(
             reserve_ahead(kind, pool);
             return Some(found);
         }
-        if pool.refused || !may_make {
+        if !may_make || pool.blocked(Instant::now) {
             return None;
         }
     }
@@ -338,7 +369,7 @@ fn has_room(pool: &Pool) -> bool {
 /// finds it (`take` would make it, 16 to 74 ms, in the title's or a storage thread). The caller
 /// holds `POOLS`; asking takes no lock.
 fn reserve_ahead(kind: Kind, pool: &Pool) {
-    if kind != Kind::Upload || !crate::perf_flags::upload_ahead() || pool.refused || has_room(pool) {
+    if kind != Kind::Upload || !crate::perf_flags::upload_ahead() || pool.blocked(Instant::now) || has_room(pool) {
         return;
     }
     if pool.heaps.iter().flatten().count() < AHEAD_MOST {
@@ -367,7 +398,7 @@ pub(crate) fn make_upload_ahead() -> crate::ahead::Step {
         let pool = &pools[Kind::Upload as usize];
         if has_room(pool) {
             UploadNeed::Room
-        } else if pool.refused || pool.heaps.iter().flatten().count() >= AHEAD_MOST {
+        } else if pool.blocked(Instant::now) || pool.heaps.iter().flatten().count() >= AHEAD_MOST {
             UploadNeed::None
         } else {
             UploadNeed::Make
@@ -907,11 +938,32 @@ mod tests {
     /// A heap made ahead that fails does not stop placed buffers of its kind; a take's does.
     #[test]
     fn only_a_latching_refusal_commits_the_kind() {
+        let now = Instant::now();
         let mut pool = Pool::default();
-        refuse(&mut pool, Kind::Upload, false);
+        refuse(&mut pool, Kind::Upload, false, false, now);
+        refuse(&mut pool, Kind::Upload, false, true, now);
+        assert!(!pool.refused && !pool.blocked(|| now));
+        refuse(&mut pool, Kind::Upload, true, false, now);
+        assert!(pool.refused && pool.blocked(|| now + HEAP_RETRY_DELAY * 10));
+    }
+
+    /// Out of memory pauses the kind for a while, not for the run.
+    #[test]
+    fn a_shortage_pauses_the_kind_then_lets_it_try_again() {
+        let now = Instant::now();
+        let mut pool = Pool::default();
+        refuse(&mut pool, Kind::Card, true, true, now);
         assert!(!pool.refused);
-        refuse(&mut pool, Kind::Upload, true);
-        assert!(pool.refused);
+        assert!(pool.blocked(|| now));
+        assert!(pool.blocked(|| now + HEAP_RETRY_DELAY - Duration::from_millis(1)));
+        assert!(!pool.blocked(|| now + HEAP_RETRY_DELAY));
+        // A second shortage at the retry moves the pause on.
+        let retry = now + HEAP_RETRY_DELAY;
+        refuse(&mut pool, Kind::Card, true, true, retry);
+        assert!(pool.blocked(|| retry + HEAP_RETRY_DELAY - Duration::from_millis(1)));
+        // Another refusal commits the kind for good.
+        refuse(&mut pool, Kind::Card, true, false, retry);
+        assert!(pool.refused && pool.blocked(|| retry + HEAP_RETRY_DELAY * 10));
     }
 
     /// The slots count the heaps being released as well as those waiting.
