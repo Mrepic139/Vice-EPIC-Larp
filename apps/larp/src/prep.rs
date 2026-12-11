@@ -22,7 +22,7 @@ use larp_core::prep::{self as protocol, Stage, Stamp};
 use larp_gpu::pipeline::prep;
 
 /// `larp prep`'s exit code when it was cancelled.
-pub const CANCELLED: i32 = 3;
+pub const CANCELLED: i32 = protocol::CANCELLED_EXIT;
 
 /// How long a finished prep waits for the blobs' writer, and a cancelled one.
 const FLUSH_LIMIT: Duration = Duration::from_secs(600);
@@ -78,6 +78,9 @@ pub fn run(exe: &Path, options: Options) -> Result<()> {
         return Ok(());
     }
     let began = Instant::now();
+    // A file that fails to be written from here on (a full disk) is not on
+    // disk for the start: no stamp then.
+    let failures_before = prep::write_failures();
     let threads = prep::threads();
     say(&format!("note threads={threads}"));
     let mut summary: Vec<(String, u64)> = Vec::new();
@@ -85,6 +88,10 @@ pub fn run(exe: &Path, options: Options) -> Result<()> {
     let mut complete = !options.translations_only;
 
     let plan = prep::plan().context("reading the list of earlier runs")?;
+    // Before the first run there is no list: the translations are made, the
+    // pipelines are not, and the cache is not ready (no stamp).
+    let listed = plan.is_some();
+    complete &= listed;
     let translated = match &plan {
         Some(plan) => {
             say(&format!(
@@ -108,6 +115,7 @@ pub fn run(exe: &Path, options: Options) -> Result<()> {
     summary.push(("translations".into(), translated.ready));
     summary.push(("translated".into(), translated.made));
     summary.push(("failed".into(), translated.failed));
+    summary.push(("not_written".into(), translated.not_written));
     if translated.failed > 0 {
         say(&format!(
             "note {} shaders do not translate; a start drops their draws as it would without a prep",
@@ -116,6 +124,14 @@ pub fn run(exe: &Path, options: Options) -> Result<()> {
     }
     if translated.cancelled || cancel.load(Ordering::Relaxed) {
         return cancelled();
+    }
+    if translated.not_written > 0 {
+        complete = false;
+        left.push(format!(
+            "{} translations were made but could not be written to the cache (is its disk full?); a start makes \
+             them again",
+            translated.not_written
+        ));
     }
 
     let mut pipelines_made = 0;
@@ -173,6 +189,20 @@ pub fn run(exe: &Path, options: Options) -> Result<()> {
         }
         _ => {}
     }
+    // The writer empties its queue whether a write went or failed: what
+    // failed is counted apart.
+    let write_failed = prep::write_failures().saturating_sub(failures_before);
+    summary.push(("write_failed".into(), write_failed));
+    if write_failed > 0 {
+        complete = false;
+        left.push(format!(
+            "{write_failed} pipeline files could not be written to the cache (is its disk full?); a start makes \
+             those pipelines again"
+        ));
+    }
+    if !listed && !options.translations_only {
+        say("note translations done; the pipelines come after the first start, which lists them");
+    }
     for line in &left {
         say(&format!("left {line}"));
     }
@@ -187,6 +217,7 @@ pub fn run(exe: &Path, options: Options) -> Result<()> {
             .with_context(|| format!("writing {}", cfg.cache_dir.join(protocol::STAMP_FILE).display()))?;
     }
     summary.push(("seconds".into(), began.elapsed().as_secs()));
+    summary.push(("listed".into(), u64::from(listed)));
     summary.push(("stamped".into(), u64::from(complete)));
     let pairs: Vec<String> = summary.iter().map(|(k, v)| format!("{k}={v}")).collect();
     say(&format!("done {}", pairs.join(" ")));
@@ -274,7 +305,8 @@ fn scan_game(exe: &Path, threads: usize, cancel: &AtomicBool) -> prep::Translate
     let mb = |bytes: u64| bytes >> 20;
     let total = mb(files.iter().map(|(_, len)| len).sum());
     let seen = Mutex::new(HashSet::new());
-    let [ready, failed] = [AtomicU64::new(0), AtomicU64::new(0)];
+    let [ready, failed, not_written] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+    let kept_before = prep::translations_kept();
     let mut read = 0u64;
     progress(Stage::Scan, 0, total);
     for (path, len) in &files {
@@ -299,7 +331,11 @@ fn scan_game(exe: &Path, threads: usize, cancel: &AtomicBool) -> prep::Translate
                         if !new {
                             continue;
                         }
-                        let counter = if prep::translate_container(&bytes) { &ready } else { &failed };
+                        let counter = match prep::translate_container(&bytes) {
+                            prep::Translation::Ready => &ready,
+                            prep::Translation::Failed => &failed,
+                            prep::Translation::NotWritten => &not_written,
+                        };
                         counter.fetch_add(1, Ordering::Relaxed);
                     }
                 });
@@ -309,11 +345,15 @@ fn scan_game(exe: &Path, threads: usize, cancel: &AtomicBool) -> prep::Translate
         progress(Stage::Scan, mb(read), total);
     }
     let cancelled = cancel.load(Ordering::Relaxed);
+    // Those the cache did not count were made with no cache to keep them.
+    let ready = ready.into_inner();
+    let unkept = ready.saturating_sub(prep::translations_kept().saturating_sub(kept_before));
     prep::Translated {
-        ready: ready.into_inner(),
+        ready: ready - unkept,
         // Made or found: the counts of the cache tell them apart in the log.
         made: 0,
         failed: failed.into_inner(),
+        not_written: not_written.into_inner() + unkept,
         cancelled,
     }
 }

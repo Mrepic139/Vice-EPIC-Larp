@@ -356,6 +356,23 @@ mod tests {
         assert!(!flights().lock().unwrap().contains_key(&path));
     }
 
+    /// `larp prep` tells a program the translator does not take from an
+    /// entry the cache could not write by this: the converter is named
+    /// before its own error only.
+    #[test]
+    fn a_converter_error_names_the_converter_and_a_write_error_does_not() {
+        let dir = TestDir::new();
+        let refused = TestConverter(|_: &[u8]| anyhow::bail!("not a program"));
+        let e = dir.0.get_or_convert(&refused, b"refused").unwrap_err();
+        assert!(format!("{e:#}").starts_with("converter test.cache v1: "), "{e:#}");
+        // A file where the entry's folder goes: the entry cannot be written.
+        let fine = TestConverter(|input: &[u8]| Ok(input.to_vec()));
+        let path = dir.0.path_for(&CacheKey::new(&fine, b"unwritable"));
+        std::fs::write(path.parent().unwrap(), b"in the way").unwrap();
+        let e = dir.0.get_or_convert(&fine, b"unwritable").unwrap_err();
+        assert!(!format!("{e:#}").starts_with("converter "), "{e:#}");
+    }
+
     #[test]
     fn zero_length_entry_is_reconverted() {
         let dir = TestDir::new();

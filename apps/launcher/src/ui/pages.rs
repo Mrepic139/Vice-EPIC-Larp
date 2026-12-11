@@ -1433,6 +1433,8 @@ impl App {
                 ui.horizontal(|ui| {
                     if danger_button(ui, "Delete the cache").clicked() {
                         self.confirm_clear = false;
+                        // Its stamp goes with it: the Shaders card checks again.
+                        self.prepcard.cache_changed();
                         let cache = paths.cache();
                         self.tool
                             .spawn("Clear cache", wake.clone(), move || {

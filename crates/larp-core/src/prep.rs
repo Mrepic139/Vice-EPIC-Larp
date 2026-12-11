@@ -17,6 +17,11 @@ const STAMP_HEAD: &str = "larp prep stamp 1";
 /// Every line `larp prep` prints for the launcher starts with this.
 pub const PREFIX: &str = "prep: ";
 
+/// `larp prep`'s exit code when it was cancelled. Not 3, which is also what
+/// an abort ends a process with on Windows, nor 1 or 2 (an error, a wrong
+/// argument).
+pub const CANCELLED_EXIT: i32 = 75;
+
 /// What a prepared cache is for. Two identities that differ in any part
 /// mean the cache needs preparing again.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -580,6 +585,14 @@ mod tests {
         let Some(Line::Done(pairs)) = parse_line("prep: done translations=40 failed=2 seconds=31") else { panic!() };
         assert_eq!(value(&pairs, "failed"), Some("2"));
         assert_eq!(value(&pairs, "missing"), None);
+    }
+
+    #[test]
+    fn a_cancel_ends_with_a_code_of_its_own() {
+        // 0 done, 1 an error, 2 a wrong argument, 3 an abort on Windows, 78 an unsupported card.
+        for other in [0, 1, 2, 3, 78] {
+            assert_ne!(CANCELLED_EXIT, other);
+        }
     }
 
     #[test]

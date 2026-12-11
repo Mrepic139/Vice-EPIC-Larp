@@ -299,14 +299,30 @@ pub(crate) fn save_created() {
         Some(Ok((new, listed))) if new > 0 => {
             tracing::debug!(new, listed, "pipeline creations: listed for the next start")
         }
-        Some(Err(e)) => tracing::warn!(error = %e, "pipeline creations: the list for the next start is not saved"),
+        Some(Err(e)) => {
+            SAVE_FAILED.fetch_add(1, Relaxed);
+            tracing::warn!(error = %e, "pipeline creations: the list for the next start is not saved")
+        }
         _ => {}
     }
     match super::manifest::flush() {
         Some(Ok(entries)) => tracing::debug!(entries, "pipeline warm manifest: saved for the next start"),
-        Some(Err(e)) => tracing::warn!(error = %e, "pipeline warm manifest: not saved"),
+        Some(Err(e)) => {
+            SAVE_FAILED.fetch_add(1, Relaxed);
+            tracing::warn!(error = %e, "pipeline warm manifest: not saved")
+        }
         None => {}
     }
+}
+
+/// Saves of the list or of the warm manifest that failed, since the start.
+static SAVE_FAILED: AtomicU64 = AtomicU64::new(0);
+
+/// Entries the writer failed to write and saves of the list or the warm
+/// manifest that failed, since the start (`larp prep` stamps nothing when
+/// this grew while it ran).
+pub(crate) fn write_failures() -> u64 {
+    COUNTS.write_failed.load(Relaxed) + SAVE_FAILED.load(Relaxed)
 }
 
 /// The option of vkd3d-proton's `VKD3D_CONFIG` that has it keep compiled

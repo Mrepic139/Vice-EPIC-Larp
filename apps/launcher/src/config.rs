@@ -195,6 +195,13 @@ pub struct Settings {
     /// GG Extras offers to put you back where you left off
     /// (`crate::quickresume`). Off by default.
     pub offer_resume: bool,
+    /// The cache identity (`crate::prep::identity_key`) whose last prep
+    /// failed or left the cache unprepared, and why (empty: none). Play
+    /// does not prepare it again by itself (on AMD a prep that crashes the
+    /// driver's compiler twice leaves those pipelines out for good); a new
+    /// build or driver, or Prepare, does.
+    pub prep_failed: String,
+    pub prep_failed_why: String,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -267,6 +274,8 @@ impl Default for Settings {
             prep_low_priority: true,
             phone_map: false,
             offer_resume: false,
+            prep_failed: String::new(),
+            prep_failed_why: String::new(),
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -295,6 +304,11 @@ fn parse_flag(v: &str) -> Option<bool> {
         "0" | "off" | "false" | "no" => Some(false),
         _ => None,
     }
+}
+
+/// `text` on one line, as a value of `launcher.ini` must be.
+fn one_line(text: &str) -> String {
+    text.split(['\r', '\n']).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// `x,y,width,height`, with a size a window could have.
@@ -383,6 +397,8 @@ impl Settings {
                 "prep_low_priority" => toggle(&mut s.prep_low_priority),
                 "phone_map" => toggle(&mut s.phone_map),
                 "offer_resume" => toggle(&mut s.offer_resume),
+                "prep_failed" => s.prep_failed = value.to_owned(),
+                "prep_failed_why" => s.prep_failed_why = value.to_owned(),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -477,6 +493,10 @@ impl Settings {
         put("prep_low_priority", flag(self.prep_low_priority));
         put("phone_map", flag(self.phone_map));
         put("offer_resume", flag(self.offer_resume));
+        if !self.prep_failed.is_empty() {
+            put("prep_failed", &self.prep_failed);
+            put("prep_failed_why", &one_line(&self.prep_failed_why));
+        }
         for line in self
             .extra_env
             .lines()
