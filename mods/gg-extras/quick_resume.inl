@@ -8,7 +8,8 @@
 // ends after five minutes. The game gives a plugin no way to tell a mission from free roam: answer No during one.
 //
 // Yes lands you there the way every GG Extras teleport lands, sets the time and the weather (the weather the cycle's
-// way, so it carries on changing), and, on foot, asks ViceHook for a vehicle of the same model. Paint is not kept: the
+// way, so it carries on changing; only one of the weathers GG Extras knows, kWeathers: any other hash in the file
+// leaves the weather as it is), and, on foot, asks ViceHook for a vehicle of the same model. Paint is not kept: the
 // game has no colour getter a plugin can use. No save file is read or written.
 namespace resume {
 enum State { kUnread, kNothing, kWaiting, kOffered, kDone };
