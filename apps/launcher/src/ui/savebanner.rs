@@ -476,7 +476,7 @@ impl App {
                     icon_line(
                         ui,
                         Icon::Info,
-                        "Nothing was deleted, and the place the saves were found was not changed.",
+                        "The place the saves were found was not changed.",
                         SOFT,
                     );
                     buttons(ui, &mut |ui| {

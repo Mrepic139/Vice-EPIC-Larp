@@ -704,6 +704,35 @@ impl BroughtIn {
         s
     }
 
+    /// The error for a copy that stopped at `at`: what it had written by then
+    /// (files in `saves` written over are in the backup), and where that is.
+    fn stopped(&self, at: &Path, e: &io::Error) -> io::Error {
+        let written = self.save_files + self.other_files;
+        let mut s = format!("{e} (at {})", at.display());
+        if written == 0 {
+            s.push_str(". Nothing in this folder was changed.");
+        } else {
+            s.push_str(&format!(
+                ". {} file{} had been copied in before it stopped, so this folder now holds some of the saves found and some of its own.",
+                fmt::count(written),
+                if written == 1 { "" } else { "s" }
+            ));
+            if !self.backup.folders.is_empty() {
+                let folders: Vec<String> = self
+                    .backup
+                    .folders
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect();
+                s.push_str(&format!(
+                    " Your saves from before are backed up in {}: copy them back into saves to undo it.",
+                    folders.join(", ")
+                ));
+            }
+        }
+        io::Error::new(e.kind(), s)
+    }
+
     /// For a toast.
     pub fn short(&self) -> String {
         let backed = if self.backup.folders.is_empty() {
@@ -723,12 +752,18 @@ impl BroughtIn {
 /// the set copied in (not its `save-backups`), each file whole. Files in
 /// `saves` are written over (they are in the backup); a title's other files
 /// (its `settings.ini`, `storage`) only when that title has no saves here,
-/// as when moving in. Nothing is deleted, and `set` is only read.
+/// as when moving in. Nothing is deleted, and `set` is only read. A failed
+/// backup copies nothing; a copy that stops partway says what it had written.
 pub fn bring_in(set: &SaveSet, data: &Path, stamp: &str) -> io::Result<BroughtIn> {
     if same_place(&set.data, data) {
         return Err(io::Error::other("these are this folder's own saves"));
     }
-    let backup = saves::backup(data, stamp, usize::MAX)?;
+    let backup = saves::backup(data, stamp, usize::MAX).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("{e}: the backup of this folder's saves did not finish, so nothing was copied"),
+        )
+    })?;
     let with_saves: Vec<String> = saves::titles_with_saves(data)
         .into_iter()
         .map(|(id, _)| id.to_uppercase())
@@ -755,7 +790,10 @@ pub fn bring_in(set: &SaveSet, data: &Path, stamp: &str) -> io::Result<BroughtIn
                 done.kept += 1;
                 continue;
             }
-            let n = crate::migrate::copy_whole(&from.join(&rel), &dest)?;
+            let n = match crate::migrate::copy_whole(&from.join(&rel), &dest) {
+                Ok(n) => n,
+                Err(e) => return Err(done.stopped(&dest, &e)),
+            };
             if in_saves {
                 done.save_files += 1;
                 done.bytes += n;
@@ -1882,5 +1920,52 @@ mod tests {
         // As when moving in: a first start's settings give way.
         assert_eq!(read(&data.join(T).join("settings.ini")), "found settings");
         assert_eq!(read(&data.join(T).join("saves").join("slot0.sav")), "found");
+    }
+
+    #[test]
+    fn a_copy_that_stops_says_what_it_wrote_and_where_the_backup_is() {
+        let t = Temp::new("stops");
+        let (src, data) = (t.0.join("Old").join("data"), t.0.join("Larp").join("data"));
+        put(&src.join("1A2B3C4D").join("saves").join("a.sav"), "other game");
+        put(&src.join(T).join("saves").join("slot0.sav"), "found");
+        // A folder where the found slot0.sav goes: its copy cannot land.
+        put(
+            &data.join(T).join("saves").join("slot0.sav").join("x"),
+            "in the way",
+        );
+        let title = |id: &str| Title {
+            id: id.into(),
+            files: 1,
+            bytes: 5,
+            newest: 0,
+        };
+        let backup = data.join(T).join("save-backups");
+
+        // Stopped at the first file: nothing written, and it says so.
+        let set = SaveSet {
+            data: src.clone(),
+            titles: vec![title(T)],
+        };
+        let e = bring_in(&set, &data, "20261210-101500").unwrap_err().to_string();
+        assert!(
+            e.contains("slot0.sav") && e.contains("Nothing in this folder was changed"),
+            "{e}"
+        );
+
+        // Stopped after one file: says how many, and where the backup is.
+        let set = SaveSet {
+            data: src.clone(),
+            titles: vec![title("1A2B3C4D"), title(T)],
+        };
+        let e = bring_in(&set, &data, "20261210-101600").unwrap_err().to_string();
+        let taken = backup.join("20261210-101600");
+        assert!(
+            e.contains("1 file had been copied") && e.contains(&taken.display().to_string()),
+            "{e}"
+        );
+        assert_eq!(read(&taken.join("slot0.sav").join("x")), "in the way");
+        assert_eq!(read(&data.join("1A2B3C4D").join("saves").join("a.sav")), "other game");
+        // No half-copied file is left beside the one in the way.
+        assert!(!data.join(T).join("saves").join("slot0.sav.moving").exists());
     }
 }
