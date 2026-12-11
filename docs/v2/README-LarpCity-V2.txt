@@ -107,6 +107,17 @@ Also new:
   on a controller (pad input counts as activity), a freed address that
   is not one of V2's blocks is left alone, and a lost-card report names
   the command lists that were in flight.
+- First start sets itself up: a "Getting ready" card at the top of the
+  Play page runs the steps that used to be separate, and shows each one
+  live: finds the game on your drives, finds your saves, picks settings
+  for your card (only if you haven't picked any: FSR on Radeon, Quality
+  or Balanced by video memory, a frame cap your display can show) and
+  fetches the missing Direct3D 12 runtime and AMD FSR files (the same
+  SHA-256-pinned downloads as the Ready check, one try each; "Try again"
+  if your connection drops). Then it says "Ready" with how long it took,
+  and a Play button. It shows until the first game started from the
+  launcher; "Hide" puts it away. Settings it picked are on the Graphics
+  page like any other.
 - Mod profiles (Play -> Mods): one click switches between Vanilla (every
   mod and the GG Engine menu off), Chaos (every mod on), Cinematic
   (Kerosene and GG Extras for photo mode, other mods off, upscaler at

@@ -34,7 +34,7 @@ enum Act {
 
 impl App {
     /// The data folder `larp.exe` will use (`crate::saves::data_dir`).
-    fn saves_data_dir(&self) -> PathBuf {
+    pub(super) fn saves_data_dir(&self) -> PathBuf {
         crate::saves::data_dir(&self.settings.environment(&self.paths), &self.paths)
     }
 

@@ -5,6 +5,7 @@
 //! with the game's state and the Play button.
 
 mod anim;
+mod firstrun;
 mod pages;
 mod profiles;
 mod runspage;
@@ -131,6 +132,8 @@ pub struct App {
     /// Mod profiles (`crate::profiles`) and their row on the Mods card.
     profiles: crate::profiles::Store,
     profiles_view: profiles::ProfilesView,
+    /// The first start's "Getting ready" card (`firstrun`).
+    firstrun: firstrun::FirstRunView,
 }
 
 struct Moving {
@@ -224,6 +227,7 @@ impl App {
             timeline: timeline::TimelineView::default(),
             profiles,
             profiles_view: profiles::ProfilesView::default(),
+            firstrun: firstrun::FirstRunView::default(),
         };
         #[cfg(feature = "preview")]
         if let Some(phase) = preview::phase() {
@@ -755,7 +759,15 @@ impl App {
     }
 
     fn apply_recommended(&mut self, ctx: &egui::Context) {
-        let Some(card) = &self.card else { return };
+        if self.pick_recommended() {
+            self.toast(ctx, Icon::Spark, ACCENT_2, "Recommended settings applied");
+        }
+    }
+
+    /// The settings for the card: the console by its memory, its upscaler,
+    /// a frame cap that fits the display. False when the card is not known.
+    fn pick_recommended(&mut self) -> bool {
+        let Some(card) = &self.card else { return false };
         let s = &mut self.settings;
         s.console = String::new();
         s.upscaler = card.recommended_upscaler().into();
@@ -771,7 +783,7 @@ impl App {
         };
         s.compile_threads = "high".into();
         s.display_mode = "borderless".into();
-        self.toast(ctx, Icon::Spark, ACCENT_2, "Recommended settings applied");
+        true
     }
 
     /// The window's place and size this frame, kept for the next start.
@@ -803,6 +815,7 @@ impl eframe::App for App {
         self.follow_tool(&ctx);
         self.poll_detect(&ctx);
         self.poll_saves(&ctx);
+        self.poll_firstrun(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         // The game writes to the launcher's pipes: closing the launcher under

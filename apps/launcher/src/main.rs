@@ -11,6 +11,7 @@ mod advice;
 mod cardtimes;
 mod config;
 mod detect;
+mod firstrun;
 mod fmt;
 mod modman;
 mod gpu;

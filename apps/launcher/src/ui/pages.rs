@@ -349,6 +349,7 @@ impl App {
         self.savefind_banner(ui);
         self.ended_notice(ui);
         self.hero(ui);
+        self.firstrun_card(ui);
         self.last_run_strip(ui);
         self.stats_row(ui);
 
@@ -771,18 +772,24 @@ impl App {
             },
         );
         if let Some(f) = fetch {
-            let env = self.settings.environment(&self.paths);
-            let to = match f {
-                ready::Fetch::Agility => ready::agility_dir(&self.paths.larp_exe),
-                ready::Fetch::Fsr => ready::upscaler_dirs(&env, &self.paths.larp_exe).0,
-                ready::Fetch::Kerosene => self.mods_folder(),
-            };
-            self.tool.spawn(
-                &format!("Get {}", f.label()),
-                self.wake.clone(),
-                move || ready::fetch(f, &to),
-            );
+            self.fetch_runtime(f);
         }
+    }
+
+    /// Downloads `f` (pinned by SHA-256) into where larp.exe looks for it,
+    /// as the tool job "Get …".
+    pub(super) fn fetch_runtime(&mut self, f: ready::Fetch) {
+        let env = self.settings.environment(&self.paths);
+        let to = match f {
+            ready::Fetch::Agility => ready::agility_dir(&self.paths.larp_exe),
+            ready::Fetch::Fsr => ready::upscaler_dirs(&env, &self.paths.larp_exe).0,
+            ready::Fetch::Kerosene => self.mods_folder(),
+        };
+        self.tool.spawn(
+            &format!("Get {}", f.label()),
+            self.wake.clone(),
+            move || ready::fetch(f, &to),
+        );
     }
 
     fn output_card(&mut self, ui: &mut egui::Ui) {
