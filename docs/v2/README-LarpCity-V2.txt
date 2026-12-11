@@ -98,6 +98,11 @@ Also new:
   over its memory budget; the input hooks read game memory through a
   checked reader; a game DLL's imports are only looked up in its own
   folder.
+- Ray tracing: a ray now stops after 4095 candidate hits instead of
+  running on far longer than on the console. On the AMD fork this hung the
+  card every time a trauma kit was picked up, and two RX 9070 XT device
+  removals had one of these shaders in flight. Only those 20 ray-tracing
+  shaders compile again on the first start; the rest of your cache stays.
 - From MiniXS: the game's screen dimming no longer starts while you play
   on a controller (pad input counts as activity), a freed address that
   is not one of V2's blocks is left alone, and a lost-card report names
