@@ -90,6 +90,21 @@ Also new:
   right after ones you have drawn, are compiled in the background, so they
   no longer hitch at their first draw. The first session after this update
   fills the driver's cache with them; later sessions start from it.
+- From the newest upstream (54 changes): a wait on the card now checks
+  every second whether the card was lost and writes a warning while it
+  waits, instead of waiting silently; mipmap trimming runs at most once a
+  game frame; the in-game panels reuse their upload buffers instead of
+  making new ones; play.log writes the memory account when the card goes
+  over its memory budget; the input hooks read game memory through a
+  checked reader; a game DLL's imports are only looked up in its own
+  folder.
+- From MiniXS: the game's screen dimming no longer starts while you play
+  on a controller (pad input counts as activity), a freed address that
+  is not one of V2's blocks is left alone, and a lost-card report names
+  the command lists that were in flight.
+- Save finder: if copying the saves in stops partway, the notice now names
+  the file it stopped at, says how many files were already copied, and
+  where your previous saves were backed up, so you can put them back.
 
 Over 60 fps
 -----------
