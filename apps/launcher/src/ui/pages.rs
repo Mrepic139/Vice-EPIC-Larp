@@ -97,6 +97,8 @@ impl App {
         let mut add_gg = false;
 
         card(ui, Icon::Spark, "Mods", |ui| {
+            self.profiles_row(ui);
+            divider(ui);
             setting(
                 ui,
                 "Mod Menu (GG Engine)",

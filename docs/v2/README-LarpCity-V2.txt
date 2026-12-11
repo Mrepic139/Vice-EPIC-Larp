@@ -107,6 +107,15 @@ Also new:
   on a controller (pad input counts as activity), a freed address that
   is not one of V2's blocks is left alone, and a lost-card report names
   the command lists that were in flight.
+- Mod profiles (Play -> Mods): one click switches between Vanilla (every
+  mod and the GG Engine menu off), Chaos (every mod on), Cinematic
+  (Kerosene and GG Extras for photo mode, other mods off, upscaler at
+  Quality) and Speedrun (mods off, intro skipped, 60 fps cap). "Save as
+  profile" keeps your own mods and settings under a name. Before a profile
+  replaces a setup no profile describes, that setup is kept as "My setup",
+  so the way back is one click. Mods are switched by their .off name, as
+  the Mod Manager does; nothing is deleted. Graphics settings a profile
+  doesn't name stay as you set them.
 - Save timeline (Tools -> Save backups): besides the backup before every
   start, the launcher now backs up your saves while you play, each time
   the game has written a new save (once the files stop changing). Every

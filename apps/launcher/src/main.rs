@@ -16,6 +16,7 @@ mod modman;
 mod gpu;
 mod migrate;
 mod motion;
+mod profiles;
 mod palette;
 mod ready;
 mod run;

@@ -6,6 +6,7 @@
 
 mod anim;
 mod pages;
+mod profiles;
 mod runspage;
 mod savebanner;
 mod theme;
@@ -127,6 +128,9 @@ pub struct App {
     savefind: crate::savefind::Finder,
     /// The save timeline on the Tools page (`timeline`).
     timeline: timeline::TimelineView,
+    /// Mod profiles (`crate::profiles`) and their row on the Mods card.
+    profiles: crate::profiles::Store,
+    profiles_view: profiles::ProfilesView,
 }
 
 struct Moving {
@@ -172,6 +176,8 @@ impl App {
         };
         #[cfg(not(feature = "preview"))]
         let page = Page::Play;
+        // After the move above, which may bring the profiles file along.
+        let profiles = crate::profiles::Store::load(&paths.root);
         let mut app = Self {
             saved: Settings {
                 game_dir: "\u{0}".into(),
@@ -216,6 +222,8 @@ impl App {
             card_times_busy: Arc::new(AtomicBool::new(false)),
             savefind: crate::savefind::Finder::default(),
             timeline: timeline::TimelineView::default(),
+            profiles,
+            profiles_view: profiles::ProfilesView::default(),
         };
         #[cfg(feature = "preview")]
         if let Some(phase) = preview::phase() {
