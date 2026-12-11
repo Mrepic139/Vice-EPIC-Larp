@@ -93,6 +93,11 @@ Also new:
 - Tested mod: Meritline by SumoNoir (MIT), story achievements in an
   overlay (Ctrl+Shift+F8). The launcher downloads its author's release DLL,
   pinned by SHA-256, into mods\ with its licence in mods\Meritline\.
+- Tested mod: nocrashcam by AzaelMew (GPL-3.0), no crash camera while in a
+  vehicle. Built from its source; in extras\mods\, copy it into mods\.
+- Tested mod: ForzaSpeedo by Suxto (GPL-3.0-or-later), a speedometer while
+  you drive. Built from its source; in extras\mods\. Its F7 (km/h or mph)
+  is also V2's first-person key.
 
 Over 60 fps
 -----------

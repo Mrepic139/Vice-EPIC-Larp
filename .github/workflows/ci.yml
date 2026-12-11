@@ -236,6 +236,23 @@ jobs:
         shell: cmd
         run: call mods\kerosene-larpcity\build.bat "%RUNNER_TEMP%\kerosene-src"
 
+      # Tested mods (apps/launcher/src/vetted.rs) the zip carries in
+      # extras\mods\: each built here, unchanged, from its own source at the
+      # commit V2 read, pinned and checked by its fetch.sh.
+      - name: Fetch and build nocrashcam (tested mod, Rust)
+        if: steps.filter.outputs.code_changed == 'true'
+        shell: bash
+        run: |
+          bash mods/nocrashcam/fetch.sh "$RUNNER_TEMP/nocrashcam-src"
+          bash mods/nocrashcam/build.sh "$RUNNER_TEMP/nocrashcam-src"
+
+      - name: Fetch and build ForzaSpeedo (tested mod, MinGW g++)
+        if: steps.filter.outputs.code_changed == 'true'
+        shell: bash
+        run: |
+          bash mods/forza-speedo/fetch.sh "$RUNNER_TEMP/forza-speedo-src"
+          bash mods/forza-speedo/build.sh "$RUNNER_TEMP/forza-speedo-src"
+
       # The game looks for the compiled replacement shaders in bin\shader-replace
       # beside larp.exe, so the artifact is a bin\ folder to drop over a Larp\
       # package, with the launcher (LarpCity.exe) for the package's root.
@@ -266,6 +283,15 @@ jobs:
           mkdir -p dist/mods/Kerosene
           cp mods/kerosene-larpcity/README.md dist/mods/Kerosene/LarpCity-fixes.txt
           cp mods/kerosene-larpcity/LICENSE-kerosene dist/mods/Kerosene/LICENSE-kerosene.txt
+          # Tested mods for the mod library to copy into mods\, each with its
+          # licence and V2's notes (source, commit, what was checked).
+          mkdir -p dist/extras/mods/nocrashcam dist/extras/mods/forza-speedo
+          cp mods/nocrashcam/build/nocrashcam.asi dist/extras/mods/
+          cp mods/nocrashcam/build/LICENSE.txt dist/extras/mods/nocrashcam/LICENSE.txt
+          cp mods/nocrashcam/README.md dist/extras/mods/nocrashcam/README.txt
+          cp mods/forza-speedo/build/forza-speedo.dll dist/extras/mods/
+          cp mods/forza-speedo/build/LICENSE.txt dist/extras/mods/forza-speedo/LICENSE.txt
+          cp mods/forza-speedo/README.md dist/extras/mods/forza-speedo/README.txt
 
       - name: Upload LarpCity V2 build
         if: steps.filter.outputs.code_changed == 'true' && github.event_name != 'pull_request'

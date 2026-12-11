@@ -104,6 +104,33 @@ pub const VETTED: &[Vetted] = &[
                  its imports and strings checked against the source; loads from mods\\ through larp's mod loader \
                  (checked by reading both, not run); not played by us.",
     },
+    Vetted {
+        repo: "AzaelMew/nocrashcam",
+        github_id: 1_489_850_350,
+        name: "nocrashcam",
+        what: "No crash camera (the slow-motion crash shot) while you are in a vehicle.",
+        commit: "cdeea37170e6c4f9da3d05d70e9c671737987cc2",
+        source: Source::ExtrasMods(&[crate::modman::NOCRASHCAM]),
+        needs: Needs::Nothing,
+        license: "GPL-3.0-only",
+        keys: "None",
+        tested: "Source read in full at cdeea37, built by V2's CI from it (Rust 1.98.1, MSVC); loads from mods\\ \
+                 through larp's mod loader, or ViceHook's when Kerosene is in (checked by reading, not run); \
+                 not played by us.",
+    },
+    Vetted {
+        repo: "Suxto/ForzaSpeedoVI",
+        github_id: 1_491_720_074,
+        name: "ForzaSpeedo",
+        what: "A round speedometer with revs, gear, throttle and brake in the corner while you drive.",
+        commit: "5dad5f97c553fb5533a54c89924911d86aa3d9a7",
+        source: Source::ExtrasMods(&[crate::modman::FORZA_SPEEDO]),
+        needs: Needs::Nothing,
+        license: "GPL-3.0-or-later",
+        keys: "F7 km/h or mph, Ctrl+F7 show or hide. F7 is also LarpCity's first-person key: both happen.",
+        tested: "Source read in full at 5dad5f9, built by V2's CI from it with MinGW g++ as its author builds it; \
+                 loads from mods\\ through larp's mod loader (checked by reading, not run); not played by us.",
+    },
 ];
 
 /// The tested entry for a GitHub repository, if V2 has checked it.
@@ -145,5 +172,33 @@ mod tests {
                 Source::Fetch(_) => {}
             }
         }
+    }
+
+    #[test]
+    fn every_extras_mod_is_built_from_the_commit_listed_and_shipped_with_its_licence() {
+        let ci = include_str!("../../../.github/workflows/ci.yml");
+        let fetches = [
+            ("AzaelMew/nocrashcam", include_str!("../../../mods/nocrashcam/fetch.sh")),
+            ("Suxto/ForzaSpeedoVI", include_str!("../../../mods/forza-speedo/fetch.sh")),
+        ];
+        let mut seen = 0;
+        for v in VETTED {
+            let Source::ExtrasMods(files) = v.source else { continue };
+            seen += 1;
+            let (_, fetch) = fetches.iter().find(|(r, _)| *r == v.repo).unwrap_or_else(|| panic!("no fetch.sh for {}", v.name));
+            // fetch.sh takes the very commit listed here, from the listed repository, and checks it.
+            assert_eq!(v.commit.len(), 40, "{}", v.name);
+            assert!(fetch.contains(&format!("commit=\"{}\"", v.commit)), "{}", v.name);
+            assert!(fetch.contains(&format!("repo=\"https://github.com/{}.git\"", v.repo)), "{}", v.name);
+            assert!(fetch.contains("[ \"$got\" = \"$commit\" ] || {"), "{}", v.name);
+            // The short commit in the tested text is that commit.
+            assert!(v.tested.contains(&format!("at {},", &v.commit[..7])), "{}", v.name);
+            for f in files {
+                let stem = f.rsplit_once('.').map_or(*f, |(s, _)| s);
+                assert!(ci.contains(&format!("/build/{f} dist/extras/mods/\n")), "{f} is not staged in extras\\mods\\");
+                assert!(ci.contains(&format!("dist/extras/mods/{stem}/LICENSE.txt\n")), "{f} has no licence beside it");
+            }
+        }
+        assert_eq!(seen, fetches.len(), "a fetch.sh for each extras mod, and no other");
     }
 }
