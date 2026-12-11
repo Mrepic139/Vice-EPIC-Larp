@@ -20,9 +20,14 @@
 //! never deleted: it is renamed aside on the same volume (instant), and at
 //! most one copy is kept aside.
 //!
+//! With potato mode on (`crate::potato`), a rung that would take back what
+//! it lowered is passed over ([`Step::undoes_potato`]); one that lowers
+//! further is not.
+//!
 //! What is kept, under `[autopilot]` in `launcher.ini`: the switch, the
 //! larp build and driver of the last run that ended well, and the fixes
-//! made ([`KEPT`] at most).
+//! made ([`KEPT`] in effect and [`UNDONE_KEPT`] undone at most), with the
+//! lines of another launcher's that this one cannot read ([`Unread`]).
 
 use std::path::{Path, PathBuf};
 
@@ -32,8 +37,16 @@ use crate::gpu;
 use crate::run::{CARD_HELD, FrameReport};
 use crate::runs::{self, Run};
 
-/// Fixes kept in `launcher.ini`; the oldest goes first.
+/// Fixes in effect (not undone) kept in `launcher.ini`; past it the oldest
+/// goes.
 pub const KEPT: usize = 12;
+
+/// Undone fixes kept besides ([`trim`]): more than every ladder's rungs
+/// together, so an undone fix is never forgotten and offered again.
+pub const UNDONE_KEPT: usize = 24;
+
+/// History lines this build cannot read kept at most, the newest.
+pub const UNREAD_KEPT: usize = KEPT + UNDONE_KEPT;
 
 /// A clean run shorter than this says little: it is mostly the start and the
 /// first loading screen, so its figures are not acted on.
@@ -787,6 +800,20 @@ impl Step {
         STEPS.iter().find(|(_, k)| *k == key).map(|(s, _)| *s)
     }
 
+    /// Whether it takes back something potato mode lowered
+    /// (`crate::potato::Field::potato` and its texture detail): textures up
+    /// from its two levels down, frame generation on where it turned it off,
+    /// the Series X profile over its Series S, and the game's own resolution
+    /// (any size) over its smaller one. The other rungs only lower: render
+    /// size, Series S, fewer compile workers; or are what it sets too (even
+    /// pacing), or touch nothing it sets (pipeline wait, the cache).
+    pub fn undoes_potato(self) -> bool {
+        matches!(
+            self,
+            Step::TextureDetail | Step::FrameGeneration | Step::SeriesX | Step::GameResolution
+        )
+    }
+
     /// Why it helps, in a sentence.
     pub fn why(self) -> &'static str {
         match self {
@@ -836,6 +863,9 @@ pub struct Pc {
     /// The card's own memory in MB (none: not known).
     pub vram_mb: Option<u64>,
     pub logical: usize,
+    /// The PC's own memory in GiB, rounded down as larp counts it for its
+    /// compile workers (none: not known).
+    pub ram_gib: Option<u64>,
 }
 
 impl Pc {
@@ -1004,7 +1034,7 @@ fn set_line(extra: &mut String, var: &str, value: &str) {
 /// `asked_workers` and `worker_count`): `low` a quarter (at least 1),
 /// `medium` half (at least 2), `high` three quarters (2 to 24), `max` all
 /// (2 to 32), and on AMD at most 8 (`AMD_WORKER_CAP`, larp #208).
-/// Automatic counts by processors and memory, never more than `high`.
+/// Automatic is not one: see [`automatic_workers`].
 pub fn compile_workers(level: &str, logical: usize, amd: bool) -> usize {
     let n = match level {
         "low" => (logical / 4).max(1),
@@ -1015,14 +1045,53 @@ pub fn compile_workers(level: &str, logical: usize, amd: bool) -> usize {
     if amd { n.min(8) } else { n }
 }
 
+/// The most compile workers Automatic lets a PC's memory start, by its GiB
+/// rounded down (`larp_gpu::pipeline::make::memory_cap`; a PC sold with
+/// 16 GiB reports a little under it).
+fn memory_cap(ram_gib: u64) -> usize {
+    match ram_gib {
+        0..=16 => 4,
+        17..=24 => 6,
+        25..=32 => 12,
+        33..=64 => 16,
+        _ => 24,
+    }
+}
+
+/// The workers Automatic starts on this PC (`default_workers_for`: `high`'s
+/// three quarters of the processors, at most what the memory lets
+/// ([`memory_cap`]), and on AMD at most 8), as the fewest and the most it
+/// can be: one number when the PC's memory is known; not known, from what
+/// the smallest memory lets (4) up to `high`.
+pub fn automatic_workers(pc: &Pc) -> (usize, usize) {
+    let high = compile_workers("high", pc.logical, false);
+    let amd = |n: usize| if pc.amd { n.min(8) } else { n };
+    match pc.ram_gib {
+        Some(gib) => {
+            let n = amd(high.min(memory_cap(gib)));
+            (n, n)
+        }
+        None => (amd(high.min(memory_cap(0))), amd(high)),
+    }
+}
+
 /// The next named level below `level` that starts fewer workers on this PC.
+/// From Automatic: fewer than it starts, and with the PC's memory not known
+/// no more than the fewest it can start (4 at most), so the step never asks
+/// for more than Automatic gave.
 fn fewer_threads(level: &str, pc: &Pc) -> Option<&'static str> {
     const LEVELS: [&str; 4] = ["max", "high", "medium", "low"];
-    let now = compile_workers(level, pc.logical, pc.amd);
-    let below = LEVELS.iter().position(|l| *l == level).map_or(2, |i| i + 1);
+    let workers = |l: &str| compile_workers(l, pc.logical, pc.amd);
+    let named = LEVELS.iter().position(|l| *l == level);
+    let (least, most) = match named {
+        Some(_) => (workers(level), workers(level)),
+        None => automatic_workers(pc),
+    };
+    // Automatic is never more than `high`: from it, `medium` and below.
+    let below = named.map_or(2, |i| i + 1);
     LEVELS[below..]
         .iter()
-        .find(|l| compile_workers(l, pc.logical, pc.amd) < now)
+        .find(|l| workers(l) < most && workers(l) <= least)
         .copied()
 }
 
@@ -1136,11 +1205,70 @@ impl Fix {
     }
 }
 
-/// Keeps `fix` with the others, the oldest going past [`KEPT`].
+/// Keeps `fix` with the others ([`trim`]).
 pub fn keep(fixes: &mut Vec<Fix>, fix: Fix) {
     fixes.push(fix);
-    let extra = fixes.len().saturating_sub(KEPT);
-    fixes.drain(..extra);
+    trim(fixes);
+}
+
+/// Drops the oldest fixes in effect past [`KEPT`], and the oldest undone
+/// ones past [`UNDONE_KEPT`]: an undone fix never makes room for one in
+/// effect, so a fix the player undid stays tried and is not offered again.
+pub fn trim(fixes: &mut Vec<Fix>) {
+    for (undone, most) in [(false, KEPT), (true, UNDONE_KEPT)] {
+        let mut extra = fixes
+            .iter()
+            .filter(|f| f.undone == undone)
+            .count()
+            .saturating_sub(most);
+        fixes.retain(|f| {
+            let drop = f.undone == undone && extra > 0;
+            extra -= usize::from(drop);
+            !drop
+        });
+    }
+}
+
+/// A line of the history this build cannot read (another launcher's, newer
+/// or older: a cause, step or variable it does not know), kept as it is so
+/// that launcher finds it again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unread {
+    /// Its place in time: its own `at=`, else the line's before it.
+    pub at: u64,
+    pub line: String,
+}
+
+impl Unread {
+    /// `line`, read after a line of the history from `before`.
+    pub fn new(line: &str, before: u64) -> Self {
+        let at = line
+            .split('|')
+            .filter_map(|p| p.split_once('='))
+            .find(|(k, _)| k.trim() == "at")
+            .and_then(|(_, v)| v.trim().parse().ok())
+            .unwrap_or(before);
+        Self {
+            at,
+            line: line.to_owned(),
+        }
+    }
+}
+
+/// The history as `launcher.ini` keeps it, the oldest first: the fixes, and
+/// the lines this build could not read in their places by time (after a fix
+/// of the same second).
+pub fn history_lines(fixes: &[Fix], unread: &[Unread]) -> Vec<String> {
+    let mut out = Vec::with_capacity(fixes.len() + unread.len());
+    let mut rest = unread.iter().peekable();
+    for fix in fixes {
+        while let Some(u) = rest.next_if(|u| u.at < fix.at) {
+            out.push(u.line.clone());
+        }
+        out.push(fix.to_line());
+    }
+    out.extend(rest.map(|u| u.line.clone()));
+    out
 }
 
 /// Whether the fix at `i` can be undone: not undone yet, the latest of its
@@ -1181,6 +1309,9 @@ pub struct Context<'a> {
     pub cache_present: bool,
     /// The run's larp build and driver ([`versions`]).
     pub versions: Option<&'a str>,
+    /// The F10 menu's Texture detail as its settings file keeps it for the
+    /// next start (none: not set, which is full).
+    pub f10_texture: Option<&'a str>,
 }
 
 impl Context<'_> {
@@ -1203,19 +1334,45 @@ impl Context<'_> {
     }
 }
 
+/// The levels down a Texture detail value names (`larp_hle::settings`: `0`
+/// to `2`, or the option's own words); none for one it does not take.
+fn texture_levels(v: &str) -> Option<u8> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "0" | "full" => Some(0),
+        "1" | "1 level down" => Some(1),
+        "2" | "2 levels down" => Some(2),
+        _ => None,
+    }
+}
+
 /// The change `step` makes now (knob, from, to); none when it is in effect
-/// already, overridden, or not for this PC.
+/// already, overridden, not for this PC, or would take back what potato
+/// mode lowered.
 fn plan(step: Step, cx: &Context, fixes: &[Fix]) -> Option<(Knob, String, String)> {
     let s = cx.settings;
+    if s.potato && step.undoes_potato() {
+        return None;
+    }
     let own_upscaler = cx.current(&s.upscaler, "upscaler") == "off";
     let setting = |knob: Knob, to: &str| {
         let from = knob.get(s);
         (from != to).then(|| (knob, from, to.to_owned()))
     };
     match step {
-        Step::TextureDetail => var_rung(cx, fixes, TEXTURE_DETAIL, "1", |v| {
-            matches!(v, "1" | "2" | "1 level down" | "2 levels down")
-        }),
+        Step::TextureDetail => {
+            // The F10 menu a level down or more already: the line, which
+            // wins over it, would change nothing or raise it.
+            if cx
+                .f10_texture
+                .and_then(texture_levels)
+                .is_some_and(|n| n >= 1)
+            {
+                return None;
+            }
+            var_rung(cx, fixes, TEXTURE_DETAIL, "1", |v| {
+                texture_levels(v).is_some_and(|n| n >= 1)
+            })
+        }
         Step::PipelineWait => {
             let on = cx.current("", "pipeline_wait");
             if !on.is_empty() && on != "0" && on != "off" {
@@ -1366,6 +1523,29 @@ pub fn ready(offered: &Fix, fixes: &[Fix], cx: &Context, now: u64) -> Option<Fix
     })
 }
 
+/// Whether potato mode holds back a rung of the reading's ladder not tried
+/// yet, one that would be offered with it off: the notice then says so, not
+/// that no setting is known.
+pub fn held_by_potato(reading: &Reading, fixes: &[Fix], cx: &Context) -> bool {
+    if !cx.settings.potato {
+        return false;
+    }
+    let off = Settings {
+        potato: false,
+        ..cx.settings.clone()
+    };
+    let cx = Context {
+        settings: &off,
+        ..*cx
+    };
+    let cause = reading.cause;
+    cause.ladder(&cx.pc).iter().any(|&step| {
+        step.undoes_potato()
+            && !fixes.iter().any(|f| f.cause == cause && f.step == step)
+            && plan(step, &cx, fixes).is_some()
+    })
+}
+
 /// What helps next, for the notice.
 pub fn help(reading: &Reading, pc: &Pc) -> String {
     reading
@@ -1412,26 +1592,124 @@ pub fn set_aside(cache: &Path, stamp: u64) -> std::io::Result<Option<PathBuf>> {
     Ok(old)
 }
 
+/// How [`put_back`] went when the copy aside is back in place: the undo is
+/// made either way.
+#[derive(Debug)]
+pub enum PutBack {
+    /// The cache made since, if any, is aside in its stead.
+    Done,
+    /// The cache made since could not go aside: it is left at this path.
+    Left(PathBuf, std::io::Error),
+}
+
+impl PutBack {
+    /// What more there is to say than the undo's own words.
+    pub fn note(&self) -> Option<String> {
+        match self {
+            PutBack::Done => None,
+            PutBack::Left(path, e) => Some(format!(
+                "The cache made since could not be set aside ({e}): it is left beside it as {}.",
+                file_name(path)
+            )),
+        }
+    }
+}
+
+/// Why [`put_back`] did not put the copy aside back: it is still aside.
+#[derive(Debug)]
+pub struct NotBack {
+    pub error: std::io::Error,
+    /// Where the cache made since was left when it could not go back to its
+    /// place either (none: nothing changed).
+    pub left: Option<PathBuf>,
+}
+
+impl NotBack {
+    /// What happened, in a sentence or two.
+    pub fn words(&self) -> String {
+        match &self.left {
+            None => format!(
+                "The cache from before could not be put back ({}), so nothing changed.",
+                self.error
+            ),
+            Some(path) => format!(
+                "The cache from before could not be put back ({}), and the cache made since could not \
+                 return to its place: it is left beside it as {}. The next start makes a new cache.",
+                self.error,
+                file_name(path)
+            ),
+        }
+    }
+}
+
 /// Undoes [`set_aside`]: the copy aside goes back in place, and the cache
-/// made since (if any) goes aside in its stead.
-pub fn put_back(cache: &Path, stamp: u64) -> std::io::Result<()> {
+/// made since (if any) goes aside in its stead. Its result says what is
+/// where afterwards: the copy back in place is `Ok` (with the cache made
+/// since left elsewhere when it could not go aside), still aside `Err`.
+pub fn put_back(cache: &Path, stamp: u64) -> Result<PutBack, NotBack> {
+    put_back_by(cache, stamp, |from, to| std::fs::rename(from, to))
+}
+
+/// [`put_back`], renaming by `rename`.
+fn put_back_by(
+    cache: &Path,
+    stamp: u64,
+    mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> Result<PutBack, NotBack> {
+    let not_back = |error, left| Err(NotBack { error, left });
     let aside = aside_of(cache);
     if !aside.is_dir() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "no cache set aside",
-        ));
+        return not_back(
+            std::io::Error::new(std::io::ErrorKind::NotFound, "no cache set aside"),
+            None,
+        );
     }
     if !cache.exists() {
-        return std::fs::rename(&aside, cache);
+        return match rename(&aside, cache) {
+            Ok(()) => Ok(PutBack::Done),
+            Err(e) => not_back(e, None),
+        };
     }
     let swap = cache.with_file_name(format!("{}.swap-{stamp}", file_name(cache)));
-    std::fs::rename(cache, &swap)?;
-    if let Err(e) = std::fs::rename(&aside, cache) {
-        let _ = std::fs::rename(&swap, cache);
-        return Err(e);
+    if let Err(e) = rename(cache, &swap) {
+        return not_back(e, None);
     }
-    std::fs::rename(&swap, &aside)
+    if let Err(e) = rename(&aside, cache) {
+        let left = rename(&swap, cache).is_err().then_some(swap);
+        return not_back(e, left);
+    }
+    match rename(&swap, &aside) {
+        Ok(()) => Ok(PutBack::Done),
+        Err(e) => Ok(PutBack::Left(swap, e)),
+    }
+}
+
+/// Older copies [`set_aside`] moved out of the way to be deleted that are
+/// still there (the launcher closed while deleting them): only its own
+/// names, `<cache>.aside.old-<digits>`, and only folders.
+pub fn leftovers(cache: &Path) -> Vec<PathBuf> {
+    let Some(dir) = cache.parent() else {
+        return Vec::new();
+    };
+    let start = format!("{}.old-", file_name(&aside_of(cache)));
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            let ours = name
+                .to_str()
+                .and_then(|n| n.strip_prefix(&start))
+                .is_some_and(|stamp| {
+                    !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit())
+                });
+            // Not through a link: a folder of its own.
+            ours && e.file_type().is_ok_and(|t| t.is_dir())
+        })
+        .map(|e| e.path())
+        .collect()
 }
 
 fn file_name(p: &Path) -> String {
@@ -1829,6 +2107,7 @@ mod tests {
         vendor: Some(gpu::AMD),
         vram_mb: Some(16_304),
         logical: 16,
+        ram_gib: Some(31),
     };
 
     fn context<'a>(s: &'a Settings, switches: &'a [(String, String)], pc: Pc) -> Context<'a> {
@@ -1838,6 +2117,7 @@ mod tests {
             pc,
             cache_present: true,
             versions: Some("v1.3.0-amd, driver 32.0.21001.9005"),
+            f10_texture: None,
         }
     }
 
@@ -2143,7 +2423,7 @@ mod tests {
         assert_eq!(
             fewer_threads("", &AMD_16),
             Some("low"),
-            "Automatic counts as high at most"
+            "Automatic with 31 GiB starts high's 12, capped at 8 on AMD"
         );
         assert_eq!(fewer_threads("low", &AMD_16), None);
         // 32 threads on AMD: every named level is 8; nothing lower to name.
@@ -2192,6 +2472,7 @@ mod tests {
             vendor: Some(gpu::NVIDIA),
             vram_mb: Some(16_376),
             logical: 16,
+            ram_gib: Some(31),
         };
         let s = Settings::default();
         let sw = switches(USUAL);
@@ -2374,6 +2655,7 @@ mod tests {
         vendor: Some(gpu::NVIDIA),
         vram_mb: Some(16_376),
         logical: 16,
+        ram_gib: Some(31),
     };
     const NV_8: Pc = Pc {
         vram_mb: Some(8_188),
@@ -2770,5 +3052,558 @@ mod tests {
         assert!(set_aside(&root.join("none"), 5).is_err());
         assert!(put_back(&root.join("none"), 5).is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A rename that is refused on the calls named (counting from 1).
+    fn refuse(calls: &'static [usize]) -> impl FnMut(&Path, &Path) -> std::io::Result<()> {
+        let mut n = 0;
+        move |from: &Path, to: &Path| {
+            n += 1;
+            if calls.contains(&n) {
+                Err(std::io::Error::other("refused"))
+            } else {
+                std::fs::rename(from, to)
+            }
+        }
+    }
+
+    #[test]
+    fn putting_the_cache_back_says_what_is_where_afterwards() {
+        let root = scratch("put-back");
+        let cache = root.join("cache");
+        let aside = aside_of(&cache);
+        let setup = || {
+            let _ = std::fs::remove_dir_all(&root);
+            put(&cache, "now.bin", "made since");
+            put(&aside, "was.bin", "from before");
+        };
+        let unchanged = || {
+            assert_eq!(get(&cache, "now.bin").as_deref(), Some("made since"));
+            assert_eq!(get(&aside, "was.bin").as_deref(), Some("from before"));
+        };
+        // All renames made.
+        setup();
+        let back = put_back_by(&cache, 6, refuse(&[])).expect("put back");
+        assert!(matches!(back, PutBack::Done) && back.note().is_none());
+        assert_eq!(get(&cache, "was.bin").as_deref(), Some("from before"));
+        assert_eq!(get(&aside, "now.bin").as_deref(), Some("made since"));
+        // The last rename refused: the copy from before is in place all the
+        // same, so the undo is made; the cache made since is left beside it.
+        setup();
+        let back = put_back_by(&cache, 7, refuse(&[3])).expect("put back");
+        let PutBack::Left(left, _) = &back else {
+            panic!("{back:?}");
+        };
+        assert_eq!(left, &root.join("cache.swap-7"));
+        assert_eq!(get(&cache, "was.bin").as_deref(), Some("from before"));
+        assert_eq!(get(left, "now.bin").as_deref(), Some("made since"));
+        assert!(!aside.exists());
+        assert!(
+            back.note()
+                .unwrap()
+                .contains("left beside it as cache.swap-7")
+        );
+        // The copy aside refused: the cache made since is back in its place,
+        // and nothing changed.
+        setup();
+        let e = put_back_by(&cache, 8, refuse(&[2])).expect_err("not back");
+        assert!(e.left.is_none());
+        unchanged();
+        assert!(e.words().ends_with("so nothing changed."), "{}", e.words());
+        // And the cache made since could not return either: no cache in
+        // place, and it says where that one is.
+        setup();
+        let e = put_back_by(&cache, 9, refuse(&[2, 3])).expect_err("not back");
+        let swap = root.join("cache.swap-9");
+        assert_eq!(e.left.as_deref(), Some(swap.as_path()));
+        assert!(!cache.exists());
+        assert_eq!(get(&swap, "now.bin").as_deref(), Some("made since"));
+        assert_eq!(get(&aside, "was.bin").as_deref(), Some("from before"));
+        assert!(
+            e.words().contains("left beside it as cache.swap-9"),
+            "{}",
+            e.words()
+        );
+        // The first rename refused, or the only one when no cache was made
+        // since: nothing changed.
+        setup();
+        let e = put_back_by(&cache, 10, refuse(&[1])).expect_err("not back");
+        assert!(e.left.is_none());
+        unchanged();
+        setup();
+        std::fs::remove_dir_all(&cache).unwrap();
+        let e = put_back_by(&cache, 11, refuse(&[1])).expect_err("not back");
+        assert!(e.left.is_none() && !cache.exists() && aside.is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_autopilots_own_older_copies_are_leftovers() {
+        let root = scratch("leftovers");
+        let cache = root.join("cache");
+        for dir in [
+            "cache",
+            "cache.aside",
+            "cache.aside.old-1796941236",
+            "cache.aside.old-",
+            "cache.aside.old-12x",
+            "cache.aside.old-1.bak",
+            "cache.swap-5",
+            "other.aside.old-9",
+            "cache.old-9",
+        ] {
+            put(&root.join(dir), "a.bin", "x");
+        }
+        std::fs::write(root.join("cache.aside.old-77"), "a file, not a copy").unwrap();
+        assert_eq!(leftovers(&cache), [root.join("cache.aside.old-1796941236")]);
+        assert!(leftovers(&root.join("none").join("cache")).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ------------------------------------------------------------ history ---
+
+    fn paced(at: u64) -> Fix {
+        Fix {
+            at,
+            cause: Cause::Pacing,
+            step: Step::EvenPacing,
+            knob: Knob::EvenPacing,
+            from: "off".into(),
+            to: "on".into(),
+            undone: false,
+        }
+    }
+
+    #[test]
+    fn an_undone_fix_outlasts_the_others_and_is_never_offered_again() {
+        let mut s = Settings::default();
+        let mut fixes = Vec::new();
+        play(&mut s, &mut fixes, AMD_16, &[Cause::CardLimit]);
+        assert_eq!(fixes[0].step, Step::RenderSize);
+        fixes[0].undo(&mut s);
+        fixes[0].undone = true;
+        // Many more fixes since than are kept.
+        for i in 0..3 * KEPT as u64 {
+            keep(&mut fixes, paced(2000 + i));
+        }
+        assert_eq!(fixes.len(), KEPT + 1);
+        assert!(
+            fixes[0].undone && fixes[0].step == Step::RenderSize,
+            "the undone fix stays"
+        );
+        assert_eq!(
+            fixes[1].at,
+            2000 + 2 * KEPT as u64,
+            "the oldest in effect went"
+        );
+        // So it does through launcher.ini.
+        s.autopilot_fixes = fixes.clone();
+        assert_eq!(Settings::parse(&s.to_ini()).autopilot_fixes, fixes);
+        // The card held it down again: not Render size again.
+        let out = play(&mut s, &mut fixes, AMD_16, &[Cause::CardLimit]);
+        assert_eq!(steps(&out), [Some(Step::FrameGeneration)]);
+        // Undone ones go only past their own allowance, the oldest first.
+        let mut undone: Vec<Fix> = (0..UNDONE_KEPT as u64 + 5)
+            .map(|at| Fix {
+                undone: true,
+                ..paced(at)
+            })
+            .collect();
+        trim(&mut undone);
+        assert_eq!(undone.len(), UNDONE_KEPT);
+        assert_eq!(undone[0].at, 5);
+        // That allowance holds every rung of every cause, each tried once.
+        let mut rungs = Vec::new();
+        for pc in [AMD_16, NV_16, NV_8] {
+            for &(cause, _) in CAUSES {
+                for &step in cause.ladder(&pc) {
+                    if !rungs.contains(&(cause, step)) {
+                        rungs.push((cause, step));
+                    }
+                }
+            }
+        }
+        assert!(rungs.len() <= UNDONE_KEPT, "{} rungs", rungs.len());
+    }
+
+    #[test]
+    fn history_lines_this_build_cannot_read_are_written_back_in_place() {
+        let newer =
+            "at=150|cause=gpu-timeout|step=series-s|knob=console|from=|to=series-s|undone=0";
+        let older = "kind=old|what=nothing";
+        let ini = format!(
+            "[autopilot]\nautopilot_fix={}\nautopilot_fix={newer}\nautopilot_fix={older}\nautopilot_fix={}\n",
+            paced(100).to_line(),
+            paced(200).to_line()
+        );
+        let s = Settings::parse(&ini);
+        assert_eq!(s.autopilot_fixes, [paced(100), paced(200)]);
+        assert_eq!(
+            s.autopilot_unread
+                .iter()
+                .map(|u| (u.at, u.line.as_str()))
+                .collect::<Vec<_>>(),
+            [(150, newer), (150, older)],
+            "a line without its own time takes the one's before it"
+        );
+        let lines = |s: &Settings| -> Vec<String> {
+            s.to_ini()
+                .lines()
+                .filter_map(|l| l.strip_prefix("autopilot_fix="))
+                .map(str::to_owned)
+                .collect()
+        };
+        assert_eq!(
+            lines(&s),
+            [
+                paced(100).to_line(),
+                newer.to_owned(),
+                older.to_owned(),
+                paced(200).to_line()
+            ]
+        );
+        // A fix made now goes after them all; read back, nothing moved.
+        let mut s = s;
+        keep(&mut s.autopilot_fixes, paced(300));
+        let back = Settings::parse(&s.to_ini());
+        assert_eq!(back, s);
+        assert_eq!(lines(&back)[4], paced(300).to_line());
+        // Unread lines alone keep the section; of too many, the newest.
+        let alone = Settings::parse(&format!("[autopilot]\nautopilot_fix={newer}\n"));
+        assert!(
+            alone
+                .to_ini()
+                .contains(&format!("\n[autopilot]\nautopilot_fix={newer}\n"))
+        );
+        let many: String = (0..UNREAD_KEPT + 4)
+            .map(|i| format!("autopilot_fix=at={i}|cause=future\n"))
+            .collect();
+        let s = Settings::parse(&many);
+        assert_eq!(s.autopilot_unread.len(), UNREAD_KEPT);
+        assert_eq!(s.autopilot_unread[0].at, 4);
+    }
+
+    // ---------------------------------------------------- compile workers ---
+
+    fn nv(logical: usize, ram_gib: Option<u64>) -> Pc {
+        Pc {
+            logical,
+            ram_gib,
+            ..NV_16
+        }
+    }
+
+    #[test]
+    fn automatic_compile_workers_follow_the_pcs_memory_as_larp_does() {
+        // 16 threads: high's 12, capped by the memory: 4 at 16 GiB or less,
+        // 6 at 24 or less, then 12, 16, 24.
+        assert_eq!(automatic_workers(&nv(16, Some(15))), (4, 4));
+        assert_eq!(automatic_workers(&nv(16, Some(16))), (4, 4));
+        assert_eq!(automatic_workers(&nv(16, Some(23))), (6, 6));
+        assert_eq!(automatic_workers(&nv(16, Some(24))), (6, 6));
+        assert_eq!(automatic_workers(&nv(16, Some(31))), (12, 12));
+        assert_eq!(automatic_workers(&nv(32, Some(31))), (12, 12));
+        assert_eq!(automatic_workers(&nv(32, Some(63))), (16, 16));
+        assert_eq!(automatic_workers(&nv(32, Some(127))), (24, 24));
+        // Not known: from the smallest memory's 4 up to high.
+        assert_eq!(automatic_workers(&nv(16, None)), (4, 12));
+        assert_eq!(automatic_workers(&nv(4, None)), (3, 3));
+        // On AMD at most 8.
+        let amd = Pc {
+            amd: true,
+            ..nv(32, Some(127))
+        };
+        assert_eq!(automatic_workers(&amd), (8, 8));
+
+        // 16 GiB or less: Automatic starts 4. Medium (8) and Low (4) are not
+        // fewer: no step; on 24 threads Low is 6, more than Automatic gave.
+        assert_eq!(fewer_threads("", &nv(16, Some(15))), None);
+        assert_eq!(fewer_threads("", &nv(24, Some(16))), None);
+        assert_eq!(
+            fewer_threads(
+                "",
+                &Pc {
+                    amd: true,
+                    ..nv(16, Some(15))
+                }
+            ),
+            None
+        );
+        // 24 GiB or less: 6. Low's 4 is fewer; on 24 threads Low is 6.
+        assert_eq!(fewer_threads("", &nv(16, Some(23))), Some("low"));
+        assert_eq!(fewer_threads("", &nv(24, Some(23))), None);
+        // More: 12, and Medium's 8 is fewer.
+        assert_eq!(fewer_threads("", &nv(16, Some(31))), Some("medium"));
+        assert_eq!(fewer_threads("", &nv(16, Some(64))), Some("medium"));
+        // Not known: only a level of 4 workers or fewer, and fewer than high.
+        assert_eq!(fewer_threads("", &nv(16, None)), Some("low"));
+        assert_eq!(fewer_threads("", &nv(8, None)), Some("medium"), "4 there");
+        assert_eq!(fewer_threads("", &nv(24, None)), None, "low is 6 there");
+        assert_eq!(fewer_threads("", &nv(32, None)), None, "low is 8 there");
+        // A named level is counted as it is, whatever the memory.
+        assert_eq!(fewer_threads("high", &nv(16, Some(15))), Some("medium"));
+        assert_eq!(fewer_threads("medium", &nv(16, None)), Some("low"));
+
+        // The compiler's ladder from Automatic: nothing to change at 16 GiB;
+        // at 24 GiB Low, then its end.
+        let auto = Settings {
+            compile_threads: String::new(),
+            ..Settings::default()
+        };
+        let sw = switches(USUAL);
+        assert_eq!(
+            decide(
+                &reading(Cause::CompilerCrash),
+                &[],
+                &context(&auto, &sw, nv(16, Some(15))),
+                1
+            ),
+            Outcome::NoFix
+        );
+        let mut s = auto.clone();
+        let mut fixes = Vec::new();
+        let out = play(
+            &mut s,
+            &mut fixes,
+            nv(16, Some(23)),
+            &[Cause::CompilerCrash, Cause::CompilerCrash],
+        );
+        assert_eq!(steps(&out), [Some(Step::FewerThreads), None]);
+        assert_eq!(s.compile_threads, "low");
+    }
+
+    // --------------------------------------------------- potato, F10 menu ---
+
+    /// A player's settings with potato mode turned on over them.
+    fn potato_on() -> Settings {
+        let mut s = Settings {
+            console: "series-x".into(),
+            resolution: "2560x1440".into(),
+            frame_rate: "120".into(),
+            upscaler: "fsr".into(),
+            upscaler_scale: "balanced".into(),
+            frame_generation: "2x".into(),
+            compile_threads: "high".into(),
+            ..Settings::default()
+        };
+        crate::potato::apply(&mut s);
+        assert!(s.potato);
+        s
+    }
+
+    /// The switches a run with potato mode on started with.
+    const POTATO_RUN: &[(&str, &str)] = &[
+        ("frame_rate", "30"),
+        ("resolution", "1664x936"),
+        ("upscaler", "fsr"),
+        ("upscaler_scale", "performance"),
+        ("frame_generation", "off"),
+        ("even_pacing", "on"),
+        ("console", "series-s"),
+        ("pipeline_wait", "0"),
+        ("card_times", "off"),
+    ];
+
+    /// The fewest and the most compile workers `level` starts on `pc`.
+    fn workers(level: &str, pc: &Pc) -> (usize, usize) {
+        if level.is_empty() {
+            automatic_workers(pc)
+        } else {
+            let n = compile_workers(level, pc.logical, pc.amd);
+            (n, n)
+        }
+    }
+
+    /// What `after` raises over `before` of what potato mode lowers: a
+    /// setting at or below its value that is above it now, compile workers
+    /// that can be more, or textures less far down.
+    fn raised(before: &Settings, after: &Settings, pc: &Pc) -> Vec<&'static str> {
+        use crate::potato::{FIELDS, Field};
+        let mut out: Vec<&'static str> = FIELDS
+            .iter()
+            .filter(|f| {
+                let (was, now) = (f.get(before), f.get(after));
+                was != now
+                    && match f {
+                        Field::CompileThreads => workers(&now, pc).1 > workers(&was, pc).0,
+                        _ => f.potato(&was).is_none() && f.potato(&now).is_some(),
+                    }
+            })
+            .map(|f| f.name())
+            .collect();
+        let layout = config::Layout::find(Path::new("L"), |_| true);
+        let texture = |s: &Settings| {
+            s.environment(&layout)
+                .into_iter()
+                .rev()
+                .find(|(k, _)| k == TEXTURE_DETAIL)
+                .and_then(|(_, v)| texture_levels(&v))
+                .unwrap_or(0)
+        };
+        if texture(after) < texture(before) {
+            out.push("Texture detail");
+        }
+        out
+    }
+
+    #[test]
+    fn potato_mode_is_never_taken_back_and_lower_rungs_still_come() {
+        let base = potato_on();
+        let run = switches(POTATO_RUN);
+        let none: Vec<&str> = Vec::new();
+        let pcs = [AMD_16, NV_16, NV_8, nv(16, None), nv(16, Some(15))];
+        let mut made = Vec::new();
+        for &(cause, _) in CAUSES {
+            for pc in pcs {
+                let mut s = base.clone();
+                let mut fixes = Vec::new();
+                for n in 0..4 {
+                    let out = decide(&reading(cause), &fixes, &context(&s, &run, pc), 100 + n);
+                    let Outcome::Change(fix) = out else {
+                        break;
+                    };
+                    assert!(!fix.step.undoes_potato(), "{cause:?} on {pc:?}: {fix:?}");
+                    let before = s.clone();
+                    fix.apply(&mut s);
+                    assert_eq!(
+                        raised(&before, &s, &pc),
+                        none,
+                        "{cause:?} on {pc:?}: {fix:?}"
+                    );
+                    made.push(fix.step);
+                    keep(&mut fixes, fix);
+                }
+                assert_eq!(raised(&base, &s, &pc), none, "{cause:?} on {pc:?}");
+                assert!(s.potato);
+            }
+        }
+        // What lowers further, or touches nothing potato sets, still comes.
+        for step in [
+            Step::FewerThreads,
+            Step::FewerThreadsAgain,
+            Step::PipelineWait,
+            Step::CacheAside,
+        ] {
+            assert!(made.contains(&step), "{step:?}: {made:?}");
+        }
+        // The player set Quality since: a step down is still offered; frame
+        // generation is not, so that ladder ends there.
+        let mut s = Settings {
+            upscaler_scale: "quality".into(),
+            ..base.clone()
+        };
+        let mut fixes = Vec::new();
+        let out = play(
+            &mut s,
+            &mut fixes,
+            NV_16,
+            &[Cause::CardLimit, Cause::CardLimit],
+        );
+        assert_eq!(steps(&out), [Some(Step::RenderSize), None]);
+        assert!(
+            matches!(&out[1], Outcome::LadderEnd(t) if t.len() == 1),
+            "{out:?}"
+        );
+        assert_eq!(
+            (s.upscaler_scale.as_str(), s.frame_generation.as_str()),
+            ("balanced", "off")
+        );
+        // Turned on after an offer was made: Apply finds it no longer applies.
+        let off = Settings {
+            potato: false,
+            ..base.clone()
+        };
+        let Outcome::Change(offered) = decide(
+            &reading(Cause::Streaming),
+            &[],
+            &context(&off, &run, NV_16),
+            1,
+        ) else {
+            panic!("an offer");
+        };
+        assert_eq!(offered.step, Step::TextureDetail);
+        assert_eq!(ready(&offered, &[], &context(&base, &run, NV_16), 2), None);
+    }
+
+    #[test]
+    fn with_potato_mode_off_the_same_rungs_come_as_before() {
+        // The same values, potato's switch on and off.
+        let on = potato_on();
+        let off = Settings {
+            potato: false,
+            ..on.clone()
+        };
+        let run = switches(POTATO_RUN);
+        for (cause, step) in [
+            (Cause::Streaming, Step::TextureDetail),
+            (Cause::DeviceRemoved, Step::TextureDetail),
+            (Cause::CardLimit, Step::FrameGeneration),
+            (Cause::NativeSeriesS, Step::SeriesX),
+            (Cause::ResolutionPool, Step::GameResolution),
+        ] {
+            let pc = AMD_16;
+            let offer = |s: &Settings| {
+                let out = decide(&reading(cause), &[], &context(s, &run, pc), 1);
+                match out {
+                    Outcome::Change(f) => Some(f.step),
+                    _ => None,
+                }
+            };
+            assert_eq!(offer(&off), Some(step), "{cause:?}, potato off");
+            assert_eq!(offer(&on), None, "{cause:?}, potato on");
+            // The notice says potato mode held it back, not that nothing
+            // is known.
+            let r = reading(cause);
+            assert!(
+                held_by_potato(&r, &[], &context(&on, &run, pc)),
+                "{cause:?}"
+            );
+            assert!(
+                !held_by_potato(&r, &[], &context(&off, &run, pc)),
+                "{cause:?}"
+            );
+        }
+        // Nothing held back: a rung that does not undo potato, or one tried.
+        let cx = context(&on, &run, AMD_16);
+        assert!(!held_by_potato(&reading(Cause::Pacing), &[], &cx));
+        let tried = Fix {
+            at: 1,
+            cause: Cause::ResolutionPool,
+            step: Step::GameResolution,
+            knob: Knob::Resolution,
+            from: "1664x936".into(),
+            to: String::new(),
+            undone: true,
+        };
+        assert!(!held_by_potato(
+            &reading(Cause::ResolutionPool),
+            &[tried],
+            &cx
+        ));
+    }
+
+    #[test]
+    fn the_texture_rung_is_passed_over_when_the_f10_menu_is_as_low() {
+        let s = Settings::default();
+        let sw = switches(USUAL);
+        let offer = |f10: Option<&str>| {
+            let cx = Context {
+                f10_texture: f10,
+                ..context(&s, &sw, AMD_16)
+            };
+            match decide(&reading(Cause::Streaming), &[], &cx, 1) {
+                Outcome::Change(f) => Some(f.step),
+                _ => None,
+            }
+        };
+        // Full, not set, or a value the game does not take: textures down.
+        for full in [None, Some("full"), Some("0"), Some("ultra")] {
+            assert_eq!(offer(full), Some(Step::TextureDetail), "{full:?}");
+        }
+        // Already a level down or more: the line would hold it there or
+        // raise it, so the ladder's next rung.
+        for low in ["1 level down", "2 levels down", "1", "2", " 2 Levels Down "] {
+            assert_eq!(offer(Some(low)), Some(Step::SeriesS), "{low}");
+        }
     }
 }
