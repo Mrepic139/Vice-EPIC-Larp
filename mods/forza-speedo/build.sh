@@ -7,6 +7,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 src="${1:?usage: build.sh <folder>}"
+# In Git Bash on Windows (CI passes $RUNNER_TEMP, a D:\ path), use the path's POSIX form.
+if command -v cygpath >/dev/null 2>&1; then src="$(cygpath -u "$src")"; fi
 cxx="${CXX:-}"
 if [ -z "$cxx" ]; then
     case "$(uname -s)" in

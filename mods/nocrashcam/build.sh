@@ -7,6 +7,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 src="${1:?usage: build.sh <folder> [target]}"
+# In Git Bash on Windows (CI passes $RUNNER_TEMP, a D:\ path), use the path's POSIX form.
+if command -v cygpath >/dev/null 2>&1; then src="$(cygpath -u "$src")"; fi
 target="${2:-x86_64-pc-windows-msvc}"
 toolchain="1.98.1"
 rustup toolchain install "$toolchain" --profile minimal --target "$target" --no-self-update

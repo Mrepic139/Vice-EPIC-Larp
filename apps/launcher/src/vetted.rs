@@ -193,10 +193,18 @@ mod tests {
             assert!(fetch.contains("[ \"$got\" = \"$commit\" ] || {"), "{}", v.name);
             // The short commit in the tested text is that commit.
             assert!(v.tested.contains(&format!("at {},", &v.commit[..7])), "{}", v.name);
+            // Line by line: a Windows checkout has ci.yml with CRLF endings.
             for f in files {
                 let stem = f.rsplit_once('.').map_or(*f, |(s, _)| s);
-                assert!(ci.contains(&format!("/build/{f} dist/extras/mods/\n")), "{f} is not staged in extras\\mods\\");
-                assert!(ci.contains(&format!("dist/extras/mods/{stem}/LICENSE.txt\n")), "{f} has no licence beside it");
+                let staged = ci.lines().map(str::trim).any(|l| {
+                    l.starts_with("cp mods/") && l.ends_with(&format!("/build/{f} dist/extras/mods/"))
+                });
+                let licence = ci
+                    .lines()
+                    .map(str::trim)
+                    .any(|l| l.starts_with("cp ") && l.ends_with(&format!(" dist/extras/mods/{stem}/LICENSE.txt")));
+                assert!(staged, "{f} is not staged in extras\\mods\\");
+                assert!(licence, "{f} has no licence beside it");
             }
         }
         assert_eq!(seen, fetches.len(), "a fetch.sh for each extras mod, and no other");
