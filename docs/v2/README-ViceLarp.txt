@@ -26,7 +26,7 @@ Updating
 --------
 ViceLarp looks for a newer build in two places, so none is missed:
 
-- On GitHub. At a start (every 6 hours at most) it reads the newest
+- On GitHub. At a start (once an hour at most) it reads the newest
   release of github.com/XcCVc/ViceLarp-releases, a public page that holds
   only the release zips and their notes. Its build.txt is read first, so a
   zip is only downloaded when it is newer than the build you run. It goes

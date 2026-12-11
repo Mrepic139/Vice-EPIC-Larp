@@ -22,7 +22,7 @@ pub const REPO: &str = "XcCVc/ViceLarp-releases";
 pub const FOLDER: &str = "updates";
 
 /// How long a check is good for: the launcher looks again at a start after.
-pub const CHECK_EVERY_SECS: u64 = 6 * 3600;
+pub const CHECK_EVERY_SECS: u64 = 3600;
 
 /// When the launcher looks (`Settings::github_updates`).
 pub const MODES: &[crate::config::Choice] = &[
@@ -434,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn a_check_is_due_every_six_hours() {
+    fn a_check_is_due_once_an_hour() {
         assert!(due(0, 100));
         assert!(!due(1000, 1000 + CHECK_EVERY_SECS - 1));
         assert!(due(1000, 1000 + CHECK_EVERY_SECS));

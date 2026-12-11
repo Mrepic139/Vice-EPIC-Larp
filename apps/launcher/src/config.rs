@@ -212,7 +212,7 @@ pub struct Settings {
     /// offered again (`App::newer_update`). Empty: none skipped.
     pub update_skipped: String,
     /// New builds on GitHub (`crate::update::github::MODES`): `download`
-    /// (the default: checked at a start every few hours, a newer one
+    /// (the default: checked at a start once an hour at most, a newer one
     /// downloaded into `updates\` and offered), `check` (offered, downloaded
     /// on a click) or `off`.
     pub github_updates: String,

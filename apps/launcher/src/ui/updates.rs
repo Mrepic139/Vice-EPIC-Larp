@@ -6,7 +6,7 @@
 //!
 //! At every start, what an update left is cleaned up on a thread (and one a
 //! power cut stopped is undone first), and the zips are looked for once.
-//! GitHub is checked at a start when the last check is a few hours old
+//! GitHub is checked at a start when the last check is an hour old
 //! (`update::github`); a newer build there is downloaded into `updates\` by
 //! itself (or on a click, as the player chose), checked, and then offered
 //! like any zip found.
@@ -719,7 +719,7 @@ impl App {
                 setting(
                     ui,
                     "New builds on GitHub",
-                    "Checked when ViceLarp starts, every few hours at most. A newer build is downloaded into the \
+                    "Checked when ViceLarp starts, once an hour at most. A newer build is downloaded into the \
                      Larp folder's updates folder and checked before it is offered; nothing is installed without \
                      your click.",
                     |ui| {
@@ -787,6 +787,10 @@ impl App {
         } else {
             match &u.github {
                 None if self.settings.github_updates == "off" => "Not checked: turned off below".to_owned(),
+                None if self.settings.github_checked > 0 => format!(
+                    "Last checked {}; Check GitHub looks again now",
+                    fmt::ago(self.settings.github_checked, fmt::now())
+                ),
                 None => "Not checked yet".to_owned(),
                 Some(Err(e)) => format!("Not reachable: {e}"),
                 Some(Ok(r)) => {

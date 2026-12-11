@@ -10,7 +10,7 @@
 
 == 2026-12-11.5 | Updates from GitHub
 [New]
-- Updates from GitHub: at a start, every 6 hours at most, ViceLarp reads
+- Updates from GitHub: at a start, once an hour at most, ViceLarp reads
   the newest release on github.com/XcCVc/ViceLarp-releases. A newer build
   is downloaded into the updates folder, checked by size and SHA-256, and
   offered here; nothing is installed without your click. Tools, Updates:
