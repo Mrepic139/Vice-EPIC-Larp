@@ -12,6 +12,7 @@ mod cardtimes;
 mod config;
 mod detect;
 mod fmt;
+mod modlib;
 mod modman;
 mod gpu;
 mod migrate;
@@ -24,7 +25,9 @@ mod savefind;
 mod saves;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
-#[allow(dead_code)] // read by the mod library page (ui/modlib.rs)
+// Its `Source::ExtrasMods` and `Needs::ViceHook` wait for the first entry
+// that uses them; the mod library reads every variant.
+#[allow(dead_code)]
 mod vetted;
 
 /// The build's version as it is shown and logged: `LARP_BUILD` where the

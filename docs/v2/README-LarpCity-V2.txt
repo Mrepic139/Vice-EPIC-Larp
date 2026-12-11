@@ -73,7 +73,7 @@ Also new:
 - play.log gets one line a minute on card memory and commit ("session
   watch"). If your fps drops after a long session, send that play.log: it
   shows what grew.
-- The Runs page (Ctrl+2) compares any two of your last eight runs and has
+- The Runs page (Ctrl+3) compares any two of your last eight runs and has
   a Copy report button (see "Comparing runs" below).
 - Frame generation pacing: at 2x the pacer now waits for, and moves by,
   the half-frame step its pictures are queued at (it used a third), and
@@ -125,7 +125,7 @@ fps while on, so use it to find stutter, not to measure fps; send play.log
 (or Copy report) from that run.
 
 Comparing runs: the launcher keeps your last eight runs on its Runs page
-(Ctrl+2), each with its figures, how long you played, and the switches it
+(Ctrl+3), each with its figures, how long you played, and the switches it
 started with (the frame-rate cap, upscaler and frame generation, and F10
 switches such as Submit ahead). Compare runs puts the latest beside the
 run before it, or any kept run you pick: every figure with its change,
@@ -296,6 +296,18 @@ sky drop, drop to ground, back to where you died, last vehicle, go back.
 Rows marked EXP aren't checked in game yet; mission skip, mission unlock
 and force save are marked N/A because the game has no native for them.
 
+Mod library: the Mods page (Ctrl+2, or "Browse mods" on the Mods card)
+lists the mods for larp that people publish on GitHub. The launcher asks
+GitHub's public search (no account, nothing about you, about three
+minutes) and keeps the answer in modlib.tsv beside launcher.ini, asking
+again by itself once it is a day old; Refresh asks now. Search, pick a
+category, sort by stars, last update or name, or show "Tested only". Each
+mod has a sign. Tested: LarpCity V2 read and built it itself (hover the
+sign for exactly what was checked); these install, switch on and off and
+reinstall from the page. Not tested: LarpCity V2 has not checked it, so
+the page only opens its GitHub page or copies the link. Read its code and
+releases before you run anything from it.
+
 Kerosene with LarpCity's fixes: this zip carries mods\Kerosene.asi, built
 from Kerosene's own source (MIT) with LarpCity's fixes; copying the zip over
 your Larp folder puts it in place of the release's (Menu Settings shows
@@ -337,7 +349,7 @@ found nothing is not repeated by itself for a day; Tools > Save backups >
 only looks beside this folder, and offers newer saves it finds there.
 
 The launcher's look: a dark window with one amber colour for what you can
-press, the pages along the top (Ctrl+1 to Ctrl+6, or Tab to a page name and
+press, the pages along the top (Ctrl+1 to Ctrl+7, or Tab to a page name and
 the arrow keys), the last run in large figures with its change against the
 run before in green or red, and thin bars to compare runs. It moves a little
 when something changes (a page slides in, figures count up, a notice
