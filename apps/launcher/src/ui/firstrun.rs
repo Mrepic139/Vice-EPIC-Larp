@@ -72,7 +72,7 @@ impl App {
                     &s.frame_rate,
                 );
             self.firstrun.picked = Some(if wants {
-                self.pick_recommended();
+                self.pick_recommended(false);
                 Some(self.picked_words())
             } else {
                 None

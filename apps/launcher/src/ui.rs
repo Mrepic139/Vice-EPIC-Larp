@@ -820,14 +820,17 @@ impl App {
     }
 
     fn apply_recommended(&mut self, ctx: &egui::Context) {
-        if self.pick_recommended() {
+        if self.pick_recommended(true) {
             self.toast(ctx, Icon::Spark, ACCENT_2, "Recommended settings applied");
         }
     }
 
     /// The settings for the card: the console by its memory, its upscaler,
     /// a frame cap that fits the display. False when the card is not known.
-    fn pick_recommended(&mut self) -> bool {
+    /// `all` (the Recommended button) also sets the compilers and the
+    /// window; the first start's own pick leaves those as the player has
+    /// them, since it only checked that the other four were never picked.
+    fn pick_recommended(&mut self, all: bool) -> bool {
         let Some(card) = &self.card else { return false };
         let s = &mut self.settings;
         // The picks replace potato mode's: the player's own values come
@@ -847,8 +850,10 @@ impl App {
             Some(hz) if hz >= 120 => "120".into(),
             _ => "60".into(),
         };
-        s.compile_threads = "high".into();
-        s.display_mode = "borderless".into();
+        if all {
+            s.compile_threads = "high".into();
+            s.display_mode = "borderless".into();
+        }
         true
     }
 

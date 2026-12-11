@@ -56,6 +56,8 @@ pub(super) struct ModLib {
     /// The refresh under way, or how the last ended (this session).
     status: Arc<Mutex<lib::Status>>,
     was_busy: bool,
+    /// Whether this session looked at the cache's age on the Mods page.
+    looked: bool,
 }
 
 impl ModLib {
@@ -225,12 +227,11 @@ impl App {
     }
 
     /// At start: asks GitHub again when the cache is missing or a day old.
+    /// At start the cache is only read: GitHub is asked when the Mods page
+    /// is first opened ([`Self::mods_page`]) or Refresh is pressed, never at
+    /// a start that does not look at the library.
     pub(super) fn modlib_at_start(&mut self) {
         self.load_modlib();
-        #[cfg(not(feature = "preview"))]
-        if lib::wants_refresh(self.modlib.age()) {
-            self.modlib.refresh(self.wake.clone());
-        }
     }
 
     /// Once a frame: when a refresh ends, the cache is read again and the
@@ -268,6 +269,14 @@ impl App {
 
     pub(super) fn mods_page(&mut self, ui: &mut egui::Ui) {
         let mut todo: Option<Do> = None;
+        // The first look this session: a cache older than a day is updated.
+        if !self.modlib.looked {
+            self.modlib.looked = true;
+            #[cfg(not(feature = "preview"))]
+            if lib::wants_refresh(self.modlib.age()) {
+                self.modlib.refresh(self.wake.clone());
+            }
+        }
         if self.settings.mod_menu && !self.mods_scanned {
             self.refresh_mods();
         }

@@ -475,8 +475,9 @@ and force save are marked N/A because the game has no native for them.
 Mod library: the Mods page (Ctrl+2, or "Browse mods" on the Mods card)
 lists the mods for larp that people publish on GitHub. The launcher asks
 GitHub's public search (no account, nothing about you, about three
-minutes) and keeps the answer in modlib.tsv beside launcher.ini, asking
-again by itself once it is a day old; Refresh asks now. Search, pick a
+minutes) and keeps the answer in modlib.tsv beside launcher.ini. It asks
+only when you open the page and the list is a day old, never at a start
+that does not open it; Refresh asks now. Search, pick a
 category, sort by stars, last update or name, or show "Tested only". Each
 mod has a sign. Tested: LarpCity V2 read and built it itself (hover the
 sign for exactly what was checked); these install, switch on and off and
