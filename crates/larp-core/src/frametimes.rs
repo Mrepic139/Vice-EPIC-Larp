@@ -268,8 +268,10 @@ fn counted(first: Instant, now: Instant) -> Option<Duration> {
 
 /// The title presented at `now`, `us` microseconds after its present before.
 pub fn present_interval(now: Instant, us: u32) {
-    // The launcher's live figures count every present, the warm-up too.
+    // The launcher's live figures count every present, the warm-up too,
+    // and a benchmark's window counts from its start, warm or not.
     crate::live::frame();
+    crate::bench::frame(us);
     let first = *FIRST.get_or_init(|| {
         crate::live::start();
         now
@@ -389,8 +391,9 @@ pub fn finish() {
     crate::live::finish();
 }
 
-/// The `logs` folder beside the one larp.exe is in (`Larp\logs` for
-/// `Larp\bin\larp.exe`), where the launcher and `zip-logs` keep logs.
+/// `logs\` in the folder above larp.exe's (`Larp\` for `Larp\bin\larp.exe`),
+/// where the launcher and `zip-logs` keep logs, the frame times' CSV and
+/// the benchmarks' results.
 pub fn logs_dir() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let bin = exe.parent()?;

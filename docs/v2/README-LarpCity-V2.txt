@@ -200,6 +200,12 @@ Also new:
   Nothing of it was measured yet: how much it helps on your card is not
   known. play.log says each step ("frame-rate hold:"), and the run's
   frame-time line counts them.
+- Photo mode (F9 > Photo, with GG Extras 1.2.0): freeze the world, fly a
+  free camera, pick a filter, the time of day and the weather, and save
+  photos without V2's panels to Pictures\LarpCity V2. Esc puts it all back.
+- Benchmark: F9 > Benchmark > Run benchmark measures 60 seconds of your
+  own driving (GG Extras adds a set start, clear noon and auto-drive) and
+  writes logs\benchmark-<time>.txt for the launcher's share card.
 
 Preparing shaders
 -----------------

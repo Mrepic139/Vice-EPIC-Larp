@@ -15,7 +15,8 @@
  * Each control a mod adds is a row of the GG Engine menu's Mods tab (F11, or
  * RB + D-pad Up on a controller), or, after set_page (version 2), of a
  * page of the GG Mod menu (F9, or RB + D-pad Down): Player, Vehicle, Weapons,
- * Teleport, World, Fun or Missions (another name makes it the Addons page's).
+ * Teleport, World, Fun, Missions, Photo or Benchmark (another name makes it
+ * the Addons page's).
  * Its value is kept in larp's
  * menu_style.ini across runs, and the mod is called back with the kept value
  * once it is read. Callbacks run on a thread of larp's own ("gg-mods"), one
@@ -23,21 +24,27 @@
  * a callback may call the table again. Strings are UTF-8, NUL-terminated,
  * copied by larp (at most 200 characters are kept).
  *
- * Check `version >= GG_API_VERSION` and `size >= sizeof(GgApi)` before
- * using an entry: later versions only add entries at the end.
+ * Later versions only add entries at the end. Check an entry is there
+ * before calling it: GG_HAS(api, entry) (the table is long enough to hold
+ * it). A mod built with this header then still runs on a larp with an
+ * older table, without the newer entries.
  *
  * See docs/gg-engine.md.
  */
 #ifndef GG_ENGINE_H
 #define GG_ENGINE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define GG_API_VERSION 2
+#define GG_API_VERSION 3
+
+/* Whether `api` (a const GgApi *) has `entry`: its size covers it. */
+#define GG_HAS(api, entry) ((api)->size >= offsetof(GgApi, entry) + sizeof((api)->entry))
 
 typedef void (*GgOnInt)(int32_t value, void *user);
 typedef void (*GgOnFloat)(float value, void *user);
@@ -87,6 +94,50 @@ typedef struct GgApi {
      * another name for a page of its own under Addons, NULL or "" for the F11
      * Mods tab again. 1 if set. Check version >= 2 before calling it. */
     int32_t (*set_page)(int32_t mod, const char *page);
+
+    /* Version 3 (check GG_HAS before calling each). */
+
+    /* A benchmark: a window of `seconds` (5 to 600) of the game's frames from
+     * the next frame presented on, measured by larp. When the frames counted
+     * add up to `seconds`, larp writes logs\benchmark-YYYYMMDD-HHMMSS.txt (the
+     * launcher's share card reads it); `scene` says what the run did, as
+     * "auto-drive, clear, 12:00" or "manual drive". A countdown shows in the
+     * top right corner meanwhile. 1 if started, 0 if one is running. */
+    int32_t (*bench_begin)(float seconds, const char *scene);
+    /* Ends the benchmark: 1 if its window had filled and the result is
+     * written, 0 if it was cut short (an abort: nothing is written) or none
+     * ran. Wait for bench_left to say 0 first: the window opens at the next
+     * present and counts the game's frames, not the mod's clock. */
+    int32_t (*bench_end)(void);
+    /* The seconds left of the benchmark's window: above 0 while it waits for
+     * its first frame or runs, 0 once it has filled (call bench_end now), -1
+     * while none is asked for. */
+    float (*bench_left)(void);
+    /* A line in the countdown's corner, top right, such as a run's 3-2-1
+     * before bench_begin ("Benchmark in 3, drive"); NULL or "" takes it away.
+     * bench_begin takes it away too. */
+    void (*bench_say)(const char *text);
+    /* Hides (1) or shows again (0) larp's own panels: the performance panel,
+     * the pipelines' progress, notices, a benchmark's countdown (a photo's
+     * "Photo saved" still shows). A GG menu or the F10 menu opened by its key
+     * still shows, so photo mode can be driven from it. */
+    void (*overlay_hidden)(int32_t hidden);
+    /* A photo of the next frame presented, as the player sees it but without
+     * any of larp's panels, saved on a thread of its own to
+     * Pictures\LarpCity V2\photo-YYYYMMDD-HHMMSS.png ("Photo saved" shows).
+     * With frame generation on, that frame is presented plainly: the photo is
+     * the game's own frame, never a generated one. 1 if asked, 0 if a photo is
+     * waiting already. */
+    int32_t (*photo)(void);
+    /* A colour filter over the picture, drawn only while overlay_hidden is on
+     * (photo mode): 0 none, 1 Warm, 2 Cool, 3 Noir (black and white), 4 Vivid,
+     * 5 Film. Photos have it. Frame generation steps aside while one is drawn. */
+    void (*photo_filter)(int32_t filter);
+    /* Greys a control out when what it needs is missing (a native this game
+     * build lacks): `reason` shows as its description, and a change of it is
+     * refused with that reason. NULL or "" makes it usable again; adding the
+     * control again does too. 1 if there is such a control. */
+    int32_t (*set_disabled)(int32_t control, const char *reason);
 } GgApi;
 
 #ifdef __cplusplus

@@ -13,6 +13,10 @@
 // In LarpCity V2 it also fills the pages of larp's GG Mod menu (F9): Player, Vehicle, Weapons, Teleport, World, Fun and
 // Missions, through larp's GG Engine table (include/gg_engine.h, version 2). See "GG Mod (F9)" below.
 //
+// Photo mode and the benchmark run (F9's Photo and Benchmark pages, and two pages under GG Extras in F3) are in
+// gg_shots.inc, included at the end; with GG Engine version 3 larp takes the photos, draws the filters and measures the
+// benchmark.
+//
 // Needs Kerosene 0.10.0 or later (addon API 1.1) and ViceHook. Build with build.bat; copy GG-Extras.asi next to
 // Kerosene.asi in the mods folder.
 #define NOMINMAX
@@ -23,8 +27,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <initializer_list>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string>
+#include <utility>
 #include <vector>
 
 using gg::Entity;
@@ -258,6 +266,7 @@ struct Watch {
 };
 
 bool g_busy = false;
+bool g_benchOn = false;  // a benchmark run is under way (gg_shots.inc): no teleports meanwhile
 Request g_req;      // the one teleport in flight (g_busy guards it)
 Watch g_watch;
 Watch g_rescue;     // copied for the rescue job
@@ -347,6 +356,10 @@ bool go(const Request& r) {
     }
     if (g_busy) {
         notify("GG Extras: still teleporting");
+        return false;
+    }
+    if (g_benchOn) {
+        notify("GG Extras: a benchmark is running (Esc stops it)");
         return false;
     }
     g_req = r;
@@ -512,7 +525,16 @@ void blink() {
     go(r);
 }
 
+void shotsKey(DWORD key, bool wasDown, bool isUp);  // gg_shots.inc
+bool worldHeld();
+void shotsTick();
+void shotsAllOff();
+void shotsRows();
+void shotsMenus(KeroMenu main);
+void shotsInit();
+
 void KEROSENE_CALL onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) {
+    shotsKey(key, wasDownBefore != FALSE, isUpNow != FALSE);
     if (g_blinkKey > 0 && key == kKeys[g_blinkKey] && !wasDownBefore && !isUpNow) {
         g_blinkAt.store(now());
         g_blinkPressed.store(true);
@@ -856,7 +878,7 @@ void everyFrame(const Entity& p) {
         n::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
         n::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
     }
-    if (g_picked[kTimeScale] != 0) n::SET_TIME_SCALE(kScales[g_picked[kTimeScale]]);
+    if (g_picked[kTimeScale] != 0 && !worldHeld()) n::SET_TIME_SCALE(kScales[g_picked[kTimeScale]]);
     if (g_on[kNeverWanted]) {
         n::CLEAR_PLAYER_WANTED_LEVEL(p);
         n::SET_DISABLE_PLAYER_WANTED_LEVEL(p, true);
@@ -895,6 +917,10 @@ void everyHalfSecond(const Entity& p) {
         }
     }
     if (g_on[kAutoRepair] && car.valid()) repairCar(car);
+    if (worldHeld()) {  // photo mode or a benchmark holds the clock and the weather
+        if (g_on[kNoCops]) n::SET_CREATE_RANDOM_COPS(false);
+        return;
+    }
     if (g_on[kFreezeClock]) n::PAUSE_CLOCK(true);
     if (g_on[kClockSync]) {
         SYSTEMTIME t;
@@ -1030,7 +1056,8 @@ const GgApi* findGg() {
     GetApi get = nullptr;
     std::memcpy(&get, &proc, sizeof get);
     const GgApi* t = get();
-    if (!t || t->version < 2 || t->size < sizeof(GgApi) || !t->set_page) return nullptr;
+    // Version 2 or later; a version 2 table is shorter than this header's (version 3 adds entries at its end).
+    if (!t || t->version < 2 || !GG_HAS(t, set_page) || !t->set_page) return nullptr;
     return t;
 }
 
@@ -1065,8 +1092,9 @@ void ggRegister() {
     g_cmds.store(0);
     g_ggAuto = false;
     g_godCar = Entity{};
-    g_mod = g_gg->register_mod("GG Extras", "1.1.0", "LarpCity",
-                               "Player, vehicle, weapon, teleport, world and fun rows, run through Kerosene.");
+    g_mod = g_gg->register_mod("GG Extras", "1.2.0", "LarpCity",
+                               "Player, vehicle, weapon, teleport, world and fun rows, photo mode and a benchmark run, run "
+                               "through Kerosene.");
     if (g_mod < 0) return;
     // On before the rows: larp may call a row back with its kept value as soon as it is added.
     g_live.store(true);
@@ -1146,6 +1174,7 @@ void ggRegister() {
     buttonRow(cSkipMission, "Skip mission", "N/A in 1.0.2.1: press for what to use instead.");
     buttonRow(cUnlockMissions, "Unlock all missions", "N/A in 1.0.2.1: press for why.");
     buttonRow(cForceSave, "Force save", "N/A in 1.0.2.1: press for what protects your progress.");
+    shotsRows();  // Photo and Benchmark
     g_gg->set_page(g_mod, nullptr);
 
     g_ggAuto = !g_want[kAutoWaypoint].load();  // the first tick settles F3 on F9's value (unless F3's kept one comes first)
@@ -1158,6 +1187,7 @@ void KEROSENE_CALL onEffectsOff(void*, const KeroEventV1*) {
     g_wpPending = false;
     if (g_autoItem) g_api->item_set_toggle(g_api->context, g_autoItem, 0);
     ggAllOff();
+    shotsAllOff();
 }
 // Kerosene teleported you (its own Teleport to Waypoint included): the waypoint is dealt with.
 void KEROSENE_CALL onTeleported(void*, const KeroEventV1*) { markWaypointSeen(); }
@@ -1182,6 +1212,7 @@ void KEROSENE_CALL onTick(void*, double) {
     ggTick();
     autoWaypointTick();
     blinkTick();
+    shotsTick();
 }
 
 void markExp(KeroItem item) {
@@ -1193,6 +1224,8 @@ void markNa(KeroItem item) {
 void saved(KeroItem item) {
     if (item) g_api->item_set_saved(g_api->context, item, 1);
 }
+
+#include "gg_shots.inc"
 }  // namespace
 
 extern "C" {
@@ -1201,7 +1234,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* o
     out->abi_minor = 1;
     snprintf(out->id, sizeof out->id, "io.github.larpcity.gg-extras");
     snprintf(out->name, sizeof out->name, "GG Extras");
-    snprintf(out->version, sizeof out->version, "1.1.0");
+    snprintf(out->version, sizeof out->version, "1.2.0");
     return KEROSENE_OK;
 }
 
@@ -1215,6 +1248,9 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     g_autoWp = g_wpPending = g_wpSeen = false;
     g_blinkPressed = false;
     g_back.clear();
+    g_benchOn = false;
+    g_gg = g_gg ? g_gg : findGg();
+    shotsInit();  // after findGg: what larp offers decides which rows work
     api->register_tick(c, onTick, nullptr);
     api->subscribe(c, KEROSENE_EVENT_EFFECTS_OFF, onEffectsOff, nullptr);
     api->subscribe(c, KEROSENE_EVENT_TELEPORTED, onTeleported, nullptr);
@@ -1230,6 +1266,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     api->add_header(c, page, "LarpCity V2");
     api->add_link(c, page, "Teleport+", "Auto waypoint, blink, sky drop, death spot, last vehicle, go back.", tp);
     api->add_link(c, page, "Missions & Save", "What a plugin can and can't do for missions and saving today.", story);
+    shotsMenus(page);  // Photo Mode and Benchmark
 
     api->add_header(c, tp, "Waypoint");
     g_autoItem = api->add_toggle(c, tp, "Auto Teleport to Waypoint",
@@ -1275,6 +1312,7 @@ KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
         g_kbRegistered = false;
     }
     g_live.store(false);
+    shotsAllOff();
     ggUndoAll();
     g_autoWp = false;
     g_watch.on = false;

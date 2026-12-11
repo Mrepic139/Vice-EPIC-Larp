@@ -7,7 +7,8 @@
 // Ids, argument shapes and the confidence notes come from the NativeDB of ScriptHook VI
 // (github.com/modpapi/scripthook-vi), CC BY 4.0, as carried in ViceHook's natives.h for game build 1.0.2.1.
 // Confidence: verified-* = checked in game by ViceHook/Kerosene; corroborated = name from code layout;
-// guide = third-party name. Every native here is also called by Kerosene itself, the same way.
+// guide = third-party name. Every native here is also called by Kerosene itself, the same way, except two corroborated
+// ones photo mode and the benchmark use (GET_GAMEPLAY_CAM_FOV, TASK_VEHICLE_DRIVE_WANDER), marked where they are.
 #pragma once
 #include <windows.h>
 
@@ -198,6 +199,88 @@ inline void SET_WEATHER_TYPE(uint32_t hash) {                                   
 }
 inline void CLEAR_WEATHER_TYPE_PERSIST() { call<void>(0xECE1B51627A201A3ull); }                  // corroborated
 inline void CLEAR_AREA(Vec3 at, float r) { call<void>(0x15882A4EC477D569ull, at, r, 0); }        // corroborated
+
+// ---- Photo mode and the benchmark run (gg_shots.inc). Each id is checked with nativeExists before the feature that
+// calls it is offered; a feature whose natives are missing is greyed out with the reason. Every one of these is called
+// by Kerosene itself with the same arguments (freecam.cpp, weather.cpp, game.cpp, animals.cpp), except where noted.
+namespace id {
+constexpr uint64_t CREATE_CAMERA = 0x15B993B9A8320786ull;               // corroborated
+constexpr uint64_t DESTROY_CAM = 0x2802AEBAB1981F49ull;                 // corroborated
+constexpr uint64_t SET_CAM_ACTIVE = 0x9EC7FF3778D6A435ull;              // corroborated
+constexpr uint64_t RENDER_SCRIPT_CAMS = 0x1B6BD1B0CCD7EE98ull;          // corroborated
+constexpr uint64_t SET_CAM_COORD = 0x611B6219061182BEull;               // corroborated
+constexpr uint64_t SET_CAM_ROT = 0xF52878E69C20597Eull;                 // corroborated
+constexpr uint64_t SET_CAM_FOV = 0x77262BD6D89991A6ull;                 // corroborated
+constexpr uint64_t IS_CAM_RENDERING = 0x3AC92C60BBEA0759ull;            // corroborated
+constexpr uint64_t GET_FINAL_RENDERED_CAM_COORD = 0x13D4BE90ACAD1FDAull;  // corroborated
+constexpr uint64_t GET_GAMEPLAY_CAM_COORD = 0xF467A691A6ACDFDFull;      // corroborated
+constexpr uint64_t GET_GAMEPLAY_CAM_ROT = 0xA7D6A859FDAD2D4Aull;        // corroborated
+constexpr uint64_t GET_GAMEPLAY_CAM_FOV = 0x311391AF095691A5ull;        // corroborated (not called by Kerosene)
+constexpr uint64_t IS_GAMEPLAY_CAM_RENDERING = 0xB7CB1BED799F158Eull;   // corroborated
+constexpr uint64_t SET_FOCUS_POS_AND_VEL = 0x99BABF1DDA091077ull;       // corroborated
+constexpr uint64_t CLEAR_FOCUS = 0x1B6C104179335083ull;                 // corroborated
+constexpr uint64_t SET_TIME_SCALE = 0xAF7AB7A9697D509Full;              // corroborated
+constexpr uint64_t SET_CLOCK_TIME = 0x04D21127C5AD3A60ull;              // verified-high
+constexpr uint64_t GET_CLOCK_HOURS = 0x3D4E6E6637D30DF7ull;             // verified-high
+constexpr uint64_t GET_CLOCK_MINUTES = 0x47DC2440B1E9DDCEull;           // verified-high
+constexpr uint64_t GET_CLOCK_SECONDS = 0x9D4A0F7F49EFE541ull;           // verified-high
+constexpr uint64_t PAUSE_CLOCK = 0x6D40C881B2E5A6F3ull;                 // corroborated
+constexpr uint64_t SET_WEATHER_TYPE = 0x01F6A4A5A6E8B0E5ull;            // verified-high
+constexpr uint64_t GET_PREV_WEATHER_TYPE_HASH_NAME = 0x4358CD16B414BD51ull;  // corroborated
+constexpr uint64_t GET_NEXT_WEATHER_TYPE_HASH_NAME = 0x09D5557CAEFDE2C9ull;  // corroborated
+constexpr uint64_t CLEAR_OVERRIDE_WEATHER = 0x9001C33C7F5C670Eull;      // corroborated
+constexpr uint64_t CLEAR_WEATHER_TYPE_PERSIST = 0xECE1B51627A201A3ull;  // corroborated
+constexpr uint64_t SET_RANDOM_WEATHER_TYPE = 0x1354C38D91A58041ull;     // corroborated
+constexpr uint64_t GET_FORCED_WEATHER = 0x0A2C87B322A9F541ull;          // guide; Kerosene calls it (weather.cpp)
+constexpr uint64_t CLEAR_PED_TASKS = 0xE9500D321E10C3EDull;             // corroborated
+constexpr uint64_t TASK_VEHICLE_DRIVE_WANDER = 0x62CC82FFB7FEBD6Aull;   // corroborated (not called by Kerosene: EXP)
+constexpr uint64_t GET_ENTITY_SPEED = 0x5ACC207E04945AEFull;            // corroborated
+constexpr uint64_t FREEZE_ENTITY_POSITION = 0x294E68AB82610485ull;      // corroborated
+constexpr uint64_t SET_PED_INTO_VEHICLE = 0x61E3F9C208A4F29Dull;        // corroborated
+constexpr uint64_t IS_VEHICLE_SEAT_FREE = 0x355B131B1FAD3E4Eull;        // corroborated
+constexpr uint64_t GET_PLAYERS_LAST_VEHICLE = 0xF4F4E615D069188Dull;    // verified-medium
+}  // namespace id
+
+// CAM: Kerosene's freecam (src/freecam.cpp) calls these with these arguments; rotation order 2, x pitch, y roll, z yaw.
+inline int CREATE_CAMERA(uint32_t type) { return call<int>(id::CREATE_CAMERA, type, false); }
+inline void DESTROY_CAM(int cam) { call<void>(id::DESTROY_CAM, cam, false); }
+inline void SET_CAM_ACTIVE(int cam, bool on) { call<void>(id::SET_CAM_ACTIVE, cam, on); }
+inline void RENDER_SCRIPT_CAMS(bool on) { call<void>(id::RENDER_SCRIPT_CAMS, on, false, 0, true, false, 0); }
+inline void SET_CAM_COORD(int cam, Vec3 p) { call<void>(id::SET_CAM_COORD, cam, p, false); }
+inline void SET_CAM_ROT(int cam, Vec3 r) { call<void>(id::SET_CAM_ROT, cam, r, 2, false); }
+inline void SET_CAM_FOV(int cam, float fov) { call<void>(id::SET_CAM_FOV, cam, fov); }
+inline bool IS_CAM_RENDERING(int cam) { return call<bool>(id::IS_CAM_RENDERING, cam); }
+inline Vec3 GET_FINAL_RENDERED_CAM_COORD() { return call<Vec3>(id::GET_FINAL_RENDERED_CAM_COORD); }
+inline Vec3 GET_GAMEPLAY_CAM_COORD() { return call<Vec3>(id::GET_GAMEPLAY_CAM_COORD); }
+inline Vec3 GET_GAMEPLAY_CAM_ROT() { return call<Vec3>(id::GET_GAMEPLAY_CAM_ROT, 2); }
+inline float GET_GAMEPLAY_CAM_FOV() { return call<float>(id::GET_GAMEPLAY_CAM_FOV); }
+inline bool IS_GAMEPLAY_CAM_RENDERING() { return call<bool>(id::IS_GAMEPLAY_CAM_RENDERING); }
+// STREAMING: the world streamed around the free camera, as Kerosene's freecam does.
+inline void SET_FOCUS_POS_AND_VEL(Vec3 p) { call<void>(id::SET_FOCUS_POS_AND_VEL, p, vec(0.f, 0.f, 0.f)); }
+inline void CLEAR_FOCUS() { call<void>(id::CLEAR_FOCUS); }
+// CLOCK
+inline int GET_CLOCK_SECONDS() { return call<int>(id::GET_CLOCK_SECONDS); }
+// WEATHER, as Kerosene's weather.cpp takes it (read from the game's handler there): (hash, now, persist, overTime,
+// seconds, flags, p6). Forced: now and persistent, flags 2 switches the clouds too. In the cycle: now, not persistent.
+inline void FORCE_WEATHER(uint32_t hash) { call<void>(id::SET_WEATHER_TYPE, hash, 1, 1, 0, 0.0f, 2, 0); }
+inline void CYCLE_WEATHER(uint32_t hash) { call<void>(id::SET_WEATHER_TYPE, hash, 1, 0, 0, 0.0f, 0, 0); }
+inline uint32_t GET_PREV_WEATHER_TYPE_HASH_NAME() { return call<uint32_t>(id::GET_PREV_WEATHER_TYPE_HASH_NAME); }
+inline uint32_t GET_NEXT_WEATHER_TYPE_HASH_NAME() { return call<uint32_t>(id::GET_NEXT_WEATHER_TYPE_HASH_NAME); }
+inline void CLEAR_OVERRIDE_WEATHER() { call<void>(id::CLEAR_OVERRIDE_WEATHER); }
+inline void SET_RANDOM_WEATHER_TYPE() { call<void>(id::SET_RANDOM_WEATHER_TYPE, false, false); }
+// Whether a weather is forced persistent: the first of the two values it writes (Kerosene's forcedPersist).
+inline uint32_t GET_FORCED_WEATHER_PERSIST() {
+    alignas(16) uint32_t persist[4] = {};
+    alignas(16) uint32_t other[4] = {};
+    call<void>(id::GET_FORCED_WEATHER, reinterpret_cast<uint64_t>(persist), reinterpret_cast<uint64_t>(other));
+    return persist[0];
+}
+// TASK: Kerosene clears the player's tasks with (me, FALSE, FALSE). The wander drive's fourth argument is a driving
+// style the game names by hash; no name is known, so 0 is passed and the run checks the car really moves.
+inline void CLEAR_PED_TASKS(Entity p) { call<void>(id::CLEAR_PED_TASKS, p, false, false); }
+inline void TASK_VEHICLE_DRIVE_WANDER(Entity p, Entity v, float speed) {
+    call<void>(id::TASK_VEHICLE_DRIVE_WANDER, p, v, speed, 0u, false);
+}
 
 // The game's lowercase one-at-a-time hash (joaat), as ViceHook computes it for weather and loadout names.
 constexpr uint32_t joaat(const char* s) {

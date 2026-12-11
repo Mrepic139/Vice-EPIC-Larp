@@ -7,13 +7,17 @@
 [NaVAWU](https://github.com/NaVAWU) (Kerosene pull request #30). MIT licence: `third_party/LICENSE-kerosene`.
 
 The teleport landing in `gg_extras.cpp` (hold heights, settle, water check, sink watch) follows Kerosene's
-`src/teleport.cpp` under the same licence.
+`src/teleport.cpp` under the same licence. In `gg_shots.inc`, photo mode's free camera (the camera types tried, how a
+camera is made and checked, the rotation units learned from the gameplay camera, the controls) follows
+`src/freecam.cpp` and `src/game.cpp`, and forcing and handing back the weather follows `src/weather.cpp`, under the
+same licence. The code is GG Extras' own.
 
 ## ViceHook (MIT)
 
 `third_party/ViceHook-imports.def` lists the names of seven functions ViceHook.dll exports, so an import library can be
-made without ViceHook's SDK. `gg_natives.h` calls them the way ViceHook's `nativecaller.h` does. No ViceHook code is
-included. ViceHook: Copyright (c) 2026 Ethan Aldrich, MIT, shipped with Kerosene's SDK (`sdk/vicehook`).
+made without ViceHook's SDK. `gg_natives.h` calls them the way ViceHook's `nativecaller.h` does. Two more exports,
+`blockGameInput` and `getPadState`, are looked up by name when GG Extras runs (a ViceHook without them still loads it;
+the pad is then read through XInput). No ViceHook code is included. ViceHook: Copyright (c) 2026 Ethan Aldrich, MIT, shipped with Kerosene's SDK (`sdk/vicehook`).
 
 The GG Mod (F9) features in `gg_extras.cpp` (which natives each one calls, with which arguments, what turning it off
 undoes, and what is re-applied every frame or every half second) follow ViceHook's sample menu
@@ -24,7 +28,7 @@ undoes, and what is re-applied every frame or every half second) follow ViceHook
 The native ids, argument shapes and confidence notes in `gg_natives.h` come from the NativeDB of
 [ScriptHook VI](https://github.com/modpapi/scripthook-vi), licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as carried in ViceHook's `natives.h` for game build 1.0.2.1.
-Changed: 79 entries picked and written as C++ wrappers. The licence covers only the rights its contributors hold in the
+Changed: 99 entries picked and written as C++ wrappers. The licence covers only the rights its contributors hold in the
 database; it grants nothing over the game or its publisher's material or trademarks.
 
 ## Menyoo

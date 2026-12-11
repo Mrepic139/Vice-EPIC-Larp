@@ -9,7 +9,10 @@
 //! * [`live`]: the game's frame rate now, in `logs\live.txt` for the launcher.
 //! * [`prep`]: what `larp prep` and the launcher say to each other.
 //! * [`hold`]: the frame-rate hold's decisions ("Hold my frame rate").
+//! * [`bench`]: a benchmark's window of frames and its result file.
+//! * [`png`]: a small PNG writer (screenshots, captures).
 
+pub mod bench;
 pub mod config;
 pub mod frametimes;
 pub mod hold;
@@ -18,6 +21,7 @@ pub mod live;
 pub mod logging;
 pub mod pacing;
 pub mod pad;
+pub mod png;
 pub mod policy;
 pub mod prep;
 pub mod runinfo;

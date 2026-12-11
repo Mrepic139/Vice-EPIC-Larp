@@ -924,6 +924,14 @@ static SUBMITTED: Mutex<Option<Inputs>> = Mutex::new(None);
 // Since the last report.
 /// By generator ([`Generator::index`]).
 static GENERATED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// Frames AMD's swap chain generated and showed itself since the start (our
+/// presents count only the title's there): a benchmark's shown frames.
+static PROXY_GENERATED: AtomicU64 = AtomicU64::new(0);
+
+/// [`PROXY_GENERATED`].
+pub(crate) fn proxy_generated() -> u64 {
+    PROXY_GENERATED.load(Relaxed)
+}
 static PRESENTED: AtomicU64 = AtomicU64::new(0);
 static TITLE_FRAMES: AtomicU64 = AtomicU64::new(0);
 /// By generator.
@@ -3309,6 +3317,7 @@ fn queue_shown(
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     crate::host::frames_generated();
     if amd_path {
+        PROXY_GENERATED.fetch_add(u64::from(each), Relaxed);
         // The title's picture into the swap chain's buffer and presented,
         // here, under [`SHOWING`]: during that Present AMD's swap chain
         // generates the frame before it, and shows both at its own times

@@ -122,6 +122,20 @@ pub fn target_fps() -> u32 {
     target_fps_of(asked_rate())
 }
 
+/// The frame-rate cap as a benchmark's result names it: a number of frames a
+/// second, or `uncapped`; with none asked for, the title's own interval as a
+/// rate (`None` before it asked for one).
+pub(crate) fn cap_words() -> Option<String> {
+    match asked_rate() {
+        Some(Rate::Fps(fps)) => Some(fps.to_string()),
+        Some(Rate::Uncut) => Some("uncapped".to_string()),
+        None => match REQUESTED_US.load(Ordering::Relaxed) {
+            0 => None,
+            us => Some(((1_000_000 + us / 2) / us).to_string()),
+        },
+    }
+}
+
 fn target_fps_of(asked: Option<Rate>) -> u32 {
     match asked {
         Some(Rate::Fps(fps)) => fps,

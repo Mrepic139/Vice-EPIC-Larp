@@ -270,37 +270,30 @@ pub(crate) fn save(n: u64, width: u32, height: u32, pitch: usize, bgra: bool, ro
 /// Saves 8-bit RGBA or BGRA rows as `<name>.png`, at half size. The rows
 /// are taken here; the picture is compressed and written by a thread of
 /// its own (on the submitting thread that was 18% of its time with every
-/// 8th frame saved: a run's profile).
+/// 8th frame saved: a run's profile), with the layer's PNG writer
+/// (`larp_core::png`).
 fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: &[u8]) {
     let Some(folder) = folder() else { return };
     let (w, h) = ((width / 2).max(1), (height / 2).max(1));
-    // Filter byte 0 per row, then RGB of every other pixel of every other row.
-    let mut raw = Vec::with_capacity((w as usize * 3 + 1) * h as usize);
+    // RGB of every other pixel of every other row.
+    let mut rgb = Vec::with_capacity(w as usize * 3 * h as usize);
     for y in 0..h as usize {
-        raw.push(0);
         let row = &rows[(2 * y).min(height as usize - 1) * pitch..];
         for x in 0..w as usize {
             let p = &row[(2 * x).min(width as usize - 1) * 4..][..3];
             if bgra {
-                raw.extend([p[2], p[1], p[0]]);
+                rgb.extend([p[2], p[1], p[0]]);
             } else {
-                raw.extend_from_slice(p);
+                rgb.extend_from_slice(p);
             }
         }
     }
     let path = folder.join(format!("{name}.png"));
     let write = move || {
-        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-        let mut header = Vec::new();
-        header.extend(w.to_be_bytes());
-        header.extend(h.to_be_bytes());
-        header.extend([8, 2, 0, 0, 0]); // 8-bit RGB
-        chunk(&mut png, b"IHDR", &header);
-        let mut compressed = vec![0u8; zlib_rs::compress_bound(raw.len())];
-        let (idat, rc) = zlib_rs::compress_slice(&mut compressed, &raw, zlib_rs::DeflateConfig::new(3));
-        debug_assert_eq!(rc, zlib_rs::ReturnCode::Ok);
-        chunk(&mut png, b"IDAT", idat);
-        chunk(&mut png, b"IEND", &[]);
+        let Some(png) = larp_core::png::encode_rgb8(w, h, &rgb) else {
+            tracing::warn!(path = %path.display(), "capture: picture not saved; not encoded");
+            return;
+        };
         match std::fs::write(&path, png) {
             Ok(()) => tracing::trace!(path = %path.display(), "capture: picture saved"),
             Err(e) => tracing::warn!(error = %e, path = %path.display(), "capture: picture not saved"),
@@ -309,26 +302,6 @@ fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: 
     if let Err(e) = std::thread::Builder::new().name("capture".into()).spawn(write) {
         tracing::warn!(error = %e, "capture: picture not saved; no thread for it");
     }
-}
-
-fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-    png.extend((data.len() as u32).to_be_bytes());
-    let start = png.len();
-    png.extend(kind);
-    png.extend(data);
-    let crc = crc32(&png[start..]);
-    png.extend(crc.to_be_bytes());
-}
-
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
-        }
-    }
-    !crc
 }
 
 /// Records a copy of `texture` (in the copy-source state) into a
@@ -1278,16 +1251,7 @@ fn stencil_values(
 }
 
 #[cfg(feature = "diagnostics")]
-fn half(h: u16) -> f32 {
-    let (sign, exp, man) = ((h >> 15) as u32, ((h >> 10) & 0x1f) as i32, (h & 0x3ff) as f32);
-    let v = match exp {
-        0 => man * 2f32.powi(-24),
-        31 if man == 0.0 => f32::INFINITY,
-        31 => f32::NAN,
-        e => (1.0 + man / 1024.0) * 2f32.powi(e - 15),
-    };
-    if sign == 1 { -v } else { v }
-}
+use larp_core::png::half;
 
 #[cfg(feature = "diagnostics")]
 /// A float packed in `bits` with a 5-bit exponent and `man` mantissa bits

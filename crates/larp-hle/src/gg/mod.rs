@@ -20,6 +20,7 @@ mod api;
 mod gdi;
 mod modmenu;
 mod paint;
+mod shots;
 mod tabs;
 
 pub use api::{GgApi, gg_get_api, init_mod, loaded, table};
@@ -936,6 +937,9 @@ fn open_from_other() {
 /// pad buttons held, `vks` the keys held. Whether the title gets nothing
 /// from this poll.
 pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
+    // Photos' notice and the built-in benchmark row; Esc stops that run.
+    shots::start();
+    shots::input(vks);
     // Menu off: the title gets the whole poll, nothing is swallowed.
     if !enabled() {
         return false;
@@ -1242,7 +1246,11 @@ fn mod_view(cid: usize, v: &mut RowView) {
     let r = api::registry();
     if let Some(c) = r.controls.get(cid) {
         v.label = c.label.clone();
-        v.about = if c.about.is_empty() {
+        v.about = if let Some(why) = &c.off {
+            // Greyed out by the mod (`set_disabled`): why, in its place.
+            v.dim = true;
+            why.clone()
+        } else if c.about.is_empty() {
             r.mods.get(c.m).map(|m| m.about.clone()).unwrap_or_default()
         } else {
             c.about.clone()

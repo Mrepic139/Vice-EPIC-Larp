@@ -288,6 +288,32 @@ pub(crate) fn upscaler() -> u32 {
     })
 }
 
+/// The upscaler and its mode in words, as a benchmark's result names them
+/// (`FSR balanced`, `DLSS quality`), or `off` for the title's own: as the
+/// title was last told, or as asked before it was told anything.
+pub(crate) fn words() -> String {
+    let taken = match TAKEN.load(Relaxed) {
+        NOT_TAKEN => asked_for(),
+        taken => taken,
+    };
+    match upscaler_of(taken) {
+        OWN => "off".to_string(),
+        u => format!("{} {}", name(u), mode_words(f32::from_bits(taken as u32))),
+    }
+}
+
+/// The mode a render-to-output ratio is, by the modes' usual ratios.
+fn mode_words(ratio: f32) -> &'static str {
+    match ratio {
+        r if r >= 0.98 => "native",
+        r if r >= 0.72 => "ultra quality",
+        r if r >= 0.65 => "quality",
+        r if r >= 0.57 => "balanced",
+        r if r >= 0.49 => "performance",
+        _ => "ultra performance",
+    }
+}
+
 /// DLSS or FSR answers as the title was last told, or as asked before it
 /// was told anything (for the settings menu).
 pub(crate) fn on() -> bool {
