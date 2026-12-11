@@ -322,7 +322,9 @@ impl App {
             let ctx = ui.ctx().clone();
             self.go(super::Page::Mods, &ctx);
         }
-        if let Some((i, en)) = toggle_mod {
+        if let Some((i, en)) = toggle_mod
+            && !self.update_holds_mods(ui.ctx())
+        {
             if let Some(m) = self.mods.get(i) {
                 let _ = crate::modman::set_enabled(m, en);
             }
@@ -1728,7 +1730,7 @@ impl App {
                         ui.ctx()
                             .request_repaint_after(std::time::Duration::from_millis(250));
                     } else if button(ui, None, "Copy", false, true).clicked() {
-                        ui.ctx().copy_text(output.clone());
+                        ui.ctx().copy_text(output.to_string());
                     }
                 },
                 |ui| {
@@ -1745,7 +1747,7 @@ impl App {
                                 .show(ui, |ui| {
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(&output).font(mono(12.0)).color(SOFT),
+                                            RichText::new(&*output).font(mono(12.0)).color(SOFT),
                                         )
                                         .selectable(true),
                                     );

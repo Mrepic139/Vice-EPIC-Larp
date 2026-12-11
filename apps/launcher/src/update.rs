@@ -61,6 +61,10 @@ pub const STAGING: &str = "update-staging";
 pub const JOURNAL: &str = "update-state.txt";
 /// Added to a replaced file's name until the next start removes it.
 pub const ASIDE: &str = ".old-update";
+/// What a running file (the launcher) is renamed to when an update a power
+/// cut stopped is undone: Windows lets a running program be renamed, not
+/// removed. Swept like [`ASIDE`].
+pub const UNDONE: &str = ".undone-update";
 /// What the new launcher is started with after an update.
 pub const UPDATED_ARG: &str = "--updated";
 /// `build.txt`'s product.
@@ -194,9 +198,26 @@ fn under(root: &Path, rel: &str) -> PathBuf {
 
 /// Where `path` is set aside while it is replaced.
 fn aside(path: &Path) -> PathBuf {
+    with_suffix(path, ASIDE)
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
-    name.push(ASIDE);
+    name.push(suffix);
     PathBuf::from(name)
+}
+
+/// Takes `path` out of the way: removed, or, when it cannot be (the running
+/// launcher), renamed to `<name>.undone-update` for [`sweep`] to remove.
+fn take_away(path: &Path) -> std::io::Result<()> {
+    let Err(e) = fs::remove_file(path) else {
+        return Ok(());
+    };
+    let undone = with_suffix(path, UNDONE);
+    if is_file(&undone) {
+        let _ = fs::remove_file(&undone);
+    }
+    fs::rename(path, &undone).map_err(|_| e)
 }
 
 fn exists(path: &Path) -> bool {
@@ -695,6 +716,13 @@ pub fn swap(staged: Staged, progress: &Progress) -> Result<Installed, Error> {
         let _ = fs::remove_dir_all(&staging);
         e
     };
+    // An earlier update a power cut stopped is not all put back yet: its
+    // old files are the only copies, and stay until a start puts them back.
+    if exists(&root.join(JOURNAL)) {
+        return Err(fail(Error::Disk(format!(
+            "an earlier update did not finish and {JOURNAL} is still there: start ViceLarp again to put its files back first"
+        ))));
+    }
     // An earlier update's old files go first: none may pass for this one's.
     for step in &steps {
         let old = aside(&under(&root, &step.target));
@@ -897,13 +925,13 @@ fn undo_journal(root: &Path, journal: &Path) -> Result<(), String> {
         let old = aside(&target);
         let put_back = if is_file(&old) {
             (if is_file(&target) {
-                fs::remove_file(&target)
+                take_away(&target)
             } else {
                 Ok(())
             })
             .and_then(|()| fs::rename(&old, &target))
         } else if *new && is_file(&target) {
-            fs::remove_file(&target)
+            take_away(&target)
         } else {
             Ok(())
         };
@@ -917,11 +945,16 @@ fn undo_journal(root: &Path, journal: &Path) -> Result<(), String> {
     fs::remove_file(journal).map_err(|e| format!("{JOURNAL} could not be removed ({e})"))
 }
 
-/// Removes the files an update set aside (`<name>.old-update`): those of
-/// the installed manifest's paths, the launcher's and the package's two
-/// lists. What could not be removed yet (the old launcher, while it is
-/// still closing) is returned.
+/// Removes the files an update set aside (`<name>.old-update`, and
+/// `<name>.undone-update` from an update undone): those of the installed
+/// manifest's paths, the launcher's and the package's two lists. What
+/// could not be removed yet (the old launcher, while it is still closing)
+/// is returned. Never while a journal is there: the files set aside are
+/// then the only copies of the ones before the update.
 pub fn sweep(root: &Path) -> Vec<PathBuf> {
+    if exists(&root.join(JOURNAL)) {
+        return Vec::new();
+    }
     let mut paths: Vec<String> = [EXE, BUILD_FILE, MANIFEST_FILE].map(String::from).to_vec();
     if let Ok(text) = fs::read_to_string(root.join(MANIFEST_FILE))
         && let Ok(manifest) = Manifest::parse(&text)
@@ -938,9 +971,11 @@ pub fn sweep(root: &Path) -> Vec<PathBuf> {
             names.push(modman::disabled_name(&rel));
         }
         for name in names {
-            let old = aside(&under(root, &name));
-            if is_file(&old) && fs::remove_file(&old).is_err() {
-                stuck.push(old);
+            let file = under(root, &name);
+            for old in [aside(&file), with_suffix(&file, UNDONE)] {
+                if is_file(&old) && fs::remove_file(&old).is_err() {
+                    stuck.push(old);
+                }
             }
         }
     }
@@ -1013,7 +1048,8 @@ pub struct Candidate {
     /// The commit's time, in seconds since 1970.
     pub time: u64,
     /// Its `WHATS-NEW.txt` (the first 64 KiB), if it has one.
-    pub whats_new: Option<String>,
+    /// Shared, not copied: the window copies candidates often.
+    pub whats_new: Option<std::sync::Arc<str>>,
 }
 
 impl Candidate {
@@ -1060,7 +1096,7 @@ pub fn candidate(zip_path: &Path) -> Result<Candidate, Error> {
         version: build.version,
         commit: build.commit,
         time: build.time,
-        whats_new: whats_new(&mut zip, &entries, &root),
+        whats_new: whats_new(&mut zip, &entries, &root).map(std::sync::Arc::from),
     })
 }
 

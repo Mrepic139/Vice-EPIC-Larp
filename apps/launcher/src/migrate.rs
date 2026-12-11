@@ -263,7 +263,7 @@ pub struct Progress {
 
 impl Progress {
     pub fn busy(&self) -> bool {
-        !self.finished.load(Ordering::Relaxed)
+        !self.finished.load(Ordering::Acquire)
     }
 
     /// Done so far, 0 to 100.
@@ -274,7 +274,8 @@ impl Progress {
 }
 
 /// The second part: the cache and mods files this folder does not have, then
-/// [`MARK`] finished. A file that cannot be copied is passed over (the game
+/// [`MARK`] finished. The caller sets [`Progress::finished`] once it has
+/// kept the result, so the window never sees it finished without one. A file that cannot be copied is passed over (the game
 /// compiles again what the cache lacks); a missing source folder is no error.
 pub fn slow(src: &Source, layout: &Layout, progress: &Arc<Progress>) -> io::Result<Brought> {
     let (_, cache) = targets(layout);
@@ -308,7 +309,6 @@ pub fn slow(src: &Source, layout: &Layout, progress: &Arc<Progress>) -> io::Resu
         }
     }
     write_mark(&layout.root, &src.shown, true)?;
-    progress.finished.store(true, Ordering::Relaxed);
     Ok(brought)
 }
 
@@ -378,7 +378,8 @@ mod tests {
         let progress = Arc::new(Progress::default());
         let rest = slow(&src, &l, &progress).unwrap();
         assert_eq!((rest.cache_files, rest.mod_files), (1, 1));
-        assert!(!progress.busy());
+        // Finished is the caller's to say, once it has kept the result.
+        assert!(progress.busy());
         assert_eq!(progress.percent(), 100);
         assert_eq!(read(&new.join("cache").join("pipelines").join("a.blob")), "compiled");
         assert_eq!(read(&new.join("mods").join("MyMod.asi")), "my mod");

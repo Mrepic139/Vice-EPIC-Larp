@@ -127,6 +127,9 @@ pub struct UpdatesView {
     fetching: Option<Fetching>,
     /// The last download's failure.
     fetch_failed: Option<String>,
+    /// An update a power cut stopped could not be all put back: no other
+    /// is installed until a start puts it back.
+    unfinished: bool,
 }
 
 impl UpdatesView {
@@ -239,6 +242,11 @@ impl App {
             .is_some_and(|l| l.found.iter().any(|c| c.commit.eq_ignore_ascii_case(commit)))
     }
 
+    /// Whether a zip of a build made after `time` is on this PC already.
+    fn have_later_zip(&self, time: u64) -> bool {
+        self.updates.look.as_ref().is_some_and(|l| l.found.iter().any(|c| c.time > time))
+    }
+
     /// GitHub's answer, once the look is done: a newer build not here yet
     /// is downloaded (when the player chose so) or said; a click's check
     /// says it is up to date.
@@ -267,6 +275,12 @@ impl App {
             Relation::Newer if self.have_zip(&release.build.commit) => {
                 if asked {
                     self.toast(ctx, Icon::Check, GOOD, format!("{short} is on GitHub, and its zip is here already"));
+                }
+            }
+            // A zip newer than GitHub's is here: GitHub's is not fetched.
+            Relation::Newer if self.have_later_zip(release.build.time) => {
+                if asked {
+                    self.toast(ctx, Icon::Check, GOOD, format!("{short} is on GitHub, and a newer zip is here already"));
                 }
             }
             Relation::Newer if self.settings.github_updates == "download" && (!skipped || asked) => {
@@ -316,11 +330,14 @@ impl App {
             u.looking = None;
             looked = true;
         }
-        // The first look's newer zip comes up in the What's new card.
+        // The first look's newer zip comes up in the What's new card. A look
+        // that began before a download ended does not have its zip: the
+        // card waits for the look after it.
         if looked {
-            self.offer_update(ctx);
             if std::mem::take(&mut self.updates.look_again) {
                 self.look_for_updates();
+            } else {
+                self.offer_update(ctx);
             }
         }
         let u = &mut self.updates;
@@ -400,12 +417,15 @@ impl App {
                 WARN,
                 "An update did not finish: the files from before it were put back",
             ),
-            Some(Err(e)) => self.toast(
-                ctx,
-                Icon::Cross,
-                BAD,
-                format!("An update did not finish, and some files could not be put back: {e}"),
-            ),
+            Some(Err(e)) => {
+                self.updates.unfinished = true;
+                self.toast(
+                    ctx,
+                    Icon::Cross,
+                    BAD,
+                    format!("An update did not finish, and some files could not be put back: {e}. Close ViceLarp and start it again to try once more."),
+                );
+            }
             None => {}
         }
         if std::mem::take(&mut self.updates.updated) {
@@ -457,6 +477,9 @@ impl App {
         if self.updates.cleaning.is_some() {
             return Some("One moment: ViceLarp is still tidying up after the last update.");
         }
+        if self.updates.unfinished {
+            return Some("An earlier update did not finish: close ViceLarp and start it again to put its files back first.");
+        }
         None
     }
 
@@ -478,6 +501,12 @@ impl App {
             "One moment: ViceLarp is installing an update",
         );
         true
+    }
+
+    /// While [`Self::updating`]: no mod is switched, no profile applied
+    /// (an update may replace the very files); says so, and true.
+    pub(super) fn update_holds_mods(&mut self, ctx: &egui::Context) -> bool {
+        self.update_holds_play(ctx)
     }
 
     /// While files are being swapped: the window stays until it is done.
@@ -539,6 +568,23 @@ impl App {
                     .eq_ignore_ascii_case(self.settings.update_skipped.trim())
             })
             .cloned()
+    }
+
+    /// Where a found zip waits, as the update card says it.
+    pub(crate) fn waiting_place(&self, c: &Candidate) -> &'static str {
+        let look = self.updates.look.as_ref();
+        match update::place_of(
+            &c.path,
+            look.and_then(|l| l.downloads.as_deref()),
+            look.and_then(|l| l.desktop.as_deref()),
+            &self.paths.root,
+        ) {
+            "From GitHub" => "downloaded from GitHub",
+            "In Downloads" => "waiting in your Downloads",
+            "On the Desktop" => "waiting on your Desktop",
+            "In the Larp folder" => "waiting in the Larp folder",
+            _ => "ready to install",
+        }
     }
 
     /// What Install installs: the zip chosen, else the newest newer one.
@@ -801,6 +847,9 @@ impl App {
                     match relation {
                         Relation::Newer if self.have_zip(&r.build.commit) => {
                             format!("{short}  ·  {day}  ·  newer, downloaded: ready to install")
+                        }
+                        Relation::Newer if self.have_later_zip(r.build.time) => {
+                            format!("{short}  ·  {day}  ·  newer, but a zip here is newer still")
                         }
                         Relation::Newer => format!("{short}  ·  {day}  ·  {}  ·  newer", r.megabytes()),
                         Relation::Same => format!("{short}  ·  {day}  ·  this build: up to date"),

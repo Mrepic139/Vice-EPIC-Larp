@@ -100,9 +100,21 @@ pub fn parse(text: &str) -> Vec<Entry> {
         }
     }
     entries.retain(|e| e.sections.iter().any(|s| !s.items.is_empty()));
-    entries.sort_by(|a, b| b.id.cmp(&a.id));
+    entries.sort_by(|a, b| order(&b.id).cmp(&order(&a.id)));
     entries.dedup_by(|a, b| a.id == b.id);
     entries
+}
+
+/// An id's place in time: its date, then its number as a number, so
+/// `2026-12-11.10` comes after `2026-12-11.9` (as text it would not).
+fn order(id: &str) -> (&str, u64) {
+    let (date, n) = id.split_once('.').unwrap_or((id, "0"));
+    (date, n.parse().unwrap_or(0))
+}
+
+/// Whether entry `id` is newer than `than` (an id; empty: none).
+pub fn is_newer(id: &str, than: &str) -> bool {
+    order(id) > order(than)
 }
 
 /// `YYYY-MM-DD.N`, digits only.
@@ -121,7 +133,7 @@ pub fn newer_than<'a>(entries: &'a [Entry], seen: &str) -> Vec<&'a Entry> {
     if seen.is_empty() {
         return entries.iter().take(1).collect();
     }
-    entries.iter().filter(|e| e.id.as_str() > seen).collect()
+    entries.iter().filter(|e| is_newer(&e.id, seen)).collect()
 }
 
 /// The newest entry's id.
@@ -152,7 +164,7 @@ pub enum Show {
 /// not on a first start (no launcher.ini before), which has its own card
 /// and has nothing to compare with; that start counts them as seen.
 pub fn at_start(entries: &[Entry], seen: &str, first_start: bool) -> Show {
-    if first_start || newest(entries).is_none_or(|n| n <= seen) {
+    if first_start || newest(entries).is_none_or(|n| !is_newer(n, seen)) {
         Show::Nothing
     } else {
         Show::WhatsNew
@@ -200,6 +212,22 @@ mod tests {
         assert_eq!(e[0].sections[1].items, ["quicker"]);
         assert!(e.iter().flat_map(|e| &e.sections).flat_map(|s| &s.items).all(|i| !i.contains("never shown")));
         assert_eq!(date(&e[0].id), "11 Dec 2026");
+    }
+
+    #[test]
+    fn the_tenth_entry_of_a_day_is_newer_than_the_ninth() {
+        let text = "== 2026-12-11.9 | Nine\n[New]\n- nine\n== 2026-12-11.10 | Ten\n[New]\n- ten\n== 2026-12-10.12 | Before\n[New]\n- before\n";
+        let e = parse(text);
+        let ids: Vec<&str> = e.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["2026-12-11.10", "2026-12-11.9", "2026-12-10.12"]);
+        assert_eq!(newest(&e), Some("2026-12-11.10"));
+        assert!(is_newer("2026-12-11.10", "2026-12-11.9"));
+        assert!(!is_newer("2026-12-11.9", "2026-12-11.10"));
+        assert!(is_newer("2026-12-11.1", ""));
+        let unseen: Vec<&str> = newer_than(&e, "2026-12-11.9").iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(unseen, ["2026-12-11.10"]);
+        assert_eq!(at_start(&e, "2026-12-11.9", false), Show::WhatsNew);
+        assert_eq!(at_start(&e, "2026-12-11.10", false), Show::Nothing);
     }
 
     #[test]

@@ -157,7 +157,7 @@ impl App {
             (None, Some(_)) => State::Busy("Reading your card…".into()),
         };
 
-        let (title, _) = self.tool.snapshot();
+        let title = self.tool.title();
         let fetching = [Fetch::Agility, Fetch::Fsr]
             .into_iter()
             .find(|f| self.tool.is_busy() && title == format!("Get {}", f.label()));

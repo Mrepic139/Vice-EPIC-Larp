@@ -601,6 +601,53 @@ fn an_update_a_power_cut_stopped_is_undone_at_the_next_start() {
 }
 
 #[test]
+fn an_update_not_all_put_back_keeps_its_old_files_and_blocks_the_next() {
+    let base = scratch("stuck");
+    let root = base.join("Larp");
+    installed_folder(&root);
+    // bin\larp.exe set aside, and a folder now has its name: it cannot be
+    // put back.
+    let journal = format!("{JOURNAL_HEAD}\ncommit={COMMIT}\nr bin/larp.exe\n");
+    put(&root, JOURNAL, journal.as_bytes());
+    std::fs::rename(
+        under(&root, "bin/larp.exe"),
+        under(&root, "bin/larp.exe.old-update"),
+    )
+    .unwrap();
+    put(&root, "bin/larp.exe/in-the-way.txt", b"a folder");
+
+    assert!(matches!(recover(&root), Some(Err(_))));
+    assert!(root.join(JOURNAL).exists());
+    // The start's sweep keeps the only copy of the old file.
+    assert!(sweep(&root).is_empty());
+    assert_eq!(
+        get(&root, "bin/larp.exe.old-update").as_deref(),
+        Some(b"old larp".as_slice())
+    );
+    // And no other update goes over it.
+    let zip = newer_zip(&base);
+    let refused = install(&zip, &root, &Progress::default()).expect_err("refused");
+    assert!(refused.to_string().contains(JOURNAL), "{refused}");
+    assert_eq!(
+        get(&root, "bin/larp.exe.old-update").as_deref(),
+        Some(b"old larp".as_slice())
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_file_renamed_out_of_the_way_by_an_undo_is_swept() {
+    let base = scratch("undone");
+    let root = base.join("Larp");
+    installed_folder(&root);
+    put(&root, &format!("{EXE}{UNDONE}"), b"the launcher that was running");
+    assert!(sweep(&root).is_empty());
+    assert!(!under(&root, &format!("{EXE}{UNDONE}")).exists());
+    assert!(under(&root, EXE).exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn a_package_inside_one_folder_installs() {
     let base = scratch("folder");
     let root = base.join("Larp");

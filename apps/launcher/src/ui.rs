@@ -752,10 +752,11 @@ impl App {
                 Ok(b) => b.describe(&src.shown),
                 Err(e) => format!("Your compiled shaders could not all be copied ({e}); the game compiles what is missing."),
             };
-            p.finished.store(true, Ordering::Relaxed);
             if let Ok(mut slot) = r.lock() {
                 *slot = Some(text);
             }
+            // After the result is kept: the window takes it once this is set.
+            p.finished.store(true, Ordering::Release);
             wake();
         });
         if spawned.is_ok() {
@@ -941,7 +942,7 @@ impl App {
     fn follow_tool(&mut self, ctx: &egui::Context) {
         let busy = self.tool.is_busy();
         if self.tool_was_busy && !busy {
-            let (title, _) = self.tool.snapshot();
+            let title = self.tool.title();
             if title == "Clear cache" {
                 self.count_cache();
             }
@@ -1075,6 +1076,8 @@ impl eframe::App for App {
         self.poll_modlib(&ctx);
         self.poll_prep(&ctx);
         self.poll_updates(&ctx);
+        // No tool starts while an update replaces the files it uses.
+        self.tool.hold(self.updating());
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         self.sync_presence();

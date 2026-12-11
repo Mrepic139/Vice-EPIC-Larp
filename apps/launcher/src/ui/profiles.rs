@@ -91,7 +91,9 @@ impl App {
             self.profiles.remove(&name);
             self.save_profiles(ui.ctx());
         }
-        if let Some(p) = apply {
+        if let Some(p) = apply
+            && !self.update_holds_mods(ui.ctx())
+        {
             // Read the folders again: a mod may have been added since.
             self.refresh_mods();
             let done = profiles::apply(&p, &self.mods, &mut self.settings, &mut self.profiles);

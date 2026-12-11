@@ -643,11 +643,25 @@ pub fn capture(
 }
 
 /// A tool's output, filled in by its thread.
-#[derive(Default)]
 pub struct Tool {
     pub busy: Mutex<bool>,
     pub title: Mutex<String>,
-    pub output: Mutex<String>,
+    /// Shared, not copied: the window reads it every frame.
+    pub output: Mutex<Arc<str>>,
+    /// An update is being installed: nothing starts (it replaces larp.exe
+    /// and the files the tools write).
+    held: std::sync::atomic::AtomicBool,
+}
+
+impl Default for Tool {
+    fn default() -> Self {
+        Self {
+            busy: Mutex::new(false),
+            title: Mutex::new(String::new()),
+            output: Mutex::new(Arc::from("")),
+            held: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
 }
 
 impl Tool {
@@ -655,8 +669,18 @@ impl Tool {
         *lock(&self.busy)
     }
 
-    pub fn snapshot(&self) -> (String, String) {
-        (lock(&self.title).clone(), lock(&self.output).clone())
+    pub fn snapshot(&self) -> (String, Arc<str>) {
+        (lock(&self.title).clone(), Arc::clone(&lock(&self.output)))
+    }
+
+    /// The running (or last) tool's name.
+    pub fn title(&self) -> String {
+        lock(&self.title).clone()
+    }
+
+    /// While `on`, [`Self::spawn`] starts nothing and says why.
+    pub fn hold(&self, on: bool) {
+        self.held.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Runs `job` on a thread; its text replaces the tool output.
@@ -669,17 +693,29 @@ impl Tool {
         if self.is_busy() {
             return;
         }
-        *lock(&self.busy) = true;
         *lock(&self.title) = title.to_owned();
-        *lock(&self.output) = "Working...".into();
+        if self.held.load(std::sync::atomic::Ordering::Relaxed) {
+            *lock(&self.output) =
+                Arc::from("Not started: an update is being installed. Try again once it is done.");
+            wake();
+            return;
+        }
+        *lock(&self.busy) = true;
+        *lock(&self.output) = Arc::from("Working...");
         wake();
         let me = Arc::clone(self);
-        std::thread::spawn(move || {
+        let wake_too = wake.clone();
+        let spawned = std::thread::Builder::new().name("launcher-tool".into()).spawn(move || {
             let text = job();
-            *lock(&me.output) = text;
+            *lock(&me.output) = Arc::from(text);
             *lock(&me.busy) = false;
             wake();
         });
+        if let Err(e) = spawned {
+            *lock(&self.output) = Arc::from(format!("Not started: Windows would not start a thread for it ({e})."));
+            *lock(&self.busy) = false;
+            wake_too();
+        }
     }
 }
 

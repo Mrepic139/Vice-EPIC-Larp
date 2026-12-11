@@ -23,6 +23,8 @@ pub struct Offer {
     pub name: String,
     /// Its commit, to skip it.
     pub commit: String,
+    /// Where the zip waits ("waiting in your Downloads").
+    pub place: &'static str,
     pub candidate: crate::update::Candidate,
 }
 
@@ -136,10 +138,12 @@ impl App {
         let ours = whatsnew::parse(whatsnew::BUILT_IN);
         let ours = whatsnew::newest(&ours).unwrap_or_default().to_owned();
         let theirs = whatsnew::parse(candidate.whats_new.as_deref().unwrap_or_default());
-        let entries: Vec<Entry> = theirs.into_iter().filter(|e| e.id.as_str() > ours.as_str()).collect();
+        let entries: Vec<Entry> = theirs.into_iter().filter(|e| whatsnew::is_newer(&e.id, &ours)).collect();
+        let place = self.waiting_place(&candidate);
         let offer = Offer {
             name: format!("{}  ·  {}", candidate.version, candidate.short()),
             commit: candidate.commit.clone(),
+            place,
             candidate,
         };
         self.whatsnew.show_update(entries, offer, anim::now(ctx));
@@ -223,7 +227,7 @@ impl App {
         if act.is_some()
             && let Some(Content::WhatsNew(entries)) = &self.whatsnew.content
             && let Some(newest) = whatsnew::newest(entries)
-            && newest > self.settings.whats_new_seen.as_str()
+            && whatsnew::is_newer(newest, &self.settings.whats_new_seen)
         {
             self.settings.whats_new_seen = newest.to_owned();
         }
@@ -337,7 +341,7 @@ fn header(ui: &egui::Ui, rect: Rect, content: &Content, entries: &[Entry], age: 
         Content::Update(_, offer) => (
             "Update ready".to_owned(),
             "A newer ViceLarp is here".to_owned(),
-            format!("{}  ·  waiting in your Downloads", offer.name),
+            format!("{}  ·  {}", offer.name, offer.place),
         ),
     };
     let top = rect.top() + 26.0;

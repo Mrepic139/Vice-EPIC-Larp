@@ -356,7 +356,7 @@ impl App {
         let mod_menu = self.settings.mod_menu;
         let root = self.paths.root.clone();
         let mods = self.mods.clone();
-        let tool_title = self.tool.snapshot().0;
+        let tool_title = self.tool.title();
         let getting = self.tool.is_busy().then_some(tool_title);
         let entries = &self.modlib.entries;
         section(
@@ -407,7 +407,7 @@ impl App {
         let busy = self.tool.is_busy() || self.game.phase().busy();
         let root = self.paths.root.clone();
         let mods = self.mods.clone();
-        let tool_title = self.tool.snapshot().0;
+        let tool_title = self.tool.title();
         let getting = self.tool.is_busy().then_some(tool_title);
         let total = self.modlib.entries.len();
         let counts = lib::counts(&self.modlib.entries);
@@ -537,6 +537,7 @@ impl App {
                 // The button says "Copied" in place.
                 ctx.copy_text(url);
             }
+            Do::Switch(_, _) if self.update_holds_mods(ctx) => {}
             Do::Switch(v, on) => {
                 let mut failed = None;
                 for f in lib::files_of(v, &self.mods) {
