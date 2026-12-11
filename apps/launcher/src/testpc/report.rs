@@ -59,7 +59,9 @@ impl Out<'_> {
     fn row(&mut self, name: &str, value: &str) {
         let name = format!("{name}:");
         let value = strip(value, self.private);
-        let _ = writeln!(self.text, "{name:<VALUE_AT$}{value}");
+        // A long name keeps a space before its value.
+        let width = VALUE_AT.max(name.chars().count() + 1);
+        let _ = writeln!(self.text, "{name:<width$}{value}");
     }
 
     /// A line of the report's own words.
@@ -532,6 +534,8 @@ mod tests {
         assert_eq!(row(&text, "upscaler"), Some("AMD FSR"));
         assert_eq!(row(&text, "frame cap"), Some("uncapped"));
         assert!(row(&text, "whole run").is_some_and(|v| v.starts_with("not in the log")));
+        // A name longer than the column keeps a space before its value.
+        assert!(text.contains("\nwhere frame time goes: not in the log"), "{text}");
 
         let off = Running { menu: false, ..running() };
         let f = Facts { run: &off, ..f };

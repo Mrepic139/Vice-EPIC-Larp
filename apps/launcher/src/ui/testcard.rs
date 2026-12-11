@@ -364,7 +364,7 @@ impl App {
                 }
             },
             |ui| {
-                if preview {
+                if preview && !matches!(state, State::Idle | State::Stopped(_)) {
                     icon_line(ui, Icon::Info, "Preview build: stand-in figures, not a real run.", WEAK);
                     ui.add_space(2.0);
                 }
@@ -374,10 +374,17 @@ impl App {
                     State::Running(r) if orphaned => test_orphan(ui, r),
                     State::Running(r) => test_live(ui, r),
                     State::Collecting(_) => {
-                        let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                        widgets::spinner(ui.painter(), rect.center(), 7.0, ui.input(|i| i.time), ACCENT);
-                        icon_line(ui, Icon::Clock, "Putting the report together from this run's logs…", SOFT);
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                            widgets::spinner(ui.painter(), rect.center(), 7.0, ui.input(|i| i.time), ACCENT);
+                            ui.label(
+                                RichText::new("Putting the report together from this run's logs…")
+                                    .size(13.5)
+                                    .color(SOFT),
+                            );
+                        });
+                        // The spinner asks for its own steps; the report's
+                        // thread wakes the window when it is done.
                         None
                     }
                     State::Unwritten(_, why) => {
@@ -602,8 +609,9 @@ fn test_live(ui: &mut egui::Ui, r: &Running) -> Option<Act> {
         "Nothing runs beside the game: the report is put together after you close it.",
         WEAK,
     );
-    if !r.shaders.is_empty() {
-        icon_line(ui, Icon::Bolt, &format!("Shaders: {}", r.shaders), WEAK);
+    if let Some(first) = r.shaders.chars().next() {
+        let rest = &r.shaders[first.len_utf8()..];
+        icon_line(ui, Icon::Bolt, &format!("Shaders: {}{rest}", first.to_lowercase()), WEAK);
     }
     None
 }
@@ -643,7 +651,7 @@ fn test_done(ui: &mut egui::Ui, d: &Done, logs: &std::path::Path) -> Option<Act>
     };
     match &d.bench {
         Some(h) => {
-            ui.label(widgets::caps_job("Benchmark, 60 s", display_strong(11.0), TEXT));
+            ui.label(widgets::caps_job("In-game benchmark", display_strong(11.0), TEXT));
             row(
                 ui,
                 &[
@@ -709,7 +717,6 @@ fn test_done(ui: &mut egui::Ui, d: &Done, logs: &std::path::Path) -> Option<Act>
 #[cfg(feature = "preview")]
 fn preview(app: &mut App, kind: &str) {
     use crate::testpc::Headline;
-    use crate::testpc::collect::LogFacts;
     use crate::testpc::report::{self, Facts, Pc};
 
     app.testpc.preview = true;
@@ -770,20 +777,35 @@ fn preview(app: &mut App, kind: &str) {
                 end: Some(End { at: now - 120, code: Some(0), seconds: 780, stopped: false }),
                 ..run
             };
+            let lines = collect::read_log(std::io::Cursor::new(PREVIEW_LOG)).unwrap_or_default();
+            let benches = match d.bench {
+                Some(_) => vec![crate::bench::Bench {
+                    file: format!("benchmark-{}.txt", crate::config::stamp(now - 400)).into(),
+                    started: Some(now - 460),
+                    resolution: Some("2560x1440".into()),
+                    upscaler: Some("FSR quality".into()),
+                    frame_generation: Some("2x".into()),
+                    frame_cap: Some(crate::bench::Cap::Uncapped),
+                    scene: Some("free roam".into()),
+                    seconds: Some(60.0),
+                    game_frames: Some(4278),
+                    shown_frames: Some(8556),
+                    avg_fps: bench.avg_fps,
+                    game_fps: bench.game_fps,
+                    low1_fps: bench.low1_fps,
+                    p99_ms: bench.p99_ms,
+                    longest_ms: bench.longest_ms,
+                    over_50ms: bench.over_50ms,
+                    ..crate::bench::Bench::default()
+                }],
+                None => Vec::new(),
+            };
             let facts = Facts {
                 written: d.written,
                 run: &ended,
                 log: Some("logs\\play.log".into()),
-                lines: LogFacts {
-                    larp: Some("build v1.3.0-amd (AMD build), commit 0123456789ab (preview stand-in)".into()),
-                    gpu: Some("AMD Radeon RX 9070 XT (vendor 0x1002, device 0x7550), driver 32.0.21001.9005, 16304 MB of its own memory".into()),
-                    cpu: Some("AMD Ryzen 7 9700X 8-Core Processor, 16 logical processors".into()),
-                    memory: Some("32768 MB of RAM; commit limit 40960 MB (RAM and page file)".into()),
-                    os: Some("Windows 10.0 build 26100".into()),
-                    upscaler: Some("FSR 4.0.2".into()),
-                    ..LogFacts::default()
-                },
-                benches: Vec::new(),
+                lines,
+                benches,
                 pc: Pc {
                     card: app.card.clone(),
                     refresh_hz: app.refresh_hz,
@@ -802,3 +824,22 @@ fn preview(app: &mut App, kind: &str) {
     }
     app.testpc.state = state;
 }
+
+/// The stand-in report's play.log (preview builds only): larp's lines as
+/// it writes them, with made-up figures.
+#[cfg(feature = "preview")]
+const PREVIEW_LOG: &str = "[launcher] ViceLarp launcher (preview build)\n\
+larp           build v1.3.0-amd (AMD build), commit 0123456789ab (preview stand-in)\n\
+os             Windows 10.0 build 26100\n\
+cpu            AMD Ryzen 7 9700X 8-Core Processor, 16 logical processors\n\
+memory         32768 MB of RAM; commit limit 40960 MB (RAM and page file)\n\
+gpu            AMD Radeon RX 9070 XT (vendor 0x1002, device 0x7550), driver 32.0.21001.9005, \
+16304 MB of its own memory, the system's budget for this process 15600 MB\n\
+INFO larp_gpu::fsr: FSR: the title's upscaler context made max_upscale=\"2560x1440\" runs=\"4.0.2\"\n\
+INFO larp_gpu::cardzones: the card's time by what ran (LARP_CARD_TIMES), per frame over 10234 frames: \
+graphics queue 6.12 ms in 41 kinds, compute queue 1.05 ms in 3 kinds; the heaviest as ms a frame \
+(stretches a frame, the longest stretch in ms): draws 2.410 (310.0, 0.90); layer: upscaling 1.203 (1.0, 1.30); \
+shadows 0.874 (12.0, 0.31); post 0.512 (4.0, 0.22)\n\
+INFO larp: frame times over the whole run (the title's frames, from 10 s after the first): 52011 frames in \
+440.0 s; average 118.2 fps (8.46 ms); median 8.30 ms, 95th percentile 11.20, 99th 14.80, 99.9th 22.10, \
+longest 41.00; 1% low 76.3 fps, 0.1% low 51.3 fps; frames of 50 ms or more 0, of 100 ms or more 0\n";
