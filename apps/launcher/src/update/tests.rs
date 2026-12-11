@@ -879,3 +879,95 @@ fn files_go_in_by_path_with_the_launcher_last() {
         ]
     );
 }
+
+// ------------------------------------------------------ on Windows itself ---
+//
+// What only Windows does: it names the Downloads folder, and it keeps a
+// running program's file from being written over (moving it is allowed). CI's
+// Windows job runs these on Windows itself.
+
+/// The launcher that is running, for the test below: this test program,
+/// copied, started on this test alone. It waits until it is ended.
+#[cfg(windows)]
+#[test]
+#[ignore = "a stand-in for a running launcher, started by another test"]
+fn stand_in_launcher_waits() {
+    std::thread::sleep(std::time::Duration::from_secs(60));
+}
+
+/// Wine runs these too (CI's Wine job), but it lets a running program's file
+/// be written over and has a Downloads folder of its own: there they say
+/// nothing. Wine always has its winecfg.exe; Windows never does.
+#[cfg(windows)]
+fn on_wine() -> bool {
+    std::env::var_os("SystemRoot")
+        .is_some_and(|root| PathBuf::from(root).join("System32").join("winecfg.exe").is_file())
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_names_the_downloads_folder() {
+    if on_wine() {
+        return;
+    }
+    let dir = downloads().expect("a Downloads folder");
+    assert!(dir.is_absolute(), "{}", dir.display());
+}
+
+#[cfg(windows)]
+#[test]
+fn the_running_launcher_is_moved_aside_replaced_and_restarted() {
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    if on_wine() {
+        return;
+    }
+    let base = scratch("running");
+    let (root, downloads) = (base.join("Larp"), base.join("Downloads"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+    let launcher = root.join(EXE);
+    std::fs::copy(std::env::current_exe().unwrap(), &launcher).unwrap();
+    let mut running = Command::new(&launcher)
+        .args(["--ignored", "--exact", "update::tests::stand_in_launcher_waits"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the stand-in starts");
+    // Windows keeps the running launcher's file from being written over.
+    assert!(std::fs::write(&launcher, b"over it").is_err());
+
+    // The newer launcher: a small program of Windows' own that ends at once.
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    let newer = std::fs::read(system.join("whoami.exe")).unwrap();
+    let files = package_files(&[("A.txt", b"a".as_slice()), (EXE, newer.as_slice())], COMMIT, TIME);
+    let zip = downloads.join("ViceLarp-1a2b3c4d.zip");
+    write_zip(&zip, &files, "");
+    let installed = install(&zip, &root, &Progress::default());
+    let old = aside(&launcher);
+    let swapped = std::fs::read(&launcher).ok();
+    // The old launcher's file cannot go while it runs: the sweep leaves it.
+    let left_while_running = sweep(&root);
+    let restarted = restart(&root);
+    let _ = running.kill();
+    let _ = running.wait();
+    // Once it has ended, the sweep at the next start removes it.
+    let mut left = sweep(&root);
+    for _ in 0..50 {
+        if left.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        left = sweep(&root);
+    }
+
+    let installed = installed.expect("installs over a running launcher");
+    assert_eq!(installed.build.commit, COMMIT);
+    assert_eq!(swapped.as_deref(), Some(newer.as_slice()), "the new launcher is in place");
+    assert_eq!(left_while_running, vec![old.clone()]);
+    restarted.expect("the new launcher starts");
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!old.exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
