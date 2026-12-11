@@ -88,6 +88,36 @@ pub const VETTED: &[Vetted] = &[
         keys: "In Kerosene's menu: Addons > GG Extras; F9 GG Mod",
         tested: "Written in this repository and built by V2's CI with MSVC from it.",
     },
+    Vetted {
+        repo: "iamdopamine/Meritline",
+        github_id: 0,
+        name: "Meritline",
+        what: "Achievements for the story: an overlay that lists them, tracks your progress and pops up when one unlocks.",
+        commit: "v1.1.0 (d33af30a997427f66673c0508d158834da350a14); the author's release DLL, SHA-256 pinned in ready.rs",
+        source: Source::Fetch(crate::ready::Fetch::Meritline),
+        needs: Needs::Nothing,
+        license: "MIT",
+        keys: "Ctrl+Shift+F8 or the controller's Guide button opens it; Q/E or LB/RB switch its tabs while open; \
+               Ctrl+Shift+Alt+T shows a sample pop-up; Ctrl+Shift+Alt+F8 opens its settings. \
+               Ctrl+Shift+F8 also counts as F8 for LarpCity (vehicle camera); its keys are changed in its settings.",
+        tested: "Source read in full at v1.1.0 (d33af30); the DLL is the author's release build, pinned by SHA-256, \
+                 its imports and strings checked against the source; loads from mods\\ through larp's mod loader \
+                 (checked by reading both, not run); not played by us.",
+    },
+    Vetted {
+        repo: "AzaelMew/nocrashcam",
+        github_id: 1_489_850_350,
+        name: "nocrashcam",
+        what: "No crash camera (the slow-motion crash shot) while you are in a vehicle.",
+        commit: "cdeea37170e6c4f9da3d05d70e9c671737987cc2",
+        source: Source::ExtrasMods(&[crate::modman::NOCRASHCAM]),
+        needs: Needs::Nothing,
+        license: "GPL-3.0-only",
+        keys: "None",
+        tested: "Source read in full at cdeea37, built by V2's CI from it (Rust 1.98.1, MSVC); loads from mods\\ \
+                 through larp's mod loader, or ViceHook's when Kerosene is in (checked by reading, not run); \
+                 not played by us.",
+    },
 ];
 
 /// The tested entry for a GitHub repository, if V2 has checked it.
@@ -129,5 +159,40 @@ mod tests {
                 Source::Fetch(_) => {}
             }
         }
+    }
+
+    #[test]
+    fn every_extras_mod_is_built_from_the_commit_listed_and_shipped_with_its_licence() {
+        let ci = include_str!("../../../.github/workflows/ci.yml");
+        let fetches = [
+            ("AzaelMew/nocrashcam", include_str!("../../../mods/nocrashcam/fetch.sh")),
+        ];
+        let mut seen = 0;
+        for v in VETTED {
+            let Source::ExtrasMods(files) = v.source else { continue };
+            seen += 1;
+            let (_, fetch) = fetches.iter().find(|(r, _)| *r == v.repo).unwrap_or_else(|| panic!("no fetch.sh for {}", v.name));
+            // fetch.sh takes the very commit listed here, from the listed repository, and checks it.
+            assert_eq!(v.commit.len(), 40, "{}", v.name);
+            assert!(fetch.contains(&format!("commit=\"{}\"", v.commit)), "{}", v.name);
+            assert!(fetch.contains(&format!("repo=\"https://github.com/{}.git\"", v.repo)), "{}", v.name);
+            assert!(fetch.contains("[ \"$got\" = \"$commit\" ] || {"), "{}", v.name);
+            // The short commit in the tested text is that commit.
+            assert!(v.tested.contains(&format!("at {},", &v.commit[..7])), "{}", v.name);
+            // Line by line: a Windows checkout has ci.yml with CRLF endings.
+            for f in files {
+                let stem = f.rsplit_once('.').map_or(*f, |(s, _)| s);
+                let staged = ci.lines().map(str::trim).any(|l| {
+                    l.starts_with("cp mods/") && l.ends_with(&format!("/build/{f} dist/extras/mods/"))
+                });
+                let licence = ci
+                    .lines()
+                    .map(str::trim)
+                    .any(|l| l.starts_with("cp ") && l.ends_with(&format!(" dist/extras/mods/{stem}/LICENSE.txt")));
+                assert!(staged, "{f} is not staged in extras\\mods\\");
+                assert!(licence, "{f} has no licence beside it");
+            }
+        }
+        assert_eq!(seen, fetches.len(), "a fetch.sh for each extras mod, and no other");
     }
 }

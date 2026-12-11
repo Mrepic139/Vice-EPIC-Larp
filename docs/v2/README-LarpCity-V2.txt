@@ -206,6 +206,11 @@ Also new:
 - Benchmark: F9 > Benchmark > Run benchmark measures 60 seconds of your
   own driving (GG Extras adds a set start, clear noon and auto-drive) and
   writes logs\benchmark-<time>.txt for the launcher's share card.
+- Tested mod: Meritline by SumoNoir (MIT), story achievements in an
+  overlay (Ctrl+Shift+F8). The launcher downloads its author's release DLL,
+  pinned by SHA-256, into mods\ with its licence in mods\Meritline\.
+- Tested mod: nocrashcam by AzaelMew (GPL-3.0), no crash camera while in a
+  vehicle. Built from its source; in extras\mods\, copy it into mods\.
 
 Preparing shaders
 -----------------

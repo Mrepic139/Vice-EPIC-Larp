@@ -1,0 +1,2 @@
+# What build.sh makes (CI copies it into the zip).
+build/

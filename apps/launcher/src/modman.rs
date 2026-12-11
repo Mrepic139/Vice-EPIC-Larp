@@ -112,6 +112,10 @@ pub fn scan(root: &Path) -> Vec<ModEntry> {
 /// Mods card looks for them.
 pub const KEROSENE: &str = "Kerosene.asi";
 pub const GG_EXTRAS: &str = "GG-Extras.asi";
+/// The tested mods' files in `mods\`: Meritline's download (`ready::Fetch::Meritline`)
+/// and the one the zip carries in `extras\mods\`.
+pub const MERITLINE: &str = "Achievements.dll";
+pub const NOCRASHCAM: &str = "nocrashcam.asi";
 
 /// The entry with this enabled name, if the mods folders have it.
 pub fn find<'a>(mods: &'a [ModEntry], name: &str) -> Option<&'a ModEntry> {

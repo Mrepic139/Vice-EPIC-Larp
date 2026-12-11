@@ -129,7 +129,7 @@ pub fn missing(checks: &[Check]) -> Vec<Fetch> {
     for c in checks {
         if matches!(c.level, Level::Warn | Level::Bad)
             && let Some(f) = c.fetch
-            && f != Fetch::Kerosene
+            && !matches!(f, Fetch::Kerosene | Fetch::Meritline)
             && !out.contains(&f)
         {
             out.push(f);
