@@ -204,6 +204,29 @@ mod tests {
         }
     }
 
+    /// The package gets what `fonts/fetch.sh` fetches: every file of the library, each family's
+    /// license, and nothing else; every file pinned by a SHA-256.
+    #[test]
+    fn the_fetch_list_has_every_file_of_the_library_and_its_licenses() {
+        let list = include_str!("../../../fonts/files.txt");
+        let mut fetched: Vec<&str> = Vec::new();
+        for line in list.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            assert_eq!(fields.len(), 4, "{line}");
+            assert!(fields[3].len() == 64 && fields[3].chars().all(|c| c.is_ascii_hexdigit()), "{line}");
+            fetched.push(fields[2]);
+        }
+        let mut wanted: Vec<String> = Vec::new();
+        for f in &LIBRARY {
+            wanted.extend(f.files.iter().map(|n| n.to_string()));
+            wanted.push(format!("OFL-{}.txt", f.name.replace(' ', "")));
+        }
+        let mut fetched_sorted: Vec<String> = fetched.iter().map(|s| s.to_string()).collect();
+        fetched_sorted.sort();
+        wanted.sort();
+        assert_eq!(fetched_sorted, wanted);
+    }
+
     #[test]
     fn a_family_is_found_by_its_name_in_any_case_and_an_unknown_one_is_not() {
         assert_eq!(family("cairo").map(|f| f.name), Some("Cairo"));
