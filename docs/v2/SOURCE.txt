@@ -16,12 +16,15 @@ beside them:
 
 Where to get the source
 -----------------------
-Every release on https://github.com/XcCVc/ViceLarp-releases/releases has
-the complete source of the programs in its zip attached, at no charge:
+https://github.com/XcCVc/ViceLarp-releases holds every build with the
+complete source of the programs in its zip, at no charge. Its latest
+folder is the newest build; the folder's history (and the Releases page,
+for a build published there) keeps every earlier one with its source:
 - ViceLarp-<commit>-source.tar.gz: ViceLarp's source at a commit. A zip
-  can hold programs built from more than one commit; the release notes say
-  which program was built from which, and there is one archive for each.
-  build.txt in this zip names the commit of its ViceLarp.exe.
+  can hold programs built from more than one commit; the build's notes
+  (NOTES.md) say which program was built from which, and there is one
+  archive for each. build.txt in this zip names the commit of its
+  ViceLarp.exe.
 - nocrashcam-<commit>-source.tar.gz: nocrashcam's source at the commit it
   was built from (extras\mods\nocrashcam\README.txt names it).
 The Rust crates ViceLarp uses are pinned by Cargo.lock in the source and

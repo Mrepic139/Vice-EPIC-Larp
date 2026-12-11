@@ -1,8 +1,11 @@
-//! New ViceLarp builds on GitHub: the newest release of the public releases
-//! repository ([`REPO`]: only the zips and their notes; the source stays
-//! private). Its `build.txt` is read first, so nothing is downloaded unless
-//! the build is newer than this one; then its zip comes down into
-//! `updates\` in the Larp folder, checked by size and against the release's
+//! New ViceLarp builds on GitHub, in the public releases repository
+//! ([`REPO`]): the newest build is the files in its `latest/` folder (the
+//! zip, `build.txt`, `SHA256SUMS.txt`, `release.txt` naming the zip and its
+//! size, and the source archives), read as plain files from
+//! raw.githubusercontent.com; a GitHub release there is read too, and the
+//! newer of the two is the one. `build.txt` is read first, so nothing is
+//! downloaded unless the build is newer than this one; then its zip comes
+//! down into `updates\` in the Larp folder, checked by size and against
 //! `SHA256SUMS.txt` before it is kept. From there the installer takes it like
 //! any zip it finds, checking every file against the zip's own manifest.
 //!
@@ -14,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Build, MAX_ZIP, zip_name};
 
-/// The public repository the releases are in.
+/// The public repository the builds are in.
 pub const REPO: &str = "XcCVc/ViceLarp-releases";
 
 /// The folder in the Larp folder the downloads go to (the installer looks
@@ -31,7 +34,7 @@ pub const MODES: &[crate::config::Choice] = &[
     ("off", "Off: only zips I download"),
 ];
 
-/// A file of the release.
+/// A file of the build.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asset {
     pub name: String,
@@ -39,11 +42,11 @@ pub struct Asset {
     pub url: String,
 }
 
-/// The newest release, as far as the launcher needs it.
+/// The newest build on GitHub, as far as the launcher needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub tag: String,
-    /// The release's page.
+    /// Its page: the `latest/` folder, or the release.
     pub page: String,
     pub build: Build,
     pub zip: Asset,
@@ -63,13 +66,17 @@ impl Release {
     }
 }
 
-/// Whether `url` is a download from the releases repository (nothing else
-/// is fetched).
+/// Whether `url` is a download from the releases repository, its `latest/`
+/// folder or a release (nothing else is fetched).
 pub fn from_repo(url: &str) -> bool {
-    url.strip_prefix("https://github.com/")
-        .and_then(|rest| rest.strip_prefix(REPO))
-        .and_then(|rest| rest.strip_prefix("/releases/download/"))
-        .is_some_and(|rest| !rest.contains("..") && !rest.contains('?') && !rest.contains('#'))
+    let places = [
+        format!("https://raw.githubusercontent.com/{REPO}/main/latest/"),
+        format!("https://github.com/{REPO}/releases/download/"),
+    ];
+    places.iter().any(|p| {
+        url.strip_prefix(p.as_str())
+            .is_some_and(|rest| !rest.is_empty() && !rest.contains("..") && !rest.contains(['?', '#', '\\']))
+    })
 }
 
 /// A zip's name safe to write as a file: a ViceLarp zip's, with no folder.
@@ -88,17 +95,59 @@ pub fn sum_for(sums: &str, name: &str) -> Option<String> {
     })
 }
 
-/// The release from what [`CHECK_PS1`] printed: `tag=`, `page=`, an
-/// `asset=` line for each file (size, name and link, by tabs), then the
-/// release's `build.txt` and `SHA256SUMS.txt` with each line marked
-/// `build:` or `sums:`. Errors say why in the player's words.
+/// The newest build from what [`CHECK_PS1`] printed: for each place it
+/// looked (`source=`), `none=` (nothing published there), `error=` (why it
+/// could not be read), or `tag=`, `page=`, an `asset=` line for each file
+/// (size, name and link, by tabs), then the build's `build.txt` and
+/// `SHA256SUMS.txt` with each line marked `build:` or `sums:`. The newest
+/// build found wins; errors say why in the player's words.
 pub fn parse_check(out: &str) -> Result<Release, String> {
+    let mut places: Vec<Vec<&str>> = Vec::new();
+    for line in out.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.starts_with("source=") {
+            places.push(Vec::new());
+        } else if let Some(lines) = places.last_mut() {
+            lines.push(line);
+        }
+    }
+    if places.is_empty() {
+        // Not the script's answer: PowerShell did not run, or failed first.
+        let last = out.lines().map(str::trim).rfind(|l| !l.is_empty());
+        return Err(match last {
+            None => "PowerShell did not answer".to_owned(),
+            Some(l) => format!("PowerShell said: {}", l.chars().take(160).collect::<String>()),
+        });
+    }
+    let mut newest: Option<Release> = None;
+    let mut failed: Option<String> = None;
+    for lines in &places {
+        match parse_place(lines) {
+            Ok(Some(r)) => {
+                if newest.as_ref().is_none_or(|n| r.build.time > n.build.time) {
+                    newest = Some(r);
+                }
+            }
+            Ok(None) => {}
+            Err(why) => {
+                failed.get_or_insert(why);
+            }
+        }
+    }
+    newest.ok_or_else(|| failed.unwrap_or_else(|| "GitHub has no ViceLarp build yet".to_owned()))
+}
+
+/// One place's answer: its build, none published there, or why not.
+fn parse_place(lines: &[&str]) -> Result<Option<Release>, String> {
     let (mut tag, mut page) = (None, None);
     let mut assets = Vec::new();
     let (mut build, mut sums) = (String::new(), String::new());
-    for line in out.lines() {
-        let line = line.trim_end_matches('\r');
-        if let Some(v) = line.strip_prefix("tag=") {
+    for line in lines {
+        if line.starts_with("none=") {
+            return Ok(None);
+        } else if let Some(v) = line.strip_prefix("error=") {
+            return Err(v.trim().to_owned());
+        } else if let Some(v) = line.strip_prefix("tag=") {
             tag = Some(v.trim().to_owned());
         } else if let Some(v) = line.strip_prefix("page=") {
             page = Some(v.trim().to_owned());
@@ -117,76 +166,103 @@ pub fn parse_check(out: &str) -> Result<Release, String> {
         } else if let Some(v) = line.strip_prefix("sums:") {
             sums.push_str(v);
             sums.push('\n');
-        } else if let Some(v) = line.strip_prefix("error=") {
-            return Err(v.trim().to_owned());
         }
     }
-    let Some(tag) = tag.filter(|t| !t.is_empty()) else {
-        // Not the script's answer: PowerShell did not run, or failed first.
-        let last = out.lines().map(str::trim).rfind(|l| !l.is_empty());
-        return Err(match last {
-            None => "PowerShell did not answer".to_owned(),
-            Some(l) => format!("PowerShell said: {}", l.chars().take(160).collect::<String>()),
-        });
-    };
-    let build = Build::parse(&build).map_err(|e| format!("the release {tag} is not usable: {e}"))?;
+    let tag = tag.filter(|t| !t.is_empty()).ok_or("GitHub's answer was cut short")?;
+    let build = Build::parse(&build).map_err(|e| format!("the build {tag} is not usable: {e}"))?;
     let zip = assets
         .iter()
         .find(|a| a.name.to_ascii_lowercase().ends_with(".zip"))
         .cloned()
-        .ok_or_else(|| format!("the release {tag} has no zip"))?;
+        .ok_or_else(|| format!("the build {tag} has no zip"))?;
     if !safe_zip(&zip.name) || !from_repo(&zip.url) {
-        return Err(format!("the release {tag}'s zip is not a ViceLarp zip from {REPO}"));
+        return Err(format!("the build {tag}'s zip is not a ViceLarp zip from {REPO}"));
     }
     if zip.size == 0 || zip.size >= MAX_ZIP {
-        return Err(format!("the release {tag}'s zip has no usable size"));
+        return Err(format!("the build {tag}'s zip has no usable size"));
     }
-    let sha256 = sum_for(&sums, &zip.name).ok_or_else(|| format!("the release {tag} lists no SHA-256 for its zip"))?;
-    Ok(Release {
+    let sha256 = sum_for(&sums, &zip.name).ok_or_else(|| format!("the build {tag} lists no SHA-256 for its zip"))?;
+    Ok(Some(Release {
         tag,
-        page: page.unwrap_or_else(|| format!("https://github.com/{REPO}/releases")),
+        page: page.unwrap_or_else(|| format!("https://github.com/{REPO}")),
         build,
         zip,
         sha256,
-    })
+    }))
 }
 
-/// Reads the newest release: its list, `build.txt` and `SHA256SUMS.txt`.
+/// Reads the newest build in two places: the `latest/` folder (plain files)
+/// and the newest GitHub release. Each place says what it found.
 const CHECK_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$Repo)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $headers = @{ 'Accept' = 'application/vnd.github+json'; 'User-Agent' = 'ViceLarp-launcher' }
+# A small file's text; $null when it is not there (404).
 function Get-Text([string]$url) {
     $tmp = [IO.Path]::GetTempFileName()
     try {
         if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-            & curl.exe --location --fail --silent --show-error --max-time 60 --user-agent ViceLarp-launcher --output $tmp $url
-            if ($LASTEXITCODE -ne 0) { throw "curl exit $LASTEXITCODE" }
+            $code = & curl.exe --location --silent --show-error --max-time 60 --user-agent ViceLarp-launcher --output $tmp --write-out '%{http_code}' $url
+            if ($LASTEXITCODE -ne 0) { throw "the connection failed (curl exit $LASTEXITCODE)" }
+            if ($code -eq '404') { return $null }
+            if ($code -ne '200') { throw "HTTP $code" }
         } else {
-            Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -Headers $headers -TimeoutSec 60
+            try { Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -Headers $headers -TimeoutSec 60 }
+            catch {
+                $c = $null
+                try { $c = [int]$_.Exception.Response.StatusCode } catch {}
+                if ($c -eq 404) { return $null }
+                throw
+            }
         }
         return [IO.File]::ReadAllText($tmp)
     } finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
 }
+function Show-Lists([string]$build, [string]$sums) {
+    foreach ($pair in @(@('build:', $build), @('sums:', $sums))) {
+        $url = $pair[1]
+        if (-not $url) { continue }
+        $t = Get-Text $url
+        if ($null -ne $t) { $t -split "`r?`n" | ForEach-Object { "$($pair[0])$_" } }
+    }
+}
+"source=folder"
+$raw = "https://raw.githubusercontent.com/$Repo/main/latest"
 try {
-    $r = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers -UseBasicParsing -TimeoutSec 30
-} catch {
-    $code = $null
-    try { $code = [int]$_.Exception.Response.StatusCode } catch {}
-    if ($code -eq 404) { "error=GitHub has no ViceLarp release yet"; exit 0 }
-    "error=GitHub did not answer: $($_.Exception.Message)"; exit 0
-}
-"tag=$($r.tag_name)"
-"page=$($r.html_url)"
-foreach ($a in $r.assets) { "asset=$($a.size)`t$($a.name)`t$($a.browser_download_url)" }
-foreach ($want in @('build.txt', 'SHA256SUMS.txt')) {
-    $a = $r.assets | Where-Object { $_.name -eq $want } | Select-Object -First 1
-    if (-not $a -or $a.size -gt 1048576) { continue }
-    $mark = if ($want -eq 'build.txt') { 'build:' } else { 'sums:' }
-    try { (Get-Text $a.browser_download_url) -split "`r?`n" | ForEach-Object { "$mark$_" } }
-    catch { "error=GitHub did not give $($want): $($_.Exception.Message)"; exit 0 }
-}
+    $rel = Get-Text "$raw/release.txt"
+    if ($null -eq $rel) { "none=" } else {
+        $f = @{}
+        foreach ($l in ($rel -split "`r?`n")) {
+            $kv = $l -split '=', 2
+            if ($kv.Count -eq 2) { $f[$kv[0].Trim()] = $kv[1].Trim() }
+        }
+        "tag=$($f['tag'])"
+        "page=https://github.com/$Repo/tree/main/latest"
+        "asset=$($f['size'])`t$($f['zip'])`t$raw/$($f['zip'])"
+        Show-Lists "$raw/build.txt" "$raw/SHA256SUMS.txt"
+    }
+} catch { "error=GitHub did not answer: $($_.Exception.Message)" }
+"source=releases"
+try {
+    $r = $null
+    try {
+        $r = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers -UseBasicParsing -TimeoutSec 30
+    } catch {
+        $c = $null
+        try { $c = [int]$_.Exception.Response.StatusCode } catch {}
+        if ($c -ne 404) { throw }
+    }
+    if ($null -eq $r) { "none=" } else {
+        "tag=$($r.tag_name)"
+        "page=$($r.html_url)"
+        foreach ($a in $r.assets) { "asset=$($a.size)`t$($a.name)`t$($a.browser_download_url)" }
+        $small = { param($n) $r.assets | Where-Object { $_.name -eq $n -and $_.size -le 1048576 } | Select-Object -First 1 }
+        $b = & $small 'build.txt'
+        $s = & $small 'SHA256SUMS.txt'
+        Show-Lists $(if ($b) { $b.browser_download_url }) $(if ($s) { $s.browser_download_url })
+    }
+} catch { "error=GitHub did not answer: $($_.Exception.Message)" }
 "#;
 
 /// Downloads the zip to `-Out`, through a `.part` file checked by size and
@@ -221,7 +297,7 @@ try {
 }
 "#;
 
-/// Reads the newest release (on a thread: it waits on the network).
+/// Reads the newest build on GitHub (on a thread: it waits on the network).
 pub fn check() -> Result<Release, String> {
     #[cfg(not(windows))]
     if std::env::var_os("LARPCITY_PREVIEW_GITHUB").is_some() {
@@ -231,16 +307,16 @@ pub fn check() -> Result<Release, String> {
     parse_check(&out)
 }
 
-/// The preview's stand-in for GitHub (`LARPCITY_PREVIEW_GITHUB`): a release
-/// made now, so it is newer than any build.
+/// The preview's stand-in for GitHub (`LARPCITY_PREVIEW_GITHUB`): a build
+/// made now, so it is newer than any.
 #[cfg(not(windows))]
 fn preview_answer() -> String {
-    let at = format!("https://github.com/{REPO}/releases/download/vicelarp-0a1b2c3d");
+    let at = format!("https://raw.githubusercontent.com/{REPO}/main/latest");
     format!(
-        "tag=vicelarp-0a1b2c3d\npage=https://github.com/{REPO}/releases/tag/vicelarp-0a1b2c3d\n\
+        "source=folder\ntag=vicelarp-0a1b2c3d\npage=https://github.com/{REPO}/tree/main/latest\n\
          asset=28468946\tViceLarp-0a1b2c3d.zip\t{at}/ViceLarp-0a1b2c3d.zip\n\
          build:product=ViceLarp\nbuild:version=2.0.0-amd\nbuild:commit=0a1b2c3d{}\nbuild:time={}\n\
-         sums:{}  ViceLarp-0a1b2c3d.zip\n",
+         sums:{}  ViceLarp-0a1b2c3d.zip\nsource=releases\nnone=\n",
         "0".repeat(32),
         crate::fmt::now(),
         "0".repeat(64)
@@ -325,23 +401,40 @@ mod tests {
     const SHA: &str = "e729af8bb1d4569a3758aaf425a231980886b4be";
     const ZIP_SHA: &str = "9fad27f4e08acd9b283873965d704b70501a2a0c1e0970ce036a6ed98d066b4f";
 
-    fn printed() -> String {
+    /// What the script prints for the `latest/` folder holding build `SHA`.
+    fn folder() -> String {
+        let raw = format!("https://raw.githubusercontent.com/{REPO}/main/latest");
         format!(
-            "tag=vicelarp-e729af8b\r\npage=https://github.com/{REPO}/releases/tag/vicelarp-e729af8b\r\n\
-             asset=99\tbuild.txt\thttps://github.com/{REPO}/releases/download/vicelarp-e729af8b/build.txt\r\n\
-             asset=28468946\tViceLarp-e729af8b.zip\thttps://github.com/{REPO}/releases/download/vicelarp-e729af8b/ViceLarp-e729af8b.zip\r\n\
-             asset=180\tSHA256SUMS.txt\thttps://github.com/{REPO}/releases/download/vicelarp-e729af8b/SHA256SUMS.txt\r\n\
+            "source=folder\r\ntag=vicelarp-e729af8b\r\npage=https://github.com/{REPO}/tree/main/latest\r\n\
+             asset=28468946\tViceLarp-e729af8b.zip\t{raw}/ViceLarp-e729af8b.zip\r\n\
              build:product=ViceLarp\r\nbuild:version=2.0.0-amd\r\nbuild:commit={SHA}\r\nbuild:time=1797000000\r\nbuild:\r\n\
-             sums:{}  ViceLarp-e729af8b.zip\r\nsums:{}  build.txt\r\n",
+             sums:{}  ViceLarp-e729af8b.zip\r\nsums:{}  build.txt\r\nsums:\r\n",
             ZIP_SHA.to_ascii_uppercase(),
             "a".repeat(64)
         )
     }
 
+    /// What it prints for a GitHub release of build `commit` made at `time`.
+    fn release(commit: &str, time: u64) -> String {
+        let short = &commit[..8];
+        let at = format!("https://github.com/{REPO}/releases/download/vicelarp-{short}");
+        format!(
+            "source=releases\r\ntag=vicelarp-{short}\r\npage=https://github.com/{REPO}/releases/tag/vicelarp-{short}\r\n\
+             asset=99\tbuild.txt\t{at}/build.txt\r\n\
+             asset=28000000\tViceLarp-{short}.zip\t{at}/ViceLarp-{short}.zip\r\n\
+             build:product=ViceLarp\r\nbuild:commit={commit}\r\nbuild:time={time}\r\n\
+             sums:{}  ViceLarp-{short}.zip\r\n",
+            "c".repeat(64)
+        )
+    }
+
+    const NO_RELEASE: &str = "source=releases\r\nnone=\r\n";
+
     #[test]
-    fn a_release_is_read_from_what_powershell_printed() {
-        let r = parse_check(&printed()).unwrap();
+    fn the_folders_build_is_read_from_what_powershell_printed() {
+        let r = parse_check(&(folder() + NO_RELEASE)).unwrap();
         assert_eq!(r.tag, "vicelarp-e729af8b");
+        assert_eq!(r.page, format!("https://github.com/{REPO}/tree/main/latest"));
         assert_eq!(r.build.commit, SHA);
         assert_eq!(r.build.time, 1797000000);
         assert_eq!(r.zip.name, "ViceLarp-e729af8b.zip");
@@ -352,26 +445,54 @@ mod tests {
     }
 
     #[test]
-    fn a_release_that_is_not_whole_or_not_ours_is_refused() {
-        assert_eq!(parse_check("error=GitHub has no ViceLarp release yet").unwrap_err(), "GitHub has no ViceLarp release yet");
+    fn the_newer_of_the_folder_and_a_release_wins() {
+        let newer = "1".repeat(40);
+        let r = parse_check(&(folder() + &release(&newer, 1797000001))).unwrap();
+        assert_eq!(r.build.commit, newer);
+        assert!(r.zip.url.contains("/releases/download/"));
+        let r = parse_check(&(folder() + &release(&newer, 1796999999))).unwrap();
+        assert_eq!(r.build.commit, SHA, "the folder's is newer");
+        let r = parse_check(&("source=folder\r\nnone=\r\n".to_owned() + &release(&newer, 5))).unwrap();
+        assert_eq!(r.build.commit, newer, "a release alone");
+    }
+
+    #[test]
+    fn nothing_published_or_not_reachable_says_so() {
+        let nothing = "source=folder\r\nnone=\r\nsource=releases\r\nnone=\r\n";
+        assert_eq!(parse_check(nothing).unwrap_err(), "GitHub has no ViceLarp build yet");
+        let down = "source=folder\r\nerror=GitHub did not answer: HTTP 503\r\nsource=releases\r\nnone=\r\n";
+        assert_eq!(parse_check(down).unwrap_err(), "GitHub did not answer: HTTP 503");
+        let one_down = folder() + "source=releases\r\nerror=GitHub did not answer: rate limit\r\n";
+        assert_eq!(parse_check(&one_down).unwrap().build.commit, SHA, "the other place still counts");
         assert_eq!(parse_check("").unwrap_err(), "PowerShell did not answer");
         assert_eq!(parse_check("oops\r\n\r\n").unwrap_err(), "PowerShell said: oops");
-        let no_sum = printed().replace(&ZIP_SHA.to_ascii_uppercase(), "nothex");
+        assert_eq!(parse_check("source=folder\r\n").unwrap_err(), "GitHub's answer was cut short");
+    }
+
+    #[test]
+    fn a_build_that_is_not_whole_or_not_ours_is_refused() {
+        let no_sum = folder().replace(&ZIP_SHA.to_ascii_uppercase(), "nothex");
         assert!(parse_check(&no_sum).unwrap_err().contains("SHA-256"));
-        let elsewhere = printed().replace(
-            &format!("https://github.com/{REPO}/releases/download/vicelarp-e729af8b/ViceLarp-e729af8b.zip"),
+        let elsewhere = folder().replace(
+            &format!("https://raw.githubusercontent.com/{REPO}/main/latest/ViceLarp-e729af8b.zip"),
             "https://example.com/ViceLarp-e729af8b.zip",
         );
         assert!(parse_check(&elsewhere).unwrap_err().contains("not a ViceLarp zip"));
-        let other_product = printed().replace("build:product=ViceLarp", "build:product=Other");
+        let other_product = folder().replace("build:product=ViceLarp", "build:product=Other");
         assert!(parse_check(&other_product).is_err());
-        let huge = printed().replace("asset=28468946", &format!("asset={}", MAX_ZIP));
+        let huge = folder().replace("asset=28468946", &format!("asset={}", MAX_ZIP));
         assert!(parse_check(&huge).is_err());
+        let no_size = folder().replace("asset=28468946", "asset=");
+        assert!(parse_check(&no_size).unwrap_err().contains("size"));
     }
 
     #[test]
     fn only_the_repositorys_downloads_and_plain_zip_names_pass() {
         assert!(from_repo(&format!("https://github.com/{REPO}/releases/download/t/ViceLarp-1.zip")));
+        assert!(from_repo(&format!("https://raw.githubusercontent.com/{REPO}/main/latest/ViceLarp-1.zip")));
+        assert!(!from_repo(&format!("https://raw.githubusercontent.com/{REPO}/other/latest/ViceLarp-1.zip")));
+        assert!(!from_repo(&format!("https://raw.githubusercontent.com/{REPO}/main/latest/")));
+        assert!(!from_repo(&format!("https://raw.githubusercontent.com/{REPO}/main/latest/a?b.zip")));
         assert!(!from_repo(&format!("http://github.com/{REPO}/releases/download/t/ViceLarp-1.zip")));
         assert!(!from_repo("https://github.com/someone/else/releases/download/t/ViceLarp-1.zip"));
         assert!(!from_repo(&format!("https://github.com/{REPO}/releases/download/../x.zip")));

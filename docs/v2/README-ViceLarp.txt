@@ -26,13 +26,14 @@ Updating
 --------
 ViceLarp looks for a newer build in two places, so none is missed:
 
-- On GitHub. At a start (once an hour at most) it reads the newest
-  release of github.com/XcCVc/ViceLarp-releases, a public page that holds
-  only the release zips and their notes. Its build.txt is read first, so a
-  zip is only downloaded when it is newer than the build you run. It goes
-  into the updates\ folder inside your Larp folder, through a .part file
-  that is checked by size and against the release's SHA256SUMS.txt before
-  it keeps its name; then the card below offers it. Tools -> Updates, "New
+- On GitHub. At a start (once an hour at most) it reads the newest build
+  on github.com/XcCVc/ViceLarp-releases, a public page that holds only the
+  build zips, their notes and their source: the files in its latest folder
+  (and a GitHub release there, if one is newer). Its build.txt is read
+  first, so a zip is only downloaded when it is newer than the build you
+  run. It goes into the updates\ folder inside your Larp folder, through a
+  .part file that is checked by size and against the build's
+  SHA256SUMS.txt before it keeps its name; then the card below offers it. Tools -> Updates, "New
   builds on GitHub": "Check and download new builds" (the default),
   "Check, and ask before downloading", or "Off". "Check GitHub" checks now.
   Nothing is installed without your click.
@@ -40,7 +41,7 @@ ViceLarp looks for a newer build in two places, so none is missed:
   folder or in its updates\ folder.
 
 Tools -> Updates shows this build, the newest zip found (where, commit,
-date) and the newest release on GitHub. "Install update..." asks once
+date) and the newest build on GitHub. "Install update..." asks once
 more ("Install <commit> now? This closes ViceLarp and restarts it"); click
 again within 6 seconds. "Choose a zip..." installs a zip from anywhere.
 It does nothing while the game or a shader prep runs. First every file is

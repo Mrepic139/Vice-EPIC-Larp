@@ -1,6 +1,6 @@
 //! The Updates card on the Tools page: which build this is, the newest
 //! ViceLarp zip on this PC (Downloads, the Desktop, the Larp folder and its
-//! `updates\`), the newest release on GitHub, and an install in two clicks,
+//! `updates\`), the newest build on GitHub, and an install in two clicks,
 //! the work on a thread (`crate::update`), then the new launcher started and
 //! this one closed.
 //!
@@ -70,7 +70,7 @@ struct Look {
     found: Vec<Candidate>,
 }
 
-/// A release's zip coming down from GitHub.
+/// A build's zip coming down from GitHub.
 struct Fetching {
     release: Release,
     done: Pending<Result<PathBuf, String>>,
@@ -116,7 +116,7 @@ pub struct UpdatesView {
     handed_over: bool,
     /// A zip came (from GitHub) while a look was going: look once more.
     look_again: bool,
-    /// GitHub's newest release, or why it could not be read.
+    /// GitHub's newest build, or why it could not be read.
     github: Option<Result<Release, String>>,
     checking: Option<Pending<Result<Release, String>>>,
     /// The check was a click (its answer is said), not the start's.
@@ -209,7 +209,7 @@ impl App {
         }
     }
 
-    /// Reads GitHub's newest release on a thread; `asked`: a click, whose
+    /// Reads GitHub's newest build on a thread; `asked`: a click, whose
     /// answer is said.
     fn check_github(&mut self, asked: bool) {
         if self.updates.checking.is_some() {
@@ -709,7 +709,7 @@ impl App {
                     }
                     let checking = self.updates.checking.is_some() || self.updates.fetching.is_some();
                     if button(ui, None, "Check GitHub", false, idle && !checking)
-                        .on_hover_text(format!("Reads the newest release on github.com/{}", github::REPO))
+                        .on_hover_text(format!("Reads the newest build on github.com/{}", github::REPO))
                         .clicked()
                     {
                         self.updates.fetch_failed = None;
@@ -764,7 +764,7 @@ impl App {
         }
     }
 
-    /// The card's GitHub row: the newest release and how it compares, a
+    /// The card's GitHub row: the newest build and how it compares, a
     /// check or download going, or why GitHub could not be read; with a
     /// Download button for a newer build not here yet.
     fn github_row(&mut self, ui: &mut egui::Ui, running: Option<&Stamp>, idle: bool) {

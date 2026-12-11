@@ -1,7 +1,7 @@
 //! The updater: installs a newer ViceLarp from a zip, in place of copying it
 //! over the Larp folder by hand. The zip is one the player downloaded (looked
 //! for in Downloads, on the Desktop, in the Larp folder and its `updates\`:
-//! [`places`]) or one [`github`] fetched from the newest release on GitHub
+//! [`places`]) or one [`github`] fetched from the newest build on GitHub
 //! into `updates\`; either way it is installed the same way.
 //!
 //! A package is a zip with `build.txt` (which build it is) and
