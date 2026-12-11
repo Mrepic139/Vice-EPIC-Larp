@@ -21,6 +21,7 @@ mod savebanner;
 mod sharecard;
 mod theme;
 mod timeline;
+mod whatsnew;
 mod widgets;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -165,6 +166,8 @@ pub struct App {
     prepcard: prepcard::PrepCard,
     /// Autopilot's notice after a run (`autopilot`).
     autopilot: autopilot::AutopilotView,
+    /// The "What's new" card over everything (`whatsnew`).
+    whatsnew: whatsnew::WhatsNewView,
 }
 
 struct Moving {
@@ -186,6 +189,9 @@ impl App {
             let first = crate::migrate::quick(&src, &paths);
             (src, first)
         });
+        // No launcher.ini yet (nor one moved in): a first start, whose card
+        // is "Getting ready", not "What's new".
+        let first_start = !paths.settings_file().is_file();
         let mut settings = std::fs::read_to_string(paths.settings_file())
             .map(|t| Settings::parse(&t))
             .unwrap_or_default();
@@ -278,6 +284,7 @@ impl App {
             presence: None,
             prepcard: prepcard::PrepCard::default(),
             autopilot: autopilot::AutopilotView::default(),
+            whatsnew: whatsnew::WhatsNewView::default(),
         };
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),
@@ -313,6 +320,8 @@ impl App {
         app.modlib_at_start();
         // No saves here (and none moved in above)? Look for them on every drive.
         app.saves_at_start();
+        // A new build's first start: what changed, in a card over the rest.
+        app.whatsnew_at_start(cc.egui_ctx.input(|i| i.time), first_start);
         // Nothing picked yet? Start sweeping the drives straight away, so a
         // suggestion is ready by the time the player looks at the Play page.
         if config::clean_path(&app.settings.game_dir).is_none() {
@@ -998,6 +1007,9 @@ impl eframe::App for App {
                     });
             });
 
+        if let Some(act) = self.whatsnew_card(&ctx) {
+            self.whatsnew_act(&ctx, act);
+        }
         self.paint_toasts(&ctx);
         self.save_if_changed(&ctx);
     }

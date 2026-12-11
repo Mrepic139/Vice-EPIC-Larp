@@ -1,0 +1,52 @@
+; What changed in each ViceLarp build, newest first. ViceLarp shows the
+; entries you have not seen yet, once, in a card when a new build first
+; starts; a newer ViceLarp zip in Downloads shows its own entries in the
+; same card, before you install it. This file ships as WHATS-NEW.txt.
+;
+; An entry starts with "== <id> | <title>", the id a date and a number
+; (2026-12-11.1), so that a later entry always sorts after an earlier one.
+; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
+; "- " lines; a line indented by two spaces carries on the one above.
+
+== 2026-12-11.1 | ViceLarp
+[New]
+- The launcher is ViceLarp now: its own name and an icon on the exe, the
+  taskbar and your shortcuts. Your settings come with it; an old
+  LarpCity.exe beside it becomes LarpCity.exe.old.
+- Updates in one click: put a newer ViceLarp zip in Downloads and this card
+  offers it. Every file is checked first, swapped only while the game is
+  closed and all put back if one cannot be; then ViceLarp restarts. Your
+  saves, settings and shaders are never touched.
+- This card: what changed, the first time a new build starts.
+- Autopilot: after a crash or a slow run it names the likely cause and the
+  known fix. It asks first, and Undo puts everything back.
+- Shaders card: prepare the shaders before you play, and bring in older
+  caches so less is compiled again. Only when you ask.
+- Photo mode and a benchmark run (GG Extras on F9), share cards for runs
+  and benchmarks, and Discord status.
+- Phone map: your phone on the same Wi-Fi becomes the map and sends
+  waypoints. Quick Resume Lite puts you back where you left off. Both off
+  until you turn them on.
+- Mods page: a library of 100+ mods from GitHub with Tested and Not tested
+  signs, Meritline and nocrashcam as tested mods, and mod profiles
+  (Vanilla, Chaos, Cinematic, Speedrun, your own).
+- Potato mode for 4 GB cards and few-core processors (off; two clicks to
+  turn on), and a Potato preset in F10. Ultra+ in F10, and the launcher
+  says which FSR version ran.
+- Hold my frame rate (experimental, off by default).
+- Arabic for ViceLarp's own text, and 15 fonts for the game's text.
+- A save timeline: a backup after every new save, one-click restore.
+[Fixed]
+- Play never waits on the shader check: it gives up after 20 s, Skip is
+  always there, and "Ready" shows only when the pipelines were written.
+- launcher.ini and settings.ini are written whole, so a crash or a power
+  cut can no longer leave half a file.
+- Esc that closes a menu no longer ends a benchmark run, and two photos
+  taken in the same second both stay.
+- Hold my frame rate rests longer after giving up again and again, and
+  waits for the game's first frame before judging it.
+- Backups, restores and presets keep your settings safe; copying under Wine
+  reads sizes correctly.
+[Faster]
+- ViceLarp starts without asking GitHub anything; the mod library asks
+  only when you open its page.

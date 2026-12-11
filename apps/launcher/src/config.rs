@@ -202,6 +202,12 @@ pub struct Settings {
     /// build or driver, or Prepare, does.
     pub prep_failed: String,
     pub prep_failed_why: String,
+    /// The newest "What's new" entry shown (`crate::whatsnew`): the card
+    /// opens only for entries after it.
+    pub whats_new_seen: String,
+    /// The update (its commit) the player chose to skip: the card does not
+    /// offer that one again.
+    pub update_skipped: String,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -276,6 +282,8 @@ impl Default for Settings {
             offer_resume: false,
             prep_failed: String::new(),
             prep_failed_why: String::new(),
+            whats_new_seen: String::new(),
+            update_skipped: String::new(),
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -399,6 +407,8 @@ impl Settings {
                 "offer_resume" => toggle(&mut s.offer_resume),
                 "prep_failed" => s.prep_failed = value.to_owned(),
                 "prep_failed_why" => s.prep_failed_why = value.to_owned(),
+                "whats_new_seen" => s.whats_new_seen = value.to_owned(),
+                "update_skipped" => s.update_skipped = value.to_owned(),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -496,6 +506,12 @@ impl Settings {
         if !self.prep_failed.is_empty() {
             put("prep_failed", &self.prep_failed);
             put("prep_failed_why", &one_line(&self.prep_failed_why));
+        }
+        if !self.whats_new_seen.is_empty() {
+            put("whats_new_seen", &one_line(&self.whats_new_seen));
+        }
+        if !self.update_skipped.is_empty() {
+            put("update_skipped", &one_line(&self.update_skipped));
         }
         for line in self
             .extra_env

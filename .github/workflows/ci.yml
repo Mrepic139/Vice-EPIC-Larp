@@ -267,6 +267,9 @@ jobs:
           cp -r target/shader-replace dist/bin/shader-replace
           cp target/release/vicelarp.exe dist/ViceLarp.exe
           cp docs/v2/README-ViceLarp.txt dist/
+          # What changed, build by build: the launcher's What's new card reads
+          # a newer zip's copy before it installs it.
+          cp docs/v2/whats-new.txt dist/WHATS-NEW.txt
           # What the updater reads first: which build this package is.
           printf 'product=ViceLarp\nversion=2.0.0-amd\ncommit=%s\ntime=%s\n' "$LARP_BUILD_SHA" "$LARP_BUILD_TIME" > dist/build.txt
           # Ship the mods\ folder so it exists on first run and explains itself;
