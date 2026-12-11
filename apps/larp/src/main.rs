@@ -7,6 +7,7 @@ mod advisor;
 mod agility;
 mod census;
 mod copyback;
+mod fgtools;
 mod header;
 mod heap_events;
 mod hooks;
@@ -19,6 +20,7 @@ mod mods;
 mod nvprofile;
 mod pieces;
 mod prep;
+mod recommend;
 mod run;
 mod setup;
 mod shader;
@@ -203,6 +205,16 @@ enum Command {
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
+    /// Show the settings that work best on this PC (card, memory, processor,
+    /// display) beside what is set now, each with its reason. Changes nothing
+    /// unless `--apply` is given.
+    Recommend {
+        /// The title's executable or folder (default: `LARP_GAME_DIR`).
+        exe: Option<PathBuf>,
+        /// Write the recommended lines to `settings.ini` and the menu's file.
+        #[arg(long)]
+        apply: bool,
+    },
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
     /// Report startup timings from the latest play.log without starting the game.
@@ -350,6 +362,14 @@ fn main() -> Result<()> {
         Command::Setup { game, dry_run, if_unset } => setup::run(&game, dry_run, if_unset),
         Command::Prep { exe, identity, low_priority, translations_only, control_stdin } => {
             prep::run(&exe, prep::Options { identity, low_priority, translations_only, control_stdin })
+        }
+        Command::Recommend { exe, apply } => {
+            #[cfg(windows)]
+            // The effective profile of this larp.exe by its full path, as at start (#4313).
+            let heap = nvprofile::startup_heap(nvprofile::own_path()).map(|(mb, _)| mb);
+            #[cfg(not(windows))]
+            let heap = None;
+            recommend::run(exe.as_deref(), apply, heap)
         }
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),
