@@ -6,6 +6,7 @@
 //! * [`logging`]: one tracing setup for all binaries.
 //! * [`runinfo`]: facts about the run that the log's summaries repeat.
 //! * [`pacing`]: the frame rate asked for (`LARP_FRAME_RATE`), one parser.
+//! * [`prep`]: what `larp prep` and the launcher say to each other.
 
 pub mod config;
 pub mod frametimes;
@@ -14,6 +15,7 @@ pub mod logging;
 pub mod pacing;
 pub mod pad;
 pub mod policy;
+pub mod prep;
 pub mod runinfo;
 pub mod switch;
 
