@@ -164,6 +164,10 @@ pub fn print(options: &str) {
         .map(|(name, value)| (name.to_string_lossy().into_owned(), value.to_string_lossy().into_owned()))
         .collect();
     let system = system();
+    // A benchmark's result names the processor (`larp_core::bench`).
+    if let Some(cpu) = system.cpu.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        larp_core::runinfo::set("cpu", cpu);
+    }
     larp_core::runinfo::set("larp", format!("build {} ({}), commit {}", build_name(), flavor(build_name()), commit()));
     for line in lines(build_name(), commit(), exe.as_deref().and_then(hash_file), &system, options, &env) {
         println!("{line}");

@@ -4205,6 +4205,7 @@ fn create() -> windows::core::Result<Host> {
             set_windows_identity(adapter.as_ref().and_then(|adapter| windows_pipeline_identity(adapter, pix)));
         }
         say_card(adapter.as_ref());
+        crate::benchrun::register();
         tracing::info!("host device: D3D12 device made");
         Ok(Host {
             device,
@@ -4231,21 +4232,25 @@ fn create() -> windows::core::Result<Host> {
     }
 }
 
+/// The driver's version `v` as the card line gives it: `32.0.15.9144
+/// (NVIDIA 591.44)`.
+fn driver_words(vendor: u32, v: u64) -> String {
+    let part = |shift: u32| (v >> shift) & 0xffff;
+    let mut text = format!("{}.{}.{}.{}", part(48), part(32), part(16), part(0));
+    if vendor == 0x10de {
+        let public = Host::nvidia_driver_version_from_umd(v);
+        text.push_str(&format!(" (NVIDIA {}.{:02})", public / 100, public % 100));
+    }
+    text
+}
+
 /// The log's `gpu` line: the card the host device is on, as a report needs
 /// it: its name, its PCI ids, the driver's version as DXGI gives it (with
 /// NVIDIA's public number for it on an NVIDIA card), its own memory and the
 /// budget the system gives this process of it.
 fn card_line(name: &str, vendor: u32, device: u32, driver: Option<u64>, own_mb: u64, budget_mb: Option<u64>) -> String {
     let driver = match driver {
-        Some(v) => {
-            let part = |shift: u32| (v >> shift) & 0xffff;
-            let mut text = format!("driver {}.{}.{}.{}", part(48), part(32), part(16), part(0));
-            if vendor == 0x10de {
-                let public = Host::nvidia_driver_version_from_umd(v);
-                text.push_str(&format!(" (NVIDIA {}.{:02})", public / 100, public % 100));
-            }
-            text
-        }
+        Some(v) => format!("driver {}", driver_words(vendor, v)),
         None => "driver version not given by the system".to_owned(),
     };
     let budget = match budget_mb {
@@ -4266,6 +4271,7 @@ fn say_card(adapter: Option<&IDXGIAdapter3>) {
         let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
         let name = String::from_utf16_lossy(&desc.Description[..end]);
         let driver = adapter.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| v as u64);
+        crate::benchrun::card(name.trim(), driver.map(|v| driver_words(desc.VendorId, v)));
         let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
         let budget = adapter
             .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut own)
@@ -16056,6 +16062,12 @@ static PRESENT_WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::Atomi
 /// every resize.
 static OUTPUT_SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The swap chain's size now, once there is one.
+pub(crate) fn output_size() -> Option<(u32, u32)> {
+    let size = OUTPUT_SIZE.load(Ordering::Relaxed);
+    (size != 0).then_some(((size >> 32) as u32, size as u32))
+}
+
 /// How an `output`-sized picture is shown in a `client`-sized window, if it
 /// is scaled down there along either axis: the scale of each axis (at most
 /// 1, what is kept of its samples) and the share of the picture's pixels
@@ -18883,8 +18895,14 @@ impl Host {
             }
         }
         // Frame generation shows the frame itself, behind the frames it
-        // generates before it, unless the frame is read back at once.
-        let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
+        // generates before it, unless the frame is read back at once: a
+        // capture, a photo, or one with a photo filter (`crate::photo`).
+        crate::benchrun::tick();
+        let filter = crate::photofilter::wanted();
+        let read_now = crate::capture::wanted(frame)
+            || crate::capture::listed(frame)
+            || crate::photo::asked()
+            || filter.is_some();
         let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
         // Streamline's frame generation (`crate::slfg`): the swap chain is
         // its own and generates at our present; larp's own stays out.
@@ -18955,10 +18973,31 @@ impl Host {
                     crate::planes::record(self, list, &back, [width, height], format, &plane.0.texture, plane.1, true);
                 }
             }
+            // A photo filter over the picture (photo mode), then a photo of
+            // it: both before any panel of ours is drawn over it.
+            if let Some(filter) = filter {
+                if state != D3D12_RESOURCE_STATE_COPY_SOURCE {
+                    to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                }
+                if crate::photofilter::record(self, list, &back, [width, height], format, filter) {
+                    state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                }
+            }
+            let drawn = drawn || filter.is_some();
+            let photo = (slot.is_none() && crate::photo::taking())
+                .then(|| {
+                    if state != D3D12_RESOURCE_STATE_COPY_SOURCE {
+                        to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    }
+                    crate::capture::read_back(&self.device, list, &back)
+                })
+                .flatten();
             let capture = crate::capture::wanted(frame)
                 .then(|| {
                     if drawn {
-                        to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                        if state != D3D12_RESOURCE_STATE_COPY_SOURCE {
+                            to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                        }
                         crate::capture::read_back(&self.device, list, &back)
                     } else {
                         crate::capture::read_back(&self.device, list, texture)
@@ -19006,6 +19045,10 @@ impl Host {
             }
             if let Some((buffer, footprint)) = capture {
                 crate::capture::save_read_back(frame, &buffer, &footprint);
+            }
+            if let Some((buffer, footprint)) = photo {
+                // To the photo thread once the list has run.
+                crate::photo::read(buffer, footprint);
             }
             {
                 let _zone = larp_tracy::zone!("swap chain Present");

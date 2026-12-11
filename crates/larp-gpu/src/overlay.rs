@@ -154,9 +154,11 @@ enum Place {
     Top = 2,
     Gg = 3,
     GgMod = 4,
+    /// A line in the top right corner: a benchmark's countdown.
+    Status = 5,
 }
 
-const PLACES: [Place; 5] = [Place::Middle, Place::Corner, Place::Top, Place::Gg, Place::GgMod];
+const PLACES: [Place; 6] = [Place::Middle, Place::Corner, Place::Top, Place::Gg, Place::GgMod, Place::Status];
 
 /// The side the GG Engine panel docks to: 0 left, 1 right, 2 the middle,
 /// 3 the middle of the top (its notices while the menu is closed).
@@ -183,7 +185,7 @@ enum Content {
     Painted(Painter),
 }
 
-static SLOTS: [Slot; 5] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 5];
+static SLOTS: [Slot; 6] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 6];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -252,6 +254,65 @@ pub(crate) fn show_at_top(panel: Panel) {
 /// Shows no panel at the top from the next present on.
 pub(crate) fn hide_top() {
     take_away(Place::Top);
+}
+
+/// Shows `text` in the top right corner from the next present on (a
+/// benchmark's countdown), in place of what was there.
+pub fn show_status(text: &str) {
+    let row = Row { band: Band::Plain, spans: vec![Span { column: 0, text: text.to_string(), tone: Tone::Heading }] };
+    let columns = larp_core::i18n::display_width(text) as u16;
+    put(Place::Status, Panel { columns, rows: vec![row] });
+}
+
+/// Shows nothing in the top right corner from the next present on.
+pub fn hide_status() {
+    take_away(Place::Status);
+}
+
+/// Whether the layer's own panels are hidden for photos (`GG API`
+/// `overlay_hidden`, photo mode): the performance panel, the pipelines'
+/// progress, the status line and the GG notices. A menu opened by its key
+/// still shows, so photo mode can be driven from it; a photo is read before
+/// anything is drawn over the frame either way (`crate::photo`).
+static HIDDEN: AtomicBool = AtomicBool::new(false);
+/// Until when (ms on [`since_start`]'s clock) the GG notices show while
+/// [`HIDDEN`]: the "Photo saved" notice after a photo.
+static NOTICES_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+fn since_start() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// Hides (or shows again) the layer's own panels, as [`HIDDEN`] says.
+pub fn set_hidden(hidden: bool) {
+    HIDDEN.store(hidden, Ordering::Release);
+}
+
+/// Whether the layer's own panels are hidden.
+pub fn hidden() -> bool {
+    HIDDEN.load(Ordering::Acquire)
+}
+
+/// Lets the GG notices show for `ms` while the panels are hidden.
+pub fn let_notices_through(ms: u64) {
+    NOTICES_UNTIL_MS.store(since_start() + ms, Ordering::Release);
+}
+
+/// Whether `place`'s panel is left out because the panels are hidden.
+fn hidden_now(place: Place) -> bool {
+    if !HIDDEN.load(Ordering::Acquire) {
+        return false;
+    }
+    match place {
+        Place::Middle | Place::GgMod => false,
+        Place::Corner | Place::Top | Place::Status => true,
+        // The GG Engine's place holds its menu, or its notices docked at the top.
+        Place::Gg => {
+            GG_SIDE.load(Ordering::Relaxed) == GgSide::Top as u8
+                && since_start() >= NOTICES_UNTIL_MS.load(Ordering::Acquire)
+        }
+    }
 }
 
 /// Where the GG Engine panel docks.
@@ -1149,7 +1210,7 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
     }
 
-    static DRAWN: [Mutex<Option<Drawn>>; 5] = [const { Mutex::new(None) }; 5];
+    static DRAWN: [Mutex<Option<Drawn>>; 6] = [const { Mutex::new(None) }; 6];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
@@ -1274,6 +1335,7 @@ mod copy {
         let panels: Vec<PanelCopy> = PLACES
             .iter()
             .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
+            .filter(|&&place| !super::hidden_now(place))
             .filter_map(|&place| prepare_one(host, format, texel, width, height, place))
             .collect();
         (!panels.is_empty()).then_some(PreparedPanels { panels, format, size: (width, height) })
@@ -1311,7 +1373,7 @@ mod copy {
                     (s > 0).then_some(())?;
                     (raster(panel, Look::menu(s)), 0)
                 }
-                Place::Corner | Place::Top => {
+                Place::Corner | Place::Top | Place::Status => {
                     let look = Look::corner(corner_scale(height));
                     let (w, h) = size(panel, &look);
                     (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(())?;
@@ -1375,6 +1437,10 @@ mod copy {
                 Place::Corner => super::panels::place((f.Width, f.Height), (width, height), (14 * height).div_ceil(941)),
                 Place::Gg => super::gg_at((f.Width, f.Height), (width, height)),
                 Place::GgMod => super::gg_mod_at((f.Width, f.Height), (width, height)),
+                Place::Status => {
+                    let inset = (14 * height).div_ceil(941).min(width - f.Width).min(height - f.Height);
+                    (width - f.Width - inset, inset)
+                }
                 _ => ((width - f.Width) / 2, (height - f.Height) / 2),
             }
         } else {
@@ -1388,6 +1454,7 @@ mod copy {
                 Place::Top => ((width - f.Width) / 2, inset),
                 Place::Gg => super::gg_at((f.Width, f.Height), (width, height)),
                 Place::GgMod => super::gg_mod_at((f.Width, f.Height), (width, height)),
+                Place::Status => (width - f.Width - inset, inset),
             }
         };
         Some(PanelCopy { buffer: Arc::clone(slot), footprint: *footprint, at, blend: d.blend })
