@@ -268,6 +268,8 @@ fn counted(first: Instant, now: Instant) -> Option<Duration> {
 
 /// The title presented at `now`, `us` microseconds after its present before.
 pub fn present_interval(now: Instant, us: u32) {
+    // A benchmark's window counts from its start, warm or not.
+    crate::bench::frame(us);
     let first = *FIRST.get_or_init(|| now);
     let Some(since) = counted(first, now) else {
         return;
@@ -367,6 +369,15 @@ pub fn finish() {
     csv::flush();
 }
 
+/// `logs\` in the folder above larp.exe's (`Larp\` for `Larp\bin\larp.exe`),
+/// where the launcher and `zip-logs` keep logs, the frame times' CSV and
+/// the benchmarks' results.
+pub fn logs_dir() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let bin = exe.parent()?;
+    Some(bin.parent().unwrap_or(bin).join("logs"))
+}
+
 /// `LARP_FRAMETIMES=1`: every counted interval in `logs\frametimes.csv`.
 mod csv {
     use std::fs::File;
@@ -377,12 +388,9 @@ mod csv {
 
     static FILE: OnceLock<Option<Mutex<BufWriter<File>>>> = OnceLock::new();
 
-    /// `logs\frametimes.csv` in the folder above larp.exe's (`Larp\` for
-    /// `Larp\bin\larp.exe`), where the launcher and `zip-logs` keep logs.
+    /// `logs\frametimes.csv` ([`super::logs_dir`]).
     fn path() -> Option<PathBuf> {
-        let exe = std::env::current_exe().ok()?;
-        let bin = exe.parent()?;
-        Some(bin.parent().unwrap_or(bin).join("logs").join("frametimes.csv"))
+        Some(super::logs_dir()?.join("frametimes.csv"))
     }
 
     fn open() -> Option<Mutex<BufWriter<File>>> {

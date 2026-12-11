@@ -12,6 +12,7 @@ anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+zlib-rs.workspace = true
 
 [features]
 # Lets `LARP_LOG` enable debug and trace output.

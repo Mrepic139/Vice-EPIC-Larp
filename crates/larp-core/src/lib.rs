@@ -6,13 +6,17 @@
 //! * [`logging`]: one tracing setup for all binaries.
 //! * [`runinfo`]: facts about the run that the log's summaries repeat.
 //! * [`pacing`]: the frame rate asked for (`LARP_FRAME_RATE`), one parser.
+//! * [`bench`]: a benchmark's window of frames and its result file.
+//! * [`png`]: a small PNG writer (screenshots, captures).
 
+pub mod bench;
 pub mod config;
 pub mod frametimes;
 pub mod i18n;
 pub mod logging;
 pub mod pacing;
 pub mod pad;
+pub mod png;
 pub mod policy;
 pub mod runinfo;
 pub mod switch;
