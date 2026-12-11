@@ -82,10 +82,7 @@ impl Kind {
 /// The data folder `larp.exe` will use: the last `LARP_DATA_DIR` in its
 /// environment (a value under Tools → Advanced wins), else `Larp\data`.
 pub fn data_dir(env: &[(String, String)], layout: &Layout) -> PathBuf {
-    env.iter()
-        .rev()
-        .find(|(k, v)| k.eq_ignore_ascii_case("LARP_DATA_DIR") && !v.trim().is_empty())
-        .map_or_else(|| layout.data(), |(_, v)| PathBuf::from(v.trim()))
+    crate::config::env_path(env, "LARP_DATA_DIR", &layout.root).unwrap_or_else(|| layout.data())
 }
 
 /// A title's folder name: eight hex digits.
@@ -414,12 +411,15 @@ mod tests {
             larp_exe: PathBuf::from("L").join("bin").join("larp.exe"),
         };
         assert_eq!(data_dir(&[], &layout), PathBuf::from("L").join("data"));
-        let env = vec![
+        let abs = if cfg!(windows) { "D:\\Saves" } else { "/saves" };
+        let mut env = vec![
             ("LARP_DATA_DIR".to_owned(), "first".to_owned()),
-            ("larp_data_dir".to_owned(), " D:\\Saves ".to_owned()),
-            ("LARP_DATA_DIR".to_owned(), "  ".to_owned()),
+            ("larp_data_dir".to_owned(), format!(" \"{abs}\" ")),
         ];
-        assert_eq!(data_dir(&env, &layout), PathBuf::from("D:\\Saves"));
+        assert_eq!(data_dir(&env, &layout), PathBuf::from(abs));
+        // A blank one last is what the game gets: none, so its own folder.
+        env.push(("LARP_DATA_DIR".to_owned(), "  ".to_owned()));
+        assert_eq!(data_dir(&env, &layout), PathBuf::from("L").join("data"));
     }
 
     #[test]

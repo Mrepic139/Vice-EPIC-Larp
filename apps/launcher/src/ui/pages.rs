@@ -854,7 +854,7 @@ impl App {
         let env = self.settings.environment(&self.paths);
         let to = match f {
             ready::Fetch::Agility => ready::agility_dir(&self.paths.larp_exe),
-            ready::Fetch::Fsr => ready::upscaler_dirs(&env, &self.paths.larp_exe).0,
+            ready::Fetch::Fsr => ready::upscaler_dirs(&env, &self.paths.larp_exe, &self.paths.root).0,
             ready::Fetch::Kerosene | ready::Fetch::Meritline => self.mods_folder(),
             ready::Fetch::Arabic => ready::arabic_dir(&self.paths.root),
         };
@@ -866,15 +866,17 @@ impl App {
     }
 
     fn output_card(&mut self, ui: &mut egui::Ui) {
-        let lines = self
+        // The count and the last line, not a copy of all 4,000: the rest are
+        // read only for the rows on screen.
+        let (count, last) = self
             .game
             .lines
             .lock()
-            .map(|l| l.iter().cloned().collect::<Vec<_>>())
+            .map(|l| (l.len(), l.back().cloned()))
             .unwrap_or_default();
-        if lines.is_empty() {
+        let Some(last) = last else {
             return;
-        }
+        };
         let mut toggle_output = false;
         let log = self.game.log.lock().ok().and_then(|l| l.clone());
         card_with(
@@ -892,13 +894,14 @@ impl App {
                     run::open(log);
                 }
                 ui.label(
-                    RichText::new(format!("{} lines", fmt::count(lines.len() as u64)))
+                    RichText::new(format!("{} lines", fmt::count(count as u64)))
                         .size(12.5)
                         .color(WEAK),
                 );
             },
             |ui| {
                 if self.show_output {
+                    let row = ui.fonts_mut(|f| f.row_height(&mono(12.0)));
                     egui::Frame::new()
                         .fill(WELL)
                         .stroke(Stroke::new(1.0, HAIRLINE))
@@ -907,27 +910,44 @@ impl App {
                         .show(ui, |ui| {
                             // Without a floor, egui squeezes a scroll area at
                             // the foot of the page to 64 points (four lines).
+                            // One line a row, cut to the width (whole on
+                            // hover, and in the log), so only the rows in
+                            // view are laid out.
                             egui::ScrollArea::vertical()
                                 .max_height(280.0)
                                 .min_scrolled_height(280.0)
                                 .stick_to_bottom(true)
                                 .auto_shrink([false, true])
-                                .show(ui, |ui| {
-                                    for line in &lines {
-                                        ui.label(
-                                            RichText::new(line)
-                                                .font(mono(12.0))
-                                                .color(line_colour(line)),
+                                .show_rows(ui, row, count, |ui, rows| {
+                                    let shown: Vec<String> = self
+                                        .game
+                                        .lines
+                                        .lock()
+                                        .map(|l| {
+                                            // Lines may have come or gone since
+                                            // the count above.
+                                            let end = rows.end.min(l.len());
+                                            l.range(rows.start.min(end)..end).cloned().collect()
+                                        })
+                                        .unwrap_or_default();
+                                    for line in &shown {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(line)
+                                                    .font(mono(12.0))
+                                                    .color(line_colour(line)),
+                                            )
+                                            .truncate(),
                                         );
                                     }
                                 });
                         });
                 } else {
-                    let last = lines.last().cloned().unwrap_or_default();
-                    ui.label(
-                        RichText::new(last)
-                            .font(mono(12.0))
-                            .color(line_colour(lines.last().map_or("", |l| l))),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&last).font(mono(12.0)).color(line_colour(&last)),
+                        )
+                        .truncate(),
                     );
                 }
             },
@@ -1986,10 +2006,15 @@ fn is_var_name(k: &str) -> bool {
 
 /// A colour for a line of the game's output, by what it says.
 fn line_colour(line: &str) -> Color32 {
-    let l = line.to_ascii_lowercase();
-    if l.contains("error") || l.contains("panic") || l.contains("fatal") {
+    // Case blind, without a lowered copy of every line every frame.
+    let has = |word: &str| {
+        line.as_bytes()
+            .windows(word.len())
+            .any(|w| w.eq_ignore_ascii_case(word.as_bytes()))
+    };
+    if has("error") || has("panic") || has("fatal") {
         BAD
-    } else if l.contains("warn") {
+    } else if has("warn") {
         WARN
     } else {
         SOFT

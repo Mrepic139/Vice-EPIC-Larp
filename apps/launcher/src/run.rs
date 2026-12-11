@@ -184,6 +184,9 @@ pub struct Game {
     report: Mutex<Option<FrameReport>>,
     child: Mutex<Option<Child>>,
     stop: Mutex<bool>,
+    /// Lines came since the window was last woken for them: the run's loop
+    /// wakes it a few times a second at most, not once a line.
+    fresh: std::sync::atomic::AtomicBool,
 }
 
 impl Default for Game {
@@ -195,9 +198,14 @@ impl Default for Game {
             report: Mutex::new(None),
             child: Mutex::new(None),
             stop: Mutex::new(false),
+            fresh: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
+
+/// The longest `larp setup` and `larp zip-logs` may take: they read a file
+/// or two and ask the card, and one stuck in a driver is ended.
+const TOOL_LIMIT: Duration = Duration::from_secs(60);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -234,7 +242,7 @@ impl Game {
         *lock(&self.stop)
     }
 
-    /// Ends the running game (the window's Stop button).
+    /// Ends the running game, or its start (the window's Stop and Cancel).
     pub fn stop(&self) {
         *lock(&self.stop) = true;
         if let Some(child) = lock(&self.child).as_mut() {
@@ -244,7 +252,7 @@ impl Game {
 }
 
 /// A command with no console window of its own.
-fn quiet(program: &Path) -> Command {
+pub(crate) fn quiet(program: &Path) -> Command {
     let mut cmd = Command::new(program);
     #[cfg(windows)]
     {
@@ -317,6 +325,10 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
             Err(e) => game.push(format!("[launcher] save backup skipped: {e}")),
         }
     }
+    if *lock(&game.stop) {
+        game.set(Phase::Idle, wake);
+        return Ok(());
+    }
     // Before the setup below, which may make the menu's file.
     if let Some(done) = crate::textstyle::at_start(settings, layout) {
         game.push(format!("[launcher] {done}"));
@@ -330,10 +342,27 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
             exe.as_os_str().to_owned(),
             "--if-unset".into(),
         ];
-        let (code, out) = capture(&layout.larp_exe, &args, &env, &layout.root);
+        let mut cmd = quiet(&layout.larp_exe);
+        cmd.args(&args)
+            .envs(env.iter().map(|(k, v)| (k, v)))
+            .current_dir(&layout.root);
+        // In the game's slot meanwhile: Cancel ends it.
+        let setup = crate::prep::capture_within(cmd, TOOL_LIMIT, &game.child);
+        let out = strip_ansi(&setup.out);
         for line in out.lines() {
             game.push(format!("[setup] {line}"));
         }
+        if *lock(&game.stop) {
+            game.set(Phase::Idle, wake);
+            return Ok(());
+        }
+        if setup.timed_out {
+            return Err(format!(
+                "Picking the console took over {} s and was stopped: the graphics driver may be stuck. Choose Series X or Series S on the Play page, or restart the PC.",
+                TOOL_LIMIT.as_secs()
+            ));
+        }
+        let code = setup.code;
         if code != Some(0) {
             // larp says why it stopped (a folder that is not the install, an
             // unreadable config); only with no reason is the card the guess.
@@ -408,7 +437,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
     ]
     .into_iter()
     .flatten()
-    .map(|stream| follow(stream, Arc::clone(game), log.clone(), wake.clone()))
+    .map(|stream| follow(stream, Arc::clone(game), log.clone()))
     .collect();
     *lock(&game.child) = Some(child);
     game.set(Phase::Running { pid, since }, wake);
@@ -434,6 +463,9 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
             }
         }
         ticks += 1;
+        if game.fresh.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            wake();
+        }
         phone.tick();
         if ticks.is_multiple_of(20)
             && let Some(w) = watch.as_mut()
@@ -468,7 +500,12 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, wake: &Wake) -> R
 
     let zip = if code != Some(0) && !stopped {
         game.push("[launcher] bundling the logs for a report (larp.exe zip-logs)".into());
-        let (_, out) = capture(&layout.larp_exe, &["zip-logs".into()], &env, &layout.root);
+        let mut cmd = quiet(&layout.larp_exe);
+        cmd.arg("zip-logs")
+            .envs(env.iter().map(|(k, v)| (k, v)))
+            .current_dir(&layout.root);
+        let zipped = crate::prep::capture_within(cmd, TOOL_LIMIT, &game.child);
+        let out = strip_ansi(&zipped.out);
         for line in out.lines() {
             game.push(format!("[zip-logs] {line}"));
         }
@@ -484,7 +521,6 @@ fn follow(
     stream: Box<dyn Read + Send>,
     game: Arc<Game>,
     log: Option<Arc<Mutex<File>>>,
-    wake: Wake,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stream);
@@ -502,7 +538,8 @@ fn follow(
                 .trim_end_matches(['\r', '\n'])
                 .to_owned();
             game.push(strip_ansi(&line));
-            wake();
+            // The run's loop wakes the window for these (`Game::fresh`).
+            game.fresh.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     })
 }

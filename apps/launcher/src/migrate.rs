@@ -80,10 +80,7 @@ pub fn targets(layout: &Layout) -> (PathBuf, PathBuf) {
 /// The cache folder `larp.exe` uses with `env` (the last `LARP_CACHE_DIR`,
 /// else beside the launcher).
 pub fn cache_dir(env: &[(String, String)], layout: &Layout) -> PathBuf {
-    env.iter()
-        .rev()
-        .find(|(k, v)| k.eq_ignore_ascii_case("LARP_CACHE_DIR") && !v.trim().is_empty())
-        .map_or_else(|| layout.root.join("cache"), |(_, v)| PathBuf::from(v.trim()))
+    crate::config::env_path(env, "LARP_CACHE_DIR", &layout.root).unwrap_or_else(|| layout.root.join("cache"))
 }
 
 /// The newest change time of any save file under `data`.

@@ -202,12 +202,18 @@ $headers = @{ 'Accept' = 'application/vnd.github+json'; 'User-Agent' = 'ViceLarp
 function Get-Text([string]$url) {
     $tmp = [IO.Path]::GetTempFileName()
     try {
+        # curl.exe first; Windows' own web client when it is missing or
+        # cannot connect (a proxy curl.exe does not see).
+        $done = $false
         if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-            $code = & curl.exe --location --silent --show-error --max-time 60 --user-agent ViceLarp-launcher --output $tmp --write-out '%{http_code}' $url
-            if ($LASTEXITCODE -ne 0) { throw "the connection failed (curl exit $LASTEXITCODE)" }
-            if ($code -eq '404') { return $null }
-            if ($code -ne '200') { throw "HTTP $code" }
-        } else {
+            $code = & curl.exe --location --silent --show-error --connect-timeout 20 --max-time 60 --user-agent ViceLarp-launcher --output $tmp --write-out '%{http_code}' $url
+            if ($LASTEXITCODE -eq 0) {
+                if ($code -eq '404') { return $null }
+                if ($code -ne '200') { throw "HTTP $code" }
+                $done = $true
+            }
+        }
+        if (-not $done) {
             try { Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -Headers $headers -TimeoutSec 60 }
             catch {
                 $c = $null
@@ -278,12 +284,21 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $part = "$Out.part"
 try {
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Out) | Out-Null
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Out)) | Out-Null
+    # curl.exe writes the .part as it goes (the card shows how far it got),
+    # and gives up on a stalled connection; Windows' own web client is the
+    # second try, into a temporary name copied over.
+    $got = $false
     if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe --location --fail --silent --show-error --user-agent ViceLarp-launcher --output $part $Url
-        if ($LASTEXITCODE -ne 0) { throw "the download stopped (curl exit $LASTEXITCODE)" }
-    } else {
-        Invoke-WebRequest -Uri $Url -OutFile $part -UseBasicParsing -Headers @{ 'User-Agent' = 'ViceLarp-launcher' }
+        & curl.exe --location --fail --silent --show-error --connect-timeout 30 --speed-limit 1024 --speed-time 60 --retry 2 --user-agent ViceLarp-launcher --output $part $Url
+        $got = ($LASTEXITCODE -eq 0)
+    }
+    if (-not $got) {
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ("vicelarp-zip-" + [guid]::NewGuid().ToString('N') + ".part")
+        try {
+            Invoke-WebRequest -Uri $Url -OutFile $tmp -UseBasicParsing -TimeoutSec 60 -Headers @{ 'User-Agent' = 'ViceLarp-launcher' }
+            [IO.File]::Copy($tmp, $part, $true)
+        } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
     }
     $got = (Get-Item -LiteralPath $part).Length
     if ($got -ne $Size) { throw "it is $got bytes, not the release's $Size" }

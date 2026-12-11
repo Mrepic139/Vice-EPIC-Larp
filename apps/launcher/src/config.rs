@@ -253,6 +253,9 @@ pub struct Settings {
     /// Lines of Autopilot's history this build cannot read (another
     /// launcher's), written back as they were.
     pub autopilot_unread: Vec<crate::autopilot::Unread>,
+    /// `key=value` lines this build does not know (a newer launcher's),
+    /// written back as they were so going back a version loses nothing.
+    pub unknown: Vec<String>,
 }
 
 impl Default for Settings {
@@ -315,6 +318,7 @@ impl Default for Settings {
             autopilot_clean: String::new(),
             autopilot_fixes: Vec::new(),
             autopilot_unread: Vec::new(),
+            unknown: Vec::new(),
         }
     }
 }
@@ -355,6 +359,71 @@ fn pick(choices: &[Choice], v: &str) -> Option<String> {
     let v = v.trim();
     choices.iter().any(|c| c.0 == v).then(|| v.to_owned())
 }
+
+/// Every key [`Settings::parse`] reads: any other `key=value` line is kept
+/// as it was ([`Settings::unknown`]). The text style's keys
+/// (`larp_core::uifont::KEYS`) are read too.
+const KNOWN_KEYS: &[&str] = &[
+    "adaptive_triggers",
+    "autopilot_apply",
+    "autopilot_clean",
+    "autopilot_fix",
+    "backup_saves",
+    "card_times",
+    "compile_threads",
+    "console",
+    "controls",
+    "direct_mouse",
+    "discord_app_id",
+    "discord_status",
+    "display_mode",
+    "env",
+    "even_pacing",
+    "frame_generation",
+    "frame_generator",
+    "frame_rate",
+    "frametimes_csv",
+    "game_dir",
+    "github_checked",
+    "github_updates",
+    "hdr",
+    "keyboard_driving",
+    "language",
+    "last_played",
+    "last_report",
+    "last_search",
+    "last_search_for",
+    "last_search_found",
+    "minimize_while_playing",
+    "mod_menu",
+    "no_tearing",
+    "not_mine",
+    "offer_resume",
+    "phone_map",
+    "play_seconds",
+    "potato",
+    "potato_backup",
+    "power_plan",
+    "prep_before_play",
+    "prep_failed",
+    "prep_failed_why",
+    "prep_low_priority",
+    "reduce_motion",
+    "resolution",
+    "run",
+    "sessions",
+    "skip_intro",
+    "update_skipped",
+    "upscaler",
+    "upscaler_scale",
+    "vehicle_auto_center",
+    "whats_new_seen",
+    "window",
+];
+
+/// At most this many unknown lines are kept, so a file filled by something
+/// else cannot grow without end.
+const UNKNOWN_KEPT: usize = 200;
 
 impl Settings {
     /// Reads `launcher.ini`'s text; unknown keys and values are skipped, so
@@ -457,6 +526,11 @@ impl Settings {
                             s.autopilot_unread.push(unread);
                         }
                     }
+                }
+                // Keys this build reads, with a value it does not take, fall
+                // back to their default; keys it does not know at all stay.
+                k if !KNOWN_KEYS.contains(&k) && s.unknown.len() < UNKNOWN_KEPT => {
+                    s.unknown.push(format!("{key}={value}"));
                 }
                 _ => {}
             }
@@ -609,6 +683,13 @@ impl Settings {
                 crate::autopilot::history_lines(&self.autopilot_fixes, &self.autopilot_unread)
             {
                 let _ = writeln!(out, "autopilot_fix={line}");
+            }
+        }
+        if !self.unknown.is_empty() {
+            out.push_str("\n; Kept for another ViceLarp version\n[kept]\n");
+            for line in &self.unknown {
+                out.push_str(line);
+                out.push('\n');
             }
         }
         out
@@ -871,6 +952,164 @@ pub fn write_replacing(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<
             Err(e)
         }
     }
+}
+
+/// A folder a `LARP_*` variable names, as `larp.exe` takes it: the last one
+/// in `env` (a value under Tools → Advanced wins), spaces and quotes off as
+/// cmd keeps them, and a relative one in the Larp folder (the game runs from
+/// there). `None` when it is not set.
+pub fn env_path(env: &[(String, String)], name: &str, root: &Path) -> Option<PathBuf> {
+    env.iter()
+        .rev()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim().trim_matches('"').trim())
+        .filter(|v| !v.is_empty())
+        .map(|v| root.join(v))
+}
+
+/// What reading `launcher.ini` at start found.
+#[derive(Debug)]
+pub enum IniRead {
+    /// No file yet: a first start.
+    Missing,
+    Text(String),
+    /// There, but not readable (held by another program, no rights): the
+    /// launcher then must not write over it.
+    Unreadable(std::io::Error),
+}
+
+/// Reads a settings file, waiting a moment for one another program holds
+/// (an antivirus scan, a backup tool), and decoding it as Notepad may have
+/// saved it ([`decode_text`]).
+pub fn read_ini(path: &Path) -> IniRead {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(path) {
+            Ok(bytes) => return IniRead::Text(decode_text(&bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return IniRead::Missing,
+            Err(e) if tries >= 4 => return IniRead::Unreadable(e),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+}
+
+/// Text in any form Notepad saves: UTF-8 (with or without its mark),
+/// UTF-16 with its mark, or else the Western code page (Windows-1252), so a
+/// path with an accent saved as "ANSI" still reads.
+pub fn decode_text(bytes: &[u8]) -> String {
+    let utf16 = |rest: &[u8], le: bool| {
+        let units = rest.chunks_exact(2).map(|c| {
+            if le {
+                u16::from_le_bytes([c[0], c[1]])
+            } else {
+                u16::from_be_bytes([c[0], c[1]])
+            }
+        });
+        char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect()
+    };
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return utf16(rest, true);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return utf16(rest, false);
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => bytes.iter().map(|&b| windows_1252(b)).collect(),
+    }
+}
+
+/// A byte of Windows-1252 as a character: Latin-1, but for 0x80-0x9F.
+fn windows_1252(b: u8) -> char {
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
+        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
+        'ž', 'Ÿ',
+    ];
+    match b {
+        0x80..=0x9F => HIGH[usize::from(b - 0x80)],
+        _ => char::from(b),
+    }
+}
+
+/// `launcher.ini` written on threads of its own, so a click never waits on
+/// the disk: the newest text is the one that lands, and the writes never
+/// overlap. [`IniWrites::now`] writes at once, after any write going.
+#[derive(Clone, Default)]
+pub struct IniWrites {
+    one_at_a_time: std::sync::Arc<std::sync::Mutex<()>>,
+    newest: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    done: std::sync::Arc<std::sync::Mutex<Option<(u64, Result<(), String>)>>>,
+}
+
+impl IniWrites {
+    /// Starts writing `files` (each path with its text, in order) and
+    /// returns its number; `wake` is called once it is done.
+    pub fn send(&self, files: Vec<(PathBuf, String)>, wake: impl Fn() + Send + 'static) -> u64 {
+        let number = self
+            .newest
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let me = self.clone();
+        let theirs = files.clone();
+        let spawned = std::thread::Builder::new()
+            .name("launcher-ini".into())
+            .spawn(move || {
+                me.write_if_newest(number, &theirs);
+                wake();
+            });
+        if spawned.is_err() {
+            // No thread to be had: written here, as before.
+            self.write_if_newest(number, &files);
+        }
+        number
+    }
+
+    fn write_if_newest(&self, number: u64, files: &[(PathBuf, String)]) {
+        let _turn = self.one_at_a_time.lock().unwrap_or_else(|e| e.into_inner());
+        // A newer text came while this one waited: that one is written.
+        if self.newest.load(std::sync::atomic::Ordering::SeqCst) != number {
+            return;
+        }
+        let result = write_files(files);
+        *self.done.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, result));
+    }
+
+    /// Writes `files` now, after any write going; a write still waiting
+    /// is dropped, as this text is newer.
+    pub fn now(&self, files: &[(PathBuf, String)]) -> Result<(), String> {
+        self.newest
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _turn = self.one_at_a_time.lock().unwrap_or_else(|e| e.into_inner());
+        write_files(files)
+    }
+
+    /// The result of the newest write sent, once it is done.
+    pub fn take_done(&self) -> Option<(u64, Result<(), String>)> {
+        self.done.lock().ok()?.take()
+    }
+}
+
+/// The first file is the one that counts; the rest (`game-dir.txt`) are
+/// written as well as they can be.
+fn write_files(files: &[(PathBuf, String)]) -> Result<(), String> {
+    let Some(((path, text), rest)) = files.split_first() else {
+        return Ok(());
+    };
+    for (path, text) in rest {
+        let _ = write_replacing(path, text);
+    }
+    write_replacing(path, text).map_err(|e| {
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        format!("{name} could not be saved: {e}")
+    })
 }
 
 /// `yyyymmdd-hhmmss` for seconds since 1970 (UTC), for log names.
@@ -1353,6 +1592,118 @@ mod tests {
         assert_eq!(stamp(0), "19700101-000000");
         assert_eq!(stamp(951_782_400), "20000229-000000");
         assert_eq!(stamp(1_796_774_399), "20261208-235959");
+    }
+
+    #[test]
+    fn settings_saved_by_notepad_in_any_encoding_still_read() {
+        let line = "game_dir=D:\\Jeux\\Café\r\nhdr=1\r\n";
+        let want = "D:\\Jeux\\Café";
+        // UTF-8 with and without its mark.
+        assert_eq!(Settings::parse(&decode_text(line.as_bytes())).game_dir, want);
+        let mut marked = vec![0xEF, 0xBB, 0xBF];
+        marked.extend_from_slice(line.as_bytes());
+        assert_eq!(Settings::parse(&decode_text(&marked)).game_dir, want);
+        // UTF-16 little and big endian, with their marks.
+        let mut le = vec![0xFF, 0xFE];
+        le.extend(line.encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(Settings::parse(&decode_text(&le)).game_dir, want);
+        let mut be = vec![0xFE, 0xFF];
+        be.extend(line.encode_utf16().flat_map(u16::to_be_bytes));
+        assert_eq!(Settings::parse(&decode_text(&be)).game_dir, want);
+        // "ANSI": Windows-1252, where é is one byte and 0x80 is the euro.
+        let ansi: Vec<u8> = line
+            .chars()
+            .map(|c| if c == 'é' { 0xE9 } else { c as u8 })
+            .chain([0x80])
+            .collect();
+        let text = decode_text(&ansi);
+        assert!(text.ends_with('€'));
+        let s = Settings::parse(&text);
+        assert_eq!(s.game_dir, want);
+        assert!(s.hdr);
+    }
+
+    #[test]
+    fn a_missing_settings_file_is_told_from_an_unreadable_one() {
+        let dir = std::env::temp_dir().join(format!("vicelarp-ini-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(matches!(read_ini(&dir.join("launcher.ini")), IniRead::Missing));
+        // A folder where the file should be: there, but not readable.
+        std::fs::create_dir_all(dir.join("held.ini")).unwrap();
+        assert!(matches!(read_ini(&dir.join("held.ini")), IniRead::Unreadable(_)));
+        std::fs::write(dir.join("ok.ini"), "hdr=1\n").unwrap();
+        assert!(matches!(read_ini(&dir.join("ok.ini")), IniRead::Text(t) if t == "hdr=1\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keys_from_another_version_are_written_back_once() {
+        let mut s = Settings::parse(
+            "game_dir=D:\\Game\nfuture_switch=on\nfuture_list=a=b#c\nwindow=nonsense\n",
+        );
+        assert_eq!(s.unknown, ["future_switch=on", "future_list=a=b#c"]);
+        s.hdr = true;
+        // Read and written again and again, each kept once.
+        for _ in 0..3 {
+            s = Settings::parse(&s.to_ini());
+        }
+        assert_eq!(s.unknown, ["future_switch=on", "future_list=a=b#c"]);
+        assert!(s.hdr);
+        // Everything this build writes, it reads back as its own.
+        let mut full = Settings::parse(&Settings::default().to_ini());
+        full.extra_env = "LARP_X=1".into();
+        full.discord_app_id = "123".into();
+        full.saves_not_mine.push("E:\\x".into());
+        full.autopilot_apply = true;
+        full.autopilot_clean = "build".into();
+        full.prep_failed = "x".into();
+        full.window = "1,2,960,640".into();
+        assert!(Settings::parse(&full.to_ini()).unknown.is_empty());
+        assert!(full.unknown.is_empty());
+    }
+
+    #[test]
+    fn the_newest_settings_land_and_none_overlap() {
+        let dir = std::env::temp_dir().join(format!("vicelarp-writes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ini = dir.join("launcher.ini");
+        let writes = IniWrites::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut last = 0;
+        for i in 0..20 {
+            let tx = tx.clone();
+            last = writes.send(vec![(ini.clone(), format!("n={i}\n"))], move || {
+                let _ = tx.send(());
+            });
+        }
+        drop(tx);
+        while rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok() {}
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), "n=19\n");
+        assert!(matches!(writes.take_done(), Some((n, Ok(()))) if n == last));
+        // Written now, after the rest.
+        writes.now(&[(ini.clone(), "n=final\n".into())]).unwrap();
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), "n=final\n");
+        assert!(!dir.join("launcher.ini.new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folders_in_variables_are_read_as_larp_reads_them() {
+        let root = Path::new("L");
+        let env = |v: &str| vec![("larp_data_dir".to_owned(), v.to_owned())];
+        let abs = if cfg!(windows) { "D:\\Larp Saves" } else { "/larp saves" };
+        assert_eq!(env_path(&env(&format!("\"{abs}\"")), "LARP_DATA_DIR", root), Some(PathBuf::from(abs)));
+        assert_eq!(env_path(&env("  saves "), "LARP_DATA_DIR", root), Some(root.join("saves")));
+        assert_eq!(env_path(&env(" \"\" "), "LARP_DATA_DIR", root), None);
+        assert_eq!(env_path(&[], "LARP_DATA_DIR", root), None);
+        // The last one wins, as in the game's environment.
+        let two = vec![
+            ("LARP_DATA_DIR".to_owned(), "a".to_owned()),
+            ("LARP_DATA_DIR".to_owned(), "b".to_owned()),
+        ];
+        assert_eq!(env_path(&two, "LARP_DATA_DIR", root), Some(root.join("b")));
     }
 
     #[test]

@@ -46,6 +46,8 @@ mod savefind;
 mod timeline;
 mod saves;
 mod share;
+#[cfg(any(windows, feature = "preview"))]
+mod single;
 mod textstyle;
 #[cfg(any(windows, feature = "preview"))]
 mod ui;
@@ -90,12 +92,18 @@ fn main() -> eframe::Result {
         .ok()
         .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
         .unwrap_or_else(|| std::path::PathBuf::from("."));
+    // One launcher at a time: a second one brings the first forward.
+    let just_updated = std::env::args().any(|a| a == update::UPDATED_ARG);
+    let Some(_only_one) = single::claim(just_updated) else {
+        return Ok(());
+    };
     let paths = config::Layout::find(&exe_dir, std::path::Path::is_file);
     // The window opens where it was left, if that place is still on a screen.
-    let kept = std::fs::read_to_string(paths.settings_file())
-        .ok()
-        .and_then(|t| config::Settings::parse(&t).window_rect())
-        .filter(|&r| on_screen(r));
+    let kept = match config::read_ini(&paths.settings_file()) {
+        config::IniRead::Text(t) => config::Settings::parse(&t).window_rect(),
+        _ => None,
+    }
+    .filter(|&r| on_screen(r));
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ViceLarp")
         .with_inner_size([1180.0, 780.0])

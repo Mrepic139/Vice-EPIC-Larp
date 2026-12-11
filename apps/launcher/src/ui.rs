@@ -106,6 +106,18 @@ pub struct App {
     close_blocked: bool,
     show_output: bool,
     save_error: Option<String>,
+    /// `launcher.ini` writes, on threads of their own (`config::IniWrites`):
+    /// the one on its way and what it holds, and when a failed one is tried
+    /// again.
+    ini_writes: config::IniWrites,
+    ini_sent: Option<(u64, Settings)>,
+    ini_retry_at: f64,
+    /// When the settings changed while a field was being typed in: written
+    /// once the typing pauses.
+    ini_dirty_since: Option<f64>,
+    /// `launcher.ini` was there but could not be read: never written over
+    /// this session, so the player's settings are not lost.
+    ini_unreadable: bool,
     grads: Gradients,
     cjk: LateFont,
     toasts: Vec<Toast>,
@@ -202,14 +214,24 @@ impl App {
         // No launcher.ini yet (nor one moved in): a first start, whose card
         // is "Getting ready", not "What's new".
         let first_start = !paths.settings_file().is_file();
-        // A power plan a launcher that ended mid-run left switched goes back.
-        if crate::pccheck::restore_path(&paths.root).is_file() {
+        // A power plan a launcher that ended mid-run left switched goes back,
+        // unless that run's game is still going (its live file is fresh).
+        if crate::pccheck::restore_path(&paths.root).is_file()
+            && crate::live::read(&paths.logs(), 0, std::time::SystemTime::now()).is_none()
+        {
             let root = paths.root.clone();
             std::thread::spawn(move || crate::pccheck::after_play(&root));
         }
-        let mut settings = std::fs::read_to_string(paths.settings_file())
-            .map(|t| Settings::parse(&t))
-            .unwrap_or_default();
+        // Only a missing file starts from the defaults: one another program
+        // holds is not written over with them.
+        let (mut settings, ini_unreadable) = match config::read_ini(&paths.settings_file()) {
+            config::IniRead::Text(text) => (Settings::parse(&text), None),
+            config::IniRead::Missing => (Settings::default(), None),
+            config::IniRead::Unreadable(e) => (Settings::default(), Some(e)),
+        };
+        // What the file holds: nothing is written until something changes
+        // (a first start writes the file at once).
+        let loaded = (!first_start && ini_unreadable.is_none()).then(|| settings.clone());
         if settings.game_dir.is_empty()
             && let Ok(text) = std::fs::read_to_string(paths.game_dir_file())
             && let Some(dir) = text.lines().next().and_then(config::clean_path)
@@ -236,10 +258,10 @@ impl App {
         // After the move above, which may bring the profiles file along.
         let profiles = crate::profiles::Store::load(&paths.root);
         let mut app = Self {
-            saved: Settings {
+            saved: loaded.unwrap_or_else(|| Settings {
                 game_dir: "\u{0}".into(),
                 ..settings.clone()
-            },
+            }),
             settings,
             paths,
             card,
@@ -264,7 +286,16 @@ impl App {
             },
             close_blocked: false,
             show_output: false,
-            save_error: None,
+            save_error: ini_unreadable.as_ref().map(|e| {
+                format!(
+                    "launcher.ini could not be read ({e}): nothing is saved this time, so your settings in it are kept. Close what holds it and start ViceLarp again."
+                )
+            }),
+            ini_writes: config::IniWrites::default(),
+            ini_sent: None,
+            ini_retry_at: f64::NEG_INFINITY,
+            ini_dirty_since: None,
+            ini_unreadable: ini_unreadable.is_some(),
             grads: Gradients::new(&cc.egui_ctx),
             cjk: LateFont::default(),
             toasts: Vec::new(),
@@ -586,26 +617,85 @@ impl App {
     }
 
     /// Writes `launcher.ini` (and `game-dir.txt` for the batch launchers)
-    /// when anything changed.
+    /// when anything changed, on a thread of its own: a click never waits
+    /// on the disk. While a field is typed in, once the typing pauses.
     fn save_if_changed(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        // A write done: what it wrote is what the file holds now.
+        if let Some((number, result)) = self.ini_writes.take_done()
+            && let Some((_, written)) = self.ini_sent.take_if(|(n, _)| *n == number)
+        {
+            match result {
+                Ok(()) => {
+                    let first = self.saved.game_dir == "\u{0}";
+                    if !first {
+                        self.saved_at = now;
+                    }
+                    self.save_error = None;
+                    self.saved = written;
+                }
+                // Tried again in a moment: a file held for a moment (an
+                // antivirus scan) is written once it is let go.
+                Err(e) => {
+                    self.save_error = Some(e);
+                    self.ini_retry_at = now + 3.0;
+                }
+            }
+        }
         // After an update the new launcher has started: launcher.ini is its.
-        if self.settings == self.saved || self.updates.handed_over() {
+        if self.updates.handed_over() || self.ini_unreadable {
             return;
         }
-        let first = self.saved.game_dir == "\u{0}";
-        let ini = config::write_replacing(&self.paths.settings_file(), self.settings.to_ini());
+        if self.settings == self.saved {
+            self.ini_dirty_since = None;
+            return;
+        }
+        if self.ini_sent.as_ref().is_some_and(|(_, s)| *s == self.settings) {
+            return;
+        }
+        if now < self.ini_retry_at {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(self.ini_retry_at - now));
+            return;
+        }
+        const TYPING: f64 = 0.6;
+        let since = *self.ini_dirty_since.get_or_insert(now);
+        if ctx.text_edit_focused() && now - since < TYPING {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(TYPING - (now - since)));
+            return;
+        }
+        self.ini_dirty_since = None;
+        let files = self.ini_files();
+        let wake = self.wake.clone();
+        let number = self.ini_writes.send(files, move || wake());
+        self.ini_sent = Some((number, self.settings.clone()));
+    }
+
+    /// Writes the settings now, after any write going: before the window
+    /// closes, and before an update starts the new launcher.
+    fn save_now(&mut self) {
+        if self.ini_unreadable || self.settings == self.saved {
+            return;
+        }
+        let files = self.ini_files();
+        match self.ini_writes.now(&files) {
+            Ok(()) => {
+                self.saved = self.settings.clone();
+                self.ini_sent = None;
+                self.save_error = None;
+            }
+            Err(e) => self.save_error = Some(e),
+        }
+    }
+
+    /// `launcher.ini` and, when the game folder changed, `game-dir.txt`.
+    fn ini_files(&self) -> Vec<(std::path::PathBuf, String)> {
+        let mut files = vec![(self.paths.settings_file(), self.settings.to_ini())];
         if self.settings.game_dir != self.saved.game_dir
             && let Some(dir) = config::clean_path(&self.settings.game_dir)
         {
-            let _ = std::fs::write(self.paths.game_dir_file(), format!("{dir}\r\n"));
+            files.push((self.paths.game_dir_file(), format!("{dir}\r\n")));
         }
-        self.save_error = ini
-            .err()
-            .map(|e| format!("launcher.ini could not be saved: {e}"));
-        if !first && self.save_error.is_none() {
-            self.saved_at = ctx.input(|i| i.time);
-        }
-        self.saved = self.settings.clone();
+        files
     }
 
     fn game_ok(&self) -> bool {
@@ -947,11 +1037,18 @@ impl App {
 
     /// The window's place and size this frame, kept for the next start.
     fn track_window(&mut self, ctx: &egui::Context) {
-        let (minimized, outer, inner) = ctx.input(|i| {
+        let (minimized, maximized, outer, inner) = ctx.input(|i| {
             let v = i.viewport();
-            (v.minimized.unwrap_or(false), v.outer_rect, v.inner_rect)
+            (
+                v.minimized.unwrap_or(false),
+                v.maximized.unwrap_or(false),
+                v.outer_rect,
+                v.inner_rect,
+            )
         });
-        if minimized {
+        // A maximized window keeps the place it had before, so the next
+        // start does not open a window the size of the screen.
+        if minimized || maximized {
             return;
         }
         if let (Some(outer), Some(inner)) = (outer, inner) {
@@ -964,7 +1061,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         #[cfg(feature = "preview")]
-        preview::frame(&ctx);
+        preview::frame(&ctx, _frame);
         // Motion: none with "Reduce motion"; no loops while the game runs.
         let playing = matches!(self.game.phase(), Phase::Running { .. });
         anim::configure(&ctx, self.settings.reduce_motion, !playing);
@@ -1069,9 +1166,9 @@ impl eframe::App for App {
         if self.updates.handed_over() {
             return;
         }
-        if self.keep_window() {
-            let _ = config::write_replacing(&self.paths.settings_file(), self.settings.to_ini());
-        }
+        // The window's place, and a change typed a moment ago.
+        self.keep_window();
+        self.save_now();
     }
 }
 
@@ -1412,6 +1509,15 @@ impl App {
                     Launch::Running => widgets::stop_button(ui).clicked(),
                     Launch::Launching => {
                         widgets::play_button(ui, &self.grads, PlayState::Starting, true);
+                        // A start that hangs (a save backup on a slow disk,
+                        // the card asked) can be called off.
+                        ui.add_space(4.0);
+                        if widgets::button(ui, None, "Cancel", false, true)
+                            .on_hover_text("Stop starting the game")
+                            .clicked()
+                        {
+                            self.game.stop();
+                        }
                         false
                     }
                     Launch::Stopped => widgets::launch_button(ui, Launch::Stopped).clicked(),
@@ -1707,7 +1813,7 @@ pub fn icon() -> egui::IconData {
 /// What the preview build can be asked for, for screenshots and checks:
 /// `LARPCITY_PREVIEW_PHASE` (preparing, running, ended, failed) shows the
 /// game in that state, and `LARPCITY_PREVIEW_FRAMES` prints a line for
-/// every frame drawn, to count them. `LARPCITY_PREVIEW_PAGE` opens a page
+/// every frame drawn, to count them and see what each one cost. `LARPCITY_PREVIEW_PAGE` opens a page
 /// (mods, runs, graphics, controls, tools, about), and
 /// `LARPCITY_PREVIEW_MODLIB` is a mod library cache to show in place of
 /// `modlib.tsv` (the preview never asks GitHub).
@@ -1718,10 +1824,13 @@ mod preview {
 
     use crate::run::Phase;
 
-    pub fn frame(ctx: &eframe::egui::Context) {
+    /// One line a frame: its time, and the CPU the frame before took
+    /// (building the page and turning it into triangles), in milliseconds.
+    pub fn frame(ctx: &eframe::egui::Context, frame: &eframe::Frame) {
         static ON: OnceLock<bool> = OnceLock::new();
         if *ON.get_or_init(|| std::env::var_os("LARPCITY_PREVIEW_FRAMES").is_some()) {
-            eprintln!("frame {:.3}", ctx.input(|i| i.time));
+            let cpu = frame.info().cpu_usage.unwrap_or(0.0) * 1000.0;
+            eprintln!("frame {:.3} cpu {cpu:.2}", ctx.input(|i| i.time));
         }
     }
 

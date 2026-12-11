@@ -347,15 +347,6 @@ pub fn agility_version(dll: &[u8]) -> Option<u32> {
     (major == 1 && minor >= 600).then_some(minor)
 }
 
-/// The value of `name` in `env`, the last one winning (as `larp.exe` sees it).
-fn env_value<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    env.iter()
-        .rev()
-        .find(|(k, _)| k.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.as_str())
-        .filter(|v| !v.trim().is_empty())
-}
-
 /// Where `D3D12Core.dll` goes: `D3D12\` beside `larp.exe`.
 pub fn agility_dir(larp_exe: &Path) -> PathBuf {
     larp_exe.parent().unwrap_or(Path::new(".")).join("D3D12")
@@ -363,10 +354,11 @@ pub fn agility_dir(larp_exe: &Path) -> PathBuf {
 
 /// The FSR and DLSS folders `larp.exe` will be given (`LARP_FSR_PATH`,
 /// `LARP_DLSS_PATH`), or the folders beside it it falls back to.
-pub fn upscaler_dirs(env: &[(String, String)], larp_exe: &Path) -> (PathBuf, PathBuf) {
+pub fn upscaler_dirs(env: &[(String, String)], larp_exe: &Path, root: &Path) -> (PathBuf, PathBuf) {
     let beside = larp_exe.parent().unwrap_or(Path::new("."));
-    let pick =
-        |name, fallback| env_value(env, name).map_or_else(|| beside.join(fallback), PathBuf::from);
+    let pick = |name, fallback| {
+        crate::config::env_path(env, name, root).unwrap_or_else(|| beside.join(fallback))
+    };
     (pick("LARP_FSR_PATH", "fsr"), pick("LARP_DLSS_PATH", "dlss"))
 }
 
@@ -377,7 +369,7 @@ pub fn gather(
     amd: bool,
 ) -> Facts {
     let env = settings.environment(layout);
-    let (fsr_dir, dlss_dir) = upscaler_dirs(&env, &layout.larp_exe);
+    let (fsr_dir, dlss_dir) = upscaler_dirs(&env, &layout.larp_exe, &layout.root);
     let game_exe = settings.game_exe().filter(|p| p.is_file());
     let game_config = game_exe
         .as_ref()
@@ -400,7 +392,7 @@ pub fn gather(
         game_exe,
         game_config,
         agility,
-        fsr_found: fsr_dir.join("amd_fidelityfx_loader_dx12.dll").is_file(),
+        fsr_found: FSR_FILES.iter().all(|f| fsr_dir.join(f).is_file()),
         fsr_dir,
         fsr_picked: picked("fsr"),
         dlss_found: dlss_dir.join("nvngx_dlss.dll").is_file(),
@@ -452,6 +444,25 @@ fn disk_free(_: &Path) -> Option<u64> {
     None
 }
 
+/// The download every script uses (`@GET@`): curl.exe with time limits
+/// (a stalled connection is given up, not waited on for ever), and Windows'
+/// own web client when curl.exe is missing or fails (a proxy it does not
+/// see), into a temporary name first so a folder with `[` `]` in its name
+/// works too. Paths are taken as they are (`-LiteralPath`) throughout.
+const GET_PS1: &str = r#"function Get-Url([string]$Url, [string]$Out) {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("vicelarp-dl-" + [guid]::NewGuid().ToString('N') + ".part")
+    try {
+        $got = $false
+        if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+            & curl.exe --location --fail --silent --show-error --connect-timeout 30 --speed-limit 1024 --speed-time 60 --retry 2 --output $tmp $Url
+            $got = ($LASTEXITCODE -eq 0)
+            if (-not $got) { Write-Output "  (curl.exe could not fetch it, code $($LASTEXITCODE): trying Windows' own web client)" }
+        }
+        if (-not $got) { Invoke-WebRequest -Uri $Url -OutFile $tmp -UseBasicParsing -TimeoutSec 60 }
+        [IO.File]::Copy($tmp, $Out, $true)
+    } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+}"#;
+
 /// Downloads Agility SDK 1.620.2 from nuget.org into `-To`, checking the
 /// package and both files against their SHA-256 sums (MiniXS's `get-d3d12`).
 const AGILITY_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$To)
@@ -465,23 +476,19 @@ $files = [ordered]@{
     'd3d12SDKLayers.dll' = '3140822F550003D322B0A0681E0C40AF7364C561296A1D7EEB96B3258C9CD32D'
 }
 $url = "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.D3D12/$version"
+@GET@
 $have = $true
 foreach ($name in $files.Keys) {
     $p = Join-Path $To $name
-    if (-not (Test-Path $p) -or (Get-FileHash $p -Algorithm SHA256).Hash -ne $files[$name]) { $have = $false }
+    if (-not (Test-Path -LiteralPath $p) -or (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $files[$name]) { $have = $false }
 }
 if ($have) { Write-Output "Agility SDK $version is already in $To (checked)."; exit 0 }
 Write-Output "Downloading Microsoft's Agility SDK $version from nuget.org (about 35 MB)..."
-New-Item -ItemType Directory -Force $To | Out-Null
-$part = Join-Path $To "agility-$version.nupkg.part"
+[IO.Directory]::CreateDirectory($To) | Out-Null
+$part = Join-Path ([IO.Path]::GetTempPath()) "vicelarp-agility-$PID.nupkg.part"
 try {
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe --location --fail --silent --show-error --output $part $url
-        if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
-    } else {
-        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
-    }
-    $hash = (Get-FileHash $part -Algorithm SHA256).Hash
+    Get-Url $url $part
+    $hash = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash
     if ($hash -ne $packageHash) { throw "Package SHA-256 $hash, expected $packageHash" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($part)
@@ -493,19 +500,23 @@ try {
             if (-not $entry) { throw "The package has no build/native/bin/x64/$name" }
             $dest = Join-Path $To $name
             $tmp = "$dest.part"
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
-            $h = (Get-FileHash $tmp -Algorithm SHA256).Hash
-            if ($h -ne $files[$name]) { Remove-Item $tmp -Force; throw "$name SHA-256 $h, expected $($files[$name])" }
-            Move-Item $tmp $dest -Force
-            $len = (Get-Item $dest).Length; $size = if ($len -lt 1MB) { "{0:N0} KB" -f ($len / 1KB) } else { "{0:N1} MB" -f ($len / 1MB) }; Write-Output ("  {0}  {1} (checked)" -f $name, $size)
+            try {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
+                $h = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash
+                if ($h -ne $files[$name]) { throw "$name SHA-256 $h, expected $($files[$name])" }
+                Move-Item -LiteralPath $tmp -Destination $dest -Force
+            } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+            $len = (Get-Item -LiteralPath $dest).Length; $size = if ($len -lt 1MB) { "{0:N0} KB" -f ($len / 1KB) } else { "{0:N1} MB" -f ($len / 1MB) }; Write-Output ("  {0}  {1} (checked)" -f $name, $size)
         }
     } finally { $zip.Dispose() }
-} finally { Remove-Item $part -Force -ErrorAction SilentlyContinue }
+} finally { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
 Write-Output "Installed Agility SDK $version in $To. Its licence is microsoft-d3d12-license.txt there."
 "#;
 
 /// Downloads AMD's FidelityFX SDK 2.4.0 DX12 runtime into `-To`, each file
-/// checked against its SHA-256 sum (MiniXS's `get-fsr`).
+/// checked against its SHA-256 sum (MiniXS's `get-fsr`). All three are
+/// downloaded and checked before any is moved in, so a download cut short
+/// never leaves the loader without the rest ([`FSR_FILES`]).
 const FSR_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$To)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -516,31 +527,41 @@ $files = [ordered]@{
     'amd_fidelityfx_upscaler_dx12.dll'        = 'AAD4FCCCCB29084A655F9A4F9F613BD22C8C03FB4A0F8840148CC6543B4CCACE'
     'amd_fidelityfx_framegeneration_dx12.dll' = 'E6843252F58B0341A0D80F6A20BC0D840643EE95BC48C22CAC08745344577BB6'
 }
-function Get-To([string]$Url, [string]$Out) {
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe --location --fail --silent --show-error --output $Out $Url
-        if ($LASTEXITCODE -ne 0) { Remove-Item $Out -ErrorAction SilentlyContinue; throw "Download failed: $Url" }
-    } else {
-        Invoke-WebRequest -Uri $Url -OutFile $Out -UseBasicParsing
-    }
-}
+@GET@
 Write-Output "Downloading AMD's FidelityFX SDK 2.4.0 runtime into $To..."
-New-Item -ItemType Directory -Force $To | Out-Null
-foreach ($name in $files.Keys) {
-    $dest = Join-Path $To $name
-    if ((Test-Path $dest) -and (Get-FileHash $dest -Algorithm SHA256).Hash -eq $files[$name]) {
-        Write-Output "  $name already there (checked)"; continue
+[IO.Directory]::CreateDirectory($To) | Out-Null
+$staged = [ordered]@{}
+try {
+    foreach ($name in $files.Keys) {
+        $dest = Join-Path $To $name
+        if ((Test-Path -LiteralPath $dest) -and (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -eq $files[$name]) {
+            Write-Output "  $name already there (checked)"; continue
+        }
+        $part = "$dest.part"
+        $staged[$name] = $part
+        Get-Url "$base/signedbin/$name" $part
+        $h = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash
+        if ($h -ne $files[$name]) { throw "$name SHA-256 $h, expected $($files[$name])" }
     }
-    $part = "$dest.part"
-    Get-To "$base/signedbin/$name" $part
-    $h = (Get-FileHash $part -Algorithm SHA256).Hash
-    if ($h -ne $files[$name]) { Remove-Item $part -Force; throw "$name SHA-256 $h, expected $($files[$name])" }
-    Move-Item $part $dest -Force
-    $len = (Get-Item $dest).Length; $size = if ($len -lt 1MB) { "{0:N0} KB" -f ($len / 1KB) } else { "{0:N1} MB" -f ($len / 1MB) }; Write-Output ("  {0}  {1} (checked)" -f $name, $size)
+    foreach ($name in $staged.Keys) {
+        $dest = Join-Path $To $name
+        Move-Item -LiteralPath $staged[$name] -Destination $dest -Force
+        $len = (Get-Item -LiteralPath $dest).Length; $size = if ($len -lt 1MB) { "{0:N0} KB" -f ($len / 1KB) } else { "{0:N1} MB" -f ($len / 1MB) }; Write-Output ("  {0}  {1} (checked)" -f $name, $size)
+    }
+} finally {
+    foreach ($part in $staged.Values) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
 }
-try { Get-To "$base/docs/license.md" (Join-Path $To 'amd-fidelityfx-license.md') } catch { Write-Output "  (licence file not fetched: $($_.Exception.Message))" }
+try { Get-Url "$base/docs/license.md" (Join-Path $To 'amd-fidelityfx-license.md') } catch { Write-Output "  (licence file not fetched: $($_.Exception.Message))" }
 Write-Output "Installed AMD FidelityFX SDK 2.4.0 in $To."
 "#;
+
+/// The FidelityFX runtime's files: the upscaler and frame generation load
+/// through the first, so all of them are needed.
+pub const FSR_FILES: [&str; 3] = [
+    "amd_fidelityfx_loader_dx12.dll",
+    "amd_fidelityfx_upscaler_dx12.dll",
+    "amd_fidelityfx_framegeneration_dx12.dll",
+];
 
 /// The Kerosene release LarpCity installs: its larp zip, pinned by SHA-256
 /// (read and checked before it was pinned: no network code, no loaders beyond
@@ -585,20 +606,16 @@ $url = "https://github.com/ACDevkit/Kerosene/releases/download/v$version/Kerosen
 $Settings = @'
 @SETTINGS@
 '@
-New-Item -ItemType Directory -Force $To | Out-Null
+@GET@
+[IO.Directory]::CreateDirectory($To) | Out-Null
 $root = [IO.Path]::GetFullPath($To).TrimEnd('\') + '\'
 # LarpCity's fixed Kerosene (its notes beside it) stays: the release's would undo the fixes.
-$keepFixed = (Test-Path (Join-Path $root 'Kerosene.asi')) -and (Test-Path (Join-Path $root 'Kerosene\LarpCity-fixes.txt'))
+$keepFixed = (Test-Path -LiteralPath (Join-Path $root 'Kerosene.asi')) -and (Test-Path -LiteralPath (Join-Path $root 'Kerosene\LarpCity-fixes.txt'))
 Write-Output "Downloading Kerosene $version (larp) from its GitHub release (about 3 MB)..."
 $part = Join-Path ([IO.Path]::GetTempPath()) "larpcity-kerosene-$PID.zip.part"
 try {
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe --location --fail --silent --show-error --output $part $url
-        if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
-    } else {
-        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
-    }
-    $hash = (Get-FileHash $part -Algorithm SHA256).Hash
+    Get-Url $url $part
+    $hash = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash
     if ($hash -ne $zipHash) { throw "Zip SHA-256 $hash, expected $zipHash (the release changed: nothing installed)" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($part)
@@ -613,33 +630,35 @@ try {
             if ($keepFixed -and $rel -eq 'Kerosene.asi') { Write-Output "  Kerosene.asi: kept LarpCity's fixed build"; continue }
             $dest = [IO.Path]::GetFullPath((Join-Path $root $rel.Replace('/', '\')))
             if (-not $dest.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw "Unsafe path in the zip: $name" }
-            New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest)) | Out-Null
             $tmp = "$dest.part"
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
-            $leaf = Split-Path $dest -Leaf
-            if ($rel -eq $leaf -and $files.ContainsKey($leaf)) {
-                $h = (Get-FileHash $tmp -Algorithm SHA256).Hash
-                if ($h -ne $files[$leaf]) { Remove-Item $tmp -Force; throw "$leaf SHA-256 $h, expected $($files[$leaf])" }
-                Write-Output "  $leaf (checked)"
-                # A copy the Mod Manager switched off would shadow the new one.
-                Remove-Item "$dest.off" -Force -ErrorAction SilentlyContinue
-            }
-            Move-Item $tmp $dest -Force
+            try {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
+                $leaf = [IO.Path]::GetFileName($dest)
+                if ($rel -eq $leaf -and $files.ContainsKey($leaf)) {
+                    $h = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash
+                    if ($h -ne $files[$leaf]) { throw "$leaf SHA-256 $h, expected $($files[$leaf])" }
+                    Write-Output "  $leaf (checked)"
+                    # A copy the Mod Manager switched off would shadow the new one.
+                    Remove-Item -LiteralPath "$dest.off" -Force -ErrorAction SilentlyContinue
+                }
+                Move-Item -LiteralPath $tmp -Destination $dest -Force
+            } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
             $count++
         }
     } finally { $zip.Dispose() }
-} finally { Remove-Item $part -Force -ErrorAction SilentlyContinue }
-foreach ($leaf in $files.Keys) { if (-not (Test-Path (Join-Path $root $leaf))) { throw "The zip had no mods/$leaf" } }
+} finally { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
+foreach ($leaf in $files.Keys) { if (-not (Test-Path -LiteralPath (Join-Path $root $leaf))) { throw "The zip had no mods/$leaf" } }
 Write-Output "  $count files into $root"
 $ini = Join-Path $root 'Kerosene\settings.ini'
-if (Test-Path $ini) {
+if (Test-Path -LiteralPath $ini) {
     Write-Output "  Kept your Kerosene\settings.ini (menu key as you set it)."
 } else {
     [IO.File]::WriteAllText($ini, ($Settings.TrimEnd() -replace "`r?`n", "`r`n") + "`r`n")
     Write-Output "  Wrote Kerosene\settings.ini: menu F3, clean mode Home, ghost F4, noclip End, first person F12, waypoint Page Down."
 }
 $loader = Join-Path (Split-Path $root.TrimEnd('\')) 'bin\xinput1_4.dll'
-if (Test-Path $loader) { Write-Output "  Note: bin\xinput1_4.dll is there. ViceLarp loads ViceHook itself; if that file came from a Kerosene zip, you can delete it." }
+if (Test-Path -LiteralPath $loader) { Write-Output "  Note: bin\xinput1_4.dll is there. ViceLarp loads ViceHook itself; if that file came from a Kerosene zip, you can delete it." }
 Write-Output "Installed Kerosene $version. In game: F3 opens the menu (Addons > GG Extras if you added it)."
 "#;
 
@@ -712,13 +731,14 @@ $url = "https://github.com/iamdopamine/Meritline/releases/download/v$version/$fi
 $License = @'
 @LICENSE@
 '@
-New-Item -ItemType Directory -Force $To | Out-Null
+@GET@
+[IO.Directory]::CreateDirectory($To) | Out-Null
 $root = [IO.Path]::GetFullPath($To).TrimEnd('\') + '\'
 $dest = Join-Path $root $file
 # An Achievements.dll that is not this release (another build, or another mod of that name) is the player's: kept.
 foreach ($have in @($dest, "$dest.off")) {
-    if (Test-Path $have) {
-        $h = (Get-FileHash $have -Algorithm SHA256).Hash
+    if (Test-Path -LiteralPath $have) {
+        $h = (Get-FileHash -LiteralPath $have -Algorithm SHA256).Hash
         if ($h -ne $sha) {
             Write-Output "$(Split-Path $have -Leaf) is already in $root and is not Meritline $version (SHA-256 $h)."
             Write-Output "Nothing was changed. Rename or remove it, then get Meritline again."
@@ -730,29 +750,24 @@ Write-Output "Downloading Meritline $version ($file, about 2.2 MB) from its GitH
 $part = Join-Path ([IO.Path]::GetTempPath()) "larpcity-meritline-$PID.dll.part"
 $near = "$dest.part"
 try {
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe --location --fail --silent --show-error --output $part $url
-        if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
-    } else {
-        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
-    }
-    $len = (Get-Item $part).Length
+    Get-Url $url $part
+    $len = (Get-Item -LiteralPath $part).Length
     if ($len -ne $size) { throw "$file is $len bytes, expected $size (the release changed: nothing installed)" }
-    $hash = (Get-FileHash $part -Algorithm SHA256).Hash
+    $hash = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash
     if ($hash -ne $sha) { throw "$file SHA-256 $hash, expected $sha (the release changed: nothing installed)" }
     Write-Output "  $file (checked: $size bytes, SHA-256 $sha)"
     $dir = Join-Path $root 'Meritline'
-    New-Item -ItemType Directory -Force $dir | Out-Null
+    [IO.Directory]::CreateDirectory($dir) | Out-Null
     [IO.File]::WriteAllText((Join-Path $dir 'LICENSE.txt'), ($License.TrimEnd() -replace "`r?`n", "`r`n") + "`r`n")
     Write-Output "  Meritline\LICENSE.txt"
     # Beside the target first (larp loads only .dll and .asi), then renamed into place.
-    Move-Item $part $near -Force
-    Move-Item $near $dest -Force
+    Move-Item -LiteralPath $part -Destination $near -Force
+    Move-Item -LiteralPath $near -Destination $dest -Force
     # A copy the Mod Manager switched off (the same release, checked above) would shadow the new one.
-    Remove-Item "$dest.off" -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "$dest.off" -Force -ErrorAction SilentlyContinue
 } finally {
-    Remove-Item $part -Force -ErrorAction SilentlyContinue
-    Remove-Item $near -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $near -Force -ErrorAction SilentlyContinue
 }
 Write-Output "Installed Meritline $version in $root. In game: Ctrl+Shift+F8 or the controller's Guide button opens it."
 "#;
@@ -804,20 +819,16 @@ $files = @{
 @FILES@
 }
 $url = "https://github.com/Tetn5/GTA6-Arabic/releases/download/v$version/GTA6-Arabic-v$version.zip"
-New-Item -ItemType Directory -Force $To | Out-Null
+@GET@
+[IO.Directory]::CreateDirectory($To) | Out-Null
 $root = [IO.Path]::GetFullPath($To).TrimEnd('\') + '\'
 Write-Output "Downloading the Arabic pack v$version by Tetn_5 from its GitHub release (about 19 MB)..."
 $part = Join-Path ([IO.Path]::GetTempPath()) "vicelarp-arabic-$PID.zip.part"
 try {
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe --location --fail --silent --show-error --output $part $url
-        if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
-    } else {
-        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
-    }
-    $len = (Get-Item $part).Length
+    Get-Url $url $part
+    $len = (Get-Item -LiteralPath $part).Length
     if ($len -ne $size) { throw "The zip is $len bytes, expected $size (the release changed: nothing installed)" }
-    $hash = (Get-FileHash $part -Algorithm SHA256).Hash
+    $hash = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash
     if ($hash -ne $zipHash) { throw "Zip SHA-256 $hash, expected $zipHash (the release changed: nothing installed)" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($part)
@@ -828,17 +839,19 @@ try {
             if (-not $files.ContainsKey($name)) { continue }
             $dest = [IO.Path]::GetFullPath((Join-Path $root $name.Replace('/', '\')))
             if (-not $dest.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw "Unsafe path in the zip: $name" }
-            New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest)) | Out-Null
             $tmp = "$dest.part"
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
-            $h = (Get-FileHash $tmp -Algorithm SHA256).Hash
-            if ($h -ne $files[$name]) { Remove-Item $tmp -Force; throw "$name SHA-256 $h, expected $($files[$name])" }
-            Move-Item $tmp $dest -Force
+            try {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
+                $h = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash
+                if ($h -ne $files[$name]) { throw "$name SHA-256 $h, expected $($files[$name])" }
+                Move-Item -LiteralPath $tmp -Destination $dest -Force
+            } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
             $done[$name] = $true
             Write-Output "  $name (checked)"
         }
     } finally { $zip.Dispose() }
-} finally { Remove-Item $part -Force -ErrorAction SilentlyContinue }
+} finally { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
 foreach ($name in $files.Keys) { if (-not $done.ContainsKey($name)) { throw "The zip had no $name" } }
 Write-Output "Installed the Arabic pack in $root. Pick Arabic under Game text, then play."
 "#;
@@ -884,11 +897,27 @@ pub fn powershell(tag: &str, script: &str, args: &[std::ffi::OsString]) -> (Opti
         file.clone().into(),
     ];
     all.extend(args.iter().cloned());
-    let dir = std::env::temp_dir();
-    let out = crate::run::capture(Path::new("powershell.exe"), &all, &[], &dir);
+    let mut cmd = crate::run::quiet(Path::new("powershell.exe"));
+    cmd.args(&all).current_dir(std::env::temp_dir());
+    // The downloads give up on a stalled connection by themselves; this is
+    // the end of the road for anything else that never returns, so the
+    // buttons it holds come back.
+    let slot = std::sync::Mutex::new(None);
+    let done = crate::prep::capture_within(cmd, POWERSHELL_LIMIT, &slot);
     let _ = std::fs::remove_file(&file);
-    out
+    let mut out = crate::run::strip_ansi(&done.out);
+    if done.timed_out {
+        out.push_str(&format!(
+            "\nStopped after {} minutes without an end: try again later.\n",
+            POWERSHELL_LIMIT.as_secs() / 60
+        ));
+    }
+    (done.code, out)
 }
+
+/// The longest a download script may run: 35 MB on a slow line, and then
+/// some.
+const POWERSHELL_LIMIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 /// Runs the download for `fetch` into `to` through Windows PowerShell and
 /// returns what it printed.
@@ -910,7 +939,8 @@ pub fn fetch(fetch: Fetch, to: &Path) -> String {
             ("arabic", built.as_str())
         }
     };
-    let (code, text) = powershell(tag, script, &["-To".into(), to.into()]);
+    let script = script.replace("@GET@", GET_PS1);
+    let (code, text) = powershell(tag, &script, &["-To".into(), to.into()]);
     match code {
         Some(0) => text,
         Some(c) => {
@@ -1081,8 +1111,9 @@ mod tests {
             ("larp_fsr_path".to_owned(), "ffx".to_owned()),
             ("LARP_DLSS_PATH".to_owned(), "  ".to_owned()),
         ];
-        let (fsr, dlss) = upscaler_dirs(&env, &exe);
-        assert_eq!(fsr, PathBuf::from("ffx"));
+        let (fsr, dlss) = upscaler_dirs(&env, &exe, Path::new("Larp"));
+        // A relative folder is in the Larp folder, as larp.exe runs there.
+        assert_eq!(fsr, Path::new("Larp").join("ffx"));
         assert_eq!(dlss, bin.join("dlss"), "a blank value falls back");
         assert_eq!(agility_dir(&exe), bin.join("D3D12"));
     }
@@ -1103,7 +1134,8 @@ mod tests {
         assert!(!s.contains("bin/xinput1_4.dll"));
         // Both binaries are pinned, and a hash mismatch throws before anything is moved in.
         assert!(s.contains("'ViceHook.dll' = '") && s.contains("'Kerosene.asi' = '"));
-        assert!(s.contains("Remove-Item $tmp -Force; throw"));
+        assert!(s.contains("if ($h -ne $files[$leaf]) { throw"));
+        assert!(s.contains("} finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }"));
         // The settings text sits inside a here-string whose closing line is intact.
         assert!(s.contains("menu_key=F3\nclean_key=Home"));
         assert!(s.contains("first_person_key=F12\nwaypoint_key=Page Down\n'@\n"));
@@ -1161,15 +1193,42 @@ mod tests {
         // before it comes anywhere near mods\.
         assert!(s.contains("[IO.Path]::GetTempPath()) \"larpcity-meritline-$PID.dll.part\""));
         let pos = |needle: &str| s.find(needle).unwrap_or_else(|| panic!("{needle} not in the script"));
-        let download = pos("& curl.exe");
+        let download = pos("Get-Url $url $part");
         let size = pos("if ($len -ne $size) { throw");
         let hash = pos("if ($hash -ne $sha) { throw");
         let licence = pos("WriteAllText((Join-Path $dir 'LICENSE.txt')");
-        let moved = pos("Move-Item $part $near -Force");
+        let moved = pos("Move-Item -LiteralPath $part -Destination $near -Force");
         assert!(download < size && size < hash && hash < licence && licence < moved);
         // Removing a switched-off copy comes after the move, and the temp files go either way.
-        assert!(moved < pos("Remove-Item \"$dest.off\""));
-        assert!(pos("} finally {\n    Remove-Item $part") > moved);
+        assert!(moved < pos("Remove-Item -LiteralPath \"$dest.off\""));
+        assert!(pos("} finally {\n    Remove-Item -LiteralPath $part") > moved);
+    }
+
+    #[test]
+    fn every_download_script_gets_the_shared_download_and_takes_paths_literally() {
+        for (name, script) in [
+            ("agility", AGILITY_PS1.to_owned()),
+            ("fsr", FSR_PS1.to_owned()),
+            ("kerosene", kerosene_script()),
+            ("meritline", meritline_script()),
+            ("arabic", arabic_script()),
+        ] {
+            assert!(script.contains("@GET@"), "{name} has no place for the download");
+            let full = script.replace("@GET@", GET_PS1);
+            assert!(!full.contains('@') || !full.contains("@GET@"), "{name}");
+            assert!(full.contains("function Get-Url"), "{name}");
+            // The download is the shared one, with its time limits.
+            assert_eq!(full.matches("& curl.exe").count(), 1, "{name}");
+            assert!(full.contains("--speed-limit 1024 --speed-time 60"), "{name}");
+            // Never a path read as a wildcard: `[` and `]` in a folder name work.
+            for cmdlet in ["Test-Path", "Get-FileHash", "Remove-Item", "Move-Item", "Get-Item "] {
+                for (at, _) in full.match_indices(cmdlet) {
+                    let rest = &full[at + cmdlet.len()..];
+                    assert!(rest.trim_start().starts_with("-LiteralPath"), "{name}: {cmdlet} without -LiteralPath");
+                }
+            }
+            assert!(!full.contains("New-Item"), "{name}");
+        }
     }
 
     #[test]
@@ -1178,7 +1237,7 @@ mod tests {
         // Both the file and a switched-off copy are looked at before anything is downloaded.
         let check = s.find("foreach ($have in @($dest, \"$dest.off\"))").expect("existing files are checked");
         let stop = s.find("exit 2").expect("a foreign file stops the script");
-        let download = s.find("& curl.exe").expect("a download");
+        let download = s.find("Get-Url $url $part").expect("a download");
         assert!(check < stop && stop < download);
         assert!(s.contains("if ($h -ne $sha) {"));
         assert!(s.contains("is not Meritline $version (SHA-256 $h)."));

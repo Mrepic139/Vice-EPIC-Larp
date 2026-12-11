@@ -423,7 +423,8 @@ impl App {
     fn hand_over(&mut self, ctx: &egui::Context, installed: &update::Installed) {
         let short = update::short(&installed.build.commit).to_owned();
         self.keep_window();
-        self.save_if_changed(ctx);
+        // Written now, not on a thread: the new launcher reads it at once.
+        self.save_now();
         self.updates.handed_over = true;
         match update::restart(&self.paths.root) {
             Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),

@@ -90,11 +90,18 @@ impl Readings {
     /// A Ryzen with 3D V-Cache on one of two dies: AMD's V-Cache driver
     /// parks the other die's cores for a game, which the Balanced plan
     /// allows and High performance stops.
+    /// Known by its model (7900X3D, 7950X3D, 9900X3D, 9950X3D), so one
+    /// with SMT off counts too; an X3D not known yet, by its 17 threads up.
     pub fn two_die_x3d(&self) -> bool {
-        self.cpu
-            .as_deref()
-            .is_some_and(|c| c.to_ascii_uppercase().contains("X3D"))
-            && self.logical > 16
+        let Some(name) = self.cpu.as_deref().map(str::to_ascii_uppercase) else {
+            return false;
+        };
+        let Some(at) = name.find("X3D") else {
+            return false;
+        };
+        let digits = name[..at].bytes().rev().take_while(u8::is_ascii_digit).count();
+        let model = &name[at - digits..at];
+        matches!(model, "7900" | "7950" | "9900" | "9950") || self.logical > 16
     }
 
     pub fn items(&self) -> Vec<Item> {
@@ -278,6 +285,11 @@ pub fn plan_step(choice: &str, active: Option<&str>, readings: &Readings, high_t
     if active == HIGH_PERFORMANCE || active == ULTIMATE {
         return PlanStep::Leave(None);
     }
+    // A plan of the player's own (a copy of Ultimate Performance, a tuned
+    // one) is theirs: only Windows' Balanced and Power saver are switched.
+    if active != BALANCED && active != POWER_SAVER {
+        return PlanStep::Leave(Some("power plan left as it is: it is one of your own"));
+    }
     if !high_there {
         return PlanStep::Leave(Some(
             "power plan left as it is: this PC has no High performance plan",
@@ -361,10 +373,17 @@ fn known_or(guid: &str) -> String {
 pub fn after_play(root: &Path) -> Option<String> {
     let path = restore_path(root);
     let text = std::fs::read_to_string(&path).ok()?;
+    let Some((from, set)) = parse_restore(&text) else {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    };
+    // Windows not saying which plan is on is not a change: the file stays,
+    // and the next start or game end tries again.
+    let Some(active) = active_plan().map(|(g, _)| g) else {
+        return Some("power plan: Windows did not say which plan is on; tried again later".into());
+    };
     let _ = std::fs::remove_file(&path);
-    let (from, set) = parse_restore(&text)?;
-    let active = active_plan().map(|(g, _)| g);
-    if !should_restore(active.as_deref(), &set) {
+    if !should_restore(Some(&active), &set) {
         return Some("power plan: changed during play, so it stays as it is now".into());
     }
     if sys::set_plan(&from) {
@@ -553,6 +572,28 @@ GUID des Energieschemas: a1841308-3541-4fab-bc81-f71556f20b4a\n";
         assert!(matches!(plan_step("high", None, &plain, true), PlanStep::Leave(Some(_))));
         let x3d = pc("AMD Ryzen 9 7950X3D 16-Core Processor", 32);
         assert!(matches!(plan_step("high", Some(BALANCED), &x3d, true), PlanStep::Leave(Some(_))));
+        // Power saver is Windows' too; a plan of the player's own is left.
+        assert!(matches!(plan_step("high", Some(POWER_SAVER), &plain, true), PlanStep::Switch { .. }));
+        let own = "11111111-2222-3333-4444-555555555555";
+        assert!(matches!(plan_step("high", Some(own), &plain, true), PlanStep::Leave(Some(_))));
+    }
+
+    #[test]
+    fn two_die_x3d_ryzens_are_known_with_smt_off_too() {
+        for (name, threads, two) in [
+            ("AMD Ryzen 9 7950X3D 16-Core Processor", 32, true),
+            ("AMD Ryzen 9 7950X3D 16-Core Processor", 16, true),
+            ("AMD Ryzen 9 7900X3D 12-Core Processor", 12, true),
+            ("AMD Ryzen 9 9950X3D 16-Core Processor", 16, true),
+            ("AMD Ryzen 9 9900X3D 12-Core Processor", 24, true),
+            ("AMD Ryzen 7 9800X3D 8-Core Processor", 16, false),
+            ("AMD Ryzen 7 7800X3D 8-Core Processor", 16, false),
+            ("AMD Ryzen 7 5800X3D 8-Core Processor", 16, false),
+            ("X3D", 8, false),
+            ("AMD Ryzen 9 9950X 16-Core Processor", 32, false),
+        ] {
+            assert_eq!(pc(name, threads).two_die_x3d(), two, "{name} {threads}");
+        }
     }
 
     #[test]
