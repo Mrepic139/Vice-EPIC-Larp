@@ -24,15 +24,11 @@ delete that file. Photos and share cards still go to Pictures\LarpCity V2.
 
 Updating
 --------
-Download the newer ViceLarp zip (keep it in Downloads) and start ViceLarp:
-it finds the zip, says which build it is, and on Tools -> Updates installs it
-with two clicks. It checks every file against the zip's manifest first,
-swaps the files only while the game is closed, puts every file back if one
-cannot be replaced, and restarts itself. Your cache\, data\, saves and
-settings are never in a package, so they are never touched. A zip from
-before the updater (without build.txt and manifest.sha256) is copied over
-the folder by hand, once. There is no online check: these builds are not
-published anywhere ViceLarp could look.
+Copy the newer zip's contents over your Larp folder, as the first time.
+Your cache\, data\, saves and settings are never in a zip, so they stay as
+they are. There is no online check: these builds are not published anywhere
+ViceLarp could look. On the first start of a new build a card says what
+changed.
 
 Started it from another folder by mistake (an unzipped copy beside or
 inside your Larp folder)? If that folder has no saves, ViceLarp.exe finds

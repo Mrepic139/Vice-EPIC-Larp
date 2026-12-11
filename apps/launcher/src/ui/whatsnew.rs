@@ -61,6 +61,8 @@ const PAD: f32 = 30.0;
 /// How long it takes to go.
 const LEAVE: f32 = 0.16;
 
+// The Update side is ready for the zip updater, not part of this build yet.
+#[allow(dead_code)]
 impl WhatsNewView {
     pub fn is_open(&self) -> bool {
         self.content.is_some()
