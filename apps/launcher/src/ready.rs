@@ -95,6 +95,13 @@ pub struct Facts {
     pub saves_here: bool,
     /// Saves outside it, looked for only when it has none.
     pub saves_elsewhere: Vec<crate::saves::Elsewhere>,
+    /// The game text the title's F10 settings pick (`crate::gametext`
+    /// index: 0 English, else Arabic in a font) and whether the pack is in
+    /// `arabic\`.
+    pub game_text: usize,
+    pub arabic_installed: bool,
+    /// Whether larp.exe is a build that reads the pack (none: not known).
+    pub larp_reads_arabic: Option<bool>,
 }
 
 const GB: u64 = 1 << 30;
@@ -232,6 +239,37 @@ pub fn checks(f: &Facts) -> Vec<Check> {
                 "Virtual memory",
                 format!("{} free of {}.", gb(free), gb(limit)),
                 None,
+            );
+        }
+    }
+
+    if f.game_text > 0 {
+        let font = crate::gametext::CHOICES[f.game_text.min(crate::gametext::CHOICES.len() - 1)]
+            .1
+            .trim_start_matches("Arabic · ");
+        if f.larp_reads_arabic == Some(false) {
+            add(
+                Level::Note,
+                "Game text",
+                format!(
+                    "Arabic in {font} is picked, but this larp.exe was built before Arabic game text, \
+                     so the game stays in English until a ViceLarp build that has it. The choice{} \
+                     stays.",
+                    if f.arabic_installed { " and the pack" } else { "" }
+                ),
+                (!f.arabic_installed).then_some(Fetch::Arabic),
+            );
+        } else if f.arabic_installed {
+            add(Level::Ok, "Game text", format!("Arabic, in {font}."), None);
+        } else {
+            add(
+                Level::Warn,
+                "Game text",
+                format!(
+                    "Arabic in {font} is picked, but the Arabic pack is not in arabic\\, so the game \
+                     stays in English. Get it: Tetn_5's release, about 19 MB, every file checked."
+                ),
+                Some(Fetch::Arabic),
             );
         }
     }
@@ -375,6 +413,9 @@ pub fn gather(
         saves_here,
         saves_elsewhere,
         data_dir,
+        game_text: crate::gametext::picked(settings, layout),
+        arabic_installed: arabic_installed(&arabic_dir(&layout.root)),
+        larp_reads_arabic: crate::gametext::larp_reads_pack(&layout.larp_exe),
     }
 }
 
@@ -875,6 +916,23 @@ pub fn fetch(fetch: Fetch, to: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arabic_picked_without_its_pack_is_a_warning_with_the_download() {
+        let picked = Facts { game_text: 3, ..facts() };
+        let check = checks(&picked).into_iter().find(|c| c.title == "Game text").unwrap();
+        assert_eq!(check.level, Level::Warn);
+        assert_eq!(check.fetch, Some(Fetch::Arabic));
+        assert!(check.text.contains("Thmanyah Serif"), "{}", check.text);
+        let ready = Facts { game_text: 1, arabic_installed: true, ..facts() };
+        let check = checks(&ready).into_iter().find(|c| c.title == "Game text").unwrap();
+        assert_eq!((check.level, check.text.as_str()), (Level::Ok, "Arabic, in IBM Plex Arabic."));
+        assert!(checks(&facts()).iter().all(|c| c.title != "Game text"));
+        let old = Facts { game_text: 1, arabic_installed: true, larp_reads_arabic: Some(false), ..facts() };
+        let check = checks(&old).into_iter().find(|c| c.title == "Game text").unwrap();
+        assert_eq!((check.level, check.fetch), (Level::Note, None));
+        assert!(check.text.contains("built before"), "{}", check.text);
+    }
 
     fn facts() -> Facts {
         Facts {

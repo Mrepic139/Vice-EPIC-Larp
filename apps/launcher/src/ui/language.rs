@@ -196,6 +196,9 @@ impl App {
             (Some(error), _) => error.to_owned(),
             (None, None) => "Start the game once first: this is kept in its F10 settings, which the first start makes.".to_owned(),
             (None, Some(_)) if running => "While the game runs, pick it in F10 (Display, Language). It takes effect at the next start.".to_owned(),
+            (None, Some(_)) if crate::gametext::larp_reads_pack_seen(&self.paths.larp_exe) == Some(false) => {
+                "This larp.exe was built before Arabic game text: the game stays in English until a ViceLarp build that has it. Your choice is kept for it.".to_owned()
+            }
             (None, Some(_)) => "The story's subtitles, the menus and the phone. From the next start; game build 1.0.2.1.".to_owned(),
         };
         let can = self.game_text.file().is_some() && !running;
@@ -751,7 +754,25 @@ fn font_list(ui: &mut egui::Ui, choice: usize, can: bool, samples: &[TextureHand
                     size,
                 );
                 let tint = Color32::WHITE.gamma_multiply(if can { 0.78 + 0.22 * on.max(hover) } else { 0.6 });
-                p.image(texture.id(), image, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+                // The chosen font writes its lines in from the right, the
+                // way they read, each time it is chosen (and as the page
+                // opens); the others show whole.
+                let shown = if choice == index {
+                    anim::reveal(ui.ctx(), id.with("written"), 0.55)
+                } else {
+                    1.0
+                };
+                let cut = Rect::from_min_max(pos2(image.right() - image.width() * shown, image.top()), image.max);
+                let uv = Rect::from_min_max(pos2(1.0 - shown, 0.0), pos2(1.0, 1.0));
+                p.image(texture.id(), cut, uv, tint);
+                if shown < 1.0 {
+                    // The pen: a thin light at the writing edge.
+                    let x = cut.left();
+                    p.line_segment(
+                        [pos2(x, image.top() + 4.0), pos2(x, image.bottom() - 4.0)],
+                        Stroke::new(1.5, ACCENT.gamma_multiply(1.0 - shown)),
+                    );
+                }
             }
             let response = if can {
                 response.on_hover_cursor(egui::CursorIcon::PointingHand)

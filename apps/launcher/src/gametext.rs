@@ -33,6 +33,62 @@ pub fn choice_of(value: Option<&str>) -> usize {
         .unwrap_or(0)
 }
 
+/// A name only a larp.exe that reads the Arabic pack holds
+/// (`larp_hle::gametext::STRINGS_FILE`).
+const PACK_MARK: &[u8] = b"ar_strings_packed.bin";
+
+type Seen = Option<((PathBuf, u64, Option<std::time::SystemTime>), bool)>;
+static READS_PACK: std::sync::Mutex<Seen> = std::sync::Mutex::new(None);
+
+fn file_key(larp_exe: &Path) -> Option<(PathBuf, u64, Option<std::time::SystemTime>)> {
+    let meta = std::fs::metadata(larp_exe).ok()?;
+    Some((larp_exe.to_owned(), meta.len(), meta.modified().ok()))
+}
+
+/// Whether `larp_exe` is a build that reads the Arabic pack (one built
+/// before it shows the game in English whatever is picked); none when it
+/// cannot be read. Reads the whole file once per size and time: call it off
+/// the window's thread (the ready checks do), and [`larp_reads_pack_seen`]
+/// on it.
+pub fn larp_reads_pack(larp_exe: &Path) -> Option<bool> {
+    let key = file_key(larp_exe)?;
+    if let Some(seen) = larp_reads_pack_seen(larp_exe) {
+        return Some(seen);
+    }
+    let found = holds(&std::fs::read(larp_exe).ok()?, PACK_MARK);
+    *READS_PACK.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, found));
+    Some(found)
+}
+
+/// [`larp_reads_pack`]'s last answer, while the file is still the one it read.
+pub fn larp_reads_pack_seen(larp_exe: &Path) -> Option<bool> {
+    let key = file_key(larp_exe)?;
+    match &*READS_PACK.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some((seen, found)) if *seen == key => Some(*found),
+        _ => None,
+    }
+}
+
+fn holds(hay: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else { return true };
+    let mut at = 0;
+    while let Some(i) = hay[at..].iter().position(|&b| b == first) {
+        let start = at + i;
+        if hay.get(start + 1..start + needle.len()) == Some(rest) {
+            return true;
+        }
+        at = start + 1;
+    }
+    false
+}
+
+/// The choice the title's `settings.ini` holds now (0, English, without one).
+pub fn picked(settings: &Settings, layout: &Layout) -> usize {
+    crate::runs::title_folder_at_start(settings, layout)
+        .map(|dir| dir.join("settings.ini"))
+        .map_or(0, |file| choice_of(value_of(&crate::runs::read_text(&file), KEY)))
+}
+
 #[derive(Default)]
 pub struct GameText {
     file: Option<PathBuf>,
@@ -130,5 +186,24 @@ mod tests {
         // larp_game::settings::GAME_TEXT, in its order.
         let words: Vec<_> = CHOICES.iter().map(|(w, _)| *w).collect();
         assert_eq!(words, ["english", "arabic", "arabic-sans", "arabic-serif", "arabic-tahoma"]);
+    }
+
+    #[test]
+    fn a_larp_exe_that_reads_the_pack_is_told_by_its_name() {
+        assert!(holds(b"xxar_strings_packed.binyy", PACK_MARK));
+        assert!(!holds(b"ar_strings_packed.bi", PACK_MARK));
+        assert!(!holds(b"", PACK_MARK));
+        assert!(holds(b"aaar_strings_packed.bin", PACK_MARK));
+        let dir = std::env::temp_dir().join(format!("vicelarp-readspack-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("larp.exe");
+        std::fs::write(&exe, b"MZ old build").unwrap();
+        assert_eq!(larp_reads_pack(&exe), Some(false));
+        assert_eq!(larp_reads_pack_seen(&exe), Some(false));
+        std::fs::write(&exe, b"MZ new build with ar_strings_packed.bin in it").unwrap();
+        assert_eq!(larp_reads_pack_seen(&exe), None, "a new file is read again");
+        assert_eq!(larp_reads_pack(&exe), Some(true));
+        assert_eq!(larp_reads_pack(&dir.join("missing.exe")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
