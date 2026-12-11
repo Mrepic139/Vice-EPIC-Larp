@@ -1201,8 +1201,41 @@ pub fn stamp(unix_secs: u64) -> String {
     )
 }
 
+/// The seconds since 1970 (UTC) a `yyyymmdd-hhmmss` [`stamp`] stands for.
+pub fn unstamp(stamp: &str) -> Option<u64> {
+    let b = stamp.as_bytes();
+    if b.len() != 15 || b[8] != b'-' || !b.iter().enumerate().all(|(i, c)| i == 8 || c.is_ascii_digit()) {
+        return None;
+    }
+    let digits = |r: std::ops::Range<usize>| stamp.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (digits(0..4)?, digits(4..6)?, digits(6..8)?);
+    let (hh, mm, ss) = (digits(9..11)?, digits(11..13)?, digits(13..15)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil, the inverse of `stamp`.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + hh * 3600 + mm * 60 + ss).ok()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unstamp_reads_back_what_stamp_writes() {
+        for secs in [0, 951_782_400, 1_796_774_399, 4_102_444_799] {
+            assert_eq!(super::unstamp(&super::stamp(secs)), Some(secs));
+        }
+        for bad in ["", "20261211-20150", "20261211 201503", "2026121a-201503", "20261311-201503", "+0261211-201503"] {
+            assert_eq!(super::unstamp(bad), None, "{bad}");
+        }
+    }
+
     #[test]
     fn write_replacing_swaps_the_whole_file_and_leaves_no_new_file() {
         let dir = std::env::temp_dir().join(format!("larp-write-replacing-{}", std::process::id()));

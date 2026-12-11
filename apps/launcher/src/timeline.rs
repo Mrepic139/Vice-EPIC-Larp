@@ -100,24 +100,10 @@ fn size(dir: &Path) -> (u64, u64) {
 /// The Unix seconds a backup name's `yyyymmdd-hhmmss` stands for (UTC, as
 /// `crate::config::stamp` writes it).
 pub fn stamp_secs(name: &str) -> Option<u64> {
-    let digits = |r: std::ops::Range<usize>| name.get(r)?.parse::<i64>().ok();
     if !saves::is_backup_name(name) {
         return None;
     }
-    let (y, m, d) = (digits(0..4)?, digits(4..6)?, digits(6..8)?);
-    let (hh, mm, ss) = (digits(9..11)?, digits(11..13)?, digits(13..15)?);
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
-        return None;
-    }
-    // Howard Hinnant's days_from_civil, the inverse of `config::stamp`.
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    u64::try_from(days * 86_400 + hh * 3600 + mm * 60 + ss).ok()
+    crate::config::unstamp(name.get(..15)?)
 }
 
 /// What a restore did.

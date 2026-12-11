@@ -11,7 +11,7 @@ use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 /// What the line starts with, after the log's own prefix.
-const START: &str = "the card's time by what ran (LARP_CARD_TIMES)";
+pub(crate) const START: &str = "the card's time by what ran (LARP_CARD_TIMES)";
 const HEAVIEST: &str =
     "the heaviest as ms a frame (stretches a frame, the longest stretch in ms): ";
 const DRAWS: &str = "; the draws of all pipelines";
@@ -319,17 +319,29 @@ pub fn explain(name: &str) -> Option<&'static str> {
 
 /// The last line of `log` that holds `needle`, read a line at a time; bytes
 /// that are not UTF-8 are replaced in the line returned.
-pub fn last_line_with(mut log: impl BufRead, needle: &str) -> std::io::Result<Option<String>> {
+pub fn last_line_with(log: impl BufRead, needle: &str) -> std::io::Result<Option<String>> {
+    Ok(last_lines_with(log, &[needle])?.pop().flatten())
+}
+
+/// For each of `needles`, the last line of `log` that holds it, in one
+/// pass a line at a time, as [`last_line_with`] finds one.
+pub fn last_lines_with(mut log: impl BufRead, needles: &[&str]) -> std::io::Result<Vec<Option<String>>> {
     let mut line = Vec::new();
     let mut skipping = false;
-    let mut last = None;
+    let mut last = vec![None; needles.len()];
     let mut check = |line: &[u8]| {
-        let found = match std::str::from_utf8(line) {
-            Ok(text) => text.contains(needle),
-            Err(_) => String::from_utf8_lossy(line).contains(needle),
+        let lossy;
+        let text = match std::str::from_utf8(line) {
+            Ok(text) => text,
+            Err(_) => {
+                lossy = String::from_utf8_lossy(line);
+                &lossy
+            }
         };
-        if found {
-            last = Some(String::from_utf8_lossy(line).into_owned());
+        for (needle, last) in needles.iter().zip(last.iter_mut()) {
+            if text.contains(needle) {
+                *last = Some(text.to_owned());
+            }
         }
     };
     loop {
@@ -396,7 +408,7 @@ pub fn find(logs: &Path) -> Option<Found> {
 
 /// The line larp logs when AMD's runtime (or DittoSR) answers the title's
 /// upscaler (`larp_gpu::fsr`), with the version that runs as `runs="…"`.
-const UPSCALER_MADE: &str = "the title's upscaler context made";
+pub(crate) const UPSCALER_MADE: &str = "the title's upscaler context made";
 
 /// Which upscaler version answered in the latest run (`play.log` only: the
 /// run before may have used another): "FSR 4.0.2", "DittoSR 1.2".
@@ -604,6 +616,18 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn several_needles_are_found_in_one_pass_each_its_last_line() {
+        let log = "a one\nb one\na two\nno match\n\u{e9} b two";
+        let reader = std::io::BufReader::with_capacity(5, std::io::Cursor::new(log.as_bytes()));
+        assert_eq!(
+            last_lines_with(reader, &["a ", "b ", "c "]).unwrap(),
+            [Some("a two".to_owned()), Some("\u{e9} b two".to_owned()), None]
+        );
+        assert_eq!(last_lines_with(std::io::Cursor::new(b""), &["a"]).unwrap(), [None]);
+        assert!(last_lines_with(std::io::Cursor::new(b"x\n"), &[]).unwrap().is_empty());
     }
 
     #[test]

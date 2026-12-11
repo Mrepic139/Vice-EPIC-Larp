@@ -47,7 +47,7 @@ impl Phase {
 
 /// The start of larp's whole-run frame-time line
 /// (`larp_core::frametimes::LINE_START`).
-const FRAME_REPORT: &str = "frame times over the whole run";
+pub(crate) const FRAME_REPORT: &str = "frame times over the whole run";
 
 /// A run's frame-time figures, from larp's whole-run line.
 #[derive(Debug, Clone, Copy, PartialEq)]
