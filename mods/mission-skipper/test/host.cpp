@@ -58,6 +58,8 @@ int main(int c,char**v){
  ctl->tryAgain=5; attempt(); ck(*passes==1&&note("Skipped: Buck Me"),"waits for the story's own script");
  sym<void(*)(uint32_t,int)>("addNode")(0x25012A4D,1); find(); ck(row(0,"Skip: Recalibration (chapter 1) - choice 1")&&row(0,"Skip: Recalibration (chapter 1) - choice 2"),"shows each story choice");
  notes.clear();*passes=0;press(0,"Skip: Recal",0);press(0,"Skip: Recal",1); ck(!job,"choice 1 then choice 2 doesn't confirm"); press(0,"Skip: Recal",1);run(); ck(*passes==1&&!strcmp(lastPass,"pass 0x25012A4D 1"),"choice 2 passes code 1");
+ sym<void(*)(uint32_t,int)>("addNode")(0x25012A4D,1); find(); ctl->onWait=[]{ sym<Ctl*>("ctl")->onWait=nullptr; press(0,"Skip: Recal",1); press(0,"Skip: Recal",1); };  // choice 2 while choice 1 is being done
+ attempt("Skip: Recal"); ck(*passes==1&&!strcmp(lastPass,"pass 0x25012A4D 0")&&note("Still working"),"a press during a skip doesn't change its choice"); ck(!job,"and isn't queued"); ctl->onWait=nullptr;
  find(); ck(note("No mission to skip right now"),"says when there is nothing to skip");
  notes.clear(); press(1,"Show The List");run(); ck(row(1,"Show The List")&&!row(1,"Prologue")&&row(1,"Home Sweet Home"),"lists unfinished self-starting missions"); ck(pages[1].size()<=128,"fits on one page");
  d=dirs(bk); press(1,"Home Sweet Home");press(1,"Home Sweet Home");run(); ck(sym<int(*)()>("armedCount")()==1&&note("will be skipped the moment")&&dirs(bk)==d+1,"sets an automatic skip, with a backup");

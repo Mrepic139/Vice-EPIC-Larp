@@ -74,7 +74,8 @@ KeroMenu g_page, g_armPage;
 std::vector<Offer> g_offers;
 std::string g_status = "Press Find Missions", g_lastBackup = "none yet";
 ULONGLONG g_busy;  // when the running job started, 0 when idle
-struct { const StoryMission* m; uint32_t code; } g_job;  // what the queued job works on
+struct Job { const StoryMission* m; uint32_t code; };
+Job g_job;  // what the queued job works on; only startJob sets it, and a job takes its own copy
 const void* g_armedRow;                                   // the row pressed once, waiting for its second press
 ULONGLONG g_armedAt;
 
@@ -266,8 +267,9 @@ bool confirmed(const void* row, const char* question) {
     return false;
 }
 
-void startJob(const char* label, KeroJobFn fn) {
+void startJob(const char* label, KeroJobFn fn, Job what = {}) {
     if (g_busy && GetTickCount64() - g_busy < 120000) return g_api->notify(g_api->context, "Still working on the last one");
+    g_job = what;  // after the check: a press while a skip runs must not change what it skips
     g_busy = GetTickCount64();  // a job that crashed never clears it: it counts as over after two minutes
     if (g_api->post_job(g_api->context, label, fn, nullptr) != KEROSENE_OK) {
         g_busy = 0;
@@ -327,7 +329,8 @@ void sendMarks(const StoryMission& m) {
 
 void skipJob(void*) {
     Busy b;
-    const StoryMission& m = *g_job.m;
+    const Job job = g_job;
+    const StoryMission& m = *job.m;
     const std::string name = title(m);
     // Free roam has to hold for three seconds, so a mission that is just starting or cleaning up is left alone.
     for (int i = 0; i < 4; ++i) {
@@ -341,8 +344,8 @@ void skipJob(void*) {
     for (int i = 0; i < 120; ++i) {
         if (std::string e = notNow(); !e.empty()) return say(e);
         uint32_t maxCode = 0;
-        if (!waiting(m.node, &maxCode) || g_job.code > maxCode) return say(name + " isn't on offer any more. Nothing was changed");
-        out = flow("pass " + hex8(m.node) + " " + std::to_string(g_job.code));
+        if (!waiting(m.node, &maxCode) || job.code > maxCode) return say(name + " isn't on offer any more. Nothing was changed");
+        out = flow("pass " + hex8(m.node) + " " + std::to_string(job.code));
         if (!has(out, "try again")) break;  // only said when nothing was done: the story's script wasn't the current one
         g_vh.wait(0);
     }
@@ -409,8 +412,7 @@ void listArmJob(void*) {
                           "Skips this mission the moment the story reaches it, before it can start. Your saves are backed up now. Press twice.",
                           [](void* u) {
                               if (!confirmed(u, "Press again to skip this one when it comes up")) return;
-                              g_job = {static_cast<const StoryMission*>(u), 0};
-                              startJob("Setting the skip", armJob);
+                              startJob("Setting the skip", armJob, {static_cast<const StoryMission*>(u), 0});
                           }, const_cast<StoryMission*>(&m));
     }
     say(has(text, "finished nodes") ? std::to_string(n) + " missions ahead that start by themselves" : "The story didn't answer: the list shows all of them");
@@ -432,8 +434,7 @@ void buildPages() {
                           [](void* u) {
                               const size_t i = reinterpret_cast<size_t>(u);
                               if (i >= g_offers.size() || !confirmed(&g_offers[i], "Press again to skip this mission")) return;
-                              g_job = {g_offers[i].m, g_offers[i].code};
-                              startJob("Skipping a mission", skipJob);
+                              startJob("Skipping a mission", skipJob, {g_offers[i].m, g_offers[i].code});
                           }, reinterpret_cast<void*>(&o - g_offers.data()));
     g_api->add_link(c, g_page, "Missions That Start By Themselves", "Some missions start with no marker on the map. Set them here and they are skipped when they come up.", g_armPage);
     g_api->add_action(c, g_page, "Back Up Saves Now", "Copies your saves and checks the copy.", [](void*) { startJob("Backing up", backupJob); }, nullptr);
