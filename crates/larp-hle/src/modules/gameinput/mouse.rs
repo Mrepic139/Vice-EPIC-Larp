@@ -5003,6 +5003,34 @@ mod tests {
     }
 
     #[test]
+    fn the_r_reload_layout_sends_what_it_says() {
+        let map = parse_ini_text(include_str!("../../../../../docs/controls.r-reload.ini"));
+        for (key, value) in &map {
+            let option = ["profile", "keyboard_driving", "vehicle_auto_center", "lmb_melee"].contains(&key.as_str());
+            assert!(option || binding_key_names().contains(&key.as_str()), "{key} is not a controls.ini name");
+            assert!(option || clean_binding(value).is_some(), "{key} = {value}");
+        }
+        assert_eq!(infer_profile(&map), Profile::Custom);
+        assert_eq!(map.get("lmb_melee").map(String::as_str), Some("1"));
+
+        let cfg = build_bindings(&map);
+        let sent = |vk: u8, driving: bool| eval_buttons(&cfg, &[ks(vk)], 0, driving, false, true);
+        // X reloads or punches, Y interacts, and only D-pad Right sets off explosives.
+        for (vk, pad) in [(b'R', X), (b'E', Y), (b'F', Y), (0x20, A), (0x11, B), (0x10, LEFT_STICK), (b'M', VIEW), (b'4', RIGHT), (0x27, RIGHT)] {
+            assert_eq!(sent(vk, false), pad, "{}", vk_name(vk));
+        }
+        assert_eq!((sent(b'H', true), sent(b'O', true)), (LEFT_STICK, LEFT));
+        // Alt only walks; the drag keys press no button of their own.
+        assert!(cfg.walk_vks.contains(&0x12));
+        assert_eq!(mouse_stick_holds(&cfg, &[ks(0x12)], 0, true, true, false), (false, false, false));
+        for (vk, mb, holds) in [(b'N', MB_X1, (false, true, false)), (b'B', MB_X2, (false, false, true))] {
+            assert_eq!(mouse_stick_holds(&cfg, &[ks(vk)], 0, true, true, false), holds);
+            assert_eq!(mouse_stick_holds(&cfg, &[], mb, true, true, false), holds);
+            assert_eq!((sent(vk, false), eval_buttons(&cfg, &[], mb, false, false, true)), (0, 0));
+        }
+    }
+
+    #[test]
     fn melee_adds_a_key_for_x_beside_jump() {
         let mouse4 = |b: &Bindings| eval_buttons(b, &[], MB_X1, false, false, false);
         let space = |b: &Bindings| eval_buttons(b, &[ks(0x20)], 0, false, false, false);
