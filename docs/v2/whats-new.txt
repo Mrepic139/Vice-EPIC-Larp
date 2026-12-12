@@ -8,6 +8,21 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-12.1 | Skip missions, and controls that stay yours
+[New]
+- Mission Skipper, an addon for Kerosene: F3 > Addons > Mission Skipper
+  marks a story mission on offer as completed and moves the story on.
+  Your saves are copied and checked before every skip, and
+  Restore-Mission-Skip-Backup.cmd puts a copy back. A mission already
+  running has to be quit first. Add it on the Mods page. It is new and
+  has not been played with yet.
+- F10 > Controls has a Map row, so the map can have its own key.
+[Fixed]
+- Driving with WASD and the aircraft keys no longer stay off after one
+  stray press of F5: its on-foot keys end when you leave the vehicle.
+- Your own key layout is kept when you try a controls preset or reset
+  the controls; the Custom profile brings it back. Before, it was lost.
+
 == 2026-12-11.10 | More shader and runtime fixes from the main larp project
 [Fixed]
 - Shader translation: two more console instruction forms are read
