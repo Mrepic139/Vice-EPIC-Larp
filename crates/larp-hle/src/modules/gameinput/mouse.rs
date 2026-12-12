@@ -324,6 +324,13 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         default_text: "V",
     },
     ControlMeta {
+        key: "map",
+        aliases: &[],
+        label: "Map",
+        about: "Opens the map (presses View). While nothing is bound here, Modern PC's M opens the pause menu instead.",
+        default_text: "none",
+    },
+    ControlMeta {
         key: "dpad_up",
         aliases: &["dpadup"],
         label: "D-pad Up (Phone)",
@@ -1540,7 +1547,9 @@ pub(crate) fn clear_control(control_key: &str) -> Result<PathBuf, String> {
     })
 }
 
-/// Bindings that `controls.ini` supports without a row in F10.
+/// Bindings whose missing line means something else than `none` (a built-in
+/// key), so settings export writes `default` for it. Only `map` has a row in
+/// F10: its built-in M is Menu, and any key bound to it is View.
 pub(crate) const INI_ONLY_BINDINGS: &[&str] = &["melee", "confirm", "cancel", "pause", "map"];
 
 /// The canonical name and aliases of a binding accepted by settings import.
@@ -1640,6 +1649,9 @@ impl ControlsImport {
 /// than Custom replaces every binding first; the listed bindings come after
 /// and make the profile Custom.
 pub(crate) fn import_controls(c: &ControlsImport) -> Result<PathBuf, String> {
+    if let Some(p) = c.profile {
+        keep_own_layout(p)?;
+    }
     mutate_and_save(|s| {
         if let Some(p) = c.profile {
             apply_profile_to(&mut s.raw_text, &mut s.entries, p);
@@ -2037,10 +2049,67 @@ pub(crate) fn profile() -> Profile {
     store().lock().unwrap_or_else(|e| e.into_inner()).profile
 }
 
-/// Switches to profile `p` and saves `controls.ini`.
+/// Where the player's own (Custom) bindings wait while a preset is on.
+fn own_layout_path() -> PathBuf {
+    controls_path().with_extension("custom.ini")
+}
+
+/// The binding lines of `entries`, in the order of [`binding_key_names`].
+fn layout_text(entries: &HashMap<String, String>) -> String {
+    let mut text = "# Your own bindings, kept while a preset is on. F10 -> Controls -> profile Custom brings them back.\n".to_owned();
+    let mut done: Vec<&str> = Vec::new();
+    for name in binding_key_names() {
+        if let Some(value) = entries.get(name)
+            && !done.contains(&name)
+        {
+            done.push(name);
+            text.push_str(&format!("{name} = {value}\n"));
+        }
+    }
+    text
+}
+
+/// Before a preset (`next`) replaces a Custom layout: writes the bindings to
+/// [`own_layout_path`]. On an error nothing has changed yet.
+fn keep_own_layout(next: Profile) -> Result<(), String> {
+    let text = {
+        let s = store().lock().unwrap_or_else(|e| e.into_inner());
+        if next == Profile::Custom || s.profile != Profile::Custom {
+            return Ok(());
+        }
+        layout_text(&s.entries)
+    };
+    save_atomic(&own_layout_path(), &text, true).map_err(|e| format!("your own bindings could not be kept: {e}"))
+}
+
+/// Replaces every binding with the ones of a kept layout, as Custom.
+fn apply_own_layout(raw_text: &mut String, entries: &mut HashMap<String, String>, kept: &HashMap<String, String>) {
+    let names = binding_key_names();
+    *raw_text = remove_ini_keys(raw_text, &names);
+    entries.retain(|k, _| !names.contains(&k.as_str()));
+    for name in names {
+        if let Some(value) = kept.get(name) {
+            entries.insert(name.to_owned(), value.clone());
+            *raw_text = upsert_ini_key(raw_text, name, &[], value);
+        }
+    }
+    apply_profile_to(raw_text, entries, Profile::Custom);
+}
+
+/// Switches to profile `p` and saves `controls.ini`. A Custom layout is kept
+/// when a preset replaces it, and comes back with Custom.
 pub(crate) fn set_profile(p: Profile) -> Result<PathBuf, String> {
+    keep_own_layout(p)?;
+    let kept = if p == Profile::Custom && profile() != Profile::Custom {
+        std::fs::read_to_string(own_layout_path()).ok().map(|text| parse_ini_text(&text))
+    } else {
+        None
+    };
     mutate_and_save(|s| {
-        apply_profile_to(&mut s.raw_text, &mut s.entries, p);
+        match &kept {
+            Some(kept) => apply_own_layout(&mut s.raw_text, &mut s.entries, kept),
+            None => apply_profile_to(&mut s.raw_text, &mut s.entries, p),
+        }
         s.profile = p;
     })
 }
@@ -2074,6 +2143,7 @@ fn default_controls_ini_text(keyboard_driving: bool) -> String {
 }
 
 pub(crate) fn reset_defaults() -> Result<PathBuf, String> {
+    keep_own_layout(Profile::Classic)?;
     mutate_and_save(|s| {
         s.raw_text = default_controls_ini_text(s.keyboard_driving);
         s.entries = parse_ini_text(&s.raw_text);
@@ -3283,7 +3353,25 @@ fn is_mouse_vk(vk: u8) -> bool {
 
 /// `F5` temporarily overrides `keyboard_driving` back to on-foot bindings
 /// (useful in scripted vehicle seats where the game expects normal prompts).
+/// It lasts for the vehicle it was pressed in: read it through [`on_foot_keys`].
 static FORCE_ON_FOOT_MODE: AtomicBool = AtomicBool::new(false);
+
+/// Whether `F5`'s on-foot keys (`mode`) are on. They end once the player is on
+/// foot: there they change nothing, and left on (one stray press) they took
+/// WASD driving and the flight keys away in every vehicle after it, until the
+/// game was restarted. A pause or the map (not `playing`) has no seat to read
+/// and ends nothing.
+fn on_foot_keys(mode: &AtomicBool, playing: impl Fn() -> bool, seat: impl Fn() -> crate::vehicle::Seat) -> bool {
+    if !mode.load(Ordering::Relaxed) {
+        return false;
+    }
+    if playing() && seat() == crate::vehicle::Seat::None {
+        mode.store(false, Ordering::Relaxed);
+        tracing::info!("mouse: force on-foot mode ended (on foot)");
+        return false;
+    }
+    true
+}
 
 fn mouse_stick_holds(
     cfg: &Bindings,
@@ -3717,7 +3805,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let mb = polled_mouse_buttons(captured);
 
     // Where the player sits, read only when a seat feature is on.
-    let force_on_foot = FORCE_ON_FOOT_MODE.load(Ordering::Relaxed);
+    let force_on_foot = on_foot_keys(&FORCE_ON_FOOT_MODE, crate::vehicle::playing, crate::vehicle::seat);
     let seat = if !force_on_foot && (crate::vehicle::keyboard_driving() || cfg.flight.any()) {
         crate::vehicle::seat()
     } else {
@@ -4225,6 +4313,42 @@ mod tests {
         apply_profile_to(&mut text, &mut entries, Profile::Custom);
         assert_eq!(parse_ini_text(&text).get("jump").map(String::as_str), Some("J"));
         assert_eq!(infer_profile(&parse_ini_text(&text)), Profile::Custom);
+    }
+
+    #[test]
+    fn a_kept_layout_comes_back_whole_and_options_stay() {
+        let own = "# mine\nsensitivity = 2.5\nprofile = custom\njump = E\nA = Shift\nmap = M\nflight_yaw_left = A, NUM7\nwalk = none\n";
+        let mut text = own.to_owned();
+        let mut entries = parse_ini_text(&text);
+        let before = entries.clone();
+        let kept = parse_ini_text(&layout_text(&entries));
+        assert!(!kept.contains_key("sensitivity") && !kept.contains_key("profile"), "only bindings are kept");
+
+        apply_profile_to(&mut text, &mut entries, Profile::Classic);
+        assert_ne!(build_bindings(&entries), build_bindings(&before));
+        text = upsert_ini_key(&text, "sensitivity", &[], "3.0");
+        entries.insert("sensitivity".to_owned(), "3.0".to_owned());
+
+        apply_own_layout(&mut text, &mut entries, &kept);
+        assert_eq!(parse_ini_text(&text), entries, "text and entries agree");
+        assert_eq!(build_bindings(&entries), build_bindings(&before));
+        assert_eq!(infer_profile(&entries), Profile::Custom);
+        assert!(!entries.contains_key("horn"), "nothing of the preset stays");
+        assert_eq!(entries.get("sensitivity").map(String::as_str), Some("3.0"));
+        assert!(text.contains("# mine"));
+    }
+
+    #[test]
+    fn f5_on_foot_keys_end_on_foot_and_outlast_a_pause() {
+        use crate::vehicle::Seat;
+        let mode = AtomicBool::new(true);
+        for seat in [Seat::Driver, Seat::Passenger, Seat::AircraftPilot] {
+            assert!(on_foot_keys(&mode, || true, || seat), "{seat:?}");
+        }
+        // Paused or on the map the seat reads as none.
+        assert!(on_foot_keys(&mode, || false, || Seat::None));
+        assert!(!on_foot_keys(&mode, || true, || Seat::None), "on foot: it ends");
+        assert!(!on_foot_keys(&mode, || true, || Seat::Driver), "and stays off in the next vehicle");
     }
 
     #[test]

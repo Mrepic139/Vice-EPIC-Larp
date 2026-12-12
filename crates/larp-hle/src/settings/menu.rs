@@ -767,9 +767,9 @@ fn apply_control_edit(s: &mut State, row: ControlRow, idx: usize) {
                     p.label(),
                     path.file_name().unwrap_or_default().to_string_lossy(),
                     if p == mouse::Profile::Custom {
-                        ": bindings kept."
+                        ": your own bindings."
                     } else {
-                        ": all bindings replaced."
+                        ": all bindings replaced (Custom brings yours back)."
                     }
                 )
             })
@@ -1095,7 +1095,7 @@ fn control_row_info(item: ControlRow) -> (&'static str, String, &'static str, &'
             "Controls profile",
             mouse::profile().label().to_owned(),
             "preset",
-            "Classic PC is the default. Shift runs, Ctrl crouches, and middle click switches panels while Tab is held. Picking a preset replaces every binding.",
+            "Classic PC is the default: Shift runs, Ctrl crouches, middle click switches panels while Tab is held. Presets replace every binding; Custom brings yours back.",
         ),
         ControlRow::Enabled => (
             "Mouse & keyboard",

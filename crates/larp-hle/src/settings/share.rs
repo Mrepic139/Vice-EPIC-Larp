@@ -113,6 +113,7 @@ pub(super) fn snapshot(s: &State) -> Vec<Entry> {
         for key in mouse::CONTROLS
             .iter()
             .map(|m| m.key)
+            .filter(|key| !mouse::INI_ONLY_BINDINGS.contains(key))
             .chain(mouse::INI_ONLY_BINDINGS.iter().copied())
         {
             if let Some(text) = mouse::binding_text(key) {
@@ -832,6 +833,41 @@ mod tests {
                 assert!(saved.lines().any(|line| line == expected), "{expected}");
             }
             assert!(!saved.lines().any(|line| line.starts_with("melee =")));
+        });
+    }
+
+    #[test]
+    fn a_custom_export_names_every_binding_once() {
+        super::super::look::tests::with_controls(b"profile = custom\nmap = M\n", |state, _| {
+            let keys: Vec<String> = snapshot(state).into_iter().filter(|e| e.section == CONTROLS_SECTION).map(|e| e.key).collect();
+            for key in ["map", "melee", "jump"] {
+                assert_eq!(keys.iter().filter(|k| *k == key).count(), 1, "{key}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_custom_layout_survives_presets_and_a_reset() {
+        let ini = b"profile = custom\njump = E\nmap = M\nflight_yaw_left = A, NUM7\nsensitivity = 2.0\n";
+        super::super::look::tests::with_controls(ini, |_, path| {
+            let has = |line: &str| std::fs::read_to_string(path).unwrap().lines().any(|l| l == line);
+            for preset in [Profile::Classic, Profile::Modern] {
+                mouse::set_profile(preset).unwrap();
+                assert!(!has("jump = E"), "{preset:?} replaces the bindings");
+                mouse::set_profile(Profile::Custom).unwrap();
+                for line in ["profile = custom", "jump = E", "map = M", "flight_yaw_left = A, NUM7"] {
+                    assert!(has(line), "{line} after {preset:?}");
+                }
+                assert!(!has("horn = G"), "nothing of {preset:?} stays");
+            }
+            mouse::reset_defaults().unwrap();
+            assert!(!has("jump = E"));
+            // One rebind of the preset is a new Custom layout; it isn't overwritten by the kept one.
+            mouse::rebind_control("map", b'N').unwrap();
+            assert!(has("map = N") && has("horn = G") && !has("jump = E"));
+            mouse::set_profile(Profile::Classic).unwrap();
+            mouse::set_profile(Profile::Custom).unwrap();
+            assert!(has("map = N") && has("horn = G"));
         });
     }
 
