@@ -578,6 +578,12 @@ Addons > GG Extras to Kerosene: auto teleport to waypoint, blink forward,
 sky drop, drop to ground, back to where you died, last vehicle, go back.
 Rows marked EXP aren't checked in game yet; mission skip, mission unlock
 and force save are marked N/A because the game has no native for them.
+Mission Skipper (extras\MissionSkipper.asi, "Tested" on the Mods page) adds
+Addons > Mission Skipper to Kerosene: it marks a mission on offer as
+completed through ViceHook, after copying and checking your saves
+(data\<title>\mission-skip-backups). Not for a mission that is already
+running: quit it first. Not checked in game yet. To go back to a copy, close
+the game and run Restore-Mission-Skip-Backup.cmd in the Larp folder.
 
 Mod library: the Mods page (Ctrl+2, or "Browse mods" on the Mods card)
 lists the mods for larp that people publish on GitHub. The launcher asks

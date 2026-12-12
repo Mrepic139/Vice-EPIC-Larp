@@ -624,8 +624,8 @@ void KEROSENE_CALL infoDeath(void*, char* out, uint32_t cap) {
 }
 
 void KEROSENE_CALL onSkipMission(void*) {
-    notify("N/A: the game has no mission-skip native yet (1.0.2.1). Use Kerosene's Force Mission Fail, or put a waypoint on "
-           "the objective with Auto Teleport on to skip the drive.");
+    notify("N/A here: the Mission Skipper addon does it (launcher > Mods). To skip only the drive, put a waypoint on the "
+           "objective with Auto Teleport on.");
 }
 void KEROSENE_CALL onUnlockMissions(void*) {
     notify("N/A: mission progress lives in the game's story scripts, and no native unlocks it. Editing it blind could break "

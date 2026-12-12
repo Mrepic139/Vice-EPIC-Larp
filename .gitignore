@@ -5,6 +5,9 @@
 __pycache__/
 *.pyc
 
+# Mission Skipper's build and test output
+/mods/mission-skipper/build
+
 # Prevent accidental commits of game, Windows, driver, or local runtime files
 *.exe
 *.dll

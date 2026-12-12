@@ -6,6 +6,9 @@ crates/larp-gpu/src/shader_cache.rs text eol=lf
 mods/kerosene-larpcity/patches/*.patch text eol=lf
 mods/kerosene-larpcity/*.sh text eol=lf
 mods/kerosene-larpcity/*.bat text eol=crlf
+# cmd reads these; a batch file with LF endings can lose its labels.
+mods/mission-skipper/*.bat text eol=crlf
+mods/mission-skipper/*.cmd text eol=crlf
 # Shell scripts must never ship with CRLF (env: 'bash\r': No such file or directory).
 linux/*.sh text eol=lf
 linux/tests/*.sh text eol=lf

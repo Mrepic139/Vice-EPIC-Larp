@@ -230,6 +230,13 @@ jobs:
         shell: cmd
         run: call mods\gg-extras\build.bat
 
+      # Mission Skipper, the same way; its tests run it against a fake ViceHook
+      # and the restore tool on made-up saves.
+      - name: Build and test Mission Skipper (Kerosene addon)
+        if: steps.filter.outputs.code_changed == 'true'
+        shell: cmd
+        run: call mods\mission-skipper\build.bat test
+
       # Kerosene (the F3 menu) with LarpCity's fixes: Kerosene's own source (MIT)
       # at the pinned commit, mods/kerosene-larpcity/patches applied, built with
       # MSVC as Kerosene builds itself. Shipped as mods\Kerosene.asi.
@@ -285,6 +292,12 @@ jobs:
           cp mods/gg-extras/build/GG-Extras.asi dist/extras/
           cp mods/gg-extras/README.md dist/extras/GG-Extras-README.md
           cp mods/gg-extras/NOTICE.md dist/extras/GG-Extras-NOTICE.md
+          # Mission Skipper: the addon, its guide, its licences, and the tool
+          # that puts a save copy back (it looks for data\ beside itself).
+          cp mods/mission-skipper/build/MissionSkipper.asi dist/extras/
+          cp mods/mission-skipper/README.md dist/extras/MissionSkipper-README.md
+          cat mods/mission-skipper/NOTICE.md mods/mission-skipper/third_party/LICENSE-vicehook mods/gg-extras/third_party/LICENSE-kerosene > dist/extras/MissionSkipper-NOTICE.md
+          cp mods/mission-skipper/Restore-Mission-Skip-Backup.cmd dist/
           # Kerosene with LarpCity's fixes, over the release's Kerosene.asi. The
           # notes in mods\Kerosene\ also tell the launcher's Get Kerosene to keep it.
           cp mods/kerosene-larpcity/build/Kerosene.asi dist/mods/

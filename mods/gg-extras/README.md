@@ -85,7 +85,7 @@ the same model beside you. No save file is read or written.
 
 | Row | Status |
 |---|---|
-| Skip Mission | **N/A**: the game (1.0.2.1) has no mission-skip native. Kerosene's *Force Mission Fail* runs the game's own fail screen. For the travel parts of a mission, put a waypoint on the objective with Auto Teleport on |
+| Skip Mission | **N/A** here: the game (1.0.2.1) has no mission-skip native. The [Mission Skipper](../mission-skipper/README.md) addon passes a mission through ViceHook instead. Kerosene's *Force Mission Fail* runs the game's own fail screen. For the travel parts of a mission, put a waypoint on the objective with Auto Teleport on |
 | Unlock All Missions | **N/A**: mission progress lives in the game's story scripts and no native unlocks it. Changing it blind could break a save |
 | Force Save | **N/A**: no confirmed save trigger. The LarpCity launcher backs up your saves before every start instead (Tools > Save backups) |
 

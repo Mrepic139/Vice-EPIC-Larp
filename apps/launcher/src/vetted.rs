@@ -89,6 +89,19 @@ pub const VETTED: &[Vetted] = &[
         tested: "Written in this repository and built by ViceLarp's CI with MSVC from it.",
     },
     Vetted {
+        repo: "",
+        github_id: 0,
+        name: "Mission Skipper",
+        what: "Marks a story mission on offer as completed and moves the story on. Copies and checks your saves before every skip.",
+        commit: "this repository (mods/mission-skipper)",
+        source: Source::Extras(&["MissionSkipper.asi"]),
+        needs: Needs::Kerosene,
+        license: "GPL-3.0-or-later",
+        keys: "In Kerosene's menu: Addons > Mission Skipper",
+        tested: "Written in this repository and built by ViceLarp's CI with MSVC from it; its tests run it against a \
+                 fake ViceHook; not played by us.",
+    },
+    Vetted {
         repo: "iamdopamine/Meritline",
         github_id: 0,
         name: "Meritline",
@@ -159,6 +172,20 @@ mod tests {
                 Source::Fetch(_) => {}
             }
         }
+    }
+
+    #[test]
+    fn every_addon_of_this_repository_is_built_and_shipped() {
+        let ci = include_str!("../../../.github/workflows/ci.yml");
+        let has = |start: &str, end: &str| ci.lines().map(str::trim).any(|l| l.starts_with(start) && l.ends_with(end));
+        for v in VETTED {
+            let Source::Extras(files) = v.source else { continue };
+            for f in files {
+                assert!(has("cp mods/", &format!("/build/{f} dist/extras/")), "{f} is not staged in extras\\");
+            }
+        }
+        assert!(has("run: call mods\\mission-skipper\\build.bat", " test"), "Mission Skipper's tests run in CI");
+        assert!(has("cp mods/mission-skipper/", "Restore-Mission-Skip-Backup.cmd dist/"), "the addon names the restore tool");
     }
 
     #[test]
