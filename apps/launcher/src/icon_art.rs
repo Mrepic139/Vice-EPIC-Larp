@@ -33,23 +33,23 @@ pub const INK: [u8; 3] = [0x0B, 0x03, 0x10];
 /// The V's two arms in the unit square (x right, y down): as thick and
 /// parallel-sided, meeting in a flat foot. The white arm lies over the
 /// other one.
-const WHITE_ARM: [(f32, f32); 4] = [(0.20, 0.22), (0.37, 0.22), (0.585, 0.80), (0.415, 0.80)];
-const NEON_ARM: [(f32, f32); 4] = [(0.63, 0.22), (0.80, 0.22), (0.585, 0.80), (0.415, 0.80)];
-const V_TOP: f32 = 0.22;
-const V_FOOT: f32 = 0.80;
+pub const WHITE_ARM: [(f32, f32); 4] = [(0.20, 0.22), (0.37, 0.22), (0.585, 0.80), (0.415, 0.80)];
+pub const NEON_ARM: [(f32, f32); 4] = [(0.63, 0.22), (0.80, 0.22), (0.585, 0.80), (0.415, 0.80)];
+pub const V_TOP: f32 = 0.22;
+pub const V_FOOT: f32 = 0.80;
 
 /// The tile: inset from the edge, and its corners' radius.
-const INSET: f32 = 0.035;
-const RADIUS: f32 = 0.21;
+pub const INSET: f32 = 0.035;
+pub const RADIUS: f32 = 0.21;
 
 /// The horizon, and the sun on it.
-const HORIZON: f32 = 0.70;
-const SUN: (f32, f32) = (0.5, 0.47);
-const SUN_R: f32 = 0.30;
-const HALO: f32 = 0.085;
+pub const HORIZON: f32 = 0.70;
+pub const SUN: (f32, f32) = (0.5, 0.47);
+pub const SUN_R: f32 = 0.30;
+pub const HALO: f32 = 0.085;
 
 /// The city: each building's left, right and roof, standing on the horizon.
-const BUILDINGS: [(f32, f32, f32); 12] = [
+pub const BUILDINGS: [(f32, f32, f32); 12] = [
     (0.13, 0.19, 0.62),
     (0.19, 0.24, 0.575),
     (0.24, 0.285, 0.64),
@@ -65,13 +65,13 @@ const BUILDINGS: [(f32, f32, f32); 12] = [
 ];
 
 /// A palm: the foot of its trunk, its crown, and how big it is.
-struct Palm {
-    foot: (f32, f32),
-    crown: (f32, f32),
-    scale: f32,
+pub struct Palm {
+    pub foot: (f32, f32),
+    pub crown: (f32, f32),
+    pub scale: f32,
 }
 
-const PALMS: [Palm; 4] = [
+pub const PALMS: [Palm; 4] = [
     Palm {
         foot: (0.19, 0.71),
         crown: (0.225, 0.465),
@@ -95,7 +95,7 @@ const PALMS: [Palm; 4] = [
 ];
 
 /// Where a palm's fronds point, in degrees (0 right, -90 up).
-const FRONDS: [f32; 10] = [
+pub const FRONDS: [f32; 10] = [
     -176.0, -150.0, -124.0, -100.0, -78.0, -54.0, -28.0, -4.0, 20.0, 158.0,
 ];
 
@@ -260,14 +260,27 @@ fn sky(x: f32, y: f32, look: &Look) -> [f32; 3] {
     c
 }
 
-/// The gaps across the sun's lower half, wider toward the horizon.
+/// The gaps across the sun's lower half, wider toward the horizon: the
+/// `k`th one's middle and half its height.
+pub const STRIPES: usize = 6;
+pub fn stripe(k: usize) -> (f32, f32) {
+    (0.43 + k as f32 * 0.046, 0.0045 + k as f32 * 0.0026)
+}
+
 fn in_stripe(y: f32) -> bool {
-    (0..6).any(|k| {
-        let at = 0.43 + k as f32 * 0.046;
-        let half = 0.0045 + k as f32 * 0.0026;
+    (0..STRIPES).any(|k| {
+        let (at, half) = stripe(k);
         (y - at).abs() < half
     })
 }
+
+/// The grid: half a line's thickness, how far under the horizon each line
+/// across lies, how many lines run toward the sun on each side of the middle
+/// one, and how far apart they are at the tile's foot.
+pub const GRID_LINE: f32 = 0.0035;
+pub const GRID_ACROSS: [f32; 6] = [0.012, 0.03, 0.055, 0.09, 0.14, 0.21];
+pub const GRID_TOWARD: i32 = 6;
+pub const GRID_SPREAD: f32 = 0.13;
 
 /// The ground, and its grid running to the sun.
 fn ground(x: f32, y: f32, look: &Look) -> [f32; 3] {
@@ -276,12 +289,12 @@ fn ground(x: f32, y: f32, look: &Look) -> [f32; 3] {
         return c;
     }
     let depth = (y - HORIZON) / (1.0 - HORIZON);
-    let line = 0.0035;
-    let across = [0.012, 0.03, 0.055, 0.09, 0.14, 0.21]
+    let line = GRID_LINE;
+    let across = GRID_ACROSS
         .iter()
         .any(|&at| (y - HORIZON - at).abs() < line);
-    let toward = (-6..=6).any(|j| {
-        let lx = 0.5 + j as f32 * 0.13 * depth;
+    let toward = (-GRID_TOWARD..=GRID_TOWARD).any(|j| {
+        let lx = 0.5 + j as f32 * GRID_SPREAD * depth;
         (x - lx).abs() < line
     });
     if across || toward {
@@ -388,7 +401,7 @@ fn polygon_distance(poly: &[(f32, f32)], x: f32, y: f32) -> f32 {
 }
 
 /// Signed distance to the tile's rounded square: negative inside.
-fn tile_distance(x: f32, y: f32) -> f32 {
+pub fn tile_distance(x: f32, y: f32) -> f32 {
     let half = 0.5 - INSET;
     let dx = (x - 0.5).abs() - (half - RADIUS);
     let dy = (y - 0.5).abs() - (half - RADIUS);

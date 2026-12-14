@@ -199,6 +199,12 @@ pub struct Settings {
     /// change at once). A launcher setting only: nothing is passed to the
     /// game. Off by default.
     pub reduce_motion: bool,
+    /// The welcome as the window opens (`crate::welcome`): the mark drawing
+    /// itself and what the launcher knows, once a start. On by default.
+    pub welcome: bool,
+    /// The driver and build the last start saw ([`crate::welcome::seen`]),
+    /// so the welcome can say which of them is new.
+    pub welcome_seen: String,
     /// V2's text: the library's font, its size, the digits and the shadow
     /// (the Language page). Not a variable: written into the F10 menu's own
     /// file (`crate::textstyle`).
@@ -335,6 +341,8 @@ impl Default for Settings {
             card_times: false,
             backup_saves: true,
             reduce_motion: false,
+            welcome: true,
+            welcome_seen: String::new(),
             text: larp_core::uifont::Choice::default(),
             potato: false,
             potato_backup: String::new(),
@@ -475,6 +483,8 @@ const KNOWN_KEYS: &[&str] = &[
     "upscaler",
     "upscaler_scale",
     "vehicle_auto_center",
+    "welcome",
+    "welcome_seen",
     "whats_new_seen",
     "window",
 ];
@@ -556,6 +566,8 @@ impl Settings {
                 "card_times" => toggle(&mut s.card_times),
                 "backup_saves" => toggle(&mut s.backup_saves),
                 "reduce_motion" => toggle(&mut s.reduce_motion),
+                "welcome" => toggle(&mut s.welcome),
+                "welcome_seen" => s.welcome_seen = value.to_owned(),
                 k if larp_core::uifont::KEYS.contains(&k) => text_kept.push((k.to_owned(), value.to_owned())),
                 "potato" => toggle(&mut s.potato),
                 "potato_backup" => s.potato_backup = value.to_owned(),
@@ -675,6 +687,7 @@ impl Settings {
         put("card_times", flag(self.card_times));
         put("backup_saves", flag(self.backup_saves));
         put("reduce_motion", flag(self.reduce_motion));
+        put("welcome", flag(self.welcome));
         put(larp_core::uifont::FONT_KEY, self.text.family.map_or("", |f| f.name));
         put(larp_core::uifont::SIZE_KEY, &self.text.size.to_string());
         put(larp_core::uifont::NUMERALS_KEY, self.text.numerals.key());
@@ -731,6 +744,9 @@ impl Settings {
         }
         if !self.pc_test.is_empty() {
             put("pc_test", &one_line(&self.pc_test));
+        }
+        if !self.welcome_seen.is_empty() {
+            put("welcome_seen", &one_line(&self.welcome_seen));
         }
         if !self.runs.is_empty() {
             out.push_str("\n[runs]\n");
@@ -1868,6 +1884,27 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.to_ini()), s);
+    }
+
+    #[test]
+    fn the_welcome_is_on_by_default_round_trips_and_is_not_passed_to_the_game() {
+        assert!(Settings::default().welcome);
+        // A file from before the switch: on.
+        assert!(Settings::parse("[launcher]\nreduce_motion=0\n").welcome);
+        let off = Settings {
+            welcome: false,
+            welcome_seen: "driver=0020000012340010 build=abc".into(),
+            ..Settings::default()
+        };
+        let ini = off.to_ini();
+        assert!(ini.contains("\nwelcome=0\n"), "{ini}");
+        let launcher = ini.split("[stats]").next().unwrap_or_default();
+        assert!(launcher.contains("welcome=0"));
+        assert!(ini.contains("\nwelcome_seen=driver=0020000012340010 build=abc\n"), "{ini}");
+        let back = Settings::parse(&ini);
+        assert_eq!(back, off);
+        assert!(!Settings::default().to_ini().contains("welcome_seen"), "nothing seen: no line");
+        assert_eq!(off.environment(&layout()), Settings::default().environment(&layout()));
     }
 
     #[test]

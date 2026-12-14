@@ -1780,6 +1780,15 @@ impl App {
                     toggle(ui, &mut self.settings.reduce_motion);
                 },
             );
+            divider(ui);
+            setting(
+                ui,
+                "Welcome at start",
+                "As ViceLarp opens, the mark draws itself and a few lines say what happened since last time, for about two seconds. Any click or key ends it, and Play works all through it.",
+                |ui| {
+                    toggle(ui, &mut self.settings.welcome);
+                },
+            );
         });
 
         self.discord_card(ui);
