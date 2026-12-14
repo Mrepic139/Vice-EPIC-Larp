@@ -494,6 +494,7 @@ impl App {
         self.ended_notice(ui);
         self.test_notice(ui);
         self.autopilot_notice(ui);
+        self.away_notice(ui);
         self.hero(ui);
         self.firstrun_card(ui);
         self.live_strip(ui);

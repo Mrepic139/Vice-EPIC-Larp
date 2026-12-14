@@ -4,7 +4,8 @@
 //! come; and the search for older caches (`crate::cachefind`).
 //!
 //! Nothing here starts by itself: the card asks for each when the player
-//! presses one of its buttons, or has Play prepare first.
+//! presses one of its buttons, has Play prepare first, or is away from a PC
+//! whose driver or larp is new (`crate::idleprep`).
 
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -38,6 +39,11 @@ pub const CHECK_LIMIT: Duration = Duration::from_secs(20);
 /// it waits up to 30 s for the pipelines being made and 10 s for the blobs'
 /// writer, then says so and stops.
 pub const CANCEL_LIMIT: Duration = Duration::from_secs(60);
+
+/// How long a run Play stops is given to stop by itself before it is ended
+/// (a run started while the player was away: he waits for nothing he did
+/// not ask for).
+pub const PLAY_STOP_LIMIT: Duration = Duration::from_secs(3);
 
 /// How long a run ended outright is given to be gone before the card stops
 /// waiting for it (a process stuck in the driver may outlive its end).
@@ -423,6 +429,13 @@ pub fn capture_within(mut cmd: Command, limit: Duration, slot: &Mutex<Option<Chi
     Captured { code, out: crate::run::strip_ansi(&out), timed_out }
 }
 
+/// Whether `identity` is left unprepared by what starts a prep by itself
+/// (Play, the prep while the player is away): its last prep failed
+/// (`failed`: `Settings::prep_failed`).
+pub fn held_back(identity: &Identity, failed: &str) -> bool {
+    !failed.is_empty() && identity_key(identity) == failed
+}
+
 /// A short name for what a cache is for: what [`protocol::need`] compares
 /// (FNV-1a of the translator, build, card and place), for `launcher.ini`.
 pub fn identity_key(identity: &Identity) -> String {
@@ -480,6 +493,12 @@ impl Prep {
             *lock(&self.started) = Instant::now().checked_sub(Duration::from_secs(46));
         }
         *lock(&self.found) = found;
+    }
+
+    /// The preview's run, asked to stop (no process).
+    #[cfg(feature = "preview")]
+    pub fn stand_in_stopping(&self) {
+        *lock(&self.run) = Some(Arc::new(Run { cancelled: AtomicBool::new(true), ..Run::default() }));
     }
 
     /// Works out what the cache needs on a thread: `larp prep --identity`
@@ -651,13 +670,20 @@ impl Prep {
     /// that run's process if it has not stopped in [`CANCEL_LIMIT`]. If even
     /// that does not end it, the card stops waiting for it.
     pub fn cancel(self: &Arc<Self>, wake: &Wake) {
+        self.cancel_within(CANCEL_LIMIT, wake);
+    }
+
+    /// [`Prep::cancel`], with the run ended once `limit` has passed. A
+    /// shorter limit holds even when a stop was asked already (Play pressed
+    /// after Stop).
+    pub fn cancel_within(self: &Arc<Self>, limit: Duration, wake: &Wake) {
         let Some(run) = lock(&self.run).clone() else { return };
-        if !run.ask_to_stop() {
+        if !run.ask_to_stop() && limit >= CANCEL_LIMIT {
             return;
         }
         let (me, wake) = (Arc::clone(self), wake.clone());
         let _ = std::thread::Builder::new().name("prep-cancel".into()).spawn(move || {
-            if run.wait_gone(CANCEL_LIMIT) {
+            if run.wait_gone(limit) {
                 return;
             }
             run.kill();

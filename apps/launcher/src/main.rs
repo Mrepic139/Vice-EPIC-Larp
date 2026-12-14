@@ -29,6 +29,7 @@ mod holdswitch;
 mod hunt;
 #[cfg(any(windows, feature = "preview"))]
 mod icon_art;
+mod idleprep;
 mod migrate;
 mod motion;
 mod oldname;

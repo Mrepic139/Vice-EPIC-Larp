@@ -1645,6 +1645,7 @@ impl App {
             .hunt_round_words()
             .filter(|_| phase.busy() && self.run_kind == RunKind::Hunt);
         let test_hint = self.test_hint(&phase);
+        let away = self.away_line();
         let detail = match &phase {
             _ if self.close_blocked && phase.busy() => {
                 "The launcher stays open while the game runs: stop the game, or close it in game, first.".into()
@@ -1661,6 +1662,7 @@ impl App {
             }
             _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),
             _ if !self.paths.larp_exe.is_file() => "bin\\larp.exe is missing next to ViceLarp.exe.".into(),
+            _ if away.is_some() => away.unwrap_or_default(),
             _ => format!(
                 "{}  ·  {}  ·  {}",
                 short_console(&self.settings.console),

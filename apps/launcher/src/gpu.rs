@@ -149,6 +149,26 @@ pub fn detect() -> (Option<Card>, Option<u32>) {
     (Some(card), Some(165))
 }
 
+/// The driver of the card [`detect`] finds, as larp names its pipelines'
+/// folder by it (DXGI's `CheckInterfaceSupport`, the driver package's
+/// version): a driver update changes it. Asks Windows only, makes no
+/// device. None when Windows does not say.
+#[cfg(windows)]
+pub fn driver() -> Option<u64> {
+    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+    use windows::core::Interface;
+    let (adapter, _) = first_adapter()?;
+    // SAFETY: DXGI accepts this IID to report the adapter's driver package
+    // version, as larp asks it (`larp_gpu::host`).
+    unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok().map(|v| v as u64)
+}
+
+/// The preview's stand-in driver.
+#[cfg(not(windows))]
+pub fn driver() -> Option<u64> {
+    Some(0x0020_0000_1234_0010)
+}
+
 /// The PC's own memory in GiB, rounded down as `larp.exe` counts it for its
 /// compile workers (`larp_gpu::pipeline::make::total_ram_gib`); none when
 /// Windows does not say.
@@ -172,6 +192,28 @@ pub fn ram_gib() -> Option<u64> {
 
 #[cfg(windows)]
 fn first_card() -> Option<Card> {
+    let (_, desc) = first_adapter()?;
+    let end = desc
+        .Description
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(desc.Description.len());
+    Some(Card {
+        name: String::from_utf16_lossy(&desc.Description[..end])
+            .trim()
+            .to_owned(),
+        vendor: desc.VendorId,
+        device: desc.DeviceId,
+        vram_mb: (desc.DedicatedVideoMemory >> 20) as u64,
+    })
+}
+
+/// The first high-performance hardware adapter and its description.
+#[cfg(windows)]
+fn first_adapter() -> Option<(
+    windows::Win32::Graphics::Dxgi::IDXGIAdapter1,
+    windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC1,
+)> {
     use windows::Win32::Graphics::Dxgi::{
         CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS,
         DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIFactory6,
@@ -192,19 +234,7 @@ fn first_card() -> Option<Card> {
             if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
                 continue;
             }
-            let end = desc
-                .Description
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(desc.Description.len());
-            return Some(Card {
-                name: String::from_utf16_lossy(&desc.Description[..end])
-                    .trim()
-                    .to_owned(),
-                vendor: desc.VendorId,
-                device: desc.DeviceId,
-                vram_mb: (desc.DedicatedVideoMemory >> 20) as u64,
-            });
+            return Some((adapter, desc));
         }
         None
     }

@@ -27,10 +27,15 @@
 //! of them is refused. A mod the player turned off (`crate::modman`:
 //! `<name>.off`) gets the update under its `.off` name and stays off.
 //!
+//! [`repair`] puts back the installed build's missing or damaged files from
+//! that same build's zip the same way, staging only those
+//! ([`Package::stage_only`]).
+//!
 //! Everything that touches the disk takes the folders as arguments, for the
 //! tests (`update/tests.rs`), which build real zips in temporary folders.
 
 pub mod github;
+pub mod repair;
 pub(crate) mod sha256;
 #[cfg(test)]
 mod tests;
@@ -186,7 +191,7 @@ pub(crate) fn safe_path(raw: &str) -> Option<String> {
 }
 
 /// A package path as Windows writes it.
-fn shown(rel: &str) -> String {
+pub(crate) fn shown(rel: &str) -> String {
     rel.replace('/', std::path::MAIN_SEPARATOR_STR)
 }
 
@@ -512,6 +517,15 @@ impl Progress {
         self.done.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// At `stage`, `done` of `total`: the preview's stand-ins.
+    #[cfg(feature = "preview")]
+    pub fn stand_in(stage: Stage, done: usize, total: usize) -> Progress {
+        let progress = Progress::default();
+        progress.begin(stage, total);
+        progress.done.store(done, Ordering::Relaxed);
+        progress
+    }
+
     /// The stage, files done, files in all.
     pub fn now(&self) -> (Stage, usize, usize) {
         let stage = match self.stage.load(Ordering::Relaxed) {
@@ -564,7 +578,37 @@ fn target_of(root: &Path, rel: &str) -> String {
             return off;
         }
     }
+    if !exists(&path)
+        && let Some(found) = on_disk(root, rel)
+    {
+        return found;
+    }
     rel.to_owned()
+}
+
+/// `rel` as it is spelled under `root` when only its case differs, as
+/// Windows finds it whatever the case (a file named by hand, a folder made
+/// by another tool); none when it is not there. On Windows the path itself
+/// is found first; elsewhere (the preview, the tests) each part is looked
+/// for.
+fn on_disk(root: &Path, rel: &str) -> Option<String> {
+    let mut dir = root.to_path_buf();
+    let mut parts = Vec::new();
+    for part in rel.split('/') {
+        let name = if exists(&dir.join(part)) {
+            part.to_owned()
+        } else {
+            fs::read_dir(&dir).ok()?.flatten().find_map(|e| {
+                e.file_name()
+                    .to_str()
+                    .filter(|n| n.eq_ignore_ascii_case(part))
+                    .map(str::to_owned)
+            })?
+        };
+        dir.push(&name);
+        parts.push(name);
+    }
+    Some(parts.join("/"))
 }
 
 /// The order files are swapped in: by path, then `build.txt`, the
@@ -590,6 +634,13 @@ pub struct Staged {
     root: PathBuf,
     pub build: Build,
     steps: Vec<Step>,
+}
+
+impl Staged {
+    /// Where each staged file goes, from the root, in the order they go in.
+    pub fn targets(&self) -> Vec<String> {
+        self.steps.iter().map(|s| s.target.clone()).collect()
+    }
 }
 
 impl Package {
@@ -619,12 +670,33 @@ impl Package {
     /// `root\update-staging\` (a leftover one is emptied first), checking
     /// each again as it is written. On any error the folder is removed.
     pub fn stage(&mut self, root: &Path, progress: &Progress) -> Result<Staged, Error> {
+        self.stage_some(root, None, progress)
+    }
+
+    /// [`Package::stage`] for the package's files in `only` (their paths
+    /// in lowercase) and no other: a repair puts back the files missing or
+    /// damaged, and leaves the rest as they are.
+    pub fn stage_only(
+        &mut self,
+        root: &Path,
+        only: &HashSet<String>,
+        progress: &Progress,
+    ) -> Result<Staged, Error> {
+        self.stage_some(root, Some(only), progress)
+    }
+
+    fn stage_some(
+        &mut self,
+        root: &Path,
+        only: Option<&HashSet<String>>,
+        progress: &Progress,
+    ) -> Result<Staged, Error> {
         let staging = root.join(STAGING);
         if exists(&staging) {
             fs::remove_dir_all(&staging)
                 .map_err(|e| Error::Disk(format!("{STAGING} could not be emptied ({e})")))?;
         }
-        let staged = self.stage_into(root, &staging, progress);
+        let staged = self.stage_into(root, &staging, only, progress);
         if staged.is_err() {
             let _ = fs::remove_dir_all(&staging);
         }
@@ -635,12 +707,17 @@ impl Package {
         &mut self,
         root: &Path,
         staging: &Path,
+        only: Option<&HashSet<String>>,
         progress: &Progress,
     ) -> Result<Staged, Error> {
         let Package { zip, files, build } = self;
         progress.begin(Stage::Unpacking, files.len());
         let mut steps = Vec::new();
         for f in files.iter() {
+            if only.is_some_and(|only| !only.contains(&f.path.to_ascii_lowercase())) {
+                progress.step();
+                continue;
+            }
             let target = target_of(root, &f.path);
             // A file already as the package has it (a font, most often) is left be.
             if f.sha.is_none() || file_sha(&under(root, &target)) != f.sha {
@@ -1110,6 +1187,15 @@ pub fn zip_name(name: &str) -> bool {
 /// The ViceLarp zips in `dirs` (under 2 GiB, with a readable `build.txt`),
 /// newest first, one per commit.
 pub fn candidates(dirs: &[PathBuf]) -> Vec<Candidate> {
+    let mut found = every_zip(dirs);
+    found.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.path.cmp(&b.path)));
+    found.dedup_by(|later, kept| later.commit == kept.commit);
+    found
+}
+
+/// Every ViceLarp zip in `dirs` (under 2 GiB, with a readable `build.txt`),
+/// each folder looked in once, two of one build both kept.
+fn every_zip(dirs: &[PathBuf]) -> Vec<Candidate> {
     let mut found: Vec<Candidate> = Vec::new();
     let mut looked: Vec<&PathBuf> = Vec::new();
     for dir in dirs {
@@ -1134,8 +1220,6 @@ pub fn candidates(dirs: &[PathBuf]) -> Vec<Candidate> {
             }
         }
     }
-    found.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.path.cmp(&b.path)));
-    found.dedup_by(|later, kept| later.commit == kept.commit);
     found
 }
 
