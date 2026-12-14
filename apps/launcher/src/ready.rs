@@ -55,6 +55,11 @@ impl Fetch {
     }
 }
 
+/// The check that names the FSR versions AMD's runtime offers on the card
+/// (`crate::fsrprobe`). Passed, it shows as a line of its own, not only as a
+/// chip: the versions are what it is there to say.
+pub const FSR_VERSIONS: &str = "FSR versions";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Check {
     pub level: Level,
@@ -105,6 +110,11 @@ pub struct Facts {
     pub arabic_installed: bool,
     /// Whether larp.exe is a build that reads the pack (none: not known).
     pub larp_reads_arabic: Option<bool>,
+    /// What AMD's FSR runtime offers on the card, as the FSR pre-check
+    /// found it (`crate::fsrprobe`), and whether the card is an RX 9000.
+    /// Filled in by the window, not by [`gather`].
+    pub fsr_offered: crate::fsrprobe::Shown,
+    pub rdna4: bool,
 }
 
 const GB: u64 = 1 << 30;
@@ -222,6 +232,14 @@ pub fn checks(f: &Facts) -> Vec<Check> {
             Some(Fetch::Fsr),
         ),
         (false, false, false) => {}
+    }
+    // What AMD's runtime offers on this card, asked before the game starts:
+    // with the files in place, where FSR is of use.
+    if f.fsr_found
+        && (f.fsr_picked || f.amd)
+        && let Some((level, text)) = crate::fsrprobe::ready_line(&f.fsr_offered, f.rdna4, f.fsr_picked)
+    {
+        add(level, FSR_VERSIONS, text, None);
     }
 
     if f.dlss_picked && !f.dlss_found {
@@ -405,14 +423,43 @@ pub fn fsr_sdk_at(dir: &Path) -> Option<bool> {
 
 /// [`fsr_sdk_at`] for any table of names and sums.
 fn files_match(dir: &Path, want: &[(&str, Option<Digest>)]) -> Option<bool> {
-    let mut all = true;
-    for (name, sum) in want {
+    let names: Vec<&str> = want.iter().map(|(name, _)| *name).collect();
+    let got = digests(dir, &names)?;
+    // A file that cannot be read now is not called checked, and is read
+    // again next time.
+    Some(got.iter().zip(want).all(|(digest, (_, sum))| digest.is_some() && digest == sum))
+}
+
+/// The FSR files' identity for the FSR pre-check's answer
+/// (`crate::fsrprobe::Key`): the SHA-256 of [`FSR_FILES`]' SHA-256s, in
+/// hex. `None` when one is missing or cannot be read now. Read through the
+/// same kept sums as [`fsr_sdk_at`], so a file is read again only when its
+/// size or time changed.
+pub fn fsr_files_identity(dir: &Path) -> Option<String> {
+    let mut sha = crate::update::sha256::Sha256::default();
+    for digest in digests(dir, &FSR_FILES)? {
+        sha.update(&digest?);
+    }
+    Some(crate::update::sha256::hex(&sha.finish()))
+}
+
+/// Held while sums are read, so the ready check and the FSR pre-check
+/// starting together read a file once, not once each.
+static FSR_READING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The SHA-256 of each of `names` in `dir` (none for one that cannot be read
+/// now), read again only when a file's size or time changed; `None` when one
+/// is missing.
+fn digests(dir: &Path, names: &[&str]) -> Option<Vec<Option<Digest>>> {
+    let _reading = FSR_READING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = Vec::with_capacity(names.len());
+    for name in names {
         let path = dir.join(name);
         let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
         let key = (path, meta.len(), meta.modified().ok());
         let lock = || FSR_SEEN.lock().unwrap_or_else(|e| e.into_inner());
         let known = lock().iter().find(|(k, _)| *k == key).map(|(_, d)| *d);
-        let digest = match known {
+        out.push(match known {
             Some(d) => Some(d),
             // Read without the lock held: the upscaler takes a moment.
             None => file_digest(&key.0).inspect(|d| {
@@ -420,12 +467,9 @@ fn files_match(dir: &Path, want: &[(&str, Option<Digest>)]) -> Option<bool> {
                 seen.retain(|(k, _)| k.0 != key.0);
                 seen.push((key.clone(), *d));
             }),
-        };
-        // A file that cannot be read now is not called checked, and is
-        // read again next time.
-        all &= digest.is_some() && digest == *sum;
+        });
     }
-    Some(all)
+    Some(out)
 }
 
 /// The SHA-256 of the file at `path`, read 1 MB at a time.
@@ -505,6 +549,8 @@ pub fn gather(
         game_text: crate::gametext::picked(settings, layout),
         arabic_installed: arabic_installed(&arabic_dir(&layout.root)),
         larp_reads_arabic: crate::gametext::larp_reads_pack(&layout.larp_exe),
+        fsr_offered: crate::fsrprobe::Shown::Nothing,
+        rdna4: false,
     }
 }
 
@@ -1243,6 +1289,64 @@ mod tests {
         std::fs::remove_file(dir.join("a.dll")).unwrap();
         std::fs::create_dir(dir.join("a.dll")).unwrap();
         assert_eq!(files_match(&dir, &want), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_fsr_versions_line_shows_with_the_files_where_fsr_is_of_use() {
+        use crate::fsrprobe::{Answer, Offered, Shown};
+        let known = Shown::Known(Answer::Offered(Offered {
+            adapter: "AMD Radeon RX 9070 XT".into(),
+            upscaler: vec!["4.1.2".into(), "3.1.6".into()],
+            framegen: vec!["4.0.2".into()],
+        }));
+        let f = Facts { amd: true, rdna4: true, fsr_offered: known, ..facts() };
+        let c = checks(&f);
+        let line = c.iter().find(|c| c.title == FSR_VERSIONS).expect("a line for the versions");
+        assert_eq!((line.level, line.fetch), (Level::Ok, None));
+        assert!(line.text.contains("FSR 4.1.2 upscaling") && line.text.contains("RX 9070 XT"), "{}", line.text);
+        // The files' own check is as it was, and the check is ready.
+        assert!(c.iter().any(|c| c.title == "AMD FSR" && c.level == Level::Ok));
+        assert_eq!(worst(&c), Level::Ok);
+        // Files missing: the download's line alone, no versions.
+        let missing = checks(&Facts { fsr_found: false, ..f.clone() });
+        assert!(missing.iter().all(|c| c.title != FSR_VERSIONS));
+        assert!(missing.iter().any(|c| c.title == "AMD FSR" && c.fetch == Some(Fetch::Fsr)));
+        // Neither a Radeon nor FSR picked: nothing said.
+        assert!(checks(&Facts { amd: false, fsr_picked: false, ..f.clone() }).iter().all(|c| c.title != FSR_VERSIONS));
+        // Could not ask: a note, never a blocker, and nothing for the first start to fetch.
+        let failed = checks(&Facts { fsr_offered: Shown::Known(Answer::CouldNotAsk("x".into())), ..f.clone() });
+        assert_eq!(failed.iter().find(|c| c.title == FSR_VERSIONS).map(|c| c.level), Some(Level::Note));
+        assert_eq!(worst(&failed), Level::Note);
+        assert!(crate::firstrun::missing(&failed).is_empty());
+        // Asking: a note that it does, never a blocker.
+        let asking = checks(&Facts { fsr_offered: Shown::Asking, ..f.clone() });
+        assert_eq!(asking.iter().find(|c| c.title == FSR_VERSIONS).map(|c| c.level), Some(Level::Note));
+        assert!(crate::firstrun::missing(&asking).is_empty());
+        // Nothing known yet: no line.
+        for quiet in [Shown::Nothing, Shown::NoFiles] {
+            assert!(checks(&Facts { fsr_offered: quiet, ..f.clone() }).iter().all(|c| c.title != FSR_VERSIONS));
+        }
+    }
+
+    #[test]
+    fn the_fsr_files_identity_follows_what_is_in_them() {
+        let dir = std::env::temp_dir().join(format!("larp-fsr-identity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(fsr_files_identity(&dir), None, "none there");
+        for name in FSR_FILES {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        let first = fsr_files_identity(&dir).expect("all three there");
+        assert_eq!(first.len(), 64);
+        assert_eq!(fsr_files_identity(&dir).as_ref(), Some(&first), "kept");
+        // Another loader (of another size, so read again): another identity.
+        std::fs::write(dir.join(FSR_FILES[0]), "another loader").unwrap();
+        let second = fsr_files_identity(&dir).expect("all three there");
+        assert_ne!(second, first);
+        std::fs::remove_file(dir.join(FSR_FILES[2])).unwrap();
+        assert_eq!(fsr_files_identity(&dir), None, "one missing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
