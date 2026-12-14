@@ -24,7 +24,7 @@ impl App {
     /// The Play page's "Frame gen" entry.
     pub(super) fn fg_spec(&mut self) -> String {
         let runs = self.fg_runs();
-        if self.settings.frame_generation.is_empty() && self.f10_seen.switch("frame_generation") != "" {
+        if self.settings.frame_generation.is_empty() && !self.f10_seen.switch("frame_generation").is_empty() {
             format!("From F10: {}", runs.short())
         } else {
             runs.short()

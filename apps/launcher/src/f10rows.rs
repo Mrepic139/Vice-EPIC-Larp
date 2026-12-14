@@ -268,16 +268,13 @@ mod tests {
 
     #[test]
     fn a_reading_is_made_again_for_changed_rows() {
-        let mut a = Settings::default();
-        let before = key(&a);
-        a.frame_generator = "mvfg".into();
+        let before = key(&Settings::default());
+        let a = Settings { frame_generator: "mvfg".into(), ..Settings::default() };
         assert_ne!(key(&a), before);
-        let mut b = Settings::default();
-        b.extra_env = "LARP_FRAME_GENERATION=6x".into();
+        let b = Settings { extra_env: "LARP_FRAME_GENERATION=6x".into(), ..Settings::default() };
         assert_ne!(key(&b), before);
         // A row that no switch here depends on does not ask for a reading.
-        let mut c = Settings::default();
-        c.skip_intro = !c.skip_intro;
+        let c = Settings { skip_intro: !Settings::default().skip_intro, ..Settings::default() };
         assert_eq!(key(&c), before);
     }
 
