@@ -20,6 +20,7 @@ mod discord;
 mod faces;
 mod fmt;
 mod fontpreview;
+mod freezes;
 mod modlib;
 mod modman;
 mod gpu;

@@ -210,6 +210,7 @@ impl App {
         let found = self.found_card_times();
         let now = fmt::now();
         self.share_section(ui);
+        super::freezes::freezes_card(ui, &self.paths.logs());
         self.advice_card(ui, &kept, found.as_ref());
         self.compare_card(ui, &kept, found.as_ref(), now);
         self.card_times_card(ui, found.as_ref(), now);

@@ -19,6 +19,7 @@ mod prepcard;
 mod runspage;
 mod savebanner;
 mod sharecard;
+mod freezes;
 mod theme;
 mod timeline;
 mod whatsnew;
