@@ -1096,7 +1096,7 @@ impl App {
         header(
             ui,
             "Graphics",
-            "\"F10 menu decides\" keeps what you set in game; anything else wins over it at every start.",
+            "The frame-rate cap, upscaler, render size and frame generation start with what you pick here, and F10 can change them while you play: what you change there shows here afterwards. Rows marked \"needs a restart\" apply at the next start.",
         );
 
         self.potato_card(ui);
@@ -1120,7 +1120,7 @@ impl App {
             setting(
                 ui,
                 "Resolution",
-                "The output size; the upscaler renders below it.",
+                "The output size; the upscaler renders below it. Needs a restart.",
                 |ui| {
                     combo(
                         ui,
@@ -1135,7 +1135,7 @@ impl App {
             setting(
                 ui,
                 "HDR10",
-                "When Windows HDR is on for this display.",
+                "When Windows HDR is on for this display. Needs a restart.",
                 |ui| {
                     toggle(ui, &mut self.settings.hdr);
                 },
@@ -1144,7 +1144,7 @@ impl App {
             setting(
                 ui,
                 "No tearing",
-                "Turn on if you see a tear band; leave off for VRR (FreeSync, G-Sync).",
+                "Turn on if you see a tear band; leave off for VRR (FreeSync, G-Sync). Needs a restart.",
                 |ui| {
                     toggle(ui, &mut self.settings.no_tearing);
                 },
@@ -1199,7 +1199,7 @@ impl App {
             setting(
                 ui,
                 "Even frame pacing",
-                "Steadier frame times with frame generation, for a little latency.",
+                "Steadier frame times with frame generation, for a little latency. Needs a restart.",
                 |ui| {
                     toggle(ui, &mut self.settings.even_pacing);
                 },

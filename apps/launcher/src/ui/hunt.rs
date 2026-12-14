@@ -256,7 +256,8 @@ impl App {
                 self.hunt.saved = Some(running);
                 // The player's settings, but a timing run stays for the
                 // next normal start.
-                let settings = crate::config::Settings { card_times: false, ..self.settings.clone() };
+                // (The graphics rows as variables: a round writes nothing into the F10 menu's file.)
+                let settings = crate::config::Settings { card_times: false, live_as_env: true, ..self.settings.clone() };
                 self.run_switches = None;
                 run::start_as(
                     std::sync::Arc::clone(&self.game),

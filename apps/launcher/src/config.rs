@@ -249,6 +249,15 @@ pub struct Settings {
     /// The newest "What's new" entry shown (`crate::whatsnew`): the card
     /// opens only for entries after it.
     pub whats_new_seen: String,
+    /// The graphics rows as the launcher last wrote them into, or read them
+    /// from, the F10 menu's settings file (`crate::f10rows`): `key=value`
+    /// pairs apart by `|`. Empty: never yet, as in a `launcher.ini` from
+    /// before the rows went into the file.
+    pub f10_synced: String,
+    /// This start passes the graphics rows as variables, as before they
+    /// went into the F10 menu's file (which locks their F10 rows for the
+    /// run): only where the file could not be written. Never kept.
+    pub live_as_env: bool,
     /// The commit of a newer ViceLarp zip the player chose to skip: not
     /// offered again (`App::newer_update`). Empty: none skipped.
     pub update_skipped: String,
@@ -355,6 +364,8 @@ impl Default for Settings {
             prep_failed: String::new(),
             prep_failed_why: String::new(),
             whats_new_seen: String::new(),
+            f10_synced: String::new(),
+            live_as_env: false,
             update_skipped: String::new(),
             github_updates: "download".into(),
             github_checked: 0,
@@ -483,6 +494,7 @@ const KNOWN_KEYS: &[&str] = &[
     "upscaler_scale",
     "vehicle_auto_center",
     "whats_new_seen",
+    "f10_synced",
     "window",
 ];
 
@@ -580,6 +592,7 @@ impl Settings {
                 "prep_failed" => s.prep_failed = value.to_owned(),
                 "prep_failed_why" => s.prep_failed_why = value.to_owned(),
                 "whats_new_seen" => s.whats_new_seen = value.to_owned(),
+                "f10_synced" => s.f10_synced = value.to_owned(),
                 "update_skipped" => s.update_skipped = value.to_owned(),
                 "github_updates" => choice(&mut s.github_updates, crate::update::github::MODES),
                 "github_checked" => s.github_checked = value.parse().unwrap_or(0),
@@ -709,6 +722,9 @@ impl Settings {
         if !self.prep_failed.is_empty() {
             put("prep_failed", &self.prep_failed);
             put("prep_failed_why", &one_line(&self.prep_failed_why));
+        }
+        if !self.f10_synced.is_empty() {
+            put("f10_synced", &one_line(&self.f10_synced));
         }
         if !self.whats_new_seen.is_empty() {
             put("whats_new_seen", &one_line(&self.whats_new_seen));
@@ -855,11 +871,16 @@ impl Settings {
             }
         };
         set("LARP_RESOLUTION", &self.resolution);
-        set("LARP_FRAME_RATE", &self.frame_rate);
-        set("LARP_UPSCALER", &self.upscaler);
-        set("LARP_UPSCALER_SCALE", &self.upscaler_scale);
-        set("LARP_FRAME_GENERATION", &self.frame_generation);
-        set("LARP_FRAME_GENERATOR", &self.frame_generator);
+        // The rows F10 changes while the game runs (cap, upscaler, render
+        // size, frame generation and its generator) are not variables: a
+        // variable fixes its F10 row for the run. The launcher writes them
+        // into the F10 menu's file before the start (`crate::f10rows`), and
+        // passes them here only where that file could not be written.
+        if self.live_as_env {
+            for row in crate::f10rows::ROWS {
+                set(row.var, (row.get)(self));
+            }
+        }
         // FSR's versions and AMD's frame generation switches: unset leaves
         // F10's choice (`larp run` sets the menu's only where no variable
         // names one).
@@ -1839,8 +1860,11 @@ mod tests {
         assert_eq!(get(&env, "LARP_FSR_FG_VERSION"), Some("default"));
         assert_eq!(get(&env, "LARP_FSR_FG_PROXY"), Some("1"));
         assert_eq!(get(&env, "LARP_FG_ASYNC"), Some("0"));
-        assert_eq!(get(&env, "LARP_FRAME_GENERATION"), Some("6x"));
-        assert_eq!(get(&env, "LARP_FRAME_GENERATOR"), Some("ditto"));
+        // Frame generation and its generator are rows F10 changes live: no
+        // variables, written into the F10 menu's file (`crate::f10rows`).
+        assert_eq!(get(&env, "LARP_FRAME_GENERATION"), None);
+        assert_eq!(crate::f10rows::pick_for_var(&s, "LARP_FRAME_GENERATION").as_deref(), Some("6x"));
+        assert_eq!(crate::f10rows::pick_for_var(&s, "LARP_FRAME_GENERATOR").as_deref(), Some("ditto"));
         assert_eq!(Settings::parse(&s.to_ini()), s);
         // A value the launcher does not offer is passed over.
         let odd = Settings::parse("[launcher]\nfsr_version=4.9\nfg_async=maybe\n");

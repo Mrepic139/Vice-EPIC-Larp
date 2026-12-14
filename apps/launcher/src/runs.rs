@@ -511,9 +511,12 @@ pub fn switches_at_start(
     let (f10, menu) = (file("settings.ini"), file("menu_style.ini"));
     // A variable the launcher sets, even blank, is what larp.exe gets: blank
     // is unset to its readers.
+    // Then a variable from outside; then a graphics row picked in the
+    // launcher, which the start writes into the F10 menu's file
+    // (`crate::f10rows`), over what that file holds now.
     let var = |name: &str| match env.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(name)) {
         Some((_, v)) => Some(v.clone()),
-        None => outside(name),
+        None => outside(name).filter(|v| !v.trim().is_empty()).or_else(|| crate::f10rows::pick_for_var(settings, name)),
     };
     switches_from(settings, var, &f10, &menu)
 }

@@ -280,6 +280,9 @@ impl App {
         {
             settings.game_dir = dir;
         }
+        // What F10 changed of the shared graphics rows since the launcher
+        // last saw them (a run started without it, a hand in the file).
+        crate::f10rows::read_back_file(&mut settings, &paths);
         let (card, refresh_hz) = gpu::detect();
         let ctx = cc.egui_ctx.clone();
         let wake: Wake = Arc::new(move || ctx.request_repaint());
@@ -988,12 +991,27 @@ impl App {
         // What of the multiplier asked for runs on this card, kept with the run.
         runs::with_fg_runs(&mut switches, self.card.as_ref().map(|c| c.vendor));
         self.run_switches = Some(switches);
+        // The graphics rows go into the F10 menu's file, where F10 changes
+        // them during the run; as variables (fixed for the run) only where
+        // the file could not be written.
+        let mut settings = self.settings.clone();
+        let rows = crate::f10rows::write_at_start(&self.settings, &self.paths);
+        match &rows {
+            Ok(_) => self.settings.f10_synced = crate::f10rows::synced_of(&self.settings),
+            Err(_) => settings.live_as_env = true,
+        }
         run::start(
             Arc::clone(&self.game),
             self.paths.clone(),
-            self.settings.clone(),
+            settings,
             self.wake.clone(),
         );
+        self.game.push(match rows {
+            Ok(done) => format!("[launcher] {done}"),
+            Err(why) => format!(
+                "[launcher] graphics rows passed as variables for this start, so their F10 rows are fixed until the next one: {why}"
+            ),
+        });
         self.run_kind = RunKind::Normal;
         self.run_open = true;
         if let Some(test) = test {
@@ -1087,8 +1105,10 @@ impl App {
             // The run's frame times as larp last logged them (its average,
             // 99th percentile and 1% low), kept for the Play page, and kept
             // whole with the switches it started with for the Runs page.
-            // The F10 menu may have changed what the next start takes.
+            // The F10 menu may have changed what the next start takes: its
+            // changes to the shared rows become the launcher's.
             self.f10_seen.forget();
+            crate::f10rows::read_back_file(&mut self.settings, &self.paths);
             let figures = self.game.report();
             let switches = self.run_switches.take().unwrap_or_default();
             let autopilot_switches = switches.clone();
