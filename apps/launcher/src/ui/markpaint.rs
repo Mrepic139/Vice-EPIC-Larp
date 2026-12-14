@@ -408,7 +408,7 @@ pub fn mesh(rect: Rect, parts: &Parts, opacity: f32, pixels_per_point: f32) -> M
                 )
             };
             // The gaps open with size, so a small mark has a whole sun.
-            let open = detail(px, 20.0, 30.0);
+            let open = detail(px, 26.0, 36.0);
             let mut from = top - 0.01;
             for k in 0..=art::STRIPES {
                 let (to, next) = if k < art::STRIPES {
@@ -426,9 +426,9 @@ pub fn mesh(rect: Rect, parts: &Parts, opacity: f32, pixels_per_point: f32) -> M
         }
 
         // The city, each building rising a little after the one before.
-        let city = parts.skyline.clamp(0.0, 1.0) * detail(px, 24.0, 40.0);
+        let city = parts.skyline.clamp(0.0, 1.0) * detail(px, 36.0, 56.0);
         if city > 0.0 {
-            let colour = faded(rgb(art::SKYLINE), scene * detail(px, 24.0, 40.0));
+            let colour = faded(rgb(art::SKYLINE), scene * detail(px, 36.0, 56.0));
             let count = art::BUILDINGS.len() as f32;
             for (i, &(l, r, roof)) in art::BUILDINGS.iter().enumerate() {
                 let late = i as f32 / count * 0.5;
@@ -495,7 +495,7 @@ pub fn mesh(rect: Rect, parts: &Parts, opacity: f32, pixels_per_point: f32) -> M
         }
 
         // The palms: a trunk and its fronds, each a tapering line.
-        let palms = parts.palms.clamp(0.0, 1.0) * detail(px, 44.0, 72.0) * scene;
+        let palms = parts.palms.clamp(0.0, 1.0) * detail(px, 72.0, 110.0) * scene;
         if palms > 0.0 {
             let colour = faded(rgb(art::PALM), palms);
             const ALONG: usize = 7;
@@ -667,8 +667,8 @@ mod tests {
         let at = |size: f32| mesh(Rect::from_min_size(Pos2::ZERO, vec2(size, size)), &Parts::WHOLE, 1.0, 1.0).indices.len();
         // No palms, grid or skyline at 16: far fewer triangles than at 96.
         assert!(at(16.0) * 3 < at(96.0), "{} vs {}", at(16.0), at(96.0));
-        assert_eq!(detail(16.0, 24.0, 40.0), 0.0);
-        assert_eq!(detail(64.0, 24.0, 40.0), 1.0);
+        assert_eq!(detail(16.0, 36.0, 56.0), 0.0);
+        assert_eq!(detail(64.0, 36.0, 56.0), 1.0);
     }
 
     #[test]

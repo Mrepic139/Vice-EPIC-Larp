@@ -18,7 +18,7 @@ pub const GROUND: [u8; 3] = [0x0A, 0x03, 0x10];
 pub const SUN_TOP: [u8; 3] = [0xFF, 0x6C, 0xA0];
 pub const SUN_LOW: [u8; 3] = [0xB4, 0x1E, 0xDC];
 /// The city, a shade lighter than the night.
-pub const SKYLINE: [u8; 3] = [0x2C, 0x0A, 0x3E];
+pub const SKYLINE: [u8; 3] = [0x1F, 0x06, 0x30];
 /// The palms, nearly black.
 pub const PALM: [u8; 3] = [0x11, 0x03, 0x19];
 /// The V's white arm, at its head and foot.
@@ -33,10 +33,10 @@ pub const INK: [u8; 3] = [0x0B, 0x03, 0x10];
 /// The V's two arms in the unit square (x right, y down): as thick and
 /// parallel-sided, meeting in a flat foot. The white arm lies over the
 /// other one.
-pub const WHITE_ARM: [(f32, f32); 4] = [(0.20, 0.22), (0.37, 0.22), (0.585, 0.80), (0.415, 0.80)];
-pub const NEON_ARM: [(f32, f32); 4] = [(0.63, 0.22), (0.80, 0.22), (0.585, 0.80), (0.415, 0.80)];
-pub const V_TOP: f32 = 0.22;
-pub const V_FOOT: f32 = 0.80;
+pub const WHITE_ARM: [(f32, f32); 4] = [(0.165, V_TOP), (0.345, V_TOP), (0.59, V_FOOT), (0.41, V_FOOT)];
+pub const NEON_ARM: [(f32, f32); 4] = [(0.655, V_TOP), (0.835, V_TOP), (0.59, V_FOOT), (0.41, V_FOOT)];
+pub const V_TOP: f32 = 0.20;
+pub const V_FOOT: f32 = 0.825;
 
 /// The tile: inset from the edge, and its corners' radius.
 pub const INSET: f32 = 0.035;
@@ -99,11 +99,22 @@ pub const FRONDS: [f32; 10] = [
     -176.0, -150.0, -124.0, -100.0, -78.0, -54.0, -28.0, -4.0, 20.0, 158.0,
 ];
 
-/// Samples a side for each pixel (16 in all), for smooth edges.
-const SAMPLES: u32 = 4;
+/// Samples a side for each pixel, for smooth edges: 64 in all at the icon
+/// sizes, where every edge pixel shows, 16 from there up.
+fn samples(size: usize) -> u32 {
+    if size <= 64 { 8 } else { 4 }
+}
 
 /// What a size can show, and how thick its lines are.
 struct Look {
+    /// The tile's inset, and the V's head and foot: on whole pixels at the
+    /// small sizes, so their edges are sharp lines and not grey rows.
+    inset: f32,
+    v_top: f32,
+    v_foot: f32,
+    /// How much of the sun's light is left (a small mark's sun is dimmed,
+    /// so the V stands clear of it).
+    sun: f32,
     ring: f32,
     gap: f32,
     outline: f32,
@@ -117,18 +128,31 @@ struct Look {
 impl Look {
     fn at(size: usize) -> Look {
         let px = 1.0 / size as f32;
+        let small = size < 48;
+        let snap = |v: f32| if small { (v * size as f32).round() * px } else { v };
         Look {
-            ring: (1.5 * px).max(0.014),
-            gap: if size >= 32 {
+            inset: if small { snap(INSET).max(px * 0.5) } else { INSET },
+            v_top: snap(V_TOP),
+            v_foot: snap(V_FOOT),
+            sun: if size < 24 {
+                0.5
+            } else if size < 32 {
+                0.75
+            } else {
+                1.0
+            },
+            // One whole pixel at the small sizes.
+            ring: if small { px } else { (1.5 * px).max(0.014) },
+            gap: if size >= 48 {
                 (1.0 * px).max(0.010)
             } else {
                 0.0
             },
-            outline: (1.3 * px).max(0.016),
-            seam: (0.9 * px).max(0.011),
-            stripes: size >= 24,
-            skyline: size >= 32,
-            palms: size >= 48,
+            outline: if size < 24 { 0.8 * px } else { (1.2 * px).max(0.016) },
+            seam: if size < 24 { 0.7 * px } else { (0.9 * px).max(0.011) },
+            stripes: size >= 32,
+            skyline: size >= 48,
+            palms: size >= 96,
             grid: size >= 64,
         }
     }
@@ -139,16 +163,17 @@ impl Look {
 pub fn draw(size: u32) -> Vec<u8> {
     let n = size.max(1) as usize;
     let mut out = vec![0u8; n * n * 4];
-    let step = 1.0 / (n as f32 * SAMPLES as f32);
+    let side = samples(n);
+    let step = 1.0 / (n as f32 * side as f32);
     let look = Look::at(n);
     for py in 0..n {
         for px in 0..n {
             // Premultiplied sums over the pixel's samples.
             let mut sum = [0.0f32; 4];
-            for sy in 0..SAMPLES {
-                for sx in 0..SAMPLES {
-                    let x = (px as f32 * SAMPLES as f32 + sx as f32 + 0.5) * step;
-                    let y = (py as f32 * SAMPLES as f32 + sy as f32 + 0.5) * step;
+            for sy in 0..side {
+                for sx in 0..side {
+                    let x = (px as f32 * side as f32 + sx as f32 + 0.5) * step;
+                    let y = (py as f32 * side as f32 + sy as f32 + 0.5) * step;
                     if let Some(c) = colour_at(x, y, &look) {
                         for (s, v) in sum.iter_mut().zip(c) {
                             *s += v;
@@ -157,7 +182,7 @@ pub fn draw(size: u32) -> Vec<u8> {
                     }
                 }
             }
-            let cover = sum[3] / (SAMPLES * SAMPLES) as f32;
+            let cover = sum[3] / (side * side) as f32;
             if cover <= 0.0 {
                 continue;
             }
@@ -174,7 +199,7 @@ pub fn draw(size: u32) -> Vec<u8> {
 /// The colour (0..1 each) at a point of the unit square, or `None` off the
 /// tile.
 fn colour_at(x: f32, y: f32, look: &Look) -> Option<[f32; 3]> {
-    let edge = tile_distance(x, y);
+    let edge = tile_distance_inset(x, y, look.inset);
     if edge > 0.0 {
         return None;
     }
@@ -198,23 +223,27 @@ fn colour_at(x: f32, y: f32, look: &Look) -> Option<[f32; 3]> {
 /// The V, its seam and its outline, or `None` beside it.
 fn the_v(x: f32, y: f32, look: &Look) -> Option<[f32; 3]> {
     let reach = look.outline;
-    if !(0.20 - reach..=0.80 + reach).contains(&x) || !(V_TOP - reach..=V_FOOT + reach).contains(&y)
+    if !(WHITE_ARM[0].0 - reach..=NEON_ARM[1].0 + reach).contains(&x)
+        || !(look.v_top - reach..=look.v_foot + reach).contains(&y)
     {
         return None;
     }
-    let t = ((y - V_TOP) / (V_FOOT - V_TOP)).clamp(0.0, 1.0);
-    if inside(&WHITE_ARM, x, y) {
+    // The arms, their head and foot on this size's pixel rows.
+    let row = |p: (f32, f32)| (p.0, if p.1 == V_TOP { look.v_top } else { look.v_foot });
+    let (white_arm, neon_arm) = (WHITE_ARM.map(row), NEON_ARM.map(row));
+    let t = ((y - look.v_top) / (look.v_foot - look.v_top)).clamp(0.0, 1.0);
+    if inside(&white_arm, x, y) {
         return Some(blend(unit(WHITE), unit(WHITE_FOOT), t));
     }
-    let to_white = polygon_distance(&WHITE_ARM, x, y);
-    if inside(&NEON_ARM, x, y) {
+    let to_white = polygon_distance(&white_arm, x, y);
+    if inside(&neon_arm, x, y) {
         // A dark seam where the neon arm goes under the white one.
         if to_white < look.seam {
             return Some(unit(INK));
         }
         return Some(blend(unit(PINK), unit(VIOLET), t));
     }
-    (to_white.min(polygon_distance(&NEON_ARM, x, y)) < look.outline).then(|| unit(INK))
+    (to_white.min(polygon_distance(&neon_arm, x, y)) < look.outline).then(|| unit(INK))
 }
 
 /// Everything behind the V.
@@ -240,14 +269,15 @@ fn sky(x: f32, y: f32, look: &Look) -> [f32; 3] {
     if d < SUN_R {
         if !(look.stripes && in_stripe(y)) {
             let top = SUN.1 - SUN_R;
-            c = blend(
+            let lit = blend(
                 unit(SUN_TOP),
                 unit(SUN_LOW),
                 ((y - top) / (HORIZON - top)).clamp(0.0, 1.0),
             );
+            c = blend(c, lit, look.sun);
         }
     } else if d < SUN_R + HALO {
-        let glow = (1.0 - (d - SUN_R) / HALO).powi(2) * 0.38;
+        let glow = (1.0 - (d - SUN_R) / HALO).powi(2) * 0.38 * look.sun;
         c = blend(c, unit(PINK), glow);
     }
     if look.skyline
@@ -402,7 +432,11 @@ fn polygon_distance(poly: &[(f32, f32)], x: f32, y: f32) -> f32 {
 
 /// Signed distance to the tile's rounded square: negative inside.
 pub fn tile_distance(x: f32, y: f32) -> f32 {
-    let half = 0.5 - INSET;
+    tile_distance_inset(x, y, INSET)
+}
+
+fn tile_distance_inset(x: f32, y: f32, inset: f32) -> f32 {
+    let half = 0.5 - inset;
     let dx = (x - 0.5).abs() - (half - RADIUS);
     let dy = (y - 0.5).abs() - (half - RADIUS);
     let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt();
@@ -469,6 +503,46 @@ mod tests {
             let night = at(0.30, 0.80);
             assert_eq!(night[3], 255, "{size}");
             assert!(night[0] < 0x30 && night[1] < 0x20, "{size}: {night:?}");
+        }
+    }
+
+    /// How bright a pixel looks, 0 to 1.
+    fn luma(p: [u8; 4]) -> f32 {
+        (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0
+    }
+
+    #[test]
+    fn at_the_small_sizes_the_v_stands_clear_of_the_tile() {
+        for size in [16u32, 20, 24, 32, 48] {
+            let px = draw(size);
+            let n = size as usize;
+            let at = |x: usize, y: usize| {
+                let i = (y * n + x) * 4;
+                [px[i], px[i + 1], px[i + 2], px[i + 3]]
+            };
+            let look = Look::at(n);
+            let row = ((look.v_top + look.v_foot) * 0.5 * n as f32) as usize;
+            let lumas: Vec<f32> = (0..n).map(|x| luma(at(x, row))).collect();
+            // Across the V's middle row: the white arm is the brightest
+            // thing by far, and the tile between the arms is dark.
+            let white = lumas.iter().cloned().fold(0.0, f32::max);
+            assert!(white > 0.8, "{size}: {white}");
+            let between = lumas[n / 2];
+            assert!(white - between > 0.45, "{size}: white {white} on {between}");
+            // The neon arm is on the right half, and clear of the tile too.
+            let neon = (n / 2..n).map(|x| at(x, row)).find(|p| p[0] > 0x90 && p[1] < 0x80 && p[2] > 0x80);
+            let neon = neon.unwrap_or_else(|| panic!("{size}: no neon arm on row {row}"));
+            assert!(luma(neon) - between > 0.08, "{size}: neon {} on {between}", luma(neon));
+            // The head and the foot of the V are whole rows: the row above
+            // the head holds none of the white.
+            let head = (look.v_top * n as f32).round() as usize;
+            let above = (0..n).map(|x| luma(at(x, head - 1))).fold(0.0, f32::max);
+            let on = (0..n).map(|x| luma(at(x, head))).fold(0.0, f32::max);
+            assert!(on > 0.6 && on - above > 0.2, "{size}: head {on}, above it {above}");
+            // The ring's left edge is one clear pixel on the tile's middle row.
+            let edge = (look.inset * n as f32).round() as usize;
+            let ring = at(edge, n / 2);
+            assert!(ring[3] == 255 && ring[0] > 0xA0 && ring[2] > 0x90, "{size}: {ring:?}");
         }
     }
 
