@@ -4,8 +4,11 @@
 //! from here; then every other mod, found by search, category, order and
 //! "Tested only", each with its sign and a link to its page.
 //!
-//! A mod V2 has not checked gets "Open on GitHub" and "Copy link" and
-//! nothing that downloads: what [`lib::actions`] offers is all a row draws.
+//! Every row is a card of its own: name and owner, what it is, when it
+//! was last updated, its special warning (`crate::modwarn`), and Download
+//! (or its switch, Update and Remove once it is in), Info and GitHub. Info
+//! unfolds a panel under the row. A tested mod installs as before, pinned
+//! and built by ViceLarp; any other installs on trial (`ui/modtrial.rs`).
 //!
 //! The list draws only the rows in view, so a long one costs no more than
 //! a short one.
@@ -24,6 +27,7 @@ use super::widgets::{
     self, Icon, bad_line, button, caps_job, focus_ring, icon_line, ok_line, paint_icon, toggle,
     warn_line,
 };
+use super::modtrial::{self, Smart};
 use super::{App, anim};
 use crate::fmt;
 use crate::modlib::{self as lib, Action, Category, Entry, Needs, Outcome, Query, Sort};
@@ -34,7 +38,7 @@ use crate::run::Wake;
 use crate::vetted::{self, Source, Vetted};
 
 /// A row of the list, and of the shelf.
-const ROW_H: f32 = 88.0;
+const ROW_H: f32 = 92.0;
 /// The column the sign sits in, at a row's left.
 const SIGN_W: f32 = 124.0;
 
@@ -58,6 +62,8 @@ pub(super) struct ModLib {
     was_busy: bool,
     /// Whether this session looked at the cache's age on the Mods page.
     looked: bool,
+    /// The installs' state the rows were worked out for (`TrialView::version`).
+    shown_version: u64,
 }
 
 impl ModLib {
@@ -134,10 +140,11 @@ impl ModLib {
     }
 
     /// Works out the rows for the page's query again, only when it changed.
-    fn update_shown(&mut self) {
-        if self.shown_for.as_ref() != Some(&self.query) {
-            self.shown = lib::select(&self.entries, &self.query);
+    fn update_shown(&mut self, trial: &modtrial::TrialView) {
+        if self.shown_for.as_ref() != Some(&self.query) || self.shown_version != trial.version {
+            self.shown = lib::select_with(&self.entries, &self.query, |e| trial.known(e));
             self.shown_for = Some(self.query.clone());
+            self.shown_version = trial.version;
         }
     }
 }
@@ -149,6 +156,13 @@ enum Do {
     Open(String),
     Copy(String),
     Refresh,
+    /// Info pressed on the row with this key; the mod to ask GitHub about.
+    Info(u64, Option<String>),
+    AskAgain(u64, String),
+    Download(u64, String),
+    CancelDownload,
+    SwitchMod(u64, bool),
+    RemoveMod(u64),
 }
 
 /// What a row shows: an entry of the list, or of the shelf.
@@ -164,6 +178,15 @@ struct Row<'a> {
     needs: Needs,
     vetted: Option<&'static Vetted>,
     url: Option<String>,
+    /// The Info panel's key: the repository's id, or one made of the name.
+    info: u64,
+    /// `owner/name`, for a mod that is not tested: what GitHub is asked.
+    repo: Option<&'a str>,
+}
+
+/// A key for a shelf row the search did not find.
+fn shelf_key(name: &str) -> u64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)) | (1 << 63)
 }
 
 impl<'a> Row<'a> {
@@ -180,6 +203,8 @@ impl<'a> Row<'a> {
             needs: e.needs,
             vetted: e.vetted,
             url: Some(e.repo.url()),
+            info: e.repo.id,
+            repo: (!e.tested()).then_some(e.repo.full_name.as_str()),
         }
     }
 
@@ -201,8 +226,11 @@ impl<'a> Row<'a> {
                 needs: Needs::of_vetted(v.needs),
                 vetted: Some(v),
                 url: (!v.repo.is_empty()).then(|| lib::repo_url(v.repo)),
+                info: shelf_key(v.name),
+                repo: None,
             },
         };
+        row.info = shelf_key(v.name);
         row.key = Id::unique(("modlib-shelf", v.name));
         row.name = v.name;
         row.about = v.what;
@@ -300,7 +328,7 @@ impl App {
         };
         let sub = match self.modlib.written {
             Some(t) if n > 0 => format!(
-                "Updated {}. {tested} checked by ViceLarp install from here; every other mod links to its page.",
+                "Updated {}. {tested} are checked by ViceLarp; any other installs on trial, with a checkpoint of your saves.",
                 fmt::ago(t, now)
             ),
             Some(_) => "The last search found no mods. Refresh to ask GitHub again.".to_owned(),
@@ -359,6 +387,7 @@ impl App {
         let tool_title = self.tool.title();
         let getting = self.tool.is_busy().then_some(tool_title);
         let entries = &self.modlib.entries;
+        let (open_now, closing) = (self.trial.open, self.trial.closing);
         section(
             ui,
             "Checked by ViceLarp",
@@ -373,8 +402,7 @@ impl App {
                 ui.add(
                     Label::new(
                         RichText::new(
-                            "Read and built by ViceLarp itself, and the only mods that install from here. \
-                             Hover the sign for exactly what was checked.",
+                            "Read and built by ViceLarp itself. Info says exactly what was checked.",
                         )
                         .size(13.0)
                         .color(SOFT),
@@ -391,10 +419,18 @@ impl App {
                 ui.add_space(8.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for &(v, at) in &shelf {
-                    let row = Row::shelf(v, at.map(|i| &entries[i]));
+                    let found = at.map(|i| &entries[i]);
+                    let row = Row::shelf(v, found);
                     let state = RowState::of(v, &mods, &root, busy, getting.as_deref());
-                    if let Some(d) = paint_row(ui, &row, Some(&state)) {
+                    let smart = shelf_smart(v, found, &mods);
+                    let open = panel(ui.ctx(), open_now, closing, row.info);
+                    if let Some(d) = paint_row(ui, &row, Some(&state), &smart, open_now == Some(row.info)) {
                         *todo = Some(d);
+                    }
+                    if open > 0.0 {
+                        let lines = shelf_info(v, found, &mods);
+                        let url = row.url.clone();
+                        modtrial::info_panel(ui, row.info, open, &lines, |ui| info_buttons(ui, url.as_deref(), None, todo));
                     }
                 }
                 rule_below(ui);
@@ -412,6 +448,10 @@ impl App {
         let total = self.modlib.entries.len();
         let counts = lib::counts(&self.modlib.entries);
         let refreshing = self.modlib.busy();
+        let (open_now, closing) = (self.trial.open, self.trial.closing);
+        // The rows in view, worked out below, then drawn with what the app knows of each.
+        let mut view: Option<(usize, usize, f32, f32)> = None;
+        self.modlib.update_shown(&self.trial);
         let lib_state = &mut self.modlib;
         section(
             ui,
@@ -473,12 +513,23 @@ impl App {
                             _ => Sort::Stars,
                         };
                     }
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
                     toggle(ui, &mut lib_state.query.tested_only)
                         .on_hover_text("Only the mods ViceLarp checked itself");
                     ui.label(RichText::new("Tested only").size(13.0).color(SOFT));
+                    ui.add_space(10.0);
+                    toggle(ui, &mut lib_state.query.installed_only)
+                        .on_hover_text("Only the mods installed from this library");
+                    ui.label(RichText::new("Installed").size(13.0).color(SOFT));
+                    ui.add_space(10.0);
+                    toggle(ui, &mut lib_state.query.download_only)
+                        .on_hover_text("Only the mods GitHub was asked about (Info) and has a file for");
+                    ui.label(RichText::new("Has a download").size(13.0).color(SOFT));
                 });
                 ui.add_space(6.0);
-                lib_state.update_shown();
                 let shown_n = lib_state.shown.len();
                 ui.label(
                     RichText::new(if shown_n == total {
@@ -500,38 +551,79 @@ impl App {
                     return;
                 }
 
-                // Only the rows in view are drawn; the space of the others is kept.
-                ui.spacing_mut().item_spacing.y = 0.0;
+                // Only the rows in view are drawn; the space of the others
+                // is kept. An open Info panel makes its row taller.
                 let top = ui.cursor().top();
                 let clip = ui.clip_rect();
-                let first = (((clip.top() - top) / ROW_H).floor().max(0.0) as usize).min(shown_n);
-                let last =
-                    (((clip.bottom() - top) / ROW_H).ceil().max(0.0) as usize + 1).min(shown_n);
-                if first > 0 {
-                    ui.add_space(first as f32 * ROW_H);
-                }
-                for &i in &lib_state.shown[first..last.max(first)] {
-                    let e = &lib_state.entries[i];
-                    let row = Row::of(e);
-                    let state = e
-                        .vetted
-                        .map(|v| RowState::of(v, &mods, &root, busy, getting.as_deref()));
-                    if let Some(d) = paint_row(ui, &row, state.as_ref()) {
-                        *todo = Some(d);
-                    }
-                }
-                if shown_n > last {
-                    ui.add_space((shown_n - last) as f32 * ROW_H);
-                }
-                rule_below(ui);
+                let extras: Vec<(usize, f32)> = [open_now, closing]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|key| {
+                        let at = lib_state.shown.iter().position(|&i| lib_state.entries[i].repo.id == key)?;
+                        let t = panel(ui.ctx(), open_now, closing, key);
+                        Some((at, modtrial::panel_height(ui.ctx(), key) * t))
+                    })
+                    .collect();
+                view = Some(lib::rows_in_view(clip.top() - top, clip.bottom() - top, shown_n, ROW_H, &extras));
             },
         );
+        let Some((first, last, above, below)) = view else {
+            return;
+        };
+        // Outside the section's closure: each row asks the app what it knows.
+        let shown: Vec<usize> = self.modlib.shown[first..last.max(first)].to_vec();
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // The section left its 40 of space under the filters: the rows sit in it.
+        ui.add_space(-40.0);
+        if above > 0.0 {
+            ui.add_space(above);
+        }
+        for i in shown {
+            let e = self.modlib.entries[i].clone();
+            let row = Row::of(&e);
+            let state = e.vetted.map(|v| RowState::of(v, &mods, &root, busy, getting.as_deref()));
+            let smart = self.trial_smart(&e);
+            let open = panel(ui.ctx(), open_now, closing, row.info);
+            if let Some(d) = paint_row(ui, &row, state.as_ref(), &smart, open_now == Some(row.info)) {
+                *todo = Some(d);
+            }
+            if open > 0.0 {
+                let lines = self.trial_info(&e);
+                let url = row.url.clone();
+                let again = (!e.tested() && smart.busy.is_none()).then(|| (e.repo.id, e.repo.full_name.clone()));
+                modtrial::info_panel(ui, row.info, open, &lines, |ui| info_buttons(ui, url.as_deref(), again, todo));
+            }
+        }
+        if below > 0.0 {
+            ui.add_space(below);
+        }
+        rule_below(ui);
+        ui.add_space(40.0);
     }
 
     /// Does what a row asked for.
     fn apply(&mut self, ctx: &egui::Context, d: Do) {
         match d {
-            Do::Refresh => self.modlib.refresh(self.wake.clone()),
+            Do::Refresh => {
+                self.modlib.refresh(self.wake.clone());
+                // The installed mods are asked about too, for "Update".
+                self.trial_refresh();
+            }
+            Do::Info(key, ask) => {
+                if self.trial.open == Some(key) {
+                    self.trial.closing = self.trial.open.take();
+                } else {
+                    self.trial.closing = self.trial.open.replace(key);
+                    if let Some(repo) = ask {
+                        self.trial_ask(key, &repo, false, false);
+                    }
+                }
+            }
+            Do::AskAgain(id, repo) => self.trial_ask(id, &repo, true, false),
+            Do::Download(id, repo) => self.trial_download(ctx, id, &repo),
+            Do::CancelDownload => self.trial_cancel(),
+            Do::SwitchMod(id, on) => self.trial_switch(ctx, id, on),
+            Do::RemoveMod(id) => self.trial_remove_id(ctx, id),
             Do::Open(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
             Do::Copy(url) => {
                 // The button says "Copied" in place.
@@ -873,9 +965,94 @@ fn line(
     rect
 }
 
-/// A row: the sign, the name and owner, what it is, its figures and what it
-/// needs, and at the right what can be done with it.
-fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>) -> Option<Do> {
+/// How far the Info panel of the row `key` is open.
+fn panel(ctx: &egui::Context, open: Option<u64>, closing: Option<u64>, key: u64) -> f32 {
+    if open != Some(key) && closing != Some(key) {
+        return 0.0;
+    }
+    modtrial::panel_open(ctx, key, open == Some(key))
+}
+
+/// The buttons at the foot of an Info panel.
+fn info_buttons(ui: &mut egui::Ui, url: Option<&str>, again: Option<(u64, String)>, todo: &mut Option<Do>) {
+    if let Some(url) = url
+        && super::widgets::copy_button(ui, "Copy link", false, true).on_hover_text(url).clicked()
+    {
+        *todo = Some(Do::Copy(url.to_owned()));
+    }
+    if let Some((id, repo)) = again
+        && button(ui, None, "Ask GitHub again", false, true)
+            .on_hover_text("One question to GitHub about this mod's releases, with no account")
+            .clicked()
+    {
+        *todo = Some(Do::AskAgain(id, repo));
+    }
+}
+
+/// A tested mod's warnings: only what still holds for one ViceLarp read.
+fn shelf_warnings(v: &Vetted, found: Option<&Entry>, mods: &[modman::ModEntry]) -> Vec<crate::modwarn::Warning> {
+    let needs = Needs::of_vetted(v.needs);
+    crate::modwarn::warnings(&crate::modwarn::About {
+        tested: true,
+        license: v.license,
+        pushed: found.map_or(0, |e| e.repo.pushed),
+        now: fmt::now(),
+        needs,
+        need_met: lib::need_met(needs, mods),
+        category: found.map(|e| e.category),
+        archived: false,
+        words: "",
+        no_download: false,
+    })
+}
+
+fn shelf_smart(v: &Vetted, found: Option<&Entry>, mods: &[modman::ModEntry]) -> Smart {
+    Smart { warnings: shelf_warnings(v, found, mods), ..Smart::default() }
+}
+
+/// The Info panel of a tested mod: ViceLarp's own record of it.
+fn shelf_info(v: &Vetted, found: Option<&Entry>, mods: &[modman::ModEntry]) -> Vec<(String, String, Color32)> {
+    let needs = Needs::of_vetted(v.needs);
+    let mut out = vec![("About".to_owned(), v.what.to_owned(), SOFT)];
+    let mut put = |k: &str, w: String, c: Color32| out.push((k.to_owned(), w, c));
+    put("Checked", v.tested.to_owned(), SOFT);
+    put("Version", v.commit.to_owned(), SOFT);
+    if !v.keys.is_empty() {
+        put("Keys", v.keys.to_owned(), SOFT);
+    }
+    put("Licence", v.license.to_owned(), SOFT);
+    match lib::need_met(needs, mods) {
+        Some(true) => put("Needs", format!("{}: installed", needs.about().trim_end_matches('.')), GOOD),
+        Some(false) => put("Needs", format!("{}: not installed", needs.about().trim_end_matches('.')), BAD),
+        None => put("Needs", needs.about().to_owned(), SOFT),
+    }
+    if let Some(e) = found {
+        put("Stars", fmt::count(u64::from(e.repo.stars)), SOFT);
+        if e.repo.pushed > 0 {
+            put("Dates", format!("Its GitHub page was updated {} ({})", fmt::ago(e.repo.pushed, fmt::now()), fmt::date(e.repo.pushed)), SOFT);
+        }
+    }
+    put("Goes in", "mods\\ in your Larp folder".to_owned(), SOFT);
+    for w in shelf_warnings(v, found, mods) {
+        put("Warning", format!("{}. {}", w.short(), w.long()), modtrial::severity_colour(w.severity()));
+    }
+    out
+}
+
+/// A small tag at `at` (its left middle) in `ink` inside a hairline of
+/// `edge`; its rect.
+fn paint_tag(p: &egui::Painter, at: egui::Pos2, word: &str, ink: Color32, edge: Color32) -> Rect {
+    let galley = p.layout_job(caps_job(word, display_strong(9.5), ink));
+    let rect = Rect::from_min_size(pos2(at.x, at.y - 9.0), vec2(galley.size().x + 14.0, 18.0));
+    p.rect_stroke(rect, 2.0, Stroke::new(1.0, edge), StrokeKind::Inside);
+    p.galley(pos2(rect.left() + 7.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+    rect
+}
+
+/// A row: the sign, the name and owner, what it is, when it was last
+/// updated, its warning and what it needs; at the right Download (or its
+/// switch, Update and Remove), Info and GitHub.
+fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, smart: &Smart, info_open: bool) -> Option<Do> {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
     if !ui.is_rect_visible(rect) {
@@ -902,14 +1079,9 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>) -> Option<D
     ui.interact(sign, row.key.with("sign"), Sense::hover())
         .on_hover_text(tip);
 
-    // What can be done, from the right.
-    let actions_w = match state {
-        Some(s) if s.actions.contains(&Action::Install) => 330.0,
-        Some(_) => 380.0,
-        None => 250.0,
-    };
+    // What can be done, from the right: GitHub, Info, then the mod itself.
     let actions_rect = Rect::from_min_max(
-        pos2(rect.right() - actions_w, rect.top() + 9.0),
+        pos2(rect.right() - 470.0, rect.top() + 9.0),
         pos2(rect.right(), rect.top() + 39.0),
     );
     let mut actions_ui = ui.new_child(
@@ -919,25 +1091,18 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>) -> Option<D
             .layout(Layout::right_to_left(Align::Center)),
     );
     actions_ui.spacing_mut().item_spacing.x = 8.0;
-    if let Some(url) = &row.url {
-        if super::widgets::copy_button(&mut actions_ui, "Copy link", false, true)
+    if let Some(url) = &row.url
+        && button(&mut actions_ui, Some(Icon::Folder), "GitHub", false, true)
             .on_hover_text(url.as_str())
             .clicked()
-        {
-            todo = Some(Do::Copy(url.clone()));
-        }
-        if button(
-            &mut actions_ui,
-            Some(Icon::Folder),
-            "Open on GitHub",
-            false,
-            true,
-        )
-        .on_hover_text(url.as_str())
+    {
+        todo = Some(Do::Open(url.clone()));
+    }
+    if button(&mut actions_ui, None, if info_open { "Close info" } else { "Info" }, false, true)
+        .on_hover_text("Everything known about it, and what it needs on this PC")
         .clicked()
-        {
-            todo = Some(Do::Open(url.clone()));
-        }
+    {
+        todo = Some(Do::Info(row.info, row.repo.map(str::to_owned)));
     }
     if let (Some(v), Some(s)) = (row.vetted, state) {
         for a in &s.actions {
@@ -983,6 +1148,62 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>) -> Option<D
                 Action::OpenPage | Action::CopyLink => {}
             }
         }
+    } else if let Some(repo) = row.repo {
+        let id = row.info;
+        let free = smart.blocked.is_none();
+        let why = smart.blocked.as_deref().unwrap_or("");
+        if let Some(words) = &smart.busy {
+            if words.starts_with("Downloading") && button(&mut actions_ui, None, "Stop", false, true).clicked() {
+                todo = Some(Do::CancelDownload);
+            }
+            actions_ui.label(RichText::new(words).size(12.5).color(SOFT));
+        } else if let Some((on, tag, _)) = &smart.installed {
+            if button(&mut actions_ui, None, "Remove", false, true)
+                .on_hover_text("Moves its files to mods-removed\\ beside the launcher: nothing is deleted")
+                .clicked()
+            {
+                todo = Some(Do::RemoveMod(id));
+            }
+            if let Some(newer) = &smart.update
+                && button(&mut actions_ui, None, "Update", true, free)
+                    .on_hover_text(format!("{tag} is installed; {newer} is out. It goes on trial again, with a new checkpoint"))
+                    .on_disabled_hover_text(why)
+                    .clicked()
+            {
+                todo = Some(Do::Download(id, repo.to_owned()));
+            }
+            let mut now = *on;
+            actions_ui.add_space(4.0);
+            if toggle(&mut actions_ui, &mut now)
+                .on_hover_text(if *on {
+                    "On: its files are in mods\\. Switch off to keep them as .off"
+                } else {
+                    "Off: its files are kept as .off. Switch on to load it again"
+                })
+                .changed()
+            {
+                todo = Some(Do::SwitchMod(id, now));
+            }
+            actions_ui.label(RichText::new(if *on { "On" } else { "Off" }).size(12.5).color(if *on { TEXT } else { WEAK }));
+        } else {
+            if smart.gone
+                && button(&mut actions_ui, None, "Forget", false, true)
+                    .on_hover_text("Its files are gone from mods\\: take it off the launcher's list")
+                    .clicked()
+            {
+                todo = Some(Do::RemoveMod(id));
+            }
+            if button(&mut actions_ui, None, "Download", true, free)
+                .on_hover_text(
+                    "Asks GitHub for its newest release and downloads it into a quarantine folder. \
+                     Nothing is installed before you have seen what it is and confirmed",
+                )
+                .on_disabled_hover_text(why)
+                .clicked()
+            {
+                todo = Some(Do::Download(id, repo.to_owned()));
+            }
+        }
     }
     let used = actions_ui.min_rect().width();
 
@@ -1008,46 +1229,64 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>) -> Option<D
             x + text_w - name.right() - 10.0,
         );
     }
-    let about = if row.about.is_empty() {
-        "No description."
-    } else {
-        row.about
+    let about = match &smart.failed {
+        Some(why) => why.as_str(),
+        None if row.about.is_empty() => "No description.",
+        None => row.about,
     };
     line(
         &p,
-        pos2(x, rect.top() + 38.0),
+        pos2(x, rect.top() + 39.0),
         about,
         regular(13.0),
-        SOFT,
+        if smart.failed.is_some() { WARN } else { SOFT },
         rect.right() - x - 8.0,
     );
 
-    // Figures, the category and what it needs.
-    let mut meta = Vec::with_capacity(4);
-    if let Some(stars) = row.stars {
-        meta.push(format!("★ {}", fmt::count(u64::from(stars))));
+    // When it was last updated, up front; then its warning, its trial,
+    // what it needs and its stars.
+    let now = fmt::now();
+    let y = rect.top() + 63.0;
+    let stale = crate::modwarn::stale(row.pushed, now);
+    let (updated, ink) = match (row.pushed, stale) {
+        (0, _) if row.stars.is_none() => ("Comes with ViceLarp".to_owned(), WEAK),
+        (0, _) => ("Last update unknown".to_owned(), WEAK),
+        (t, true) => (format!("Updated {} · stale", fmt::ago(t, now)), WARN),
+        (t, false) => (format!("Updated {}", fmt::ago(t, now)), TEXT),
+    };
+    let mut right = line(&p, pos2(x, y), &updated, semibold(12.5), ink, 260.0).right();
+    let mid = y + 8.0;
+    if let Some(w) = crate::modwarn::primary(&smart.warnings) {
+        let colour = modtrial::severity_colour(w.severity());
+        let edge = if colour == WEAK { HAIRLINE } else { colour.gamma_multiply(0.6) };
+        let tag = paint_tag(&p, pos2(right + 14.0, mid), &w.short(), if colour == WEAK { WEAK } else { TEXT }, edge);
+        let mut tip = w.long();
+        if smart.warnings.len() > 1 {
+            tip.push_str(&format!("\n\n{} more in Info.", smart.warnings.len() - 1));
+        }
+        ui.interact(tag, row.key.with("warning"), Sense::hover()).on_hover_text(tip);
+        right = tag.right();
     }
-    if row.pushed > 0 {
-        meta.push(format!("updated {}", fmt::ago(row.pushed, fmt::now())));
+    if let Some((_, tag, trial)) = &smart.installed {
+        let word = match trial {
+            Some(t) => format!("{tag} · {t}"),
+            None => format!("Installed {tag}"),
+        };
+        right = paint_tag(&p, pos2(right + 8.0, mid), &word, TEXT, ACCENT.gamma_multiply(0.6)).right();
+    } else if smart.gone {
+        right = paint_tag(&p, pos2(right + 8.0, mid), "Its files are gone", WARN, WARN.gamma_multiply(0.6)).right();
     }
-    meta.push(row.license.to_owned());
-    if let Some(c) = row.category {
-        meta.push(c.label().to_owned());
+    if right + 150.0 < rect.right() {
+        let needs = paint_needs(&p, pos2(right + 8.0, mid), row.needs);
+        ui.interact(needs, row.key.with("needs"), Sense::hover())
+            .on_hover_text(row.needs.about());
+        right = needs.right();
     }
-    let meta = meta.join("   ·   ");
-    // Under the buttons' line: the whole width but the needs chip's.
-    let meta_rect = line(
-        &p,
-        pos2(x, rect.top() + 62.0),
-        &meta,
-        regular(12.0),
-        WEAK,
-        rect.right() - x - 190.0,
-    );
-    let needs_at = pos2(meta_rect.right() + 14.0, meta_rect.center().y);
-    let needs = paint_needs(&p, needs_at, row.needs);
-    ui.interact(needs, row.key.with("needs"), Sense::hover())
-        .on_hover_text(row.needs.about());
+    if let Some(stars) = row.stars
+        && right + 70.0 < rect.right()
+    {
+        line(&p, pos2(right + 12.0, y + 1.0), &format!("★ {}", fmt::count(u64::from(stars))), regular(12.0), WEAK, 80.0);
+    }
     todo
 }
 

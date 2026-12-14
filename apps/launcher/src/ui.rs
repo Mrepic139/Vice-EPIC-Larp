@@ -9,6 +9,7 @@ mod autopilot;
 mod firstrun;
 mod language;
 mod modlib;
+mod modtrial;
 mod discordcard;
 mod holdrow;
 mod hunt;
@@ -170,6 +171,8 @@ pub struct App {
     /// The mod library: GitHub's mods for larp, from `modlib.tsv`, and its
     /// refresh (`ui/modlib.rs`).
     modlib: modlib::ModLib,
+    /// Mods installed from the library on trial (`ui/modtrial.rs`).
+    trial: modtrial::TrialView,
     /// Moving in from the folder played from (`crate::migrate`), while its
     /// shaders and mods are copied, and until the result is shown.
     moving: Option<Moving>,
@@ -354,6 +357,7 @@ impl App {
             mods: Vec::new(),
             mods_scanned: false,
             modlib: modlib::ModLib::default(),
+            trial: modtrial::TrialView::default(),
             moving: None,
             run_switches: None,
             run_kind: RunKind::Normal,
@@ -428,6 +432,8 @@ impl App {
         app.testpc_at_start();
         // The mod library's copy, asked for again when it is a day old.
         app.modlib_at_start();
+        // Mods installed on trial: an install or a turn-off cut short, finished.
+        app.trial_at_start();
         // No saves here (and none moved in above)? Look for them on every drive.
         app.saves_at_start();
         // A new build's first start: what changed, in a card over the rest.
@@ -1054,6 +1060,11 @@ impl App {
             self.read_card_times();
             self.autopilot_after_run(ctx, &phase, played, figures.is_some(), &autopilot_switches);
             self.hunt_offer_after(&phase);
+            // A mod on trial that was on for a crash is turned off: that is
+            // the answer to this crash, before any hunt.
+            if self.trial_after_run(ctx, &phase, played) {
+                self.hunt_offer_drop();
+            }
             match &phase {
                 Phase::Ended { code: Some(0), .. } if test => self.toast(
                     ctx,
@@ -1274,6 +1285,7 @@ impl eframe::App for App {
         self.poll_saves(&ctx);
         self.poll_firstrun(&ctx);
         self.poll_modlib(&ctx);
+        self.poll_trial(&ctx);
         self.poll_prep(&ctx);
         self.poll_test(&ctx);
         self.poll_updates(&ctx);
@@ -1360,6 +1372,7 @@ impl eframe::App for App {
                     });
             });
 
+        self.trial_sheet(&ctx);
         if let Some(act) = self.whatsnew_card(&ctx) {
             self.whatsnew_act(&ctx, act);
         }
@@ -2064,7 +2077,9 @@ pub fn icon() -> egui::IconData {
 /// every frame drawn, to count them and see what each one cost. `LARPCITY_PREVIEW_PAGE` opens a page
 /// (mods, runs, graphics, controls, tools, about), and
 /// `LARPCITY_PREVIEW_MODLIB` is a mod library cache to show in place of
-/// `modlib.tsv` (the preview never asks GitHub). `LARPCITY_PREVIEW_SAFE`
+/// `modlib.tsv` (the preview never asks GitHub), and
+/// `LARPCITY_PREVIEW_MODTRIAL` a mod from it in one of its install states
+/// (`ui/modtrial.rs`). `LARPCITY_PREVIEW_SAFE`
 /// shows a safe-mode start (`safe`), and `LARPCITY_PREVIEW_HUNT` the mod
 /// hunt in one of its states (`hunt::preview`).
 #[cfg(feature = "preview")]

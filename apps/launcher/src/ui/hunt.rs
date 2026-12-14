@@ -84,7 +84,7 @@ impl App {
 
     /// Whether the mods load in a normal start: the Mod Menu switch is on
     /// and no extra variable turns them all off.
-    fn mods_load(&self) -> bool {
+    pub(super) fn mods_load(&self) -> bool {
         self.settings.mod_menu
             && self
                 .settings
@@ -188,6 +188,12 @@ impl App {
         }
         self.refresh_mods();
         self.hunt.offer = self.mods.iter().filter(|m| m.enabled).count() >= 2;
+    }
+
+    /// The crash was answered another way (a mod on trial was turned off):
+    /// the hunt is not offered for it too.
+    pub(super) fn hunt_offer_drop(&mut self) {
+        self.hunt.offer = false;
     }
 
     /// The hunt begins (the offer taken, or the Mods card's button): its
