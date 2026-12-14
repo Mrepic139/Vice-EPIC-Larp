@@ -31,6 +31,10 @@ const LIST_TOP: f32 = 170.0;
 const LIST_BOTTOM: f32 = H - 156.0;
 /// The Home tab's stats card, above its list.
 const CARD_H: f32 = 84.0;
+/// The boxes' inset from the panel's sides (the tab track, the highlight,
+/// the card, the description), and the text's inset inside a box.
+const EDGE: f32 = 16.0;
+const INSET: f32 = 16.0;
 
 /// How many rows the list shows at once (with the Home tab's card or without).
 pub(super) fn visible_rows(card: bool) -> usize {
@@ -558,6 +562,8 @@ pub(super) struct RowView {
     pub live: bool,
     /// Pinned to Favorites.
     pub star: bool,
+    /// A warning sign before its name.
+    pub warn: bool,
     /// The switch's knob, 0 off to 1 on (animated).
     pub knob: f32,
     /// The slider's fill, 0 to 1 (animated).
@@ -667,6 +673,10 @@ pub(super) struct Model {
     pub card: Option<Card>,
     pub empty: Option<String>,
     pub hints: Vec<Hint>,
+    /// The keys that turn the page, shown beside the page's name.
+    pub page_hint: Option<Hint>,
+    /// Whether things move on their way (off with the animations switched off).
+    pub motion: bool,
     pub toasts: Vec<ToastView>,
     pub version: String,
 }
@@ -875,7 +885,7 @@ fn draw_base<G: Glyphs>(m: &Model, w: u32, h: u32, g: &mut Cached<G>) -> Px {
         1.0,
     );
     // The rule under the header, fading out at both ends.
-    let (rx0, rx1, ry) = (x0 + 18.0 * k, x1 - 18.0 * k, y0 + 72.0 * k);
+    let (rx0, rx1, ry) = (x0 + EDGE * k, x1 - EDGE * k, y0 + 72.0 * k);
     let mid = (rx0 + rx1) / 2.0;
     px.rrect(
         rx0,
@@ -896,7 +906,7 @@ fn draw_base<G: Glyphs>(m: &Model, w: u32, h: u32, g: &mut Cached<G>) -> Px {
         1.0,
     );
     // The description box and the footer's line.
-    let (dx0, dx1) = (x0 + 16.0 * k, x1 - 16.0 * k);
+    let (dx0, dx1) = (x0 + EDGE * k, x1 - EDGE * k);
     let (dy0, dy1) = (y0 + (H - 148.0) * k, y0 + (H - 54.0) * k);
     px.rrect(
         dx0,
@@ -925,6 +935,62 @@ fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// How far in the row at `slot` of the rows shown has come while the menu
+/// is `open` this far (0 to 1): the rows follow the panel in one after the
+/// other, and all are in once it is open.
+pub(super) fn row_reveal(open: f32, slot: usize) -> f32 {
+    if open >= 1.0 {
+        return 1.0;
+    }
+    let delay = 0.25 + 0.05 * slot.min(8) as f32;
+    ease_out((open - delay) / (1.0 - delay))
+}
+
+/// The highlight's top and bottom rows while it glides from `sel_at` to the
+/// chosen row `sel`: it reaches ahead by a part of the way left (never more
+/// than half a row), and is one row tall at rest or without motion.
+pub(super) fn highlight_span(sel_at: f32, sel: usize, motion: bool) -> (f32, f32) {
+    let left = sel as f32 - sel_at;
+    if !motion || left.abs() < 0.02 {
+        return (sel_at, sel_at);
+    }
+    let reach = (left * 0.3).clamp(-0.5, 0.5);
+    (sel_at + reach.min(0.0), sel_at + reach.max(0.0))
+}
+
+/// A value that just changed ticks into place: how far below its line it
+/// still is (reference pixels) and how solid, from the row's `flash` (1 at
+/// the change, 0 half a second later). At rest, or without motion, in place.
+pub(super) fn value_tick(flash: f32, motion: bool) -> (f32, f32) {
+    if !motion || flash <= 0.0 {
+        return (0.0, 1.0);
+    }
+    let e = ease_out((1.0 - flash) / 0.4);
+    ((1.0 - e) * 6.0, 0.3 + 0.7 * e)
+}
+
+/// "`at` / `n`" (the page's place among the pages) written into `buf`:
+/// nothing is allocated for it. Numbers past 99 read as 99.
+fn page_of(buf: &mut [u8; 7], at: usize, n: usize) -> &str {
+    let mut len = 0;
+    let mut put = |b: u8| {
+        buf[len] = b;
+        len += 1;
+    };
+    for (i, v) in [at.min(99), n.min(99)].into_iter().enumerate() {
+        if i == 1 {
+            put(b' ');
+            put(b'/');
+            put(b' ');
+        }
+        if v >= 10 {
+            put(b'0' + (v / 10) as u8);
+        }
+        put(b'0' + (v % 10) as u8);
+    }
+    std::str::from_utf8(&buf[..len]).unwrap_or("")
+}
+
 /// The face button's colour and what is written or drawn on it.
 fn face_button(b: FaceButton) -> (Rgb, &'static str) {
     match b {
@@ -947,7 +1013,7 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
 
     // The header's chips, right to left.
     if let Some(chips) = &m.chips {
-        let mut right = x1 - 18.0 * k;
+        let mut right = x1 - EDGE * k;
         let cy = y0 + 38.0 * k;
         let chip_font = font(Face::Semi, 12.0, k);
         let mut chip = |px: &mut Px, g: &mut Cached<G>, text: &str, dot: Option<Rgb>| {
@@ -1002,7 +1068,7 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
     }
 
     // The tabs: a track of icons, the chosen one in a pill with its name.
-    let (tx0, tx1) = (x0 + 16.0 * k, x1 - 16.0 * k);
+    let (tx0, tx1) = (x0 + EDGE * k, x1 - EDGE * k);
     let (ty0, ty1) = (y0 + 86.0 * k, y0 + 124.0 * k);
     let tmid = (ty0 + ty1) / 2.0;
     px.rrect(
@@ -1120,12 +1186,14 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
     let smid = y0 + 150.0 * k;
     let shift = m.shift * 26.0 * k;
     let content_a = 1.0 - m.shift.abs();
+    let title_font = font(Face::Semi, 17.0, k);
+    let count_font = font(Face::Body, 12.0, k);
     px.text(
         g,
         sx + shift,
         smid,
         &m.title,
-        font(Face::Semi, 17.0, k),
+        title_font,
         Ink::Solid(TEXT),
         content_a,
     );
@@ -1134,10 +1202,40 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
         x1 - 20.0 * k + shift,
         smid,
         &m.count,
-        font(Face::Body, 12.0, k),
+        count_font,
         Ink::Solid(FAINT),
         content_a,
     );
+    // Beside the page's name: its place among the pages and the keys that
+    // turn the page (they stay put while the page's own text slides).
+    let mut hx = sx + g.width(&m.title, title_font) + 10.0 * k;
+    let room = x1 - 20.0 * k - g.width(&m.count, count_font) - 14.0 * k;
+    if m.tabs.len() > 1 {
+        let mut buf = [0u8; 7];
+        let place = page_of(&mut buf, m.tab + 1, m.tabs.len());
+        let pw = g.width(place, count_font);
+        if hx + pw <= room {
+            px.text(
+                g,
+                hx,
+                smid + 1.0 * k,
+                place,
+                count_font,
+                Ink::Solid(WEAK),
+                1.0,
+            );
+            hx += pw + 12.0 * k;
+        }
+    }
+    if let Some(h) = &m.page_hint {
+        let cf = font(Face::Semi, 10.0, k);
+        let need: f32 = h.keys.iter().map(|c| cap_w(g, c, cf, k) + 4.0 * k).sum();
+        if hx + need <= room {
+            for c in &h.keys {
+                hx += draw_cap(px, g, c, hx, smid + 1.0 * k, cf, k) + 4.0 * k;
+            }
+        }
+    }
 
     // The Home tab's card.
     let mut list_top = y0 + LIST_TOP * k;
@@ -1147,9 +1245,9 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
             px,
             g,
             (
-                x0 + 16.0 * k + shift,
+                x0 + EDGE * k + shift,
                 list_top,
-                x1 - 16.0 * k + shift,
+                x1 - EDGE * k + shift,
                 list_top + CARD_H * k,
             ),
             k,
@@ -1161,7 +1259,7 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
     let list_bottom = y0 + LIST_BOTTOM * k;
 
     // The rows, scrolled, the highlight gliding under them.
-    let (lx0, lx1) = (x0 + 14.0 * k, x1 - 14.0 * k);
+    let (lx0, lx1) = (x0 + EDGE * k, x1 - EDGE * k);
     px.clip_to(lx0 - 2.0 * k, list_top, lx1 + 2.0 * k, list_bottom);
     let row_y = |i: f32| list_top + (i - m.scroll) * ROW_STEP * k;
     if let Some(empty) = &m.empty {
@@ -1203,43 +1301,46 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
         }
     }
     if !m.rows.is_empty() {
-        let hy = row_y(m.sel_at);
+        // It reaches towards the row it is gliding to, and comes in with the rows.
+        let (top, bottom) = highlight_span(m.sel_at, m.sel, m.motion);
+        let (hy, hb) = (row_y(top), row_y(bottom) + ROW_H * k);
+        let ha = content_a * row_reveal(m.open, (m.sel_at - m.scroll).max(0.0) as usize);
         px.shadow(
             lx0,
             hy + 2.0 * k,
             lx1,
-            hy + ROW_H * k,
+            hb,
             11.0 * k,
             9.0 * k,
-            0.30 * content_a,
+            0.30 * ha,
         );
         px.rrect(
             lx0,
             hy,
             lx1,
-            hy + ROW_H * k,
+            hb,
             11.0 * k,
             Ink::Solid((255, 255, 255)),
-            0.075 * content_a,
+            0.075 * ha,
         );
         px.rrect_line(
             lx0,
             hy,
             lx1,
-            hy + ROW_H * k,
+            hb,
             11.0 * k,
             1.0,
             Ink::Across(mix(a0, (255, 255, 255), 0.2), (255, 255, 255), lx0, lx1),
-            0.10 * content_a,
+            0.10 * ha,
         );
         px.rrect(
             lx0 + 5.0 * k,
             hy + 10.0 * k,
             lx0 + 8.5 * k,
-            hy + ROW_H * k - 10.0 * k,
+            hb - 10.0 * k,
             2.0 * k,
-            Ink::Down(a0, a1, hy, hy + ROW_H * k),
-            content_a,
+            Ink::Down(a0, a1, hy, hb),
+            ha,
         );
     }
     let label_font = font(Face::Body, 14.0, k);
@@ -1253,12 +1354,15 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
         .take(last.min(m.rows.len()))
         .skip(first)
     {
-        let ry = row_y(i as f32);
+        // The rows follow the panel in, one after the other.
+        let reveal = row_reveal(m.open, i - first);
+        let content_a = content_a * reveal;
+        let ry = row_y(i as f32) + (1.0 - reveal) * 10.0 * k;
         let mid = ry + ROW_H * k / 2.0;
         let chosen = i == m.sel;
         let near = (1.0 - (i as f32 - m.sel_at).abs()).clamp(0.0, 1.0);
         let a = content_a * if r.dim { 0.45 } else { 1.0 };
-        let lx = lx0 + 18.0 * k + near * 3.0 * k + shift;
+        let lx = lx0 + INSET * k + near * 3.0 * k + shift;
         if r.control == Control::Header {
             px.text(
                 g,
@@ -1272,7 +1376,7 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
             if !r.value.is_empty() {
                 px.text_right(
                     g,
-                    lx1 - 14.0 * k + shift,
+                    lx1 - (INSET - 4.0) * k + shift,
                     mid + 4.0 * k,
                     &r.value,
                     font(Face::Body, 11.0, k),
@@ -1296,7 +1400,14 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
             );
             label_x += 17.0 * k;
         }
-        let right = lx1 - 14.0 * k + shift;
+        if r.warn {
+            // A warning sign: an amber disc with a mark in it.
+            let cx = label_x + 7.0 * k;
+            px.disc(cx, mid, 7.5 * k, Ink::Solid(WARN), 0.22 * a);
+            px.text_center(g, cx, mid, "!", font(Face::Semi, 11.0, k), Ink::Solid(WARN), a);
+            label_x += 21.0 * k;
+        }
+        let right = lx1 - (INSET - 4.0) * k + shift;
         // The control first: what it leaves is the label's.
         let control_w = match &r.control {
             Control::Switch => {
@@ -1353,14 +1464,16 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
                     );
                 }
                 let text = fitted(g, &r.value, value_font, vw - 30.0 * k);
+                // A value that just changed ticks up into its place.
+                let (drop, solid) = value_tick(r.flash, m.motion);
                 px.text_center(
                     g,
                     vl + vw / 2.0,
-                    mid,
+                    mid + drop * k,
                     &text,
                     value_font,
                     Ink::Solid(value_c),
-                    a,
+                    a * solid,
                 );
                 let mut used = vw + 8.0 * k;
                 if *slider && *n > 2 {
@@ -1562,7 +1675,7 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
         .is_none_or(|r| r.control == Control::Header)
         && let Some(t) = m.tabs.get(m.tab)
     {
-        let (dx0, dx1) = (x0 + 30.0 * k, x1 - 30.0 * k);
+        let (dx0, dx1) = (x0 + (EDGE + INSET) * k, x1 - (EDGE + INSET - 4.0) * k);
         let bmid = y0 + (H - 128.0) * k;
         px.text(
             g,
@@ -1581,7 +1694,7 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
         }
     }
     if let Some(r) = m.rows.get(m.sel).filter(|r| r.control != Control::Header) {
-        let (dx0, dx1) = (x0 + 30.0 * k, x1 - 30.0 * k);
+        let (dx0, dx1) = (x0 + (EDGE + INSET) * k, x1 - (EDGE + INSET - 4.0) * k);
         let dtop = y0 + (H - 148.0) * k;
         let (badge, bc) = if r.dim {
             ("LOCKED", FAINT)
@@ -2117,6 +2230,7 @@ mod tests {
             pending: false,
             live: true,
             star: false,
+            warn: false,
             knob: 1.0,
             fill: 0.5,
             flash: 0.0,
@@ -2177,6 +2291,11 @@ mod tests {
                 keys: vec![Cap::Key("F11".into())],
                 label: "Close".into(),
             }],
+            page_hint: Some(Hint {
+                keys: vec![Cap::Key("Q".into()), Cap::Key("E".into())],
+                label: "Tabs".into(),
+            }),
+            motion: true,
             toasts: vec![ToastView {
                 text: "Saved".into(),
                 kind: ToastKind::Done,
@@ -2184,6 +2303,253 @@ mod tests {
             }],
             version: "v2".into(),
         }
+    }
+
+    /// A picture over a backdrop like a game's frame, as a PNG.
+    #[cfg(windows)]
+    fn png_over_backdrop(w: u32, h: u32, px: &[[u8; 4]]) -> Vec<u8> {
+        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+        for (i, p) in px.iter().enumerate() {
+            let (x, y) = (i as u32 % w, i as u32 / w);
+            // Sky into road, with a few bright bands.
+            let t = y as f32 / h as f32;
+            let band = if (x / 48 + y / 48) % 2 == 0 { 10.0 } else { 0.0 };
+            let bg = [90.0 + 60.0 * (1.0 - t) + band, 110.0 + 30.0 * (1.0 - t) + band, 150.0 - 70.0 * t + band];
+            let a = f32::from(p[3]) / 255.0;
+            for c in 0..3 {
+                rgb.push((bg[c] * (1.0 - a) + f32::from(p[c]) * a).round().clamp(0.0, 255.0) as u8);
+            }
+        }
+        larp_core::png::encode_rgb8(w, h, &rgb).expect("a PNG")
+    }
+
+    /// The two menus drawn with this machine's fonts at a few moments of
+    /// their motion, written as PNGs into the folder named by
+    /// `LARPCITY_PREVIEW_GG_OUT` (the temp folder's `gg-preview` without
+    /// it), to look at them:
+    /// `cargo test -p larp-hle -- --ignored sample_menus`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "writes pictures to look at"]
+    fn sample_menus() {
+        let dir = std::env::var_os("LARPCITY_PREVIEW_GG_OUT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("gg-preview"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let Some(gdi) = super::super::gdi::Gdi::new(false) else {
+            panic!("no GDI device context");
+        };
+        let mut g = Cached::new(gdi);
+        let tab = |letter: char, label: &str| TabView {
+            icon: letter,
+            letter,
+            label: label.into(),
+            about: format!("What {label} holds."),
+        };
+        let mut engine = model();
+        engine.tabs = ["Home", "Display", "Visuals", "Frame gen", "Overlay", "Favorites", "Menu"]
+            .iter()
+            .map(|l| tab(l.chars().next().unwrap(), l))
+            .collect();
+        engine.tab = 2;
+        engine.tab_at = 2.0;
+        engine.title = "Visuals".into();
+        engine.count = "9 settings".into();
+        let mut rows = Vec::new();
+        for (label, control, value) in [
+            ("Upscaler", Control::Choice { n: 4, at: 1, slider: false }, "FSR 4"),
+            ("Sharpness", Control::Choice { n: 11, at: 6, slider: true }, "0.6"),
+            ("Motion blur", Control::Switch, "Off"),
+            ("Ray-traced reflections", Control::Switch, "On"),
+            ("Shadow quality", Control::Choice { n: 4, at: 3, slider: false }, "Ultra"),
+            ("Field of view", Control::Choice { n: 21, at: 12, slider: true }, "72"),
+            ("Film grain", Control::Switch, "Off"),
+            ("Open the F10 settings", Control::Button, "Open"),
+            ("Graphics card", Control::Info, "Radeon RX 9070 XT"),
+        ] {
+            let mut r = row(label, control);
+            r.value = value.into();
+            r.knob = if value == "On" { 1.0 } else { 0.0 };
+            rows.push(r);
+        }
+        rows[4].pending = true;
+        rows[1].star = true;
+        engine.rows = rows;
+        engine.sel = 1;
+        engine.sel_at = 1.0;
+        engine.toasts.clear();
+        engine.hints = ["Move", "Change", "Default", "Pin", "Close"]
+            .iter()
+            .zip([&["↑", "↓"][..], &["←", "→"], &["Space"], &["F"], &["F11"]])
+            .map(|(label, keys)| Hint {
+                keys: keys.iter().map(|k| Cap::Key((*k).into())).collect(),
+                label: (*label).into(),
+            })
+            .collect();
+
+        let mut mods = engine.clone();
+        mods.theme = Theme::Mod;
+        mods.accent = ((168, 85, 247), (249, 115, 22));
+        mods.side = 1;
+        mods.tabs = ["Quick", "Player", "Vehicle", "Weapons", "Teleport", "World", "Fun", "Missions", "Photo", "Benchmark", "Addons", "Mods", "Settings"]
+            .iter()
+            .map(|l| tab(l.chars().next().unwrap(), l))
+            .collect();
+        mods.tab = 11;
+        mods.tab_at = 11.0;
+        mods.title = "Mods".into();
+        mods.count = "1 change waits for the next start".into();
+        let mut rows = Vec::new();
+        let mut head = row("In your mods folder", Control::Header);
+        head.value = "3 on  ·  1 off".into();
+        rows.push(head);
+        for (label, on, pending, warn) in [
+            ("GG-Extras.asi", true, false, false),
+            ("Kerosene.asi", true, false, false),
+            ("PalmMenu.asi", false, true, true),
+            ("nocrashcam.asi", true, false, false),
+        ] {
+            let mut r = row(label, Control::Switch);
+            r.knob = if on { 1.0 } else { 0.0 };
+            r.pending = pending;
+            r.warn = warn;
+            r.live = false;
+            r.about = "On now, off at the next start. The launcher makes the change when the game has closed: a mod cannot be taken out of or put into a running game.".into();
+            r.notes = vec!["On trial: 1 of 2 clean runs. A crash with it on turns it off.".into()];
+            rows.push(r);
+        }
+        let mut head = row("Ready to add", Control::Header);
+        head.value = "from the extras folder".into();
+        rows.push(head);
+        let mut add = row("Achievements.dll", Control::Button);
+        add.value = "Add".into();
+        add.live = false;
+        rows.push(add);
+        mods.rows = rows;
+        mods.sel = 3;
+        mods.sel_at = 3.0;
+        mods.toasts = vec![ToastView {
+            text: "PalmMenu.asi turns off at the next start".into(),
+            kind: ToastKind::Later,
+            shown: 1.0,
+        }];
+        mods.hints.last_mut().unwrap().keys = vec![Cap::Key("F9".into())];
+
+        let mut shots: Vec<(String, Model)> = Vec::new();
+        for (name, m) in [("engine", &engine), ("mod", &mods)] {
+            shots.push((format!("{name}-open"), m.clone()));
+            let mut opening = m.clone();
+            opening.open = 0.45;
+            shots.push((format!("{name}-opening"), opening));
+            let mut sliding = m.clone();
+            sliding.sel += 2;
+            sliding.sel_at = m.sel_at + 0.8;
+            sliding.rows[m.sel].flash = 0.7;
+            shots.push((format!("{name}-moving"), sliding));
+            let mut big = m.clone();
+            big.k = 1.5;
+            shots.push((format!("{name}-large"), big));
+        }
+        for (name, m) in &shots {
+            let mut base = None;
+            let (w, h, px) = paint(m, &mut g, &mut base);
+            std::fs::write(dir.join(format!("{name}.png")), png_over_backdrop(w, h, &px)).unwrap();
+        }
+    }
+
+    #[test]
+    fn rows_follow_the_panel_in_one_after_the_other_and_all_are_in_once_it_is_open() {
+        for slot in 0..20 {
+            assert_eq!(row_reveal(1.0, slot), 1.0);
+            assert_eq!(row_reveal(0.0, slot), 0.0);
+            let mut was = 0.0;
+            for step in 0..=20 {
+                let r = row_reveal(step as f32 / 20.0, slot);
+                assert!((0.0..=1.0).contains(&r) && r >= was, "slot {slot} step {step}");
+                was = r;
+            }
+        }
+        assert!(row_reveal(0.6, 0) > row_reveal(0.6, 3), "the first row leads");
+        assert_eq!(row_reveal(0.6, 8), row_reveal(0.6, 30), "the delay has an end");
+        assert!(row_reveal(0.97, 30) > 0.0, "the last rows still come in before the end");
+    }
+
+    #[test]
+    fn the_highlight_reaches_towards_the_row_it_glides_to_and_rests_one_row_tall() {
+        assert_eq!(highlight_span(2.0, 2, true), (2.0, 2.0));
+        assert_eq!(highlight_span(2.01, 2, true), (2.01, 2.01));
+        // Going down: the bottom leads. Going up: the top.
+        let (top, bottom) = highlight_span(2.0, 3, true);
+        assert_eq!(top, 2.0);
+        assert!((bottom - 2.3).abs() < 1e-5);
+        let (top, bottom) = highlight_span(3.0, 2, true);
+        assert!((top - 2.7).abs() < 1e-5);
+        assert_eq!(bottom, 3.0);
+        // From the last row round to the first: never more than half a row.
+        assert_eq!(highlight_span(11.0, 0, true), (10.5, 11.0));
+        // With the animations off it is one row tall wherever it is.
+        assert_eq!(highlight_span(2.4, 3, false), (2.4, 2.4));
+    }
+
+    #[test]
+    fn a_changed_value_ticks_up_into_place_and_stays_put_without_motion() {
+        assert_eq!(value_tick(0.0, true), (0.0, 1.0));
+        assert_eq!(value_tick(1.0, true), (6.0, 0.3));
+        assert_eq!(value_tick(0.6, true), (0.0, 1.0), "in place well before the glow ends");
+        let mut was = (6.0, 0.3);
+        for step in (0..=10).rev() {
+            let now = value_tick(step as f32 / 10.0, true);
+            assert!(now.0 <= was.0 && now.1 >= was.1);
+            was = now;
+        }
+        for flash in [0.0, 0.5, 1.0] {
+            assert_eq!(value_tick(flash, false), (0.0, 1.0));
+        }
+    }
+
+    #[test]
+    fn the_pages_place_is_written_without_a_string() {
+        let mut buf = [0u8; 7];
+        assert_eq!(page_of(&mut buf, 3, 7), "3 / 7");
+        assert_eq!(page_of(&mut buf, 12, 13), "12 / 13");
+        assert_eq!(page_of(&mut buf, 1, 1), "1 / 1");
+        assert_eq!(page_of(&mut buf, 0, 0), "0 / 0");
+        assert_eq!(page_of(&mut buf, 250, 1000), "99 / 99");
+    }
+
+    #[test]
+    fn at_rest_the_picture_is_the_same_with_the_animations_on_or_off() {
+        let mut m = model();
+        let mut g = Cached::new(Boxes);
+        let (mut base, mut base2) = (None, None);
+        let (_, _, moving) = paint(&m, &mut g, &mut base);
+        m.motion = false;
+        let (_, _, still) = paint(&m, &mut g, &mut base2);
+        assert!(moving == still);
+        // Mid-way they differ only with motion: off, a change shows at once.
+        m.sel_at = 0.4;
+        m.rows[0].flash = 1.0;
+        let (_, _, off) = paint(&m, &mut g, &mut base);
+        m.motion = true;
+        let (_, _, on) = paint(&m, &mut g, &mut base);
+        assert!(on != off);
+    }
+
+    #[test]
+    fn the_header_names_the_page_keys_only_when_they_are_given_and_fit() {
+        let mut m = model();
+        let mut g = Cached::new(Boxes);
+        let mut base = None;
+        let (_, _, with) = paint(&m, &mut g, &mut base);
+        m.page_hint = None;
+        let (_, _, without) = paint(&m, &mut g, &mut base);
+        assert!(with != without);
+        // A count as wide as the line leaves them no room: nothing is drawn over it.
+        m.count = "x".repeat(60);
+        let (_, _, crowded) = paint(&m, &mut g, &mut base);
+        m.page_hint = model().page_hint;
+        let (_, _, crowded_with) = paint(&m, &mut g, &mut base);
+        assert!(crowded == crowded_with);
     }
 
     #[test]

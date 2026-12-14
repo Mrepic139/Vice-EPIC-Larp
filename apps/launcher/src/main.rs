@@ -28,6 +28,7 @@ mod modfacts;
 mod modget;
 mod modlib;
 mod modman;
+mod modqueue;
 mod modwarn;
 mod gpu;
 mod guide;

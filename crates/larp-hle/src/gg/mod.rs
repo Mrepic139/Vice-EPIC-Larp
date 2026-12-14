@@ -19,6 +19,7 @@
 mod api;
 mod gdi;
 mod modmenu;
+mod modpage;
 mod paint;
 mod shots;
 mod tabs;
@@ -1124,6 +1125,7 @@ fn view(e: Entry, row: Option<&gg_bridge::Row>, s: &Snap) -> RowView {
         pending: false,
         live: true,
         star,
+        warn: false,
         knob: 0.0,
         fill: 0.0,
         flash,
@@ -1287,6 +1289,9 @@ fn hints(s: &Snap, ps: bool) -> Vec<Hint> {
     key_hints(s.from_pad, ps, KEYS[s.pref(Pref::Key).min(KEYS.len() - 1)].0)
 }
 
+/// The label of the hint for turning the page.
+const PAGE_HINT: &str = "Tabs";
+
 /// The footer's key hints, by whether the pad was used last, whether its
 /// prompts are PlayStation's and the key that closes the menu.
 fn key_hints(from_pad: bool, ps: bool, close: &str) -> Vec<Hint> {
@@ -1311,7 +1316,7 @@ fn key_hints(from_pad: bool, ps: bool, close: &str) -> Vec<Hint> {
             },
             Hint {
                 keys: vec![key("Q"), key("E")],
-                label: "Tabs".into(),
+                label: PAGE_HINT.into(),
             },
             Hint {
                 keys: vec![key(close)],
@@ -1357,13 +1362,20 @@ fn key_hints(from_pad: bool, ps: bool, close: &str) -> Vec<Hint> {
         },
         Hint {
             keys: vec![key(lb), key(rb)],
-            label: "Tabs".into(),
+            label: PAGE_HINT.into(),
         },
         Hint {
             keys: vec![Cap::Face(b)],
             label: "Close".into(),
         },
     ]
+}
+
+/// Takes the hint for turning the page out of the footer's: the header shows
+/// it beside the page's name.
+fn take_page_hint(hints: &mut Vec<Hint>) -> Option<Hint> {
+    let at = hints.iter().position(|h| h.label == PAGE_HINT)?;
+    Some(hints.remove(at))
 }
 
 /// The frame rate on screen: the swap chain's presents and, under AMD's
@@ -1666,6 +1678,12 @@ fn worker() {
                 lines,
             }
         });
+        let mut footer = if snap.pref(Pref::Hints) == 0 {
+            hints(&snap, ps)
+        } else {
+            Vec::new()
+        };
+        let page_hint = take_page_hint(&mut footer);
         let model = Model {
             theme: paint::Theme::Engine,
             k,
@@ -1697,11 +1715,9 @@ fn worker() {
             }),
             card,
             empty,
-            hints: if snap.pref(Pref::Hints) == 0 {
-                hints(&snap, ps)
-            } else {
-                Vec::new()
-            },
+            page_hint,
+            hints: footer,
+            motion: speed > 0.0,
             toasts: snap.toasts.clone(),
             version: format!("v{}", env!("CARGO_PKG_VERSION")),
         };
@@ -1750,6 +1766,21 @@ fn scroll_target(sel: usize, count: usize, shown: f32, now: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_keys_move_from_the_footer_to_the_header() {
+        for (from_pad, ps) in [(false, false), (true, false), (true, true)] {
+            let mut footer = key_hints(from_pad, ps, "F11");
+            let n = footer.len();
+            let page = take_page_hint(&mut footer).expect("the page keys");
+            assert_eq!(page.keys.len(), 2);
+            assert_eq!(footer.len(), n - 1);
+            assert!(footer.iter().all(|h| h.label != PAGE_HINT));
+            assert_eq!(footer.last().map(|h| h.label.as_str()), Some("Close"));
+            assert!(take_page_hint(&mut footer).is_none());
+        }
+        assert!(take_page_hint(&mut Vec::new()).is_none(), "hints switched off: none in the header");
+    }
 
     #[test]
     fn the_scroll_keeps_a_row_of_room_and_stays_in_the_list() {

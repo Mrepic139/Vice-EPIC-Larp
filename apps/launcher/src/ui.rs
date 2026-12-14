@@ -1159,6 +1159,9 @@ impl App {
             if self.trial_after_run(ctx, &phase, played) {
                 self.hunt_offer_drop();
             }
+            // What the player asked for on the game's own Mods page (F9), now
+            // that the game has closed: after the trial read the run as it was.
+            self.trial_queue();
             match &phase {
                 Phase::Ended { code: Some(0), .. } if test => self.toast(
                     ctx,

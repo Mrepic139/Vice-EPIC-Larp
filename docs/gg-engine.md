@@ -10,7 +10,7 @@ It has two menus, each on its own key:
   settings, plus mods' rows on its Mods tab. Its look is the original one.
 - **GG Mod** (**F9**, or **RB + D-pad Down**): the game mod menu, black glass
   lit violet to orange, with pages that mods fill (Player, Vehicle, Weapons,
-  Teleport, World, Fun, Missions, Addons). See [GG Mod](#gg-mod-f9).
+  Teleport, World, Fun, Missions, Addons, Mods). See [GG Mod](#gg-mod-f9).
 
 Opening one closes the other. The performance panel's key is **F2**.
 
@@ -89,6 +89,7 @@ glow along the bottom. Its pages:
 | **Quick** | Rows pinned from any page (F / Y). |
 | **Player**, **Vehicle**, **Weapons**, **Teleport**, **World**, **Fun**, **Missions**, **Photo**, **Benchmark** | The rows mods put there with `set_page`. With two or more mods on a page, each mod's rows sit under its name. Benchmark also has V2's own row: *Run benchmark (60 s, you drive)*, which needs no mod (a 3-2-1, then 60 seconds of your driving measured; the row again or Esc stops it, and a stopped run writes nothing). |
 | **Addons** | Pages a mod named itself (any other name given to `set_page`), each under the mod's name. |
+| **Mods** | The mod files in your mods folders, each with a switch (a warning sign and the trial's count for a mod the launcher has on record), and the mod files of the release's `extras\` that could be added. A loaded mod cannot leave a running game, so a press only notes the change in `mod-queue.ini` beside `launcher.ini`; the launcher makes it when the game has closed (at its start and when a run ends) and says what it did. A second press takes the change back. The folders are read when the page comes into view and after a press, on a thread of their own, never on a timer. |
 | **Settings** | Open with, the controller chord, dock side (right, left, middle), size, glass opacity, animation, FPS / GPU chips, key hints, change notices, reopening on the last page, the start hint; open GG Engine, clear Quick, reset these preferences. |
 
 A page no mod fills says how to fill it: GG Extras (the Kerosene addon in the
