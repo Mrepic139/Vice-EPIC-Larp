@@ -3016,6 +3016,53 @@ fn card_memory_line([own, shared]: [[u64; 4]; 2]) -> String {
     )
 }
 
+/// The line after the frame line, indented as its continuation, while
+/// there is anything to say (`crate::pipeline::since_report`): the host
+/// pipelines made (loaded or compiled) and the title threads' waits for one
+/// that ended since the last line, their milliseconds and the longest; then
+/// what is under way at this line: title threads waiting for a pipeline (the
+/// title stalled on one), those of them making it themselves, the workers
+/// making one, and pipelines queued. A wait or a make that spans
+/// a line is counted when it ends and shows as under way until then. The
+/// counts are of the stretch since the last line and do not say which
+/// frame a wait made long. When creations a title thread waited for were
+/// made in the stretch, the line ends with them split by whether the driver
+/// made them from their blob or compiled them, with the milliseconds in its
+/// creation call for each. They are counted when the creation is made, not
+/// when the wait ends: a wait that ran out of its budget ends in one line
+/// and its creation may be counted in a later one, beside no ended wait.
+fn pipelines_line(s: crate::pipeline::SinceReport) -> Option<String> {
+    (s != crate::pipeline::SinceReport::default()).then(|| {
+        let mut line = format!(
+            "  pipelines since the last line: {} made, {} waits for one ended, {:.1} ms waited, \
+             the longest {:.1} ms; under way now: {} title threads waiting, {} of them making it, \
+             {} workers making one, {} queued",
+            s.made,
+            s.waits,
+            s.waited_us as f64 / 1e3,
+            s.longest_us as f64 / 1e3,
+            s.waiting_now,
+            s.making_now,
+            s.workers_making,
+            s.queued,
+        );
+        if s.in_play_from_blob > 0
+            || s.in_play_from_blob_us > 0
+            || s.in_play_compiled > 0
+            || s.in_play_compiled_us > 0
+        {
+            line.push_str(&format!(
+                "; in play: {} from their blob ({:.1} ms), {} compiled ({:.1} ms)",
+                s.in_play_from_blob,
+                s.in_play_from_blob_us as f64 / 1e3,
+                s.in_play_compiled,
+                s.in_play_compiled_us as f64 / 1e3,
+            ));
+        }
+        line
+    })
+}
+
 /// The frame line's words for the card's busy share ([`card_clock_line`]).
 fn busy_text(busy: Option<f64>) -> String {
     match busy {
@@ -4615,6 +4662,9 @@ pub(crate) struct HostList {
     /// Its timestamps of the card's clock, for the profiler's zones
     /// (`crate::cardzones`).
     pub(crate) zones: crate::cardzones::OnList,
+    /// Its draws, dispatches and drops since it was last closed, added into
+    /// the frame line's totals at [`HostList::close`] (and when dropped).
+    pub(crate) draw_counts: crate::draw::ListDrawCounts,
     /// The texts of the markers `note_op` and `note_program` set, in order
     /// (for device-removed data without marker texts), with the host GPU
     /// range a copy reads.
@@ -9187,6 +9237,7 @@ impl Host {
                 _alive: Counted::new(),
                 queries: crate::query::OnList::default(),
                 zones: crate::cardzones::OnList::default(),
+                draw_counts: crate::draw::ListDrawCounts::new(),
                 notes: Mutex::default(),
                 pix_depth: std::sync::atomic::AtomicU32::new(0),
                 #[cfg(feature = "diagnostics")]
@@ -13346,6 +13397,8 @@ impl HostList {
                 "a host command list did not close ({e}): a command recorded into it was invalid"
             ));
         }
+        // On the thread that recorded it: its counts into the frame line's totals.
+        self.draw_counts.flush();
         self.closed_side(LEASE_LIST);
     }
 
@@ -16822,6 +16875,9 @@ impl Meter {
                 tracing::info!("{line}");
             }
             crate::reflex::line();
+            if let Some(line) = pipelines_line(crate::pipeline::since_report()) {
+                tracing::info!("{line}");
+            }
             crate::cardzones::report();
             crate::shadow::memory_line();
             crate::descriptor::fill_line();
@@ -17244,7 +17300,9 @@ mod meter_tests {
     /// Held by a test for as long as it drives a Meter or changes what one
     /// reads: a Meter takes process-wide counters, so two driven at once
     /// under the parallel runner take each other's counts. No test outside
-    /// this module may drive one or bump the counters these tests read.
+    /// this module may drive one or bump the counters these tests read; the
+    /// pipeline waits' counters are bumped by tests in `pipeline::make` too,
+    /// so the tests that read those take `make_testing::counted_waits` as well.
     ///
     /// The host is made before it returns (`host()`, once per process): a
     /// Meter's report asks for it, and the first ask logs on the asking
@@ -17494,6 +17552,202 @@ mod meter_tests {
             "  card memory, the system's count: the card's own in use 9012 MB of a budget of 10300 MB, the PC's \
              shared with the card in use 312 MB of 15000 MB"
         );
+    }
+
+    #[test]
+    fn the_pipelines_line_says_makes_and_waits_only_while_there_are_any() {
+        use crate::pipeline::SinceReport;
+        assert_eq!(pipelines_line(SinceReport::default()), None);
+        let ended = SinceReport {
+            made: 99,
+            waits: 107,
+            waited_us: 19_267_000,
+            longest_us: 2_437_000,
+            ..SinceReport::default()
+        };
+        assert_eq!(
+            pipelines_line(ended).as_deref(),
+            Some(
+                "  pipelines since the last line: 99 made, 107 waits for one ended, 19267.0 ms waited, \
+                 the longest 2437.0 ms; under way now: 0 title threads waiting, \
+                 0 of them making it, 0 workers making one, 0 queued"
+            )
+        );
+    }
+
+    #[test]
+    fn a_report_between_any_two_steps_of_two_waits_takes_each_wait_whole() {
+        use crate::pipeline::make_testing::{wait_begins, wait_ends};
+        let _serial = serial();
+        let _waits = crate::pipeline::make_testing::counted_waits();
+        // Two title threads' waits: both begin, then one ends after 6 s and
+        // the other after 5.5 s. Each step is one under the waits' lock, so
+        // a report falls between two steps; at each place it can fall, the
+        // first report has each wait under way or ended with its whole time,
+        // and the next report has the rest: (waiting now, waits ended, us
+        // waited, the longest).
+        let steps = [None, None, Some(6_000_000), Some(5_500_000)];
+        let both = (0, 2, 11_500_000, 6_000_000);
+        let expected = [
+            ((0, 0, 0, 0), both),
+            ((1, 0, 0, 0), both),
+            ((2, 0, 0, 0), both),
+            ((1, 1, 6_000_000, 6_000_000), (0, 1, 5_500_000, 5_500_000)),
+            (both, (0, 0, 0, 0)),
+        ];
+        let step = |s: &Option<u64>| match *s {
+            None => wait_begins(),
+            Some(us) => wait_ends(us),
+        };
+        let said =
+            |r: crate::pipeline::SinceReport| (r.waiting_now, r.waits, r.waited_us, r.longest_us);
+        for (at, (first, next)) in expected.into_iter().enumerate() {
+            crate::pipeline::since_report();
+            steps[..at].iter().for_each(step);
+            let first_said = said(crate::pipeline::since_report());
+            steps[at..].iter().for_each(step);
+            let next_said = said(crate::pipeline::since_report());
+            assert_eq!((first_said, next_said), (first, next), "a report after {at} steps");
+        }
+    }
+
+    #[test]
+    fn two_title_threads_waiting_for_one_pipeline_are_two_waits() {
+        use crate::pipeline::make_testing::threads_wait_for_one_pipeline;
+        use crate::pipeline::since_report;
+        let _serial = serial();
+        let _waits = crate::pipeline::make_testing::counted_waits();
+        since_report();
+        let meanwhile = threads_wait_for_one_pipeline(2, since_report);
+        assert_eq!((meanwhile.waiting_now, meanwhile.waits, meanwhile.waited_us), (2, 0, 0));
+        let after = since_report();
+        assert_eq!((after.waiting_now, after.waits), (0, 2), "{after:?}");
+        assert!(
+            after.longest_us <= after.waited_us && after.waited_us <= 2 * after.longest_us,
+            "{after:?}"
+        );
+    }
+
+    #[test]
+    fn a_wait_within_a_frames_budget_is_a_wait_too() {
+        use crate::pipeline::make_testing::budgeted_wait_for_one_never_made;
+        use crate::pipeline::since_report;
+        let _serial = serial();
+        let _waits = crate::pipeline::make_testing::counted_waits();
+        since_report();
+        budgeted_wait_for_one_never_made(std::time::Duration::from_millis(3));
+        let r = since_report();
+        assert_eq!((r.waiting_now, r.making_now, r.waits), (0, 0, 1), "{r:?}");
+        assert!(r.waited_us >= 3_000 && r.longest_us == r.waited_us, "{r:?}");
+    }
+
+    #[test]
+    fn reports_beside_waits_ending_on_other_threads_take_each_wait_whole() {
+        use crate::pipeline::make_testing::{wait_begins, wait_ends};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        const THREADS: u64 = 4;
+        const EACH: u64 = 20_000;
+        const US: u64 = 1_000;
+        let _serial = serial();
+        let _waits = crate::pipeline::make_testing::counted_waits();
+        crate::pipeline::since_report();
+        let finished = AtomicU64::new(0);
+        let (mut reports, mut ended) = (0u64, 0u64);
+        let mut check = |r: crate::pipeline::SinceReport| {
+            assert_eq!(r.waited_us, r.waits * US, "{r:?}");
+            assert_eq!(r.longest_us, if r.waits == 0 { 0 } else { US }, "{r:?}");
+            assert!(r.waiting_now <= THREADS, "{r:?}");
+            reports += 1;
+            ended += r.waits;
+            r
+        };
+        std::thread::scope(|s| {
+            for _ in 0..THREADS {
+                s.spawn(|| {
+                    for _ in 0..EACH {
+                        wait_begins();
+                        wait_ends(US);
+                    }
+                    finished.fetch_add(1, Ordering::Relaxed);
+                });
+            }
+            while finished.load(Ordering::Relaxed) < THREADS {
+                check(crate::pipeline::since_report());
+            }
+        });
+        let last = check(crate::pipeline::since_report());
+        assert_eq!(last.waiting_now, 0);
+        assert_eq!(ended, THREADS * EACH, "over {reports} reports");
+    }
+
+    #[test]
+    fn the_pipelines_line_says_a_wait_under_way_before_any_ends() {
+        use crate::pipeline::SinceReport;
+        // A compile longer than the stretch between two lines: nothing made
+        // and no wait ended yet, one title thread waiting for it and one
+        // making it, three more queued.
+        let under_way = SinceReport {
+            waiting_now: 1,
+            making_now: 1,
+            queued: 3,
+            ..SinceReport::default()
+        };
+        assert_eq!(
+            pipelines_line(under_way).as_deref(),
+            Some(
+                "  pipelines since the last line: 0 made, 0 waits for one ended, 0.0 ms waited, \
+                 the longest 0.0 ms; under way now: 1 title threads waiting, 1 of them making it, \
+                 0 workers making one, 3 queued"
+            )
+        );
+        // Only the workers busy with the queued ones, no title thread
+        // waiting: said too, the compiling apart from the waiting.
+        let queued = SinceReport { workers_making: 8, queued: 40, ..SinceReport::default() };
+        assert!(pipelines_line(queued).is_some_and(|l| l.ends_with(
+            "under way now: 0 title threads waiting, 0 of them making it, \
+             8 workers making one, 40 queued"
+        )));
+    }
+
+    #[test]
+    fn the_pipelines_line_splits_in_play_creations_by_blob_and_compile() {
+        use crate::pipeline::SinceReport;
+        // Two waited for from their blob (3 ms in the driver's call in all),
+        // one compiled (250 ms): each figure in its own place.
+        let in_play = SinceReport {
+            made: 3,
+            waits: 3,
+            in_play_from_blob: 2,
+            in_play_from_blob_us: 3_000,
+            in_play_compiled: 1,
+            in_play_compiled_us: 250_000,
+            ..SinceReport::default()
+        };
+        assert_eq!(
+            pipelines_line(in_play).as_deref(),
+            Some(
+                "  pipelines since the last line: 3 made, 3 waits for one ended, 0.0 ms waited, \
+                 the longest 0.0 ms; under way now: 0 title threads waiting, 0 of them making it, \
+                 0 workers making one, 0 queued; in play: 2 from their blob (3.0 ms), \
+                 1 compiled (250.0 ms)"
+            )
+        );
+        // Only compiled ones: the blob side still said, as 0.
+        let compiled = SinceReport { in_play_compiled: 4, in_play_compiled_us: 1_500, ..SinceReport::default() };
+        assert!(pipelines_line(compiled)
+            .is_some_and(|l| l.ends_with("; in play: 0 from their blob (0.0 ms), 4 compiled (1.5 ms)")));
+        // The relaxed count and duration atomics are read separately. If a
+        // creation completes between those reads, keep its duration visible
+        // even when this stretch has no count delta.
+        let blob_time_only = SinceReport { in_play_from_blob_us: 2_500, ..SinceReport::default() };
+        assert!(pipelines_line(blob_time_only)
+            .is_some_and(|l| l.ends_with("; in play: 0 from their blob (2.5 ms), 0 compiled (0.0 ms)")));
+        let compiled_time_only = SinceReport { in_play_compiled_us: 1_500, ..SinceReport::default() };
+        assert!(pipelines_line(compiled_time_only)
+            .is_some_and(|l| l.ends_with("; in play: 0 from their blob (0.0 ms), 0 compiled (1.5 ms)")));
+        // None in play: the line ends at the queue.
+        let none = SinceReport { made: 5, ..SinceReport::default() };
+        assert!(pipelines_line(none).is_some_and(|l| l.ends_with("0 queued")));
     }
 
     #[test]
@@ -22036,6 +22290,7 @@ pub(crate) mod pix_test_support {
             _alive: Counted::new(),
             queries: crate::query::OnList::default(),
             zones: crate::cardzones::OnList::default(),
+            draw_counts: crate::draw::ListDrawCounts::new(),
             notes: Mutex::default(),
             pix_depth: AtomicU32::new(0),
             #[cfg(feature = "diagnostics")]

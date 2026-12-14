@@ -2594,6 +2594,11 @@ struct MockOsState {
     register_result: bool,
     register_hook: Option<RegisterHook>,
     raw_mouse_delta: Option<(i32, i32)>,
+    /// `MB_*` bits a raw packet says were released ([`RawMouseEvent`]).
+    raw_mouse_released: u32,
+    /// The buttons the system says are down ([`os_mouse_buttons_held`]);
+    /// `None` answers with whatever was asked about.
+    os_mouse_held: Option<u32>,
     ops: Vec<MockOsOp>,
     thread_cursor_counts: HashMap<std::thread::ThreadId, (usize, usize)>,
 }
@@ -2704,11 +2709,100 @@ fn os_post_cursor_sync(hwnd: usize) {
     }
 }
 
+/// What one raw mouse packet says: its relative motion, if it has any, and
+/// the buttons it says were let go.
 #[cfg(windows)]
-fn os_raw_mouse_delta(lparam: isize) -> Option<(i32, i32)> {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RawMouseEvent {
+    delta: Option<(i32, i32)>,
+    /// `MB_*` bits released in this packet (`RI_MOUSE_*_BUTTON_UP`).
+    released: u32,
+}
+
+/// The `MB_*` bits of the release flags in a raw packet's `usButtonFlags`
+/// (`RI_MOUSE_*_BUTTON_UP`). Raw input names the physical buttons, the
+/// window's messages the logical ones, so with the buttons swapped
+/// (`SM_SWAPBUTTON`, a left-handed mouse) left and right change places.
+/// Ported from Androtim/MiniXS (GPL-3.0-or-later) 9b0b8394 (#671).
+fn raw_button_up_mask(us_button_flags: u16, swapped: bool) -> u32 {
+    const RI_LEFT_UP: u16 = 0x0002;
+    const RI_RIGHT_UP: u16 = 0x0008;
+    const RI_MIDDLE_UP: u16 = 0x0020;
+    const RI_X1_UP: u16 = 0x0080;
+    const RI_X2_UP: u16 = 0x0200;
+    let mut mask = 0u32;
+    if us_button_flags & RI_LEFT_UP != 0 {
+        mask |= if swapped { MB_RIGHT } else { MB_LEFT };
+    }
+    if us_button_flags & RI_RIGHT_UP != 0 {
+        mask |= if swapped { MB_LEFT } else { MB_RIGHT };
+    }
+    if us_button_flags & RI_MIDDLE_UP != 0 {
+        mask |= MB_MIDDLE;
+    }
+    if us_button_flags & RI_X1_UP != 0 {
+        mask |= MB_X1;
+    }
+    if us_button_flags & RI_X2_UP != 0 {
+        mask |= MB_X2;
+    }
+    mask
+}
+
+/// Of the buttons `held` (the held half of [`MOUSE_BUTTONS`]), those the
+/// system says are not down: their up message was lost or went to another
+/// window. Only ever a subset of `held`: a button down that we do not hold
+/// (a click in another window) is never made a press.
+fn stale_held_buttons(held: u32, os_held: u32) -> u32 {
+    held & !os_held & HELD
+}
+
+#[cfg(windows)]
+fn os_mouse_buttons_swapped() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    // SAFETY: a read of a system metric.
+    unsafe { GetSystemMetrics(SM_SWAPBUTTON) != 0 }
+}
+
+/// Which of the buttons in `held` the system says are down now
+/// (`GetAsyncKeyState`, the physical buttons, so swapped back as the
+/// messages have them). Asked only about the buttons held: none held, no
+/// call. A test never asks the system: it gets `held` back, or what its
+/// mock says.
+#[cfg(windows)]
+fn os_mouse_buttons_held(held: u32) -> u32 {
+    if held == 0 {
+        return 0;
+    }
     #[cfg(test)]
-    if let Some(delta) = with_mock_os(|mock| mock.raw_mouse_delta) {
-        return delta;
+    {
+        with_mock_os(|mock| mock.os_mouse_held).flatten().unwrap_or(held)
+    }
+    #[cfg(not(test))]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+        let (left_vk, right_vk) = if os_mouse_buttons_swapped() { (0x02, 0x01) } else { (0x01, 0x02) };
+        let mut down = 0u32;
+        for (bit, vk) in [(MB_LEFT, left_vk), (MB_RIGHT, right_vk), (MB_MIDDLE, 0x04), (MB_X1, 0x05), (MB_X2, 0x06)] {
+            // SAFETY: a read of a key's state.
+            if held & bit != 0 && unsafe { GetAsyncKeyState(vk) } < 0 {
+                down |= bit;
+            }
+        }
+        down
+    }
+}
+
+#[cfg(not(windows))]
+fn os_mouse_buttons_held(held: u32) -> u32 {
+    held
+}
+
+#[cfg(windows)]
+fn os_raw_mouse_event(lparam: isize) -> Option<RawMouseEvent> {
+    #[cfg(test)]
+    if let Some((delta, released)) = with_mock_os(|mock| (mock.raw_mouse_delta, mock.raw_mouse_released)) {
+        return (delta.is_some() || released != 0).then_some(RawMouseEvent { delta, released });
     }
     use windows_sys::Win32::UI::Input::{
         GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE,
@@ -2732,10 +2826,12 @@ fn os_raw_mouse_delta(lparam: isize) -> Option<(i32, i32)> {
         return None;
     }
     let m = unsafe { raw.data.mouse };
-    if (m.usFlags & 1) != 0 {
-        return None;
-    }
-    Some((m.lLastX, m.lLastY))
+    // SAFETY: a mouse packet's button fields are plain integers in every form of the union.
+    let button_flags = unsafe { m.Anonymous.Anonymous.usButtonFlags };
+    let released = if button_flags != 0 { raw_button_up_mask(button_flags, os_mouse_buttons_swapped()) } else { 0 };
+    // (Absolute motion, `MOUSE_MOVE_ABSOLUTE`, is not relative motion.)
+    let delta = ((m.usFlags & 1) == 0).then_some((m.lLastX, m.lLastY));
+    Some(RawMouseEvent { delta, released })
 }
 
 #[cfg(windows)]
@@ -3216,9 +3312,8 @@ pub fn handle_window_message(
             false
         }
         wm::WM_LBUTTONUP => {
-            if !is_captured() || owns_capture(target) {
-                MOUSE_BUTTONS.fetch_and(!MB_LEFT, Ordering::Relaxed);
-            }
+            // Whichever window got it: an up let go to waste leaves the button held (MiniXS #671).
+            MOUSE_BUTTONS.fetch_and(!MB_LEFT, Ordering::Relaxed);
             false
         }
         wm::WM_RBUTTONDOWN => {
@@ -3228,9 +3323,8 @@ pub fn handle_window_message(
             false
         }
         wm::WM_RBUTTONUP => {
-            if !is_captured() || owns_capture(target) {
-                MOUSE_BUTTONS.fetch_and(!MB_RIGHT, Ordering::Relaxed);
-            }
+            // Whichever window got it: an up let go to waste leaves the button held (MiniXS #671).
+            MOUSE_BUTTONS.fetch_and(!MB_RIGHT, Ordering::Relaxed);
             false
         }
         wm::WM_MBUTTONDOWN => {
@@ -3244,9 +3338,8 @@ pub fn handle_window_message(
             false
         }
         wm::WM_MBUTTONUP => {
-            if !is_captured() || owns_capture(target) {
-                MOUSE_BUTTONS.fetch_and(!MB_MIDDLE, Ordering::Relaxed);
-            }
+            // Whichever window got it: an up let go to waste leaves the button held (MiniXS #671).
+            MOUSE_BUTTONS.fetch_and(!MB_MIDDLE, Ordering::Relaxed);
             false
         }
         wm::WM_XBUTTONDOWN => {
@@ -3271,12 +3364,10 @@ pub fn handle_window_message(
         }
         wm::WM_XBUTTONUP => {
             let hi = (wparam >> 16) as u16;
-            if !is_captured() || owns_capture(target) {
-                if hi == 1 {
-                    MOUSE_BUTTONS.fetch_and(!MB_X1, Ordering::Relaxed);
-                } else if hi == 2 {
-                    MOUSE_BUTTONS.fetch_and(!MB_X2, Ordering::Relaxed);
-                }
+            if hi == 1 {
+                MOUSE_BUTTONS.fetch_and(!MB_X1, Ordering::Relaxed);
+            } else if hi == 2 {
+                MOUSE_BUTTONS.fetch_and(!MB_X2, Ordering::Relaxed);
             }
             false
         }
@@ -3360,11 +3451,22 @@ pub fn handle_window_message(
             false
         }
         wm::WM_INPUT => {
-            if !owns_capture(target) {
+            let captured = owns_capture(target);
+            // Not ours and nothing held: the packet is not read.
+            if !captured && MOUSE_BUTTONS.load(Ordering::Relaxed) & HELD == 0 {
+                return false;
+            }
+            let event = os_raw_mouse_event(lparam).unwrap_or_default();
+            // The device's own word that a button was let go, also when its
+            // up message was lost or went to another window (MiniXS #671).
+            if event.released != 0 {
+                MOUSE_BUTTONS.fetch_and(!event.released, Ordering::Relaxed);
+            }
+            if !captured {
                 return false;
             }
             keep_clipped(hwnd, false);
-            if let Some((dx, dy)) = os_raw_mouse_delta(lparam) {
+            if let Some((dx, dy)) = event.delta {
                 // Relative motion
                 add_raw_motion(dx, dy);
                 if dx != 0 || dy != 0 {
@@ -3936,13 +4038,24 @@ fn mouse_down(bit: u32) {
 /// The mouse buttons a poll sees: held now, or pressed since the last poll.
 /// Reading them and taking the presses is one step, so a press the poll sees
 /// held is taken with it and can't show again after its up.
+///
+/// A button held here that the system says is not down is let go
+/// ([`stale_held_buttons`]): its up message was lost, and without this the
+/// trigger it is bound to stays pulled until the next click. A press since
+/// the last poll still shows once. The held half is changed only if nothing
+/// else changed it meanwhile, so a down message that comes between the ask
+/// and the change is never undone; the next poll asks again.
 fn polled_mouse_buttons(captured: bool) -> u32 {
     let state = MOUSE_BUTTONS.fetch_and(HELD, Ordering::Relaxed);
-    if captured {
-        (state | state >> PRESSED_SHIFT) & HELD
-    } else {
-        0
+    if !captured {
+        return 0;
     }
+    let held = state & HELD;
+    let stale = stale_held_buttons(held, os_mouse_buttons_held(held));
+    if stale != 0 {
+        let _ = MOUSE_BUTTONS.compare_exchange(held, held & !stale, Ordering::Relaxed, Ordering::Relaxed);
+    }
+    ((held & !stale) | state >> PRESSED_SHIFT) & HELD
 }
 
 /// One wheel notch (`WHEEL_DELTA`, 120) a press, and a poll with none
@@ -5082,6 +5195,75 @@ mod tests {
     }
 
     #[test]
+    fn raw_button_up_mask_handles_all_buttons_and_swapped_hands() {
+        assert_eq!(raw_button_up_mask(0x0002, false), MB_LEFT);
+        assert_eq!(raw_button_up_mask(0x0008, false), MB_RIGHT);
+        assert_eq!(raw_button_up_mask(0x0002, true), MB_RIGHT);
+        assert_eq!(raw_button_up_mask(0x0008, true), MB_LEFT);
+        assert_eq!(raw_button_up_mask(0x0020 | 0x0080 | 0x0200, false), MB_MIDDLE | MB_X1 | MB_X2);
+        // Button-down bits are never releases.
+        assert_eq!(raw_button_up_mask(0x0001 | 0x0004 | 0x0010 | 0x0040 | 0x0100, false), 0);
+    }
+
+    #[test]
+    fn only_held_buttons_the_system_says_are_up_are_stale() {
+        // Left is stuck (the system has only right down); right stays held.
+        assert_eq!(stale_held_buttons(MB_LEFT | MB_RIGHT, MB_RIGHT), MB_LEFT);
+        // A button down that we do not hold is never made a press.
+        assert_eq!(stale_held_buttons(0, MB_LEFT | MB_RIGHT), 0);
+        // Everything let go: every held one is stale.
+        assert_eq!(stale_held_buttons(MB_LEFT | MB_RIGHT, 0), MB_LEFT | MB_RIGHT);
+        // The pressed-since-the-last-poll half is not part of the answer.
+        assert_eq!(stale_held_buttons(MB_LEFT | MB_LEFT << PRESSED_SHIFT, 0), MB_LEFT);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_stuck_button_is_let_go_by_a_raw_release_a_poll_or_an_up_to_any_window() {
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+        let _guard = MOUSE_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _mock = MockOsGuard::install();
+        let _reset = CaptureStateReset::save_and_reset(false);
+        let hwnd = 0x1234usize as windows_sys::Win32::Foundation::HWND;
+        // Both ups were lost: left and right stand held.
+        MOUSE_BUTTONS.store(MB_LEFT | MB_RIGHT, Ordering::Relaxed);
+
+        // 1. A raw packet with the left button's release lets it go, though
+        //    this window does not own the capture; nothing else is read.
+        with_mock_os(|m| m.raw_mouse_released = MB_LEFT);
+        assert!(!handle_window_message(hwnd, wm::WM_INPUT, 0, 0));
+        assert_eq!(MOUSE_BUTTONS.load(Ordering::Relaxed), MB_RIGHT);
+        assert_eq!(pending_motion(), (0, 0));
+        with_mock_os(|m| m.raw_mouse_released = 0);
+
+        // 2. A poll while the system still has it down keeps it; once the
+        //    system says it is up the poll lets it go and does not show it.
+        with_mock_os(|m| m.os_mouse_held = Some(MB_RIGHT));
+        assert_eq!(polled_mouse_buttons(true), MB_RIGHT);
+        assert_eq!(MOUSE_BUTTONS.load(Ordering::Relaxed), MB_RIGHT);
+        with_mock_os(|m| m.os_mouse_held = Some(0));
+        assert_eq!(polled_mouse_buttons(true), 0);
+        assert_eq!(MOUSE_BUTTONS.load(Ordering::Relaxed), 0);
+
+        // 3. A click whose down and up both came before the poll still shows
+        //    once, though the system has the button up by then.
+        mouse_down(MB_LEFT);
+        assert_eq!(polled_mouse_buttons(true), MB_LEFT);
+        assert_eq!(polled_mouse_buttons(true), 0);
+        assert_eq!(MOUSE_BUTTONS.load(Ordering::Relaxed), 0);
+
+        // 4. An up to a window that does not own the capture lets go too.
+        assert!(set_capture(hwnd, true));
+        with_mock_os(|m| m.os_mouse_held = None);
+        MOUSE_BUTTONS.store(MB_RIGHT | MB_X2, Ordering::Relaxed);
+        let other = 0x5678usize as windows_sys::Win32::Foundation::HWND;
+        assert!(!handle_window_message(other, wm::WM_RBUTTONUP, 0, 0));
+        assert_eq!(MOUSE_BUTTONS.load(Ordering::Relaxed), MB_X2);
+        assert!(!handle_window_message(other, wm::WM_XBUTTONUP, 2 << 16, 0));
+        assert_eq!(MOUSE_BUTTONS.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
     fn one_click_is_one_press_to_the_polls_in_every_order() {
         let _guard = MOUSE_TEST_LOCK
             .lock()
@@ -5981,6 +6163,8 @@ mod tests {
                 register_result: true,
                 register_hook: None,
                 raw_mouse_delta: None,
+                raw_mouse_released: 0,
+                os_mouse_held: None,
                 ops: Vec::new(),
                 thread_cursor_counts: HashMap::new(),
             });
