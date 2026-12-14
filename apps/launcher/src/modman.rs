@@ -26,18 +26,7 @@ pub struct ModEntry {
 /// `trainer.dll` → on; `trainer.asi` → on; `trainer.dll.off` → off; anything
 /// else → not a mod.
 pub fn classify(name: &str) -> Option<(String, bool)> {
-    let lower = name.to_ascii_lowercase();
-    if lower.ends_with(".dll") || lower.ends_with(".asi") {
-        return Some((name.to_owned(), true));
-    }
-    if let Some(stem) = lower.strip_suffix(".off")
-        && (stem.ends_with(".dll") || stem.ends_with(".asi"))
-    {
-        // Keep the original case of the enabled name.
-        let enabled = &name[..name.len() - ".off".len()];
-        return Some((enabled.to_owned(), false));
-    }
-    None
+    larp_core::modqueue::classify(name)
 }
 
 /// The file name a mod takes when turned off.
@@ -45,37 +34,15 @@ pub fn disabled_name(enabled: &str) -> String {
     format!("{enabled}.off")
 }
 
-/// One directory's file names turned into mod entries (non-mods dropped).
-fn entries_of(dir: &Path, names: &[String]) -> Vec<ModEntry> {
-    names
-        .iter()
-        .filter_map(|n| {
-            classify(n).map(|(display, enabled)| ModEntry {
-                display,
-                path: dir.join(n),
-                enabled,
-            })
-        })
-        .collect()
-}
-
 /// Merge several folders' listings into one view, deduplicated by the enabled
 /// name (case-insensitively), sorted by name. `folders` is `(dir,
 /// file-names-in-it)`. A copy that is on wins over one turned off (it is the
 /// one that loads), then the first folder (the order the runtime loads them).
 pub fn collect(folders: &[(PathBuf, Vec<String>)]) -> Vec<ModEntry> {
-    let mut out: Vec<ModEntry> = Vec::new();
-    for (dir, names) in folders {
-        for e in entries_of(dir, names) {
-            match out.iter_mut().find(|k| k.display.eq_ignore_ascii_case(&e.display)) {
-                None => out.push(e),
-                Some(k) if !k.enabled && e.enabled => *k = e,
-                Some(_) => {}
-            }
-        }
-    }
-    out.sort_by_key(|e| e.display.to_ascii_lowercase());
-    out
+    larp_core::modqueue::collect(folders)
+        .into_iter()
+        .map(|f| ModEntry { display: f.display, path: f.path, enabled: f.enabled })
+        .collect()
 }
 
 /// The mods folders, in the order the runtime loads them: beside the Larp

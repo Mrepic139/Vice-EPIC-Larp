@@ -209,6 +209,28 @@ impl App {
         self.trial.state = start.state;
         self.trial.blocked = start.blocked;
         self.trial.notes = start.notes;
+        self.trial_queue();
+    }
+
+    /// The mod changes asked for in the game (F9, Mods), made now that it
+    /// is not running: at the launcher's start and when a run ends. They
+    /// wait while a mod hunt has the mods folder or the trial notes cannot
+    /// be used.
+    pub(super) fn trial_queue(&mut self) {
+        if self.trial.preview || self.trial.blocked.is_some() || self.hunt_going() || self.game.phase().busy() {
+            return;
+        }
+        let did = crate::modqueue::apply(&self.paths.root, &mut self.trial.state);
+        if did.trial_changed
+            && let Err(e) = trial::save(&self.trial_file(), &self.trial.state)
+        {
+            self.trial.notes.push(format!("The trial notes ({}) could not be written ({e}).", trial::FILE));
+        }
+        if did.mods_changed || did.trial_changed {
+            self.trial.version += 1;
+            self.refresh_mods();
+        }
+        self.trial.notes.extend(did.notes);
     }
 
     /// A normal run ended: a crash with a mod on trial on turns the newest
