@@ -1,6 +1,7 @@
 //! The updater against real zips, written here into temporary folders:
 //! stored and deflated files, packages good and bad, swaps that fail half
-//! way, and starts after a cut-short update.
+//! way, and starts after a cut-short update. The repair's tests
+//! (`repair/tests.rs`) write their folders and zips with the same helpers.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -101,16 +102,20 @@ fn zip_bytes(items: &[Item], comment: &[u8]) -> Vec<u8> {
     out
 }
 
-const COMMIT: &str = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
-const TIME: u64 = 1_765_400_000;
+pub(super) const COMMIT: &str = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+pub(super) const TIME: u64 = 1_765_400_000;
 
-fn build_txt(commit: &str, time: u64) -> String {
+pub(super) fn build_txt(commit: &str, time: u64) -> String {
     format!("product=ViceLarp\nversion=2.0.0-amd\ncommit={commit}\ntime={time}\n")
 }
 
 /// A package's files plus its `build.txt` and `manifest.sha256` as CI
 /// writes them (the manifest lists `build.txt`, not itself).
-fn package_files(files: &[(&str, &[u8])], commit: &str, time: u64) -> Vec<(String, Vec<u8>)> {
+pub(super) fn package_files(
+    files: &[(&str, &[u8])],
+    commit: &str,
+    time: u64,
+) -> Vec<(String, Vec<u8>)> {
     let mut all: Vec<(String, Vec<u8>)> = files
         .iter()
         .map(|(n, d)| ((*n).to_owned(), d.to_vec()))
@@ -127,7 +132,7 @@ fn package_files(files: &[(&str, &[u8])], commit: &str, time: u64) -> Vec<(Strin
 
 /// Writes `files` as a zip at `path`, under `prefix` (`""` or `"Larp/"`),
 /// every other file deflated.
-fn write_zip(path: &Path, files: &[(String, Vec<u8>)], prefix: &str) {
+pub(super) fn write_zip(path: &Path, files: &[(String, Vec<u8>)], prefix: &str) {
     let items: Vec<Item> = files
         .iter()
         .enumerate()
@@ -147,25 +152,25 @@ fn write_zip(path: &Path, files: &[(String, Vec<u8>)], prefix: &str) {
 }
 
 /// A folder of its own under the system's temporary folder.
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("larp-update-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-fn put(root: &Path, rel: &str, data: &[u8]) {
+pub(super) fn put(root: &Path, rel: &str, data: &[u8]) {
     let path = under(root, rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, data).unwrap();
 }
 
-fn get(root: &Path, rel: &str) -> Option<Vec<u8>> {
+pub(super) fn get(root: &Path, rel: &str) -> Option<Vec<u8>> {
     std::fs::read(under(root, rel)).ok()
 }
 
 /// Every file and folder under `root`, with each file's bytes.
-fn tree(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
+pub(super) fn tree(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
     let mut out = BTreeMap::new();
     let mut stack = vec![root.to_owned()];
     while let Some(dir) = stack.pop() {
