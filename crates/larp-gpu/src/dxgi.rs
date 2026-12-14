@@ -299,7 +299,9 @@ extern "system" fn modes(
         return E_INVALIDARG;
     };
     let (width, height) = larp_core::NATIVE_OUTPUT.get().copied().unwrap_or((3840, 2160));
-    let modes = display_modes(width, height, larp_core::pacing::asked_rate(), host_refresh());
+    // The cap the frame clock runs by: the variable, else the settings' `frame_rate` as read
+    // at the start (a cap changed in the menu later does not list the modes again).
+    let modes = display_modes(width, height, crate::frame::asked_rate(), host_refresh());
     if out.is_null() {
         *count = modes.len() as u32;
         return S_OK;

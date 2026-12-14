@@ -1124,12 +1124,17 @@ mod tests {
             let before = s.clone();
             apply.set(&mut s);
             assert!(apply.is_set(&s), "{apply:?}");
-            // Only its own setting changed, and the start's variable follows it.
+            // Only its own setting changed, and the start follows it: by its
+            // variable, or for a row shared with F10 by the pick written into
+            // the F10 menu's file.
             let env = s.environment(&config::Layout {
                 root: "L".into(),
                 larp_exe: "L/bin/larp.exe".into(),
             });
-            assert!(env.iter().any(|(k, _)| k == apply.var()), "{apply:?}");
+            assert!(
+                env.iter().any(|(k, _)| k == apply.var()) || crate::f10rows::pick_for_var(&s, apply.var()).is_some(),
+                "{apply:?}"
+            );
             assert_eq!(
                 Settings::parse(&s.to_ini()),
                 s,

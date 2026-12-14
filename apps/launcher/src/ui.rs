@@ -6,6 +6,7 @@
 
 mod anim;
 mod autopilot;
+mod fgrow;
 mod firstrun;
 mod language;
 mod modlib;
@@ -200,6 +201,8 @@ pub struct App {
     timeline: timeline::TimelineView,
     /// "Hold my frame rate" on the Graphics page (`holdrow`).
     hold: crate::holdswitch::Switch,
+    /// The graphics rows as the next start takes them (`crate::f10rows`).
+    f10_seen: crate::f10rows::Seen,
     game_text: crate::gametext::GameText,
     /// The Tools page's Windows check (`crate::pccheck`).
     pc_check: crate::pccheck::Reader,
@@ -278,6 +281,9 @@ impl App {
         {
             settings.game_dir = dir;
         }
+        // What F10 changed of the shared graphics rows since the launcher
+        // last saw them (a run started without it, a hand in the file).
+        crate::f10rows::read_back_file(&mut settings, &paths);
         let (card, refresh_hz) = gpu::detect();
         let ctx = cc.egui_ctx.clone();
         let wake: Wake = Arc::new(move || ctx.request_repaint());
@@ -370,6 +376,7 @@ impl App {
             savefind: crate::savefind::Finder::default(),
             timeline: timeline::TimelineView::default(),
             hold: Default::default(),
+            f10_seen: Default::default(),
             game_text: Default::default(),
             pc_check: Default::default(),
             font_samples: Default::default(),
@@ -981,15 +988,31 @@ impl App {
         self.fsr_probe.stop();
         // Read now, as larp.exe takes them at its start: what the F10 menu
         // changes during the run counts for the next one.
-        self.run_switches = Some(runs::switches_at_start(&self.settings, &self.paths, |k| {
-            std::env::var(k).ok()
-        }));
+        let mut switches = runs::switches_at_start(&self.settings, &self.paths, |k| std::env::var(k).ok());
+        // What of the multiplier asked for runs on this card, kept with the run.
+        runs::with_fg_runs(&mut switches, self.card.as_ref().map(|c| c.vendor));
+        self.run_switches = Some(switches);
+        // The graphics rows go into the F10 menu's file, where F10 changes
+        // them during the run; as variables (fixed for the run) only where
+        // the file could not be written.
+        let mut settings = self.settings.clone();
+        let rows = crate::f10rows::write_at_start(&self.settings, &self.paths);
+        match &rows {
+            Ok(_) => self.settings.f10_synced = crate::f10rows::synced_of(&self.settings),
+            Err(_) => settings.live_as_env = true,
+        }
         run::start(
             Arc::clone(&self.game),
             self.paths.clone(),
-            self.settings.clone(),
+            settings,
             self.wake.clone(),
         );
+        self.game.push(match rows {
+            Ok(done) => format!("[launcher] {done}"),
+            Err(why) => format!(
+                "[launcher] graphics rows passed as variables for this start, so their F10 rows are fixed until the next one: {why}"
+            ),
+        });
         self.run_kind = RunKind::Normal;
         self.run_open = true;
         if let Some(test) = test {
@@ -1083,6 +1106,10 @@ impl App {
             // The run's frame times as larp last logged them (its average,
             // 99th percentile and 1% low), kept for the Play page, and kept
             // whole with the switches it started with for the Runs page.
+            // The F10 menu may have changed what the next start takes: its
+            // changes to the shared rows become the launcher's.
+            self.f10_seen.forget();
+            crate::f10rows::read_back_file(&mut self.settings, &self.paths);
             let figures = self.game.report();
             let switches = self.run_switches.take().unwrap_or_default();
             let autopilot_switches = switches.clone();
@@ -1706,6 +1733,7 @@ impl App {
             .filter(|_| phase.busy() && self.run_kind == RunKind::Hunt);
         let test_hint = self.test_hint(&phase);
         let away = self.away_line();
+        let pace = self.pace_words();
         let detail = match &phase {
             _ if self.close_blocked && phase.busy() => {
                 "The launcher stays open while the game runs: stop the game, or close it in game, first.".into()
@@ -1727,7 +1755,7 @@ impl App {
                 "{}  ·  {}  ·  {}",
                 short_console(&self.settings.console),
                 short_controls(&self.settings.controls),
-                frame_rate_words(&self.settings.frame_rate)
+                pace
             ),
         };
 

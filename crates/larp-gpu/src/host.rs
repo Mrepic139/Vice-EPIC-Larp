@@ -16458,6 +16458,8 @@ impl Meter {
     fn intervals_line(&mut self) {
         // What the whole run's line says frame generation puts on screen.
         larp_core::frametimes::shown_per_frame(crate::overlay::perf::generation().0);
+        // And what it counted on screen (none under Streamline's, whose frames are its own).
+        larp_core::frametimes::shown_total((!crate::slfg::live()).then(crate::overlay::perf::shown));
         let mut times = std::mem::take(&mut self.intervals);
         if times.len() >= 2 {
             let mut steps: Vec<u32> = times.windows(2).map(|w| w[0].abs_diff(w[1])).collect();

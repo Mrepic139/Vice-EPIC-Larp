@@ -716,6 +716,8 @@ impl App {
     /// the card and its settings listed beside it; while the drives are
     /// swept or a move copies, how far it is.
     fn hero(&mut self, ui: &mut egui::Ui) {
+        let pace = self.pace_words();
+        let frame_gen = self.fg_spec();
         let (title, sub) = if let (Some(pct), Some(m)) = (self.moving_percent(), &self.moving) {
             (
                 "Bringing your things over",
@@ -731,7 +733,7 @@ impl App {
                     "{}  ·  {}  ·  {}",
                     super::short_console(&self.settings.console),
                     super::short_controls(&self.settings.controls),
-                    super::frame_rate_words(&self.settings.frame_rate)
+                    pace
                 ),
             )
         } else if !self.game_ok() {
@@ -760,13 +762,7 @@ impl App {
             spec.push(("Display", format!("{hz} Hz")));
         }
         spec.push(("Upscaler", upscaler));
-        spec.push((
-            "Frame gen",
-            match self.settings.frame_generation.as_str() {
-                "" => "From F10".to_owned(),
-                g => config::label(config::FRAME_GENERATIONS, g),
-            },
-        ));
+        spec.push(("Frame gen", frame_gen));
 
         anim::entering(ui, |ui, _| {
             let width = ui.available_width();
@@ -1100,7 +1096,7 @@ impl App {
         header(
             ui,
             "Graphics",
-            "\"F10 menu decides\" keeps what you set in game; anything else wins over it at every start.",
+            "The frame-rate cap, upscaler, render size and frame generation start with what you pick here, and F10 can change them while you play: what you change there shows here afterwards. Rows marked \"needs a restart\" apply at the next start.",
         );
 
         self.potato_card(ui);
@@ -1124,7 +1120,7 @@ impl App {
             setting(
                 ui,
                 "Resolution",
-                "The output size; the upscaler renders below it.",
+                "The output size; the upscaler renders below it. Needs a restart.",
                 |ui| {
                     combo(
                         ui,
@@ -1139,7 +1135,7 @@ impl App {
             setting(
                 ui,
                 "HDR10",
-                "When Windows HDR is on for this display.",
+                "When Windows HDR is on for this display. Needs a restart.",
                 |ui| {
                     toggle(ui, &mut self.settings.hdr);
                 },
@@ -1148,7 +1144,7 @@ impl App {
             setting(
                 ui,
                 "No tearing",
-                "Turn on if you see a tear band; leave off for VRR (FreeSync, G-Sync).",
+                "Turn on if you see a tear band; leave off for VRR (FreeSync, G-Sync). Needs a restart.",
                 |ui| {
                     toggle(ui, &mut self.settings.no_tearing);
                 },
@@ -1203,7 +1199,7 @@ impl App {
             setting(
                 ui,
                 "Even frame pacing",
-                "Steadier frame times with frame generation, for a little latency.",
+                "Steadier frame times with frame generation, for a little latency. Needs a restart.",
                 |ui| {
                     toggle(ui, &mut self.settings.even_pacing);
                 },
@@ -1295,6 +1291,9 @@ impl App {
                     );
                 },
             );
+            // What really runs of the multiplier asked for, by the card and
+            // the generator, with F10's values where a row is left to it.
+            self.fg_truth_rows(ui);
             divider(ui);
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Ultra+").font(semibold(14.0)).color(TEXT));
@@ -1331,23 +1330,6 @@ impl App {
                     WARN,
                     "Frame generation needs DLSS, FSR or DittoSR upscaling.",
                 );
-            }
-            if more_than_fsr_makes(
-                &self.settings.frame_generation,
-                &self.settings.frame_generator,
-                &self.settings.upscaler,
-            ) {
-                ui.add_space(6.0);
-                // (Left automatic here, F10's own choice goes, which may be MVFG.)
-                let text = if self.settings.frame_generator.is_empty() {
-                    "Left automatic here and in F10, FSR and DittoSR make one picture between two of \
-                     the game's (2x), so this runs at 2x. For 3x to 6x pick MVFG as the frame \
-                     generator: it runs on any card."
-                } else {
-                    "FSR and DittoSR make one picture between two of the game's (2x), so this runs at \
-                     2x. For 3x to 6x pick MVFG as the frame generator: it runs on any card."
-                };
-                callout(ui, Icon::Info, ACCENT, text);
             }
         });
 
@@ -2252,22 +2234,9 @@ fn ran_line(ran: Option<&str>, generation: Option<&str>, fsr_pick: &str, upscale
     })
 }
 
-/// Under the frame generation rows: FSR and DittoSR make one picture between
-/// two of the title's (2x); asked for more with them, the layer runs 2x.
-fn more_than_fsr_makes(frame_generation: &str, frame_generator: &str, upscaler: &str) -> bool {
-    let generated = matches!(frame_generation, "3x" | "4x" | "5x" | "6x");
-    let one_frame = match frame_generator {
-        "fsr" | "ditto" => true,
-        // Automatic picks FSR on AMD's upscaler and DittoSR's own on DittoSR.
-        "" => matches!(upscaler, "fsr" | "dittosr"),
-        _ => false,
-    };
-    generated && one_frame
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{RanLine, more_than_fsr_makes, ran_line};
+    use super::{RanLine, ran_line};
 
     #[test]
     fn the_last_run_line_says_what_the_version_means_on_this_card() {
@@ -2295,18 +2264,5 @@ mod tests {
         assert!(matches!(ran_line(None, Some("RDNA 2"), "", "fsr"), Some(RanLine::Note(t)) if t.contains("INT8")));
         assert_eq!(ran_line(None, Some("RDNA 4"), "", "dlss"), None);
         assert_eq!(ran_line(None, None, "", "fsr"), None);
-    }
-
-    #[test]
-    fn more_than_two_x_with_fsr_or_dittosr_is_pointed_at_mvfg() {
-        assert!(more_than_fsr_makes("3x", "fsr", ""));
-        assert!(more_than_fsr_makes("6x", "ditto", "dittosr"));
-        assert!(more_than_fsr_makes("4x", "", "fsr"));
-        assert!(!more_than_fsr_makes("2x", "fsr", "fsr"));
-        assert!(!more_than_fsr_makes("4x", "mvfg", "fsr"));
-        assert!(!more_than_fsr_makes("4x", "dlss", "dlss"));
-        assert!(!more_than_fsr_makes("4x", "", "dlss"));
-        assert!(!more_than_fsr_makes("", "fsr", "fsr"));
-        assert!(!more_than_fsr_makes("off", "fsr", "fsr"));
     }
 }

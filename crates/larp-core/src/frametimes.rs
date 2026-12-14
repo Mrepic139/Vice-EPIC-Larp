@@ -250,6 +250,16 @@ static FIRST: OnceLock<Instant> = OnceLock::new();
 static NEXT_LINE_NS: AtomicU64 = AtomicU64::new(0);
 /// Frames on screen for each of the title's, as the layer last said.
 static SHOWN: AtomicU32 = AtomicU32::new(0);
+/// Frames on screen since the start, as the layer last counted them
+/// ([`NOT_COUNTED`]: it cannot), and that count when the first frame past
+/// [`WARM`] was taken.
+static SHOWN_TOTAL: AtomicU64 = AtomicU64::new(NOT_COUNTED);
+static SHOWN_AT_WARM: AtomicU64 = AtomicU64::new(NOT_COUNTED);
+const NOT_COUNTED: u64 = u64::MAX;
+/// When [`SHOWN_AT_WARM`] was taken.
+static SHOWN_SINCE: OnceLock<Instant> = OnceLock::new();
+/// Milliseconds from [`SHOWN_SINCE`] to the latest count.
+static SHOWN_SPAN: AtomicU64 = AtomicU64::new(0);
 /// Pipelines the driver compiled since the start, as the layer last said.
 static COMPILED: AtomicU64 = AtomicU64::new(0);
 /// The card's busy share, by the layer's card clock, over the seconds counted
@@ -307,6 +317,43 @@ pub fn shown_per_frame(n: u32) {
     SHOWN.store(n, Relaxed);
 }
 
+/// The layer has counted `total` frames on screen since the start (the
+/// title's and the generated ones); none where it cannot count them. The
+/// first count is where the run's measured rate starts from.
+pub fn shown_total(total: Option<u64>) {
+    let total = total.unwrap_or(NOT_COUNTED);
+    SHOWN_TOTAL.store(total, Relaxed);
+    // Past the warm-up only, as the frame times: not the loading.
+    let warm = FIRST.get().is_some_and(|first| counted(*first, Instant::now()).is_some());
+    if warm && total != NOT_COUNTED && SHOWN_AT_WARM.compare_exchange(NOT_COUNTED, total, Relaxed, Relaxed).is_ok() {
+        let _ = SHOWN_SINCE.set(Instant::now());
+    }
+    if let Some(since) = SHOWN_SINCE.get() {
+        SHOWN_SPAN.store(u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX), Relaxed);
+    }
+}
+
+/// The frames a second counted on screen: `now - start` frames over the
+/// `secs` between the two counts; none
+/// where either count is missing, went backwards or covers under a second.
+fn measured_fps(start: u64, now: u64, secs: f64) -> Option<f64> {
+    if start == NOT_COUNTED || now == NOT_COUNTED || now < start || secs.is_nan() || secs < 1.0 {
+        return None;
+    }
+    Some((now - start) as f64 / secs)
+}
+
+/// `line` with the rate counted on screen, when frame generation shows more
+/// than the title's frames and the layer counted them. The line's
+/// "about ... on screen" before it is average x multiplier, kept for
+/// readers that know only that.
+fn with_measured(mut line: String, shown: u32, measured: Option<f64>) -> String {
+    if let Some(fps) = measured.filter(|_| shown > 1) {
+        let _ = write!(line, "; measured on screen {fps:.1} fps");
+    }
+    line
+}
+
 /// Frames on screen for each of the title's, as the layer last said (0 or 1:
 /// no frame generation).
 pub(crate) fn shown() -> u32 {
@@ -347,7 +394,13 @@ fn card_busy() -> Option<(f64, f64)> {
 /// The run's line, once enough frames are counted.
 pub fn line() -> Option<String> {
     RUN.summary().map(|s| {
-        let line = with_card(with_compiled(s.line(SHOWN.load(Relaxed)), COMPILED.load(Relaxed)), card_busy());
+        let shown = SHOWN.load(Relaxed);
+        // Counted from the first interval line after the warm-up, so over a little less than
+        // the summary's seconds: the time since then is what it is divided by.
+        let measured = SHOWN_SPAN.load(Relaxed);
+        let measured = measured_fps(SHOWN_AT_WARM.load(Relaxed), SHOWN_TOTAL.load(Relaxed), measured as f64 / 1000.0);
+        let line = with_measured(s.line(shown), shown, measured);
+        let line = with_card(with_compiled(line, COMPILED.load(Relaxed)), card_busy());
         with_hold(line, crate::hold::report())
     })
 }
@@ -643,6 +696,17 @@ mod tests {
         // reads it too); one that compiled none says nothing.
         assert!(with_compiled(s.line(0), 3412).ends_with("of 100 ms or more 1; pipelines compiled during the run 3412"));
         assert_eq!(with_compiled(s.line(0), 0), s.line(0));
+        // The counted rate comes after the estimate an older reader takes, never in its place.
+        let both = with_measured(s.line(2), 2, Some(118.44));
+        assert!(both.ends_with("; frame generation shows 2 for each: about 251 fps on screen; measured on screen 118.4 fps"));
+        assert_eq!(with_measured(s.line(1), 1, Some(60.0)), s.line(1));
+        assert_eq!(with_measured(s.line(2), 2, None), s.line(2));
+        assert_eq!(measured_fps(1000, 13000, 100.0), Some(120.0));
+        assert_eq!(measured_fps(NOT_COUNTED, 13000, 100.0), None);
+        assert_eq!(measured_fps(1000, NOT_COUNTED, 100.0), None);
+        assert_eq!(measured_fps(1000, 900, 100.0), None);
+        assert_eq!(measured_fps(0, 900, 0.5), None);
+        assert_eq!(measured_fps(0, 900, f64::NAN), None);
         assert!(with_card(s.line(0), Some((87.4, 64.2))).ends_with("; card busy 87% on average, at its limit in 64% of seconds"));
         assert_eq!(with_card(s.line(0), None), s.line(0));
         // The frame-rate hold's steps last, only in a run it was on in.
