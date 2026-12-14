@@ -11,6 +11,7 @@ mod language;
 mod modlib;
 mod discordcard;
 mod holdrow;
+mod hunt;
 mod pages;
 mod phonemap;
 mod potato;
@@ -81,6 +82,17 @@ struct Toast {
 }
 
 const TOAST_SECS: f64 = 3.2;
+
+/// What the latest start was: a normal Play, safe mode, or a round of the
+/// mod hunt. Neither of the last two keeps anything of its run (play time,
+/// figures, Autopilot), so `launcher.ini` reads the same after it.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum RunKind {
+    #[default]
+    Normal,
+    Safe,
+    Hunt,
+}
 
 /// How big the cache folder is, counted on a thread of its own.
 #[derive(Clone, Copy, Default)]
@@ -163,6 +175,10 @@ pub struct App {
     /// The switches the running game started with, kept with its figures
     /// when it ends.
     run_switches: Option<Vec<(String, String)>>,
+    /// What the latest start was, and whether its end is still to be
+    /// followed (`follow_phase`).
+    run_kind: RunKind,
+    run_open: bool,
     /// The kept run the Runs page compares the latest with, by its place
     /// (none: the one before the latest).
     compare_with: Option<usize>,
@@ -205,6 +221,8 @@ pub struct App {
     whatsnew: whatsnew::WhatsNewView,
     /// The Updates card and the updater's threads (`updates`).
     updates: updates::UpdatesView,
+    /// The mod hunt (`hunt`): finding the mod that crashes the game.
+    hunt: hunt::HuntView,
 }
 
 struct Moving {
@@ -335,6 +353,8 @@ impl App {
             modlib: modlib::ModLib::default(),
             moving: None,
             run_switches: None,
+            run_kind: RunKind::Normal,
+            run_open: false,
             compare_with: None,
             card_times: Arc::new(Mutex::new(None)),
             card_times_busy: Arc::new(AtomicBool::new(false)),
@@ -356,6 +376,7 @@ impl App {
             autopilot: autopilot::AutopilotView::default(),
             whatsnew: whatsnew::WhatsNewView::default(),
             updates: updates::UpdatesView::default(),
+            hunt: hunt::HuntView::default(),
         };
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),
@@ -368,6 +389,14 @@ impl App {
                 *p = phase.clone();
             }
             app.last_phase = phase;
+        }
+        #[cfg(feature = "preview")]
+        if let Some(phase) = preview::safe() {
+            if let Ok(mut p) = app.game.phase.lock() {
+                *p = phase.clone();
+            }
+            app.last_phase = phase;
+            app.run_kind = RunKind::Safe;
         }
         if let Some((src, first)) = moved {
             app.start_moving(&cc.egui_ctx, src, first);
@@ -388,6 +417,8 @@ impl App {
         app.count_cache();
         // Older copies of the cache Autopilot was deleting when it closed.
         app.autopilot_at_start();
+        // A mod hunt going, and the mods of a round cut short put back.
+        app.hunt_at_start();
         app.read_card_times();
         // The mod library's copy, asked for again when it is a day old.
         app.modlib_at_start();
@@ -890,7 +921,40 @@ impl App {
             self.settings.clone(),
             self.wake.clone(),
         );
+        self.run_kind = RunKind::Normal;
+        self.run_open = true;
         self.toast(ctx, Icon::Play, GOOD, "Starting the game");
+    }
+
+    /// Whether a start past Play's gate (safe mode, a round of the mod hunt)
+    /// can go now; if not, says why.
+    fn can_start_now(&mut self, ctx: &egui::Context) -> bool {
+        !(self.still_moving(ctx)
+            || self.update_holds_play(ctx)
+            || self.import_holds_play(ctx)
+            || self.prep_holds_start(ctx)
+            || !self.ready()
+            || self.game.phase().busy())
+    }
+
+    /// Starts the game in safe mode, for this one start (`run::Mode::Safe`):
+    /// nothing of the settings changes, so the next Play is a normal one.
+    fn launch_safe(&mut self, ctx: &egui::Context) {
+        if !self.can_start_now(ctx) {
+            return;
+        }
+        self.run_switches = None;
+        run::start_as(
+            Arc::clone(&self.game),
+            self.paths.clone(),
+            self.settings.clone(),
+            run::Mode::Safe,
+            self.wake.clone(),
+        );
+        self.run_kind = RunKind::Safe;
+        self.run_open = true;
+        self.go(Page::Play, ctx);
+        self.toast(ctx, Icon::Play, GOOD, "Starting in safe mode: every mod off, plain graphics, this start only");
     }
 
     fn go(&mut self, page: Page, ctx: &egui::Context) {
@@ -923,7 +987,15 @@ impl App {
         if !phase.busy() {
             self.close_blocked = false;
         }
-        if was_running && !running {
+        // Safe mode and the mod hunt's rounds keep nothing of their run: the
+        // window comes back, and their own end below says what happened.
+        if was_running && !running && self.run_kind != RunKind::Normal {
+            self.started_at = None;
+            self.run_switches = None;
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            self.count_cache();
+        } else if was_running && !running {
             let mut played = 0;
             if let Some(since) = self.started_at.take() {
                 played = since.elapsed().as_secs();
@@ -961,6 +1033,7 @@ impl App {
             let timed = std::mem::take(&mut self.settings.card_times);
             self.read_card_times();
             self.autopilot_after_run(ctx, &phase, played, figures.is_some(), &autopilot_switches);
+            self.hunt_offer_after(&phase);
             match &phase {
                 Phase::Ended { code: Some(0), .. } if timed => self.toast(
                     ctx,
@@ -987,11 +1060,40 @@ impl App {
         if matches!(phase, Phase::Failed(_)) && !matches!(self.last_phase, Phase::Failed(_)) {
             self.toast(ctx, Icon::Cross, BAD, "The game could not start");
         }
+        // A start's end, once, whether it ran or not (it may fail, or be
+        // called off, before the game is up).
+        if self.run_open && !phase.busy() {
+            self.run_open = false;
+            match self.run_kind {
+                RunKind::Normal => {}
+                RunKind::Safe => self.safe_run_ended(ctx, &phase),
+                RunKind::Hunt => self.hunt_round_ended(ctx, &phase),
+            }
+        }
         if running {
             // The play time on the status line.
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
         self.last_phase = phase;
+    }
+
+    /// Safe mode's run is over: what it showed, and that the next Play is a
+    /// normal one again (nothing changed: there is nothing to put back).
+    fn safe_run_ended(&mut self, ctx: &egui::Context, phase: &Phase) {
+        match phase {
+            Phase::Ended { code: Some(0), .. } => {
+                self.toast(ctx, Icon::Check, GOOD, "Safe mode ended. The next Play starts with your own mods and settings.");
+            }
+            Phase::Ended { .. } if self.game.stopped() => {
+                self.toast(ctx, Icon::Check, GOOD, "Safe mode ended. The next Play starts with your own mods and settings.");
+            }
+            Phase::Ended { .. } => {
+                self.show_output = true;
+                self.toast(ctx, Icon::Warn, WARN, "The game ended with an error with every mod off: not a mod's doing");
+            }
+            // Called off, or did not start: said already.
+            _ => {}
+        }
     }
 
     fn follow_tool(&mut self, ctx: &egui::Context) {
@@ -1245,6 +1347,8 @@ impl eframe::App for App {
 /// The heights of the bars at the top and the foot.
 const TOP_BAR: f32 = 56.0;
 const PLAY_BAR: f32 = 84.0;
+/// The room the Safe mode button takes beside Play.
+const SAFE_BUTTON_W: f32 = 132.0;
 /// The widest the pages' column grows, and the least room beside it.
 const COLUMN: f32 = 1060.0;
 const SIDE: f32 = 32.0;
@@ -1484,6 +1588,9 @@ impl App {
             // Idle: whether there is a game to start is the state.
             (_, "Idle", _) if self.ready() => (GOOD, "Ready", String::new()),
             (_, "Idle", _) => (WARN, "Not ready", String::new()),
+            // Safe mode and the mod hunt say so while their start runs.
+            (colour, _, status) if phase.busy() && self.run_kind == RunKind::Safe => (colour, "Safe mode", status),
+            (colour, _, status) if phase.busy() && self.run_kind == RunKind::Hunt => (colour, "Mod hunt", status),
             other => other,
         };
         let launch = match &phase {
@@ -1497,12 +1604,22 @@ impl App {
             // The play time on the status line.
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
+        let hunt_words = self
+            .hunt_round_words()
+            .filter(|_| phase.busy() && self.run_kind == RunKind::Hunt);
         let detail = match &phase {
             _ if self.close_blocked && phase.busy() => {
                 "The launcher stays open while the game runs: stop the game, or close it in game, first.".into()
             }
+            _ if phase.busy() && self.run_kind == RunKind::Safe => {
+                "This start only: every mod off, plain graphics, 60 fps cap. Nothing is saved.".into()
+            }
+            _ if hunt_words.is_some() => hunt_words.unwrap_or_default(),
             Phase::Ended { zip: Some(zip), .. } => format!("Logs zipped: {}", zip.display()),
             Phase::Failed(e) => e.clone(),
+            Phase::Ended { .. } if self.run_kind == RunKind::Safe => {
+                "That was safe mode: the next Play is a normal one, with your mods and settings.".into()
+            }
             _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),
             _ if !self.paths.larp_exe.is_file() => "bin\\larp.exe is missing next to ViceLarp.exe.".into(),
             _ => format!(
@@ -1513,10 +1630,15 @@ impl App {
             ),
         };
 
+        // Safe mode, beside Play on the Play page: secondary, and only while
+        // a start is possible.
+        let safe_button = self.page == Page::Play && matches!(launch, Launch::Ready | Launch::Stopped);
+        let mut start_safe = false;
         ui.horizontal_centered(|ui| {
             // Clear of the play button; a long reason (a path) is cut to one
             // line here and shown whole on hover.
-            let text_w = (ui.available_width() - 208.0 - 40.0).max(160.0);
+            let beside = if safe_button { SAFE_BUTTON_W } else { 0.0 };
+            let text_w = (ui.available_width() - 208.0 - 40.0 - beside).max(160.0);
             ui.allocate_ui_with_layout(
                 vec2(text_w, 42.0),
                 egui::Layout::top_down(egui::Align::Min),
@@ -1606,6 +1728,14 @@ impl App {
                         self.start_game(&ctx);
                     }
                 }
+                if safe_button {
+                    ui.add_space(4.0);
+                    start_safe = widgets::button(ui, Some(Icon::Shield), "Safe mode", false, true)
+                        .on_hover_text(
+                            "Start once with every mod off and plain graphics (no frame generation, no upscaler, 60 fps, no HDR). Nothing is saved: the next Play is a normal one.",
+                        )
+                        .clicked();
+                }
                 if let Phase::Ended { zip: Some(zip), .. } = &phase {
                     ui.add_space(4.0);
                     if widgets::button(ui, Some(Icon::Folder), "Open logs", false, true).clicked() {
@@ -1614,6 +1744,9 @@ impl App {
                 }
             });
         });
+        if start_safe {
+            self.launch_safe(&ctx);
+        }
     }
 
     /// The notes at the bottom right: each slides in, stays a while and
@@ -1892,7 +2025,9 @@ pub fn icon() -> egui::IconData {
 /// every frame drawn, to count them and see what each one cost. `LARPCITY_PREVIEW_PAGE` opens a page
 /// (mods, runs, graphics, controls, tools, about), and
 /// `LARPCITY_PREVIEW_MODLIB` is a mod library cache to show in place of
-/// `modlib.tsv` (the preview never asks GitHub).
+/// `modlib.tsv` (the preview never asks GitHub). `LARPCITY_PREVIEW_SAFE`
+/// shows a safe-mode start (`safe`), and `LARPCITY_PREVIEW_HUNT` the mod
+/// hunt in one of its states (`hunt::preview`).
 #[cfg(feature = "preview")]
 mod preview {
     use std::sync::OnceLock;
@@ -1929,5 +2064,29 @@ mod preview {
                 _ => return None,
             },
         )
+    }
+
+    /// `LARPCITY_PREVIEW_SAFE`: a safe-mode start, `running`, `ended` (a
+    /// clean end) or `error`.
+    pub fn safe() -> Option<Phase> {
+        Some(match std::env::var("LARPCITY_PREVIEW_SAFE").ok()?.as_str() {
+            "running" => Phase::Running {
+                pid: 4242,
+                since: Instant::now()
+                    .checked_sub(Duration::from_secs(95))
+                    .unwrap_or_else(Instant::now),
+            },
+            "ended" => Phase::Ended {
+                code: Some(0),
+                zip: None,
+                after: Duration::from_secs(600),
+            },
+            "error" => Phase::Ended {
+                code: Some(-1_073_741_819),
+                zip: None,
+                after: Duration::from_secs(41),
+            },
+            _ => return None,
+        })
     }
 }

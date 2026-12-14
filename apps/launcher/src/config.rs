@@ -894,6 +894,45 @@ impl Settings {
         env
     }
 
+    /// The settings a start in safe mode uses, for that one start (nothing of
+    /// them is kept). As the player has them: where the game is and how he
+    /// plays (console, controls, language, the intro), the compiler threads
+    /// (Autopilot may have lowered them against a compiler crash) and the
+    /// save backups. Every mod out: the Mod Menu switch off, the runtime's
+    /// own plain game (`LARP_GG=off`, `LARP_NO_MODS=1`). Everything else at
+    /// the launcher's default: the graphics, no "More variables" lines, no
+    /// diagnostic run, the power plan left alone.
+    pub fn safe_mode(&self) -> Settings {
+        Settings {
+            game_dir: self.game_dir.clone(),
+            console: self.console.clone(),
+            controls: self.controls.clone(),
+            direct_mouse: self.direct_mouse,
+            keyboard_driving: self.keyboard_driving,
+            vehicle_auto_center: self.vehicle_auto_center,
+            adaptive_triggers: self.adaptive_triggers,
+            language: self.language.clone(),
+            skip_intro: self.skip_intro,
+            compile_threads: self.compile_threads.clone(),
+            backup_saves: self.backup_saves,
+            minimize_while_playing: self.minimize_while_playing,
+            mod_menu: false,
+            ..Settings::default()
+        }
+    }
+
+    /// `larp.exe`'s environment for a start in safe mode: that of
+    /// [`Self::safe_mode`], with [`SAFE_VALUES`] where the launcher's
+    /// defaults pass nothing and the F10 menu's saved values would count.
+    pub fn safe_environment(&self, layout: &Layout) -> Vec<(String, String)> {
+        let mut env = self.safe_mode().environment(layout);
+        for (k, v) in SAFE_VALUES {
+            env.retain(|(name, _)| name != k);
+            env.push(((*k).to_owned(), (*v).to_owned()));
+        }
+        env
+    }
+
     /// `larp.exe run`'s arguments for this run.
     pub fn run_args(&self, game_exe: &Path) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec![
@@ -908,6 +947,25 @@ impl Settings {
         args
     }
 }
+
+/// What a start in safe mode passes where "F10 menu decides" would let the
+/// menu's saved values through: no frame generation, no upscaler but the
+/// game's own (native size, should one run), the frame rate at 60, no HDR,
+/// AMD's frame generation swap chain and async queue off, FSR at the
+/// runtime's own versions, and no MFG Unlocker loaded even if one is in
+/// larp's folder. Existing variables only (docs/environment-variables.md).
+pub const SAFE_VALUES: &[(&str, &str)] = &[
+    ("LARP_FRAME_RATE", "60"),
+    ("LARP_UPSCALER", "off"),
+    ("LARP_UPSCALER_SCALE", "native"),
+    ("LARP_FRAME_GENERATION", "off"),
+    ("LARP_FSR_VERSION", "default"),
+    ("LARP_FSR_FG_VERSION", "default"),
+    ("LARP_FSR_FG_PROXY", "0"),
+    ("LARP_FG_ASYNC", "0"),
+    ("LARP_HDR", "0"),
+    ("LARP_MFG_UNLOCKER", "0"),
+];
 
 /// The `NAME=value` lines of the extra variables, comments and malformed
 /// lines left out.
@@ -1308,6 +1366,151 @@ mod tests {
         assert_eq!(get(&env, "LARP_DISPLAY_MODE"), Some("borderless"));
         assert_eq!(get(&env, "LARP_SKIP_INTRO"), Some("1"));
         assert_eq!(get(&env, "LARP_PRELOAD_THREADS"), Some("high"));
+    }
+
+    /// Everything a player can change, away from its default.
+    fn all_changed() -> Settings {
+        Settings {
+            game_dir: "D:\\Games\\Vice".into(),
+            console: "series-s".into(),
+            controls: "kbm".into(),
+            direct_mouse: false,
+            display_mode: "windowed".into(),
+            resolution: "5120x1440".into(),
+            frame_rate: "uncap".into(),
+            upscaler: "fsr".into(),
+            upscaler_scale: "performance".into(),
+            frame_generation: "4x".into(),
+            frame_generator: "mvfg".into(),
+            fsr_version: "3.1".into(),
+            fsr_fg_version: "3.1".into(),
+            fsr_fg_pacing: "1".into(),
+            fg_async: "1".into(),
+            compile_threads: "low".into(),
+            language: "de".into(),
+            skip_intro: false,
+            hdr: true,
+            no_tearing: true,
+            even_pacing: true,
+            mod_menu: true,
+            frametimes_csv: true,
+            card_times: true,
+            potato: true,
+            power_plan: "high".into(),
+            phone_map: true,
+            extra_env: "LARP_TEXTURE_DETAIL=2\nLARP_NO_MODS=0\nLARP_FRAME_GENERATION=6x".into(),
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn safe_mode_passes_every_mod_off_and_plain_graphics_and_no_extra_lines() {
+        let s = all_changed();
+        let before = s.clone();
+        let env = s.safe_environment(&layout());
+        let dir = |p: &str| layout().root.join(p).to_string_lossy().into_owned();
+        let bin = |p: &str| layout().root.join("bin").join(p).to_string_lossy().into_owned();
+        let game = Path::new("D:\\Games\\Vice").join(GAME_EXE);
+        let game_dir = game.parent().unwrap().to_string_lossy().into_owned();
+        let want: Vec<(String, String)> = [
+            ("LARP_CACHE_DIR", dir("cache")),
+            ("LARP_DATA_DIR", dir("data")),
+            ("LARP_DLSS_PATH", bin("dlss")),
+            ("LARP_FSR_PATH", bin("fsr")),
+            ("LARP_SHADER_REPLACE", bin("shader-replace")),
+            ("LARP_CONTROLS_INI", dir("controls.ini")),
+            // The launcher's default, not the player's windowed.
+            ("LARP_DISPLAY_MODE", "borderless".into()),
+            // The player's own: how he plays, not how it looks.
+            ("LARP_SKIP_INTRO", "0".into()),
+            ("NO_COLOR", "1".into()),
+            ("LARP_PRELOAD_THREADS", "low".into()),
+            ("LARP_LANGUAGE", "de".into()),
+            ("LARP_GAME_DIR", game_dir),
+            // Every mod out, as the Mod Menu switch turned off does it.
+            ("LARP_GG", "off".into()),
+            ("LARP_NO_MODS", "1".into()),
+            ("LARP_CONTROLS", "mnk".into()),
+            ("LARP_PROMPTS", "keys".into()),
+            ("LARP_MOUSE_CAMERA", "stick".into()),
+            ("LARP_KEYBOARD_DRIVING", "1".into()),
+            ("LARP_VEHICLE_AUTO_CENTER", "0".into()),
+            // In place of what F10 would decide.
+            ("LARP_FRAME_RATE", "60".into()),
+            ("LARP_UPSCALER", "off".into()),
+            ("LARP_UPSCALER_SCALE", "native".into()),
+            ("LARP_FRAME_GENERATION", "off".into()),
+            ("LARP_FSR_VERSION", "default".into()),
+            ("LARP_FSR_FG_VERSION", "default".into()),
+            ("LARP_FSR_FG_PROXY", "0".into()),
+            ("LARP_FG_ASYNC", "0".into()),
+            ("LARP_HDR", "0".into()),
+            ("LARP_MFG_UNLOCKER", "0".into()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        assert_eq!(env, want);
+        // Nothing of the player's own graphics, diagnostics or extra lines.
+        for k in [
+            "LARP_RESOLUTION",
+            "LARP_FRAME_GENERATOR",
+            "LARP_TEXTURE_DETAIL",
+            "LARP_NO_TEARING",
+            "LARP_EVEN_PACING",
+            "LARP_FRAMETIMES",
+            "LARP_CARD_TIMES",
+        ] {
+            assert_eq!(get(&env, k), None, "{k}");
+        }
+        // Each variable once.
+        for (k, _) in &env {
+            assert_eq!(env.iter().filter(|(n, _)| n == k).count(), 1, "{k}");
+        }
+        // The console is the player's; his settings are left as they were.
+        let exe = Path::new("D:\\G\\game_scarlett_master.exe");
+        assert_eq!(s.safe_mode().run_args(exe), s.run_args(exe));
+        assert_eq!(s, before);
+        assert_eq!(get(&s.environment(&layout()), "LARP_FRAME_GENERATION"), Some("6x"));
+        assert_eq!(get(&s.environment(&layout()), "LARP_NO_MODS"), Some("0"));
+        let safe = s.safe_mode();
+        assert!(!safe.mod_menu && !safe.card_times && !safe.potato && !safe.phone_map);
+        assert_eq!((safe.power_plan.as_str(), safe.extra_env.as_str()), ("keep", ""));
+    }
+
+    #[test]
+    fn safe_mode_from_the_defaults_differs_only_by_its_own_values() {
+        let plain = Settings::default().environment(&layout());
+        let safe = Settings::default().safe_environment(&layout());
+        let added: Vec<(&str, &str)> = safe
+            .iter()
+            .filter(|kv| !plain.contains(kv))
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let mut want = vec![("LARP_GG", "off"), ("LARP_NO_MODS", "1")];
+        want.extend_from_slice(SAFE_VALUES);
+        assert_eq!(added, want);
+        assert!(plain.iter().all(|kv| safe.contains(kv)), "nothing of a plain start is dropped");
+    }
+
+    #[test]
+    fn safe_values_are_the_launchers_own_choices_and_documented_variables() {
+        let docs = include_str!("../../../docs/environment-variables.md");
+        for (k, _) in SAFE_VALUES {
+            assert!(docs.contains(&format!("| `{k}` |")), "{k} is not a documented variable");
+        }
+        let value = |k: &str| SAFE_VALUES.iter().find(|(n, _)| *n == k).map(|(_, v)| *v).unwrap();
+        let offered = |list: &[Choice], v: &str| list.iter().any(|(c, _)| *c == v);
+        assert!(offered(FRAME_RATES, value("LARP_FRAME_RATE")));
+        assert!(offered(UPSCALERS, value("LARP_UPSCALER")));
+        assert!(offered(UPSCALER_SCALES, value("LARP_UPSCALER_SCALE")));
+        assert!(offered(FRAME_GENERATIONS, value("LARP_FRAME_GENERATION")));
+        assert!(offered(FSR_VERSIONS, value("LARP_FSR_VERSION")));
+        assert!(offered(FSR_FG_VERSIONS, value("LARP_FSR_FG_VERSION")));
+        assert!(offered(FSR_SWITCHES, value("LARP_FSR_FG_PROXY")));
+        assert!(offered(FSR_SWITCHES, value("LARP_FG_ASYNC")));
+        assert_eq!((value("LARP_FRAME_RATE"), value("LARP_FRAME_GENERATION")), ("60", "off"));
+        assert_eq!((value("LARP_UPSCALER"), value("LARP_HDR")), ("off", "0"));
     }
 
     #[test]

@@ -26,6 +26,7 @@ mod gpu;
 mod live;
 mod gametext;
 mod holdswitch;
+mod hunt;
 #[cfg(any(windows, feature = "preview"))]
 mod icon_art;
 mod migrate;

@@ -381,6 +381,18 @@ impl App {
         }
     }
 
+    /// A start past Play's gate (safe mode, a round of the mod hunt) does not
+    /// prepare, but never runs beside a prep or while Play waits for one:
+    /// true, and says so, then.
+    pub(super) fn prep_holds_start(&mut self, ctx: &egui::Context) -> bool {
+        if self.prepcard.waiting == Waiting::No && !self.prepcard.prep.is_running() {
+            return false;
+        }
+        self.go(Page::Play, ctx);
+        self.toast(ctx, Icon::Clock, ACCENT, "Shaders are being prepared: start again when that is done, or stop it on the Play page");
+        true
+    }
+
     /// The Shaders card.
     pub(super) fn prep_card(&mut self, ui: &mut egui::Ui) {
         let prep = Arc::clone(&self.prepcard.prep);

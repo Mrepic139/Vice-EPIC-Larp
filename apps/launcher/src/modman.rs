@@ -91,8 +91,14 @@ pub fn mod_dirs(root: &Path) -> Vec<PathBuf> {
 
 /// Read the mods folders off the disk and return the merged, sorted view.
 pub fn scan(root: &Path) -> Vec<ModEntry> {
-    let folders: Vec<(PathBuf, Vec<String>)> = mod_dirs(root)
-        .into_iter()
+    collect(&listings(&mod_dirs(root)))
+}
+
+/// Each folder of `dirs` with the names of the files in it (none for a
+/// folder that is not there).
+pub fn listings(dirs: &[PathBuf]) -> Vec<(PathBuf, Vec<String>)> {
+    dirs.iter()
+        .cloned()
         .map(|dir| {
             let names = std::fs::read_dir(&dir)
                 .map(|rd| {
@@ -104,13 +110,15 @@ pub fn scan(root: &Path) -> Vec<ModEntry> {
                 .unwrap_or_default();
             (dir, names)
         })
-        .collect();
-    collect(&folders)
+        .collect()
 }
 
 /// The Kerosene mod menu and GG Extras, LarpCity's addon for it, as the
 /// Mods card looks for them.
 pub const KEROSENE: &str = "Kerosene.asi";
+/// ViceHook, which Kerosene brings and its menu imports, and which loads
+/// the `.asi` mods beside it.
+pub const VICEHOOK: &str = "ViceHook.dll";
 pub const GG_EXTRAS: &str = "GG-Extras.asi";
 /// The tested mods' files in `mods\`: Meritline's download (`ready::Fetch::Meritline`)
 /// and the one the zip carries in `extras\mods\`.
