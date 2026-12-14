@@ -32,7 +32,7 @@ use crate::trial::{self, Presence, RunEnd, Stage};
 #[derive(Clone)]
 pub(super) enum Rel {
     Known(Vec<Release>),
-    Limited(Option<u64>),
+    Limited,
     Gone,
     Failed(String),
 }
@@ -160,7 +160,7 @@ impl TrialView {
 /// What the buttons of the Play page's notice do.
 enum Act {
     SavesAsk,
-    SavesBack(usize),
+    SavesBack,
     SavesCancel,
     OnAgain(usize),
     Remove(usize),
@@ -261,7 +261,7 @@ impl App {
             self.trial.version += 1;
             let rel = match answer {
                 Answer::Releases(r) => Rel::Known(r),
-                Answer::Limited(at) => Rel::Limited(at),
+                Answer::Limited(_) => Rel::Limited,
                 Answer::Gone => Rel::Gone,
                 Answer::Failed(e) => Rel::Failed(e),
             };
@@ -551,7 +551,7 @@ impl App {
             match self.trial.releases.get(&e.repo.id) {
                 None if self.trial.busy_with(e.repo.id).is_some() => put("Release", "Asking GitHub…".into(), WEAK),
                 None => put("Release", "Not asked yet.".into(), WEAK),
-                Some(Rel::Limited(_)) => put("Release", "GitHub asks to wait before more questions (its limit without an account). Try again later.".into(), WARN),
+                Some(Rel::Limited) => put("Release", "GitHub asks to wait before more questions (its limit without an account). Try again later.".into(), WARN),
                 Some(Rel::Gone) => put("Release", "GitHub no longer has this repository, or it is private now.".into(), WARN),
                 Some(Rel::Failed(e)) => put("Release", format!("Couldn't ask GitHub: {e}."), BAD),
                 Some(Rel::Known(r)) => match modget::pick_release(r, e.repo.name()) {
@@ -634,7 +634,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 if asking {
                     if button(ui, None, "Put them back", true, !busy).clicked() {
-                        act = Some(Act::SavesBack(i));
+                        act = Some(Act::SavesBack);
                     }
                     if button(ui, None, "Cancel", false, true).clicked() {
                         act = Some(Act::SavesCancel);
@@ -689,7 +689,7 @@ impl App {
                     self.trial_remove(&ctx, i);
                 }
             }
-            Some(Act::SavesBack(_)) => {
+            Some(Act::SavesBack) => {
                 self.trial.confirm_saves = false;
                 if self.trial.preview {
                     return;

@@ -30,7 +30,7 @@ use super::widgets::{
 use super::modtrial::{self, Smart};
 use super::{App, anim};
 use crate::fmt;
-use crate::modlib::{self as lib, Action, Category, Entry, Needs, Outcome, Query, Sort};
+use crate::modlib::{self as lib, Action, Entry, Needs, Outcome, Query, Sort};
 use crate::modman;
 use crate::motion;
 use crate::ready;
@@ -174,7 +174,6 @@ struct Row<'a> {
     stars: Option<u32>,
     pushed: u64,
     license: &'a str,
-    category: Option<Category>,
     needs: Needs,
     vetted: Option<&'static Vetted>,
     url: Option<String>,
@@ -199,7 +198,6 @@ impl<'a> Row<'a> {
             stars: Some(e.repo.stars),
             pushed: e.repo.pushed,
             license: e.repo.license_words(),
-            category: Some(e.category),
             needs: e.needs,
             vetted: e.vetted,
             url: Some(e.repo.url()),
@@ -222,7 +220,6 @@ impl<'a> Row<'a> {
                 stars: None,
                 pushed: 0,
                 license: v.license,
-                category: None,
                 needs: Needs::of_vetted(v.needs),
                 vetted: Some(v),
                 url: (!v.repo.is_empty()).then(|| lib::repo_url(v.repo)),

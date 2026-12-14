@@ -1099,6 +1099,7 @@ pub struct Known {
 }
 
 /// The entries the page shows for `q`, as places in `entries`.
+#[cfg(test)]
 pub fn select(entries: &[Entry], q: &Query) -> Vec<usize> {
     select_with(entries, q, |_| Known::default())
 }

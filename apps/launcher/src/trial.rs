@@ -100,10 +100,6 @@ impl Record {
     pub fn mod_files(&self) -> impl Iterator<Item = &String> {
         self.files.iter().filter(|f| modman::classify(leaf(f)).is_some_and(|(_, on)| on))
     }
-
-    pub fn on_trial(&self) -> bool {
-        self.stage == Stage::Trial
-    }
 }
 
 /// Every mod on record, in the order they went in (the newest last).
@@ -766,10 +762,8 @@ pub fn take_out(mods_dir: &Path, root: &Path, r: &Record, stamp: &str, half: boo
     }
     for (name, aside) in &r.replaced {
         let (was, kept) = (under(mods_dir, name), under(mods_dir, aside));
-        if exists(&kept) && !exists(&was) {
-            if let Err(e) = std::fs::rename(&kept, &was) {
-                problems.push(format!("{} could not be put back ({e})", leaf(name)));
-            }
+        if exists(&kept) && !exists(&was) && let Err(e) = std::fs::rename(&kept, &was) {
+            problems.push(format!("{} could not be put back ({e})", leaf(name)));
         }
     }
     if moved == 0 {

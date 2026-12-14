@@ -629,6 +629,7 @@ impl Prepared {
         all
     }
 
+    #[cfg(test)]
     pub fn total(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
