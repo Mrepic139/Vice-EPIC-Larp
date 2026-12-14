@@ -78,9 +78,27 @@ impl App {
 
     /// The Graphics page's AMD FSR card (AMD cards only): the FSR versions
     /// and AMD's frame generation switches, each "F10 menu decides" until
-    /// picked here. Every switch is one `larp.exe` already reads.
+    /// picked here. Every switch is one `larp.exe` already reads. Under each
+    /// version, what AMD's runtime offers on this card (`crate::fsrprobe`),
+    /// asked again by "Check again".
     fn amd_fsr_card(&mut self, ui: &mut egui::Ui, rdna4: bool, amd: bool) {
-        card(ui, Icon::Spark, "AMD FSR", |ui| {
+        let shown = self.fsr_shown();
+        let asked = self.fsr_wanted();
+        let can_ask = !self.fsr_probe.busy() && !self.game.phase().busy();
+        let mut again = false;
+        let header = |ui: &mut egui::Ui| {
+            if asked
+                && button(ui, None, "Check again", false, can_ask)
+                    .on_hover_text(
+                        "Asks AMD's runtime again which FSR versions your card is offered, in a process of its own \
+                         (a few seconds)",
+                    )
+                    .clicked()
+            {
+                again = true;
+            }
+        };
+        card_with(ui, Icon::Spark, "AMD FSR", header, |ui| {
             // (Shown on another card only while one is set, so it can be put back.)
             if !amd {
                 ui.label(
@@ -108,6 +126,7 @@ impl App {
                     );
                 },
             );
+            offered_row(ui, &shown, false, rdna4);
             divider(ui);
             setting(
                 ui,
@@ -127,6 +146,7 @@ impl App {
                     );
                 },
             );
+            offered_row(ui, &shown, true, rdna4);
             divider(ui);
             setting(
                 ui,
@@ -158,6 +178,9 @@ impl App {
                 },
             );
         });
+        if again {
+            self.fsr_probe.again();
+        }
     }
 
     /// Under the Upscaler setting: the version that answered in the latest
@@ -831,6 +854,9 @@ impl App {
         let fetching = self.tool.is_busy() && title.starts_with("Get ");
         let busy = self.tool.is_busy() || self.game.phase().busy();
         let mut fetch = None;
+        let fsr_asked = self.fsr_wanted();
+        let can_ask = !self.fsr_probe.busy() && !busy;
+        let mut ask_again = false;
         card_with(
             ui,
             Icon::Shield,
@@ -857,7 +883,10 @@ impl App {
             },
             |ui| {
                 let Some(checks) = &checks else { return };
-                let passed: Vec<_> = checks.iter().filter(|c| c.level == Level::Ok).collect();
+                // Passed checks are chips; the FSR versions offered are a
+                // line, as what they name is the point.
+                let line = |c: &&ready::Check| c.title == ready::FSR_VERSIONS;
+                let passed: Vec<_> = checks.iter().filter(|c| c.level == Level::Ok && !line(c)).collect();
                 if !passed.is_empty() {
                     ui.horizontal_wrapped(|ui| {
                         for c in &passed {
@@ -865,10 +894,16 @@ impl App {
                         }
                     });
                 }
+                for c in checks.iter().filter(|c| c.level == Level::Ok && line(c)) {
+                    ui.add_space(6.0);
+                    ok_line(ui, &format!("{}: {}", c.title, c.text));
+                }
                 for c in checks.iter().filter(|c| c.level != Level::Ok) {
                     ui.add_space(6.0);
+                    // A note on the FSR versions can be asked again here.
+                    let again = line(&c) && fsr_asked;
                     ui.horizontal_top(|ui| {
-                        let room = ui.available_width() - if c.fetch.is_some() { 132.0 } else { 0.0 };
+                        let room = ui.available_width() - if c.fetch.is_some() || again { 132.0 } else { 0.0 };
                         ui.vertical(|ui| {
                             ui.set_width(room);
                             let text = format!("{}: {}", c.title, c.text);
@@ -901,6 +936,13 @@ impl App {
                         {
                             fetch = Some(f);
                         }
+                        if again
+                            && button(ui, None, "Check again", false, can_ask)
+                                .on_hover_text("Asks AMD's runtime again which FSR versions your card is offered")
+                                .clicked()
+                        {
+                            ask_again = true;
+                        }
                     });
                 }
                 if !fetching && title.starts_with("Get ") {
@@ -918,6 +960,9 @@ impl App {
         );
         if let Some(f) = fetch {
             self.fetch_runtime(f);
+        }
+        if ask_again {
+            self.fsr_probe.again();
         }
     }
 
@@ -2096,6 +2141,21 @@ fn is_var_name(k: &str) -> bool {
     !k.is_empty()
         && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && !k.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// Under a version row of the AMD FSR card: what AMD's runtime offers on
+/// this card ([`crate::fsrprobe::card_row`]).
+fn offered_row(ui: &mut egui::Ui, shown: &crate::fsrprobe::Shown, framegen: bool, rdna4: bool) {
+    use crate::fsrprobe::Row;
+    let Some(row) = crate::fsrprobe::card_row(shown, framegen, rdna4) else { return };
+    ui.add_space(4.0);
+    match row {
+        Row::Ok(text) => ok_line(ui, &text),
+        Row::Note(text) => widgets::icon_line(ui, Icon::Info, &text, SOFT),
+        Row::Quiet(text) => {
+            ui.label(RichText::new(text).size(12.0).color(WEAK));
+        }
+    }
 }
 
 /// A colour for a line of the game's output, by what it says.
