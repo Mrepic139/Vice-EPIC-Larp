@@ -311,6 +311,72 @@ inline void SET_WEATHER_TYPE_IN_CYCLE(uint32_t hash) {                          
     call<void>(0x01F6A4A5A6E8B0E5ull, hash, true, false, false, 0.0f, false, false);
 }
 
+// ---- Aim assist, recoil and the Realism page (realism.inl). Ids and argument shapes as in ViceHook's natives.h; each
+// is checked with nativeExists before the row that needs it is offered. Where Kerosene calls one, the note says so.
+namespace id {
+constexpr uint64_t GET_PLAYER_INDEX = 0x26A8372BB81C7A4Full;            // corroborated; Kerosene's game::player
+constexpr uint64_t IS_PLAYER_FREE_AIMING = 0xB41E31626C906982ull;       // corroborated; Kerosene's crosshair (EXP there)
+constexpr uint64_t IS_AIM_CAM_ACTIVE = 0x46F61F889670BA90ull;           // corroborated (not called by Kerosene)
+constexpr uint64_t IS_PED_SHOOTING = 0x32F80E5ECB9E97D7ull;             // corroborated; Kerosene's impact effects
+constexpr uint64_t IS_PED_IN_COMBAT = 0x9959D871B7A60E03ull;            // corroborated; Kerosene's bodyguards
+constexpr uint64_t IS_PED_A_PLAYER = 0x73934974EDACB3CBull;             // corroborated; Kerosene's nearby scan
+constexpr uint64_t GET_PED_NEARBY_PEDS = 0x8173B594DC070A03ull;         // corroborated; Kerosene's nearby scan
+constexpr uint64_t LOS_PROBE = 0x5CE1AA79C886F927ull;  // START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE; Kerosene's aim line
+constexpr uint64_t GET_SHAPE_TEST_RESULT = 0xAEF704E212175383ull;       // corroborated; checked in game by Kerosene
+constexpr uint64_t GET_CURRENT_PED_WEAPON = 0x465FE2ABC5781BB4ull;      // corroborated; Kerosene's weapons page
+constexpr uint64_t GET_WEAPONTYPE_GROUP = 0xAE6600DA1235EB35ull;        // corroborated; checked in game by Kerosene
+constexpr uint64_t IS_PED_DUCKING = 0x4A3A181499F79EF6ull;              // inferred-medium (not called by Kerosene)
+constexpr uint64_t IS_ENTITY_IN_AIR = 0xB68DFF497791C813ull;            // corroborated; Kerosene's fall handling
+constexpr uint64_t IS_PED_SWIMMING = 0xED6A4B3D621CD89Cull;             // corroborated; Kerosene's player page
+constexpr uint64_t GET_ENTITY_HEALTH = 0x158C3F087DC97878ull;           // verified-high
+constexpr uint64_t GET_VEHICLE_ENGINE_HEALTH = 0xBC4DDF7E6F240053ull;   // corroborated (not called by Kerosene)
+constexpr uint64_t GET_VEHICLE_BODY_HEALTH = 0x81CC3E91BDEEC47Aull;     // corroborated (not called by Kerosene)
+constexpr uint64_t SET_VEHICLE_STEER_BIAS = 0x1611B03C7B2551EEull;      // corroborated (not called by Kerosene)
+constexpr uint64_t SET_PLAYER_HEALTH_RECHARGE_MULTIPLIER = 0x14308F2177663DBBull;  // corroborated (not called by Kerosene)
+}  // namespace id
+inline int GET_PLAYER_INDEX() { return call<int>(id::GET_PLAYER_INDEX); }
+inline bool IS_PLAYER_FREE_AIMING(int player) { return call<bool>(id::IS_PLAYER_FREE_AIMING, player); }
+inline bool IS_AIM_CAM_ACTIVE() { return call<bool>(id::IS_AIM_CAM_ACTIVE); }
+inline bool IS_PED_SHOOTING(Entity p) { return call<bool>(id::IS_PED_SHOOTING, p); }
+inline bool IS_PED_IN_COMBAT(Entity p, Entity with) { return call<bool>(id::IS_PED_IN_COMBAT, p, with); }
+inline bool IS_PED_A_PLAYER(Entity p) { return call<bool>(id::IS_PED_A_PLAYER, p); }
+// Writes a pointer to the game's own array of nearby peds into buf[0] (it does not fill buf); -1 as Kerosene passes.
+inline void GET_PED_NEARBY_PEDS(Entity p, uint64_t* buf8) {
+    call<void>(id::GET_PED_NEARBY_PEDS, p, reinterpret_cast<uint64_t>(buf8), -1);
+}
+// A line probe from `from` to `to`, leaving `ignore` out, as Kerosene's aim line makes it (-1 and 7 are its flags).
+// True when the probe ran; then *hit says whether anything is in the way, with the point and the entity it met.
+inline bool LOS_PROBE(Vec3 from, Vec3 to, Entity ignore, bool* hit, Vec3* end, Entity* met) {
+    const int h = call<int>(id::LOS_PROBE, from, to, -1, ignore, 7);
+    alignas(16) uint64_t hitCell[2] = {}, endCell[2] = {}, normal[2] = {}, ent[2] = {};
+    const uint32_t status =
+        call<uint32_t>(id::GET_SHAPE_TEST_RESULT, h, reinterpret_cast<uint64_t>(hitCell), reinterpret_cast<uint64_t>(endCell),
+                       reinterpret_cast<uint64_t>(normal), reinterpret_cast<uint64_t>(ent), false);
+    if (status != 2) return false;
+    *hit = (hitCell[0] & 0xFF) != 0;
+    std::memcpy(static_cast<void*>(end), endCell, sizeof(Vec3));
+    met->a = ent[0];
+    met->b = ent[1];
+    return true;
+}
+// The weapon in hand (0 none), read the way Kerosene reads it.
+inline uint32_t GET_CURRENT_PED_WEAPON(Entity p) {
+    alignas(16) uint64_t out[2] = {};
+    call<void>(id::GET_CURRENT_PED_WEAPON, p, reinterpret_cast<uint64_t>(out), 0, false);
+    return uint32_t(out[0]);
+}
+inline uint32_t GET_WEAPONTYPE_GROUP(uint32_t weapon) { return call<uint32_t>(id::GET_WEAPONTYPE_GROUP, weapon); }
+inline bool IS_PED_DUCKING(Entity p) { return call<bool>(id::IS_PED_DUCKING, p); }
+inline bool IS_ENTITY_IN_AIR(Entity e) { return call<bool>(id::IS_ENTITY_IN_AIR, e); }
+inline bool IS_PED_SWIMMING(Entity p) { return call<bool>(id::IS_PED_SWIMMING, p); }
+inline int GET_ENTITY_HEALTH(Entity e) { return call<int>(id::GET_ENTITY_HEALTH, e); }
+inline float GET_VEHICLE_ENGINE_HEALTH(Entity v) { return call<float>(id::GET_VEHICLE_ENGINE_HEALTH, v); }
+inline float GET_VEHICLE_BODY_HEALTH(Entity v) { return call<float>(id::GET_VEHICLE_BODY_HEALTH, v); }
+inline void SET_VEHICLE_STEER_BIAS(Entity v, float bias) { call<void>(id::SET_VEHICLE_STEER_BIAS, v, bias); }
+inline void SET_PLAYER_HEALTH_RECHARGE_MULTIPLIER(int player, float m) {
+    call<void>(id::SET_PLAYER_HEALTH_RECHARGE_MULTIPLIER, player, m);
+}
+
 // The game's lowercase one-at-a-time hash (joaat), as ViceHook computes it for weather and loadout names.
 constexpr uint32_t joaat(const char* s) {
     uint32_t h = 0;
