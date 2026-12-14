@@ -1100,6 +1100,7 @@ impl App {
             "The frame-rate cap, upscaler, render size and frame generation start with what you pick here, and F10 can change them while you play: what you change there shows here afterwards. Rows marked \"needs a restart\" apply at the next start.",
         );
 
+        super::guideui::filter(ui);
         self.potato_card(ui);
 
         card(ui, Icon::Display, "Display", |ui| {
@@ -1806,6 +1807,15 @@ impl App {
                  Only this window; the game is not affected.",
                 |ui| {
                     toggle(ui, &mut self.settings.reduce_motion);
+                },
+            );
+            divider(ui);
+            setting(
+                ui,
+                "Welcome at start",
+                "As ViceLarp opens, the mark draws itself and a few lines say what happened since last time, for about two seconds. Any click or key ends it, and Play works all through it.",
+                |ui| {
+                    toggle(ui, &mut self.settings.welcome);
                 },
             );
         });

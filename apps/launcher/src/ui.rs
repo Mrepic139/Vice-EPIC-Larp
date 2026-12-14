@@ -9,9 +9,12 @@ mod autopilot;
 mod fgrow;
 mod firstrun;
 mod language;
+mod markpaint;
 mod modlib;
+mod diagram;
 mod modtrial;
 mod discordcard;
+mod guideui;
 mod holdrow;
 mod hunt;
 mod pages;
@@ -28,6 +31,7 @@ mod theme;
 mod timeline;
 mod whatsnew;
 mod updates;
+mod welcome;
 mod widgets;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -236,6 +240,8 @@ pub struct App {
     updates: updates::UpdatesView,
     /// The mod hunt (`hunt`): finding the mod that crashes the game.
     hunt: hunt::HuntView,
+    /// The welcome as the window opens (`welcome`).
+    welcome: welcome::WelcomeView,
 }
 
 struct Moving {
@@ -397,6 +403,7 @@ impl App {
             whatsnew: whatsnew::WhatsNewView::default(),
             updates: updates::UpdatesView::default(),
             hunt: hunt::HuntView::default(),
+            welcome: welcome::WelcomeView::default(),
         };
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),
@@ -434,6 +441,8 @@ impl App {
                 "The launcher is ViceLarp.exe now: the old LarpCity.exe is LarpCity.exe.old",
             );
         }
+        // The welcome plays over the first frames while the rest goes on.
+        app.welcome_at_start(first_start);
         app.count_cache();
         // Older copies of the cache Autopilot was deleting when it closed.
         app.autopilot_at_start();
@@ -1397,6 +1406,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
 
+        self.guide_install(&ctx);
         egui::Panel::top("top_bar")
             .exact_size(TOP_BAR)
             .resizable(false)
@@ -1459,7 +1469,11 @@ impl eframe::App for App {
             });
 
         self.trial_sheet(&ctx);
-        if let Some(act) = self.whatsnew_card(&ctx) {
+        self.welcome_frame(&ctx);
+        // The "What's new" card waits for the welcome to end.
+        if !self.welcome.covering()
+            && let Some(act) = self.whatsnew_card(&ctx)
+        {
             self.whatsnew_act(&ctx, act);
         }
         self.paint_toasts(&ctx);
@@ -1513,7 +1527,11 @@ impl App {
         // the name slides out from behind it.
         // Its clock counts frames' time, at most a 30th of a second each, so
         // a slow first frame (fonts loading) cannot skip it.
-        let age = if anim::reduced(&ctx) {
+        // The welcome, when it plays, is the entrance: it draws the mark and
+        // the name itself until they land here.
+        let owned = self.welcome.owns_brand(anim::reduced(&ctx));
+        let shown = if owned { 0.0 } else { 1.0 };
+        let age = if anim::reduced(&ctx) || self.welcome.played() {
             9.0
         } else {
             let dt = ctx.input(|i| i.unstable_dt).min(1.0 / 30.0);
@@ -1530,11 +1548,13 @@ impl App {
         }
         let pop = motion::overshoot(motion::progress(age, 0.5));
         let mark = Rect::from_center_size(pos2(bar.left() + 14.0, cy), vec2(30.0, 30.0));
-        p.image(
-            logo(&ctx).id(),
+        self.welcome.slot = Some(mark);
+        // Drawn as shapes (`markpaint`): sharp at any display scale.
+        markpaint::paint(
+            &p,
             theme::scaled(mark, 0.6 + 0.4 * pop),
-            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-            Color32::WHITE.gamma_multiply(motion::progress(age, 0.25)),
+            &markpaint::Parts::WHOLE,
+            motion::progress(age, 0.25) * shown,
         );
         let out = motion::ease_out(motion::progress(age - 0.3, 0.55));
         let name = p.with_clip_rect(Rect::from_min_max(
@@ -1549,7 +1569,7 @@ impl App {
             Align2::LEFT_CENTER,
             "Vice",
             15.0,
-            TEXT.gamma_multiply(out),
+            TEXT.gamma_multiply(out * shown),
         );
         let v2 = widgets::paint_caps(
             &name,
@@ -1557,10 +1577,13 @@ impl App {
             Align2::LEFT_CENTER,
             "Larp",
             15.0,
-            LOGO_PINK.gamma_multiply(out),
+            LOGO_PINK.gamma_multiply(out * shown),
         );
         ui.interact(word.union(v2), Id::unique("wordmark"), Sense::hover())
-            .on_hover_text(format!("ViceLarp, launcher {}", crate::VERSION));
+            .on_hover_text(match self.welcome.summary() {
+                Some(lines) => format!("ViceLarp, launcher {}\n\n{lines}", crate::VERSION),
+                None => format!("ViceLarp, launcher {}", crate::VERSION),
+            });
 
         // The pages, laid out first so the indicator can slide under them.
         let pad = 14.0;

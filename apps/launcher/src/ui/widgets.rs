@@ -762,7 +762,13 @@ pub fn combo(
 /// A setting: its name and what it does on the left, its control on the
 /// right, centred on the text. Comes in with its page.
 pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut Ui)) {
+    // Its sign for this PC, if it is an option with guidance (`guideui`).
+    let guidance = super::guideui::find(ui.ctx(), title);
+    let solid = guidance.as_ref().map_or(1.0, |g| super::guideui::dim(ui.ctx(), g));
     anim::entering(ui, |ui, _| {
+        if solid < 1.0 {
+            ui.multiply_opacity(solid);
+        }
         let width = ui.available_width();
         let control_w = (width * 0.36).clamp(150.0, 300.0);
         ui.horizontal(|ui| {
@@ -771,9 +777,21 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
                 Layout::top_down(Align::Min),
                 |ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.add(
-                        Label::new(RichText::new(title).font(semibold(14.0)).color(TEXT)).wrap(),
-                    );
+                    match &guidance {
+                        Some(g) => {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(12.0, 2.0);
+                                ui.label(RichText::new(title).font(semibold(14.0)).color(TEXT));
+                                super::guideui::chip(ui, g);
+                            });
+                            ui.add_space(-3.0);
+                        }
+                        None => {
+                            ui.add(
+                                Label::new(RichText::new(title).font(semibold(14.0)).color(TEXT)).wrap(),
+                            );
+                        }
+                    }
                     if !about.is_empty() {
                         ui.add(Label::new(RichText::new(about).size(12.5).color(WEAK)).wrap());
                     }
@@ -782,6 +800,9 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             ui.with_layout(Layout::right_to_left(Align::Center), control);
         });
     });
+    if let Some(g) = &guidance {
+        super::guideui::panel(ui, g);
+    }
 }
 
 /// A hairline between settings, drawn in from the left with its page.

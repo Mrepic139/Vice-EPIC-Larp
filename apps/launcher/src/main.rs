@@ -30,6 +30,7 @@ mod modlib;
 mod modman;
 mod modwarn;
 mod gpu;
+mod guide;
 mod live;
 mod gametext;
 mod holdswitch;
@@ -67,6 +68,7 @@ mod update;
 // that uses them; the mod library reads every variant.
 #[allow(dead_code)]
 mod vetted;
+mod welcome;
 mod whatsnew;
 
 /// The build's version as it is shown and logged: `LARP_BUILD` where the
