@@ -66,10 +66,9 @@ static CAM_DX: AtomicI32 = AtomicI32::new(0);
 static CAM_DY: AtomicI32 = AtomicI32::new(0);
 /// When the title last asked for the camera (µs since [`START`]; 0: never).
 static LAST_LOOK_US: AtomicU64 = AtomicU64::new(0);
-/// `(block, when, dx, dy)` of the last hand-out, for the second camera.
-static BLEND_LATCH: Mutex<(usize, u64, i32, i32)> = Mutex::new((0, 0, 0, 0));
-/// The turn of the last hand-out's look assist, for the second camera.
-static ASSIST_LATCH: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
+/// `(block, when, dx, dy, yaw, pitch)` of the last hand-out, for the second
+/// camera: the mouse's counts and the turn of a look assist.
+static BLEND_LATCH: Mutex<(usize, u64, i32, i32, f32, f32)> = Mutex::new((0, 0, 0, 0, 0.0, 0.0));
 
 /// A mod's look assist (GG Engine's `look_assist`) counts until this time (µs
 /// since [`START`]; 0: none asked for, the one load the look hook pays).
@@ -269,11 +268,15 @@ fn take_motion(block: usize) -> (i32, i32, (f32, f32, f32)) {
     let now = now_us();
     let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
     let mut latch = BLEND_LATCH.lock().unwrap_or_else(|e| e.into_inner());
-    let (last_block, last_us, last_dx, last_dy) = *latch;
+    let (last_block, last_us, last_dx, last_dy, last_yaw, last_pitch) = *latch;
     if block != last_block && last_block != 0 && now.saturating_sub(last_us) < BLEND_US {
-        let (scale, _, _) = take_assist(now);
-        let (yaw, pitch) = *ASSIST_LATCH.lock().unwrap_or_else(|e| e.into_inner());
-        return (last_dx, last_dy, (scale, yaw, pitch));
+        // The second camera: the same turn again, and nothing new taken.
+        let until = ASSIST_UNTIL_US.load(Ordering::Acquire);
+        if until == 0 || now >= until {
+            return (last_dx, last_dy, (1.0, 0.0, 0.0));
+        }
+        let scale = f32::from_bits(ASSIST_SCALE_BITS.load(Ordering::Relaxed));
+        return (last_dx, last_dy, assist_limits(scale, last_yaw, last_pitch));
     }
     let dx = CAM_DX.swap(0, Ordering::AcqRel);
     let dy = CAM_DY.swap(0, Ordering::AcqRel);
@@ -281,8 +284,7 @@ fn take_motion(block: usize) -> (i32, i32, (f32, f32, f32)) {
     let stale = last == 0 || now.saturating_sub(last) >= LIVE_US;
     let (dx, dy) = if stale { (0, 0) } else { (dx, dy) };
     let assist = if stale { (1.0, 0.0, 0.0) } else { assist };
-    *latch = (block, now, dx, dy);
-    *ASSIST_LATCH.lock().unwrap_or_else(|e| e.into_inner()) = (assist.1, assist.2);
+    *latch = (block, now, dx, dy, assist.1, assist.2);
     (dx, dy, assist)
 }
 
