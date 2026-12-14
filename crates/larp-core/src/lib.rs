@@ -13,11 +13,13 @@
 //! * [`prep`]: what `larp prep` and the launcher say to each other.
 //! * [`hold`]: the frame-rate hold's decisions ("Hold my frame rate").
 //! * [`bench`]: a benchmark's window of frames and its result file.
+//! * [`hitches`]: why a frame was long, one record a hitch (`logs\freezes.txt`).
 //! * [`png`]: a small PNG writer (screenshots, captures).
 
 pub mod bench;
 pub mod config;
 pub mod frametimes;
+pub mod hitches;
 pub mod hold;
 pub mod i18n;
 pub mod live;
