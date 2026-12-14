@@ -897,6 +897,11 @@ fn toast(text: &str, kind: ToastKind) {
     toast_for(text, kind, Duration::from_millis(2600));
 }
 
+/// A notice from the input layer (what `F5` just switched), shown as a mod's is.
+pub(crate) fn notice(text: &str) {
+    toast(text, ToastKind::Info);
+}
+
 /// [`toast`], shown for `life`.
 fn toast_for(text: &str, kind: ToastKind, life: Duration) {
     let now = Instant::now();

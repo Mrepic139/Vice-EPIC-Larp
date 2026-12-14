@@ -8,6 +8,20 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-14.1 | WASD driving comes back
+[Fixed]
+- Vehicles drive with W / S again. Older versions could switch keyboard
+  driving off on their own (in a key layout they read as Custom, or
+  with one press of Space on its row in F10) and it stayed off, so only
+  the mouse buttons drove. It is on again unless you use Modern PC or
+  switch it off yourself, and resetting the controls brings it back.
+- W / S keep gas and brake when the game reports the weapon wheel as
+  open while you hold no wheel key.
+- A diagonal mouse movement is no longer split over two frames.
+[Better]
+- F10 > Controls > Keyboard driving says what W / S do right now, and F5
+  shows the same line when you press it.
+
 == 2026-12-12.1 | Skip missions, and controls that stay yours
 [New]
 - Mission Skipper, an addon for Kerosene: F3 > Addons > Mission Skipper

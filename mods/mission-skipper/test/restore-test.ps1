@@ -6,7 +6,7 @@ $script:fails = 0
 function Check($ok, $what) { if ($ok) { "ok    $what" } else { "FAIL  $what"; $script:fails++ } }
 function Text($p) { if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { '<missing>' } }
 if (Test-Path -LiteralPath $Work) { Remove-Item -LiteralPath $Work -Recurse -Force }
-$larp = Join-Path $Work "Issa's Larp (1)"
+$larp = Join-Path $Work "Player's Larp (1)"
 $title = Join-Path $larp 'data\7952987A'
 $bk = Join-Path $title 'mission-skip-backups'
 function Put($dir, $text) { [void](New-Item -ItemType Directory -Force "$dir\a b\v1"); [IO.File]::WriteAllText("$dir\a b\v1\0", $text) }

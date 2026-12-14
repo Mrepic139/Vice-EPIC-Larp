@@ -11,12 +11,18 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "kerosene_addon.h"
@@ -126,12 +132,13 @@ std::set<uint32_t> nodesIn(const std::string& text) {
     return ids;
 }
 
+// One byte of the game's memory, or -1. Through ReadProcessMemory, which fails on an unmapped or freed page where a
+// plain read would crash the game; it needs no compiler-specific exception handling either.
 int readByte(uint64_t p) {
-    __try {
-        return *reinterpret_cast<volatile uint8_t*>(p);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
+    uint8_t b = 0;
+    SIZE_T got = 0;
+    if (p < 0x10000 || !ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(p), &b, 1, &got) || got != 1) return -1;
+    return b;
 }
 
 enum class Run { Free, Mission, Unknown };

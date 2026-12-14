@@ -472,10 +472,12 @@ fn act_item(s: &mut State, item: Option<&Item>, act: u32, armed: bool) {
             }
         }
         Some(Item::KeyboardDriving) => {
-            let now = usize::from(mouse::keyboard_driving_wanted());
-            let to = if act & RESET != 0 { 0 } else { 1 - now };
-            if to != now {
-                menu::set_keyboard_driving(s, to != 0);
+            // Reset is the default (on, except in Modern PC), never plain "off":
+            // one press of Space on this row used to switch W / S driving off for good.
+            if act & RESET != 0 {
+                menu::reset_keyboard_driving(s);
+            } else {
+                menu::set_keyboard_driving(s, !mouse::keyboard_driving_wanted());
             }
         }
         Some(&Item::Opt(o)) => match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
@@ -905,7 +907,8 @@ fn item_help(s: &State, item: Option<&Item>) -> (String, String, Vec<(String, bo
                 (t("menu.choice.off").to_owned(), !mouse::keyboard_driving_wanted()),
                 (t("menu.choice.on").to_owned(), mouse::keyboard_driving_wanted()),
             ],
-            Vec::new(),
+            // What W / S do in a vehicle right now, and what to press if they do not drive.
+            vec![t(mouse::driving_keys().text_key()).to_owned()],
         ),
         Some(Item::Text) => (
             t("look.text.label").to_owned(),

@@ -79,8 +79,48 @@ fn deliberate_motion(dx: i32, dy: i32) -> bool {
     dx.saturating_abs().saturating_add(dy.saturating_abs()) >= DELIBERATE_MOTION_COUNTS
 }
 
-static RAW_DX: AtomicI32 = AtomicI32::new(0);
-static RAW_DY: AtomicI32 = AtomicI32::new(0);
+/// Raw mouse motion pending one poll: dx in the low half, dy in the high
+/// half, one word so a packet's axes are added and taken together -- a
+/// poll between the two updates cannot split one diagonal packet across
+/// two samples (#5954). Same one-word pattern as `MOUSE_BUTTONS` below.
+static RAW_MOTION: AtomicU64 = AtomicU64::new(0);
+
+/// Packs one packet's axes: dx low, dy high (two's complement each).
+fn pack_motion(dx: i32, dy: i32) -> u64 {
+    (u64::from(dy as u32) << 32) | u64::from(dx as u32)
+}
+
+fn unpack_motion(v: u64) -> (i32, i32) {
+    (v as u32 as i32, (v >> 32) as u32 as i32)
+}
+
+/// Adds one raw packet's axes to the pending motion. The CAS loop
+/// recomputes both lanes per retry, so a carry out of the low half can
+/// never leak into dy, as a plain packed `fetch_add` could.
+fn add_raw_motion(dx: i32, dy: i32) {
+    loop {
+        let cur = RAW_MOTION.load(Ordering::Relaxed);
+        let (x, y) = unpack_motion(cur);
+        let next = pack_motion(x.wrapping_add(dx), y.wrapping_add(dy));
+        if RAW_MOTION
+            .compare_exchange_weak(cur, next, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        {
+            break;
+        }
+    }
+}
+
+/// Takes the pending motion, both axes in one swap.
+fn take_raw_motion() -> (i32, i32) {
+    unpack_motion(RAW_MOTION.swap(0, Ordering::Relaxed))
+}
+
+/// The pending motion, without taking it.
+#[cfg(test)]
+fn pending_motion() -> (i32, i32) {
+    unpack_motion(RAW_MOTION.load(Ordering::Relaxed))
+}
 static WHEEL_ACCUM: AtomicI32 = AtomicI32::new(0);
 /// The poll after a wheel notch's press shows none ([`wheel_press`]).
 static WHEEL_GAP: AtomicBool = AtomicBool::new(false);
@@ -1236,18 +1276,7 @@ fn store() -> &'static Mutex<LiveStore> {
         }
         let profile = load_profile(&mut raw_text, &mut custom);
         let on_off = |v: &str| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on");
-        let keyboard_driving = if let Some(v) = custom.get("keyboard_driving") {
-            on_off(v)
-        } else if let Ok(v) = std::env::var("LARP_KEYBOARD_DRIVING") {
-            v.trim() == "1"
-        } else {
-            // Preserve the resolved option if the user later changes profile or rebinds a key.
-            let on = profile == Profile::Classic;
-            let value = if on { "1" } else { "0" };
-            custom.insert("keyboard_driving".to_owned(), value.to_owned());
-            raw_text = upsert_ini_key(&raw_text, "keyboard_driving", &[], value);
-            on
-        };
+        let keyboard_driving = load_keyboard_driving(&mut raw_text, &mut custom, profile);
         let env_f32 = |name: &str| {
             std::env::var(name)
                 .ok()
@@ -1370,6 +1399,90 @@ fn load_config() -> Arc<Bindings> {
     })
 }
 
+/// What `controls.ini` says about keyboard driving.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DrivingChoice {
+    On,
+    Off,
+    /// `keyboard_driving = 0`. Versions before 2026-12-14 wrote it on their own
+    /// into every layout they did not read as Classic PC, so it does not say
+    /// the player chose it. The menus now write `off`.
+    OldOff,
+    Unset,
+}
+
+fn driving_choice(entry: Option<&str>) -> DrivingChoice {
+    match entry.map(str::trim) {
+        None => DrivingChoice::Unset,
+        Some("0") => DrivingChoice::OldOff,
+        Some(v) if v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on") => DrivingChoice::On,
+        Some(_) => DrivingChoice::Off,
+    }
+}
+
+/// The `controls.ini` value the menus save for keyboard driving (see [`DrivingChoice::OldOff`]).
+fn driving_ini_value(on: bool) -> &'static str {
+    if on { "1" } else { "off" }
+}
+
+/// Whether a layout is Modern PC or nearer to it than to Classic PC: counts
+/// the bindings the two presets set differently. Modern PC drives with the
+/// mouse buttons, so only there keyboard driving starts off.
+fn modern_layout(entries: &HashMap<String, String>, profile: Profile) -> bool {
+    match profile {
+        Profile::Modern => return true,
+        Profile::Classic => return false,
+        Profile::Custom => {}
+    }
+    let (mut classic, mut modern) = (0, 0);
+    for &(key, preset) in CLASSIC_PRESET {
+        let Some(meta) = CONTROLS.iter().find(|m| m.key == key) else { continue };
+        let (preset, built_in) = (clean_binding(preset), clean_binding(meta.default_text));
+        if preset == built_in {
+            continue;
+        }
+        let set = entries
+            .get(key)
+            .or_else(|| meta.aliases.iter().find_map(|alias| entries.get(*alias)))
+            .map_or_else(|| built_in.clone(), |v| clean_binding(v));
+        classic += usize::from(set == preset);
+        modern += usize::from(set == built_in);
+    }
+    modern > classic
+}
+
+/// Whether keyboard driving is on. The file's own choice wins; without one the
+/// launcher's (`LARP_KEYBOARD_DRIVING`) does, and without that it is on,
+/// except in a Modern PC layout. An old `0` is no choice outside Modern PC:
+/// there it took W / S driving away from layouts that never asked for that.
+fn resolve_keyboard_driving(choice: DrivingChoice, env: Option<&str>, modern: bool) -> bool {
+    match choice {
+        DrivingChoice::On => true,
+        DrivingChoice::Off => false,
+        DrivingChoice::OldOff if modern => false,
+        DrivingChoice::OldOff | DrivingChoice::Unset => env.map_or(!modern, |v| v.trim() == "1"),
+    }
+}
+
+/// [`resolve_keyboard_driving`] for a loaded file. An old `0` that is read as
+/// no choice leaves the text too, so the next save does not bring it back.
+/// Nothing is written for a default: it follows the profile until the player
+/// picks a value.
+fn load_keyboard_driving(raw_text: &mut String, entries: &mut HashMap<String, String>, profile: Profile) -> bool {
+    let choice = driving_choice(entries.get("keyboard_driving").map(String::as_str));
+    let modern = modern_layout(entries, profile);
+    if choice == DrivingChoice::OldOff && !modern {
+        entries.remove("keyboard_driving");
+        *raw_text = remove_ini_keys(raw_text, &["keyboard_driving"]);
+        tracing::warn!(
+            "mouse: `keyboard_driving = 0` in controls.ini is from an older version and is not read as a choice; \
+             keyboard driving follows the default (write `keyboard_driving = off` to keep it off)"
+        );
+    }
+    let env = std::env::var("LARP_KEYBOARD_DRIVING").ok();
+    resolve_keyboard_driving(choice, env.as_deref(), modern)
+}
+
 fn mutate_and_save(f: impl FnOnce(&mut LiveStore)) -> Result<PathBuf, String> {
     // Serialize writers through the rename, without making input polling wait for disk I/O.
     static SAVED: Mutex<bool> = Mutex::new(false);
@@ -1377,6 +1490,11 @@ fn mutate_and_save(f: impl FnOnce(&mut LiveStore)) -> Result<PathBuf, String> {
     let (path, text, loaded) = {
         let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
         f(&mut guard);
+        if !guard.entries.contains_key("keyboard_driving") {
+            // No choice in the file: the default follows the layout just set.
+            let s = &mut *guard;
+            s.keyboard_driving = load_keyboard_driving(&mut s.raw_text, &mut s.entries, s.profile);
+        }
         guard.bindings = Arc::new(build_bindings(&guard.entries));
         sync_atomics(&guard);
         (guard.path.clone(), guard.raw_text.clone(), guard.loaded_from_disk)
@@ -1473,10 +1591,19 @@ pub(crate) fn set_vehicle_auto_center_mode(mode: AutoCenterMode) -> Result<PathB
 pub(crate) fn set_keyboard_driving(on: bool) -> Result<PathBuf, String> {
     mutate_and_save(|s| {
         s.keyboard_driving = on;
-        let val = if on { "1" } else { "0" };
+        let val = driving_ini_value(on);
         s.entries
             .insert("keyboard_driving".to_owned(), val.to_owned());
         s.raw_text = upsert_ini_key(&s.raw_text, "keyboard_driving", &[], val);
+    })
+}
+
+/// Takes the keyboard driving choice out of `controls.ini`, so it is the
+/// default again: the launcher's value, else on (off in Modern PC).
+pub(crate) fn reset_keyboard_driving() -> Result<PathBuf, String> {
+    mutate_and_save(|s| {
+        s.entries.remove("keyboard_driving");
+        s.raw_text = remove_ini_keys(&s.raw_text, &["keyboard_driving"]);
     })
 }
 
@@ -1693,7 +1820,7 @@ pub(crate) fn import_controls(c: &ControlsImport) -> Result<PathBuf, String> {
         }
         if let Some(on) = c.keyboard_driving {
             s.keyboard_driving = on;
-            let val = if on { "1" } else { "0" };
+            let val = driving_ini_value(on);
             s.entries.insert("keyboard_driving".to_owned(), val.to_owned());
             s.raw_text = upsert_ini_key(&s.raw_text, "keyboard_driving", &[], val);
         }
@@ -2122,17 +2249,15 @@ fn default_vehicle_auto_center() -> AutoCenterMode {
         .unwrap_or(AutoCenterMode::On)
 }
 
-fn default_controls_ini_text(keyboard_driving: bool) -> String {
+/// The text **Reset** writes. It names no `keyboard_driving`, so a reset
+/// brings W / S driving back to its default (on in Classic PC) with the keys.
+fn default_controls_ini_text() -> String {
     let mut lines = vec![
         "# Mouse & Keyboard controls for larp (editable live via F10 -> Controls)".to_owned(),
         "enabled = 1".to_owned(),
         "sensitivity = 1.00".to_owned(),
         "invert_y = 0".to_owned(),
         "wheel_invert = 0".to_owned(),
-        format!(
-            "keyboard_driving = {}",
-            if keyboard_driving { "1" } else { "0" }
-        ),
     ];
     for m in CONTROLS.iter().filter(|m| m.default_text != "none") {
         lines.push(format!("{} = {}", m.key, m.default_text));
@@ -2145,7 +2270,7 @@ fn default_controls_ini_text(keyboard_driving: bool) -> String {
 pub(crate) fn reset_defaults() -> Result<PathBuf, String> {
     keep_own_layout(Profile::Classic)?;
     mutate_and_save(|s| {
-        s.raw_text = default_controls_ini_text(s.keyboard_driving);
+        s.raw_text = default_controls_ini_text();
         s.entries = parse_ini_text(&s.raw_text);
         s.sens = 1.0;
         s.invert_y = false;
@@ -2261,8 +2386,7 @@ fn reset_look_filter() {
 }
 
 pub(super) fn discard_motion() {
-    RAW_DX.store(0, Ordering::Relaxed);
-    RAW_DY.store(0, Ordering::Relaxed);
+    RAW_MOTION.store(0, Ordering::Relaxed);
     WHEEL_ACCUM.store(0, Ordering::Relaxed);
     WHEEL_GAP.store(false, Ordering::Relaxed);
     MOUSE_BUTTONS.fetch_and(HELD, Ordering::Relaxed);
@@ -3192,8 +3316,17 @@ pub fn handle_window_message(
                 && !REBIND_CAPTURING.load(Ordering::Relaxed)
             {
                 if wparam == 0x74 /* VK_F5 */ {
-                    let next = !FORCE_ON_FOOT_MODE.fetch_xor(true, Ordering::SeqCst);
-                    tracing::info!(active = next, "mouse: force on-foot mode toggled (F5)");
+                    let now = press_f5(
+                        &FORCE_ON_FOOT_MODE,
+                        &DRIVE_BY_HAND,
+                        keyboard_driving_wanted(),
+                        crate::vehicle::seat_read_available(),
+                        || crate::vehicle::playing() && crate::vehicle::seat() == crate::vehicle::Seat::None,
+                    );
+                    tracing::info!(?now, "mouse: F5 pressed");
+                    if now != DrivingKeys::Off {
+                        crate::gg::notice(larp_core::i18n::text(now.text_key()));
+                    }
                     return true;
                 } else if wparam == 0x75 /* VK_F6 */ {
                     if is_captured() {
@@ -3233,8 +3366,7 @@ pub fn handle_window_message(
             keep_clipped(hwnd, false);
             if let Some((dx, dy)) = os_raw_mouse_delta(lparam) {
                 // Relative motion
-                RAW_DX.fetch_add(dx, Ordering::Relaxed);
-                RAW_DY.fetch_add(dy, Ordering::Relaxed);
+                add_raw_motion(dx, dy);
                 if dx != 0 || dy != 0 {
                     crate::vehicle::note_mouse_motion();
                 }
@@ -3371,6 +3503,105 @@ fn on_foot_keys(mode: &AtomicBool, playing: impl Fn() -> bool, seat: impl Fn() -
         return false;
     }
     true
+}
+
+/// `F5` where the seat cannot be read ([`crate::vehicle::seat_read_available`],
+/// any build but the known one): the driving keys, switched by hand. Off at
+/// the start, so the keys are the on-foot ones until the player asks.
+static DRIVE_BY_HAND: AtomicBool = AtomicBool::new(false);
+
+/// What W / S do in a vehicle now, for `F10` and the `F5` notice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DrivingKeys {
+    /// Keyboard driving is off.
+    Off,
+    /// They drive at the wheel, which the seat read finds by itself.
+    AtTheWheel,
+    /// `F5`'s on-foot keys are on in this vehicle.
+    OnFootKeys,
+    /// The seat cannot be read and `F5` has not switched the driving keys on.
+    ByHandOff,
+    /// The seat cannot be read and `F5` switched the driving keys on.
+    ByHandOn,
+}
+
+impl DrivingKeys {
+    /// The catalog line that says it.
+    pub(crate) fn text_key(self) -> &'static str {
+        match self {
+            DrivingKeys::Off => "controls.driving.off",
+            DrivingKeys::AtTheWheel => "controls.driving.ready",
+            DrivingKeys::OnFootKeys => "controls.driving.on_foot_keys",
+            DrivingKeys::ByHandOff => "controls.driving.by_hand_off",
+            DrivingKeys::ByHandOn => "controls.driving.by_hand_on",
+        }
+    }
+}
+
+fn driving_keys_state(wanted: bool, seat_read: bool, on_foot_keys: bool, by_hand: bool) -> DrivingKeys {
+    match (wanted, seat_read) {
+        (false, _) => DrivingKeys::Off,
+        (true, false) if by_hand => DrivingKeys::ByHandOn,
+        (true, false) => DrivingKeys::ByHandOff,
+        (true, true) if on_foot_keys => DrivingKeys::OnFootKeys,
+        (true, true) => DrivingKeys::AtTheWheel,
+    }
+}
+
+/// What W / S do in a vehicle now.
+pub(crate) fn driving_keys() -> DrivingKeys {
+    driving_keys_state(
+        keyboard_driving_wanted(),
+        crate::vehicle::seat_read_available(),
+        FORCE_ON_FOOT_MODE.load(Ordering::Relaxed),
+        DRIVE_BY_HAND.load(Ordering::Relaxed),
+    )
+}
+
+/// One `F5` press. With the seat read it switches the on-foot keys, which do
+/// not start on foot (`on_foot`): there they would end at the next poll.
+/// Without the seat read, and with keyboard driving asked for, it switches the
+/// driving keys themselves, the only way to W / S driving on such a build.
+fn press_f5(
+    on_foot_keys: &AtomicBool,
+    by_hand: &AtomicBool,
+    wanted: bool,
+    seat_read: bool,
+    on_foot: impl FnOnce() -> bool,
+) -> DrivingKeys {
+    if wanted && !seat_read {
+        by_hand.fetch_xor(true, Ordering::SeqCst);
+    } else if on_foot_keys.load(Ordering::Relaxed) || !(seat_read && on_foot()) {
+        on_foot_keys.fetch_xor(true, Ordering::SeqCst);
+    }
+    driving_keys_state(wanted, seat_read, on_foot_keys.load(Ordering::Relaxed), by_hand.load(Ordering::Relaxed))
+}
+
+/// The seat the pad is built for. `by_hand` (the driving keys switched on
+/// with `F5` where the seat cannot be read) is the driver's; `F5`'s on-foot
+/// keys are no seat; otherwise the seat is read when a seat feature is on.
+fn pad_seat(
+    by_hand: bool,
+    on_foot_keys: bool,
+    seat_wanted: bool,
+    seat: impl FnOnce() -> crate::vehicle::Seat,
+) -> crate::vehicle::Seat {
+    if by_hand {
+        crate::vehicle::Seat::Driver
+    } else if !on_foot_keys && seat_wanted {
+        seat()
+    } else {
+        crate::vehicle::Seat::None
+    }
+}
+
+/// Whether the radial wheel takes the driving keys' triggers. The game's wheel
+/// flag alone is not enough: read as open with no wheel input held (a stale or
+/// mistaken read), it left W / S without gas and brake while the mouse
+/// buttons still drove. A wheel stays open only while LB (weapons) or D-pad
+/// Left (radio) is held, so the flag counts only together with one of them.
+fn wheel_holds_triggers(wheel_open: bool, buttons: u32) -> bool {
+    wheel_open && buttons & (LEFT_SHOULDER | LEFT) != 0
 }
 
 fn mouse_stick_holds(
@@ -3806,12 +4037,16 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
 
     // Where the player sits, read only when a seat feature is on.
     let force_on_foot = on_foot_keys(&FORCE_ON_FOOT_MODE, crate::vehicle::playing, crate::vehicle::seat);
-    let seat = if !force_on_foot && (crate::vehicle::keyboard_driving() || cfg.flight.any()) {
-        crate::vehicle::seat()
-    } else {
-        crate::vehicle::Seat::None
-    };
-    let driving = crate::vehicle::keyboard_driving() && seat == crate::vehicle::Seat::Driver;
+    let by_hand = DRIVE_BY_HAND.load(Ordering::Relaxed)
+        && KEYBOARD_DRIVING.load(Ordering::Relaxed)
+        && !crate::vehicle::seat_read_available();
+    let seat = pad_seat(
+        by_hand,
+        force_on_foot,
+        crate::vehicle::keyboard_driving() || cfg.flight.any(),
+        crate::vehicle::seat,
+    );
+    let driving = by_hand || (crate::vehicle::keyboard_driving() && seat == crate::vehicle::Seat::Driver);
     let flying = cfg.flight.any() && seat == crate::vehicle::Seat::AircraftPilot;
     let flight_mouse = flying && captured && !map_open && FLIGHT_MOUSE.load(Ordering::Relaxed);
 
@@ -3855,7 +4090,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
             &cfg,
             keys,
             mb,
-            wheel_open,
+            wheel_holds_triggers(wheel_open, buttons),
             cinematic,
             &mut buttons,
             &mut left_trigger,
@@ -3907,8 +4142,9 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         Ordering::Relaxed,
     );
 
-    let dx = RAW_DX.swap(0, Ordering::Relaxed) as f32;
-    let dy = RAW_DY.swap(0, Ordering::Relaxed) as f32;
+    let (pending_dx, pending_dy) = take_raw_motion();
+    let dx = pending_dx as f32;
+    let dy = pending_dy as f32;
     let sens = camera_look_sensitivity();
     let invert_y = INVERT_Y.load(Ordering::Relaxed);
     let (left_drag, right_drag) = {
@@ -4173,14 +4409,218 @@ mod tests {
     }
 
     #[test]
-    fn reset_controls_text_preserves_keyboard_driving_on_and_off() {
-        for (enabled, expected) in [(false, "0"), (true, "1")] {
-            let parsed = parse_ini_text(&default_controls_ini_text(enabled));
-            assert_eq!(
-                parsed.get("keyboard_driving").map(String::as_str),
-                Some(expected)
-            );
+    fn reset_controls_text_leaves_keyboard_driving_to_its_default() {
+        let mut parsed = parse_ini_text(&default_controls_ini_text());
+        assert_eq!(parsed.get("keyboard_driving"), None);
+        // Reset ends in Classic PC, where the default is on.
+        let mut text = default_controls_ini_text();
+        apply_profile_to(&mut text, &mut parsed, Profile::Classic);
+        assert_eq!(driving_choice(parsed.get("keyboard_driving").map(String::as_str)), DrivingChoice::Unset);
+        assert!(resolve_keyboard_driving(DrivingChoice::Unset, None, modern_layout(&parsed, Profile::Classic)));
+    }
+
+    #[test]
+    fn keyboard_driving_in_the_file_is_on_off_an_old_zero_or_unset() {
+        for (text, want) in [
+            (None, DrivingChoice::Unset),
+            (Some("1"), DrivingChoice::On),
+            (Some(" on "), DrivingChoice::On),
+            (Some("TRUE"), DrivingChoice::On),
+            (Some("off"), DrivingChoice::Off),
+            (Some("false"), DrivingChoice::Off),
+            (Some("no"), DrivingChoice::Off),
+            (Some("0"), DrivingChoice::OldOff),
+            (Some(" 0 "), DrivingChoice::OldOff),
+        ] {
+            assert_eq!(driving_choice(text), want, "{text:?}");
         }
+        // What the menus save reads back as the same choice, never as the old zero.
+        assert_eq!(driving_choice(Some(driving_ini_value(true))), DrivingChoice::On);
+        assert_eq!(driving_choice(Some(driving_ini_value(false))), DrivingChoice::Off);
+    }
+
+    /// The W / S report: every way the value used to end up off without a choice.
+    #[test]
+    fn keyboard_driving_is_off_only_by_choice_or_in_modern_pc() {
+        use DrivingChoice::*;
+        for (choice, env, modern, want) in [
+            // No choice, no launcher value: on, except in Modern PC.
+            (Unset, None, false, true),
+            (Unset, None, true, false),
+            // The launcher's value fills in for a missing choice only.
+            (Unset, Some("0"), false, false),
+            (Unset, Some("1"), true, true),
+            (Unset, Some(" 1 "), false, true),
+            (On, Some("0"), true, true),
+            (Off, Some("1"), false, false),
+            // The zero older versions wrote on their own: no choice in a Classic or
+            // Classic-like layout, kept in Modern PC (its default anyway).
+            (OldOff, None, false, true),
+            (OldOff, Some("0"), false, false),
+            (OldOff, Some("1"), false, true),
+            (OldOff, None, true, false),
+            (OldOff, Some("1"), true, false),
+        ] {
+            assert_eq!(resolve_keyboard_driving(choice, env, modern), want, "{choice:?} {env:?} modern={modern}");
+        }
+    }
+
+    #[test]
+    fn a_custom_layout_is_modern_only_when_nearer_to_modern_pc() {
+        let classic = preset_entries(Profile::Classic);
+        assert!(!modern_layout(&classic, Profile::Classic));
+        assert!(modern_layout(&classic, Profile::Modern), "the named profile decides");
+        // Classic PC with keys moved is still a Classic layout.
+        let mut edited = classic.clone();
+        edited.insert("reload".into(), "R".into());
+        edited.insert("enter_vehicle".into(), "E".into());
+        edited.insert("profile".into(), "custom".into());
+        assert!(!modern_layout(&edited, Profile::Custom));
+        // The ready R-to-reload layout in docs is one of those.
+        let ready = parse_ini_text(include_str!("../../../../../docs/controls.r-reload.ini"));
+        assert!(!modern_layout(&ready, Profile::Custom));
+        // Modern PC (no binding in the file) with one key moved stays Modern.
+        let mut modern = HashMap::new();
+        modern.insert("profile".to_owned(), "custom".to_owned());
+        modern.insert("look_behind".to_owned(), "N".to_owned());
+        assert!(modern_layout(&modern, Profile::Custom));
+        assert!(modern_layout(&HashMap::new(), Profile::Custom));
+    }
+
+    /// An older Classic file read as Custom got `keyboard_driving = 0` written
+    /// into it, and W / S stopped driving for good. Loading it now drives again
+    /// and drops the line; a chosen `off` and a Modern layout stay as they are.
+    #[test]
+    fn an_old_zero_leaves_a_classic_layout_and_stays_elsewhere() {
+        let mut entries = preset_entries(Profile::Classic);
+        entries.insert("reload".into(), "R".into());
+        entries.insert("keyboard_driving".into(), "0".into());
+        let mut text = "reload = R\nkeyboard_driving = 0\nsensitivity = 1.50\n".to_owned();
+        let on = load_keyboard_driving(&mut text, &mut entries, Profile::Custom);
+        assert_eq!(text, "reload = R\nsensitivity = 1.50\n");
+        assert!(!entries.contains_key("keyboard_driving"));
+        if std::env::var("LARP_KEYBOARD_DRIVING").is_err() {
+            assert!(on);
+        }
+
+        let mut entries = preset_entries(Profile::Classic);
+        entries.insert("keyboard_driving".into(), "off".into());
+        let mut text = "keyboard_driving = off\n".to_owned();
+        assert!(!load_keyboard_driving(&mut text, &mut entries, Profile::Classic));
+        assert_eq!(text, "keyboard_driving = off\n");
+
+        let mut entries = HashMap::from([("keyboard_driving".to_owned(), "0".to_owned())]);
+        let mut text = "keyboard_driving = 0\n".to_owned();
+        assert!(!load_keyboard_driving(&mut text, &mut entries, Profile::Modern));
+        assert_eq!(text, "keyboard_driving = 0\n");
+
+        // Nothing is written for a default.
+        let mut entries = preset_entries(Profile::Classic);
+        let mut text = String::new();
+        load_keyboard_driving(&mut text, &mut entries, Profile::Classic);
+        assert_eq!(text, "");
+        assert!(!entries.contains_key("keyboard_driving"));
+    }
+
+    #[test]
+    fn what_w_and_s_do_in_a_vehicle_is_named_for_every_state() {
+        use DrivingKeys::*;
+        for (wanted, seat_read, on_foot_keys, by_hand, want) in [
+            (false, true, false, false, Off),
+            (false, false, true, true, Off),
+            (true, true, false, false, AtTheWheel),
+            (true, true, false, true, AtTheWheel),
+            (true, true, true, false, OnFootKeys),
+            (true, false, false, false, ByHandOff),
+            (true, false, true, false, ByHandOff),
+            (true, false, false, true, ByHandOn),
+        ] {
+            assert_eq!(driving_keys_state(wanted, seat_read, on_foot_keys, by_hand), want);
+        }
+        let keys: Vec<&str> = [Off, AtTheWheel, OnFootKeys, ByHandOff, ByHandOn].iter().map(|s| s.text_key()).collect();
+        for (i, key) in keys.iter().enumerate() {
+            assert!(!keys[..i].contains(key), "{key} names two states");
+            let text = larp_core::i18n::text(key);
+            assert!(text != *key && text.contains("W / S"), "{key}: {text}");
+        }
+    }
+
+    #[test]
+    fn f5_switches_on_foot_keys_with_the_seat_read_and_driving_keys_without() {
+        let flags = |a: bool, b: bool| (AtomicBool::new(a), AtomicBool::new(b));
+        let read = |f: &(AtomicBool, AtomicBool)| (f.0.load(Ordering::Relaxed), f.1.load(Ordering::Relaxed));
+
+        // Known build, in a vehicle: on-foot keys on, and off again.
+        let f = flags(false, false);
+        assert_eq!(press_f5(&f.0, &f.1, true, true, || false), DrivingKeys::OnFootKeys);
+        assert_eq!(read(&f), (true, false));
+        assert_eq!(press_f5(&f.0, &f.1, true, true, || false), DrivingKeys::AtTheWheel);
+        assert_eq!(read(&f), (false, false));
+        // On foot the press changes nothing, so the notice never names a mode
+        // that the next poll ends.
+        assert_eq!(press_f5(&f.0, &f.1, true, true, || true), DrivingKeys::AtTheWheel);
+        assert_eq!(read(&f), (false, false));
+        // Left on, it can always be switched off, wherever the player is.
+        let f = flags(true, false);
+        assert_eq!(press_f5(&f.0, &f.1, true, true, || true), DrivingKeys::AtTheWheel);
+        assert_eq!(read(&f), (false, false));
+
+        // No seat read: F5 is the driving keys themselves, and the seat is not asked.
+        let f = flags(false, false);
+        let asked = || -> bool { panic!("no seat to read on this build") };
+        assert_eq!(press_f5(&f.0, &f.1, true, false, asked), DrivingKeys::ByHandOn);
+        assert_eq!(read(&f), (false, true));
+        assert_eq!(press_f5(&f.0, &f.1, true, false, asked), DrivingKeys::ByHandOff);
+        assert_eq!(read(&f), (false, false));
+
+        // Keyboard driving off: F5 keeps its on-foot keys (the flight keys follow them).
+        let f = flags(false, false);
+        assert_eq!(press_f5(&f.0, &f.1, false, true, || false), DrivingKeys::Off);
+        assert_eq!(read(&f), (true, false));
+        let f = flags(false, false);
+        assert_eq!(press_f5(&f.0, &f.1, false, false, || false), DrivingKeys::Off);
+        assert_eq!(read(&f), (true, false));
+    }
+
+    #[test]
+    fn the_pad_seat_is_the_drivers_by_hand_none_with_on_foot_keys_else_read() {
+        use crate::vehicle::Seat;
+        let unread = || -> Seat { panic!("the seat is not read here") };
+        assert_eq!(pad_seat(true, false, true, unread), Seat::Driver);
+        assert_eq!(pad_seat(true, true, false, unread), Seat::Driver);
+        assert_eq!(pad_seat(false, true, true, unread), Seat::None);
+        assert_eq!(pad_seat(false, false, false, unread), Seat::None);
+        assert_eq!(pad_seat(false, false, true, || Seat::Passenger), Seat::Passenger);
+        assert_eq!(pad_seat(false, false, true, || Seat::AircraftPilot), Seat::AircraftPilot);
+    }
+
+    /// The report itself: "can't drive with WASD, only left and right click".
+    /// A wheel flag read as open with no wheel input held gave exactly that.
+    #[test]
+    fn a_wheel_flag_without_a_wheel_input_does_not_take_w_and_s() {
+        assert!(!wheel_holds_triggers(false, LEFT_SHOULDER));
+        assert!(!wheel_holds_triggers(true, 0));
+        assert!(!wheel_holds_triggers(true, A | RIGHT_SHOULDER | RIGHT));
+        assert!(wheel_holds_triggers(true, LEFT_SHOULDER));
+        assert!(wheel_holds_triggers(true, LEFT | A));
+
+        let b = build_bindings(&preset_entries(Profile::Classic));
+        let drive = |keys: &[KeyState], wheel_flag: bool| {
+            let mut buttons = eval_buttons(&b, keys, 0, true, false, false);
+            let (mut lt, mut rt, mut ly) = (0.0, 0.0, 0.0);
+            let held = wheel_holds_triggers(wheel_flag, buttons);
+            apply_driving_overrides(&b, keys, 0, held, false, &mut buttons, &mut lt, &mut rt, &mut ly);
+            (lt, rt)
+        };
+        // W and S drive whatever the flag says.
+        assert_eq!(drive(&[ks(b'W')], true), (0.0, 1.0));
+        assert_eq!(drive(&[ks(b'S')], true), (1.0, 0.0));
+        assert_eq!(drive(&[ks(b'W')], false), (0.0, 1.0));
+        // With Tab (the wheel) or Q (radio) held and the wheel open, they still yield.
+        assert_eq!(drive(&[ks(b'W'), ks(0x09)], true), (0.0, 0.0));
+        assert_eq!(drive(&[ks(b'W'), ks(b'Q')], true), (0.0, 0.0));
+        // Tab held with the wheel not open (yet): W drives.
+        assert_eq!(drive(&[ks(b'W'), ks(0x09)], false), (0.0, 1.0));
     }
 
     #[test]
@@ -4763,7 +5203,7 @@ mod tests {
 
     #[test]
     fn reset_text_leaves_walk_to_the_environment() {
-        assert!(!parse_ini_text(&default_controls_ini_text(false)).contains_key("walk"));
+        assert!(!parse_ini_text(&default_controls_ini_text()).contains_key("walk"));
     }
 
     #[test]
@@ -5608,8 +6048,7 @@ mod tests {
         menu_capture: u8,
         mouse_buttons: u32,
         right_stick_mouse_active: bool,
-        raw_dx: i32,
-        raw_dy: i32,
+        raw_motion: u64,
         wheel_accum: i32,
     }
 
@@ -5636,8 +6075,7 @@ mod tests {
                 menu_capture: MENU_CAPTURE.load(Ordering::Relaxed),
                 mouse_buttons: MOUSE_BUTTONS.load(Ordering::Relaxed),
                 right_stick_mouse_active: RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed),
-                raw_dx: RAW_DX.load(Ordering::Relaxed),
-                raw_dy: RAW_DY.load(Ordering::Relaxed),
+                raw_motion: RAW_MOTION.load(Ordering::Relaxed),
                 wheel_accum: WHEEL_ACCUM.load(Ordering::Relaxed),
             };
             MNK_LIVE_ENABLED.store(true, Ordering::Relaxed);
@@ -5651,8 +6089,7 @@ mod tests {
             set_thread_hidden_by_hwnd_for_test(0);
             MOUSE_BUTTONS.store(0, Ordering::Relaxed);
             RIGHT_STICK_MOUSE_ACTIVE.store(false, Ordering::Relaxed);
-            RAW_DX.store(0, Ordering::Relaxed);
-            RAW_DY.store(0, Ordering::Relaxed);
+            RAW_MOTION.store(0, Ordering::Relaxed);
             WHEEL_ACCUM.store(0, Ordering::Relaxed);
             WHEEL_GAP.store(false, Ordering::Relaxed);
             saved
@@ -5676,8 +6113,7 @@ mod tests {
             MENU_CAPTURE.store(self.menu_capture, Ordering::Relaxed);
             MOUSE_BUTTONS.store(self.mouse_buttons, Ordering::Relaxed);
             RIGHT_STICK_MOUSE_ACTIVE.store(self.right_stick_mouse_active, Ordering::Relaxed);
-            RAW_DX.store(self.raw_dx, Ordering::Relaxed);
-            RAW_DY.store(self.raw_dy, Ordering::Relaxed);
+            RAW_MOTION.store(self.raw_motion, Ordering::Relaxed);
             WHEEL_ACCUM.store(self.wheel_accum, Ordering::Relaxed);
         }
     }
@@ -6435,8 +6871,7 @@ mod tests {
 
         // WM_INPUT arriving on non-owner hwnd_b (or null HWND) is ignored while hwnd_a owns capture.
         MockOsGuard::set_raw_mouse_delta(Some((18, -11)));
-        RAW_DX.store(0, Ordering::Relaxed);
-        RAW_DY.store(0, Ordering::Relaxed);
+        RAW_MOTION.store(0, Ordering::Relaxed);
 
         assert!(!handle_window_message(hwnd_b, wm::WM_INPUT, 0, 0xCAFE));
         assert!(!handle_window_message(
@@ -6445,13 +6880,11 @@ mod tests {
             0,
             0xCAFE,
         ));
-        assert_eq!(RAW_DX.load(Ordering::Relaxed), 0);
-        assert_eq!(RAW_DY.load(Ordering::Relaxed), 0);
+        assert_eq!(pending_motion(), (0, 0));
 
         // WM_INPUT arriving on owning hwnd_a accumulates relative motion normally.
         assert!(!handle_window_message(hwnd_a, wm::WM_INPUT, 0, 0xCAFE));
-        assert_eq!(RAW_DX.load(Ordering::Relaxed), 18);
-        assert_eq!(RAW_DY.load(Ordering::Relaxed), -11);
+        assert_eq!(pending_motion(), (18, -11));
 
         // Also verify uncaptured click when RegisterRawInputDevices fails falls through unhandled.
         assert!(!set_capture(hwnd_a, false));
@@ -6461,6 +6894,53 @@ mod tests {
         assert_eq!(capture_hwnd(), 0);
         assert_eq!(thread_hidden_by_hwnd(), 0);
         assert_eq!(MockOsGuard::take_ops(), vec![MockOsOp::RegisterRaw(HWND_B)]);
+    }
+
+    #[test]
+    fn a_raw_packet_is_taken_together_not_split() {
+        let _guard = MOUSE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // #5954: with the two old statics, a poll after the X update and
+        // before the Y update delivered (18, 0) then (0, -11). One packed
+        // word: a poll before the packet lands sees nothing, after it
+        // sees both axes, and concurrent packets accumulate.
+        RAW_MOTION.store(0, Ordering::Relaxed);
+        assert_eq!(take_raw_motion(), (0, 0));
+        add_raw_motion(18, -11);
+        assert_eq!(take_raw_motion(), (18, -11));
+        assert_eq!(take_raw_motion(), (0, 0));
+        add_raw_motion(1, 2);
+        add_raw_motion(3, 4);
+        assert_eq!(take_raw_motion(), (4, 6));
+        // Concurrent producers, taken from while they run: every packet
+        // lands exactly once. The assertion is on the drained total
+        // after joining, never on timing.
+        const PRODUCERS: i32 = 4;
+        const PACKETS: i32 = 250;
+        let producers: Vec<_> = (0..PRODUCERS)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    for _ in 0..PACKETS {
+                        add_raw_motion(1, -1);
+                    }
+                })
+            })
+            .collect();
+        let mut taken = (0i32, 0i32);
+        while producers.iter().any(|p| !p.is_finished()) {
+            let (x, y) = take_raw_motion();
+            taken.0 += x;
+            taken.1 += y;
+        }
+        for p in producers {
+            p.join().unwrap();
+        }
+        let (x, y) = take_raw_motion();
+        taken.0 += x;
+        taken.1 += y;
+        assert_eq!(taken, (PRODUCERS * PACKETS, -PRODUCERS * PACKETS));
+        assert_eq!(take_raw_motion(), (0, 0));
     }
 
     #[cfg(windows)]
