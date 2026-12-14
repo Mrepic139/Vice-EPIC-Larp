@@ -603,6 +603,12 @@ pub(crate) fn quad_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     make::ready(p.quad.get_or_init(|| make::shared(make::Pending::quad_of(&p.host))))
 }
 
+/// The driver's time creating the pipelines title threads waited for, in µs
+/// since the start.
+pub(crate) fn in_play_driver_us() -> u64 {
+    blobs::in_play_driver_us()
+}
+
 /// Host pipelines queued and not made yet.
 pub(crate) fn making() -> u64 {
     make::waiting()

@@ -580,10 +580,16 @@ impl Hosted {
             .get_or_init(|| {
                 let _zone = larp_tracy::zone!("texture events: a host texture for the placement");
                 let host = crate::host::host()?;
+                let making = std::time::Instant::now();
                 let Some(texture) = crate::resource::placed_host_texture(&self.title) else {
                     NOT_MADE.fetch_add(1, Relaxed);
                     return None;
                 };
+                larp_core::hitches::add_since(
+                    larp_core::hitches::Counter::TexturesMade,
+                    larp_core::hitches::Counter::TextureMakeUs,
+                    making,
+                );
                 // SAFETY: plain queries on a live resource and device.
                 let (made, bytes) = unsafe {
                     let made = texture.GetDesc();

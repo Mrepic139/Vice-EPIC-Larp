@@ -406,7 +406,9 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
         };
         let mut heap: Option<ID3D12Heap> = None;
         // SAFETY: plain creation.
+        let making = std::time::Instant::now();
         let made = unsafe { host.device.CreateHeap(&desc, &mut heap) };
+        larp_core::hitches::add_since(larp_core::hitches::Counter::HeapsMade, larp_core::hitches::Counter::HeapMakeUs, making);
         let Some(heap) = made.as_ref().ok().and(heap) else {
             tracing::warn!(
                 error = ?made.err(),

@@ -269,6 +269,25 @@ fn parse_stall_s(value: Option<&str>) -> u64 {
 mod tests {
     use super::{parse_stall_s, stack_reason};
 
+    /// A thread with nothing to do, in our write handler or at a wide
+    /// refresh's jobs is in no wait the record of long frames names.
+    #[test]
+    fn the_waits_a_long_frame_is_seen_in() {
+        use super::{Doing, wait_of};
+        use larp_core::hitches::Wait;
+        assert_eq!(wait_of(Doing::PipelineMake), Some(Wait::PipelineMake));
+        assert_eq!(wait_of(Doing::PipelineWait), Some(Wait::PipelineWait));
+        assert_eq!(wait_of(Doing::CardWait), Some(Wait::Card));
+        assert_eq!(wait_of(Doing::LineWait), Some(Wait::Line));
+        assert_eq!(wait_of(Doing::GuardsLock), Some(Wait::MemoryLock));
+        assert_eq!(wait_of(Doing::JournalLock), Some(Wait::MemoryLock));
+        assert_eq!(wait_of(Doing::ReadingWait), Some(Wait::Mapping));
+        assert_eq!(wait_of(Doing::ChangeWait), Some(Wait::Mapping));
+        for none in [Doing::Nothing, Doing::Idle, Doing::Handler, Doing::WideWait] {
+            assert_eq!(wait_of(none), None);
+        }
+    }
+
     #[test]
     fn parse_stall_s_reads_a_padded_number_and_defaults_to_20() {
         assert_eq!(parse_stall_s(None), 20);
@@ -292,6 +311,31 @@ mod tests {
     }
 }
 
+/// The wait of the run's record of long frames (`larp_core::hitches`) that
+/// a thread doing `what` is in, if it is one.
+fn wait_of(what: Doing) -> Option<larp_core::hitches::Wait> {
+    use larp_core::hitches::Wait;
+    match what {
+        Doing::PipelineMake => Some(Wait::PipelineMake),
+        Doing::PipelineWait => Some(Wait::PipelineWait),
+        Doing::CardWait => Some(Wait::Card),
+        Doing::LineWait => Some(Wait::Line),
+        Doing::GuardsLock | Doing::JournalLock => Some(Wait::MemoryLock),
+        Doing::ReadingWait | Doing::ChangeWait => Some(Wait::Mapping),
+        Doing::Nothing | Doing::Idle | Doing::Handler | Doing::WideWait => None,
+    }
+}
+
+/// Marks in `found` the waits the layer's threads are in now, by their slots.
+fn waits_now(found: &mut [bool; larp_core::hitches::WAITS]) {
+    let taken = (TAKEN.load(Relaxed) as usize).min(SLOTS);
+    for s in &SLOT[..taken] {
+        if let Some(wait) = wait_of(Doing::from(s.what.load(Relaxed))) {
+            found[wait as usize] = true;
+        }
+    }
+}
+
 /// Starts the thread that watches for stalls, once.
 pub(crate) fn start() {
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -310,6 +354,9 @@ pub(crate) fn start() {
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 COARSE.store(now_ms(), Relaxed);
                 crate::host::tick();
+                // While frames are presented this is a load and a compare;
+                // the slots are read only once none was for a quarter second.
+                larp_core::hitches::watch(waits_now);
                 let now = crate::frame::current();
                 if now != frame {
                     (frame, since, said) = (now, std::time::Instant::now(), 0);

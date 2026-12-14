@@ -581,6 +581,9 @@ pub extern "system" fn ReadFile(
     overlapped: *mut c_void,
 ) -> i32 {
     use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, GetLastError, SetLastError};
+    // For the run's record of long frames: the read's time with the telling
+    // around it, as the title's thread stands for it.
+    let began = std::time::Instant::now();
     // Opened before the read; the consumers of the bytes are told once they
     // are in, whether the read succeeded or failed (part may be written).
     larp_gpu::kernel_write_begins(buffer as usize, len as usize);
@@ -614,10 +617,19 @@ pub extern "system" fn ReadFile(
         }
     }
     larp_gpu::kernel_wrote(buffer as usize, len as usize);
+    read_counted(began, len as usize);
     // The title reads the read's own error, not one of the telling's.
     // SAFETY: plain call.
     unsafe { SetLastError(error) };
     done
+}
+
+/// A read of the title's that began at `began` asked for `bytes`: counted
+/// for the run's record of long frames (`larp_core::hitches`).
+fn read_counted(began: std::time::Instant, bytes: usize) {
+    use larp_core::hitches::{Counter, add, add_since};
+    add_since(Counter::FileReads, Counter::FileReadUs, began);
+    add(Counter::FileReadBytes, bytes as u64);
 }
 
 /// The bytes a `fread` of `count` items of `size` asks for, or `None`
@@ -647,6 +659,7 @@ pub extern "C" fn fread(buffer: *mut u8, size: usize, count: usize, stream: File
         return read(buffer, size, count, stream);
     }
     const CHUNK: usize = 1 << 20;
+    let began = std::time::Instant::now();
     thread_local! {
         static BESIDE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
     }
@@ -683,12 +696,14 @@ pub extern "C" fn fread(buffer: *mut u8, size: usize, count: usize, stream: File
         }
         done / size
     };
-    BESIDE
+    let items = BESIDE
         .try_with(|cell| match cell.try_borrow_mut() {
             Ok(mut beside) => read_into(&mut beside),
             Err(_) => read_into(&mut vec![0u8; cap]),
         })
-        .unwrap_or_else(|_| read_into(&mut vec![0u8; cap]))
+        .unwrap_or_else(|_| read_into(&mut vec![0u8; cap]));
+    read_counted(began, items.saturating_mul(size));
+    items
 }
 
 pub extern "C" fn fopen(path: *const c_char, mode: *const c_char) -> File {

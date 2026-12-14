@@ -4900,6 +4900,7 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
         };
         let bytes = seen.end - key.0;
         // Made with no lock held.
+        let making = std::time::Instant::now();
         let copy = match plan {
             Plan::Uploaded(object) => Arc::new(Shadow::uploaded_copy(object)?),
             Plan::Owned => Arc::new(Shadow::owned_copy(key.0, bytes, false)?),
@@ -4909,6 +4910,7 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
             },
             Plan::Mirrored => Arc::new(mirrored(key.0, bytes)?),
         };
+        larp_core::hitches::add_since(larp_core::hitches::Counter::HostCopies, larp_core::hitches::Counter::HostCopyUs, making);
         // Register carded copies before publishing `entry.shadow` so concurrent
         // `card_dirty` sweeps cannot miss dirty ranges written right after `drop(map)`.
         if copy.card.is_some() {

@@ -796,6 +796,8 @@ fn run_one(scheduler: &'static Scheduler, job: &mut Job) -> Result<(), HRESULT> 
         larp_gpu::mips::landed(into, result.is_ok());
     }
     stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
+    larp_core::hitches::add(larp_core::hitches::Counter::StorageRequests, 1);
+    larp_core::hitches::add(larp_core::hitches::Counter::StorageBytes, u64::from(job.request.request.destination_size));
     // Release the file handle before taking the scheduler lock and before
     // `Lanes::finish` publishes status completion.
     job.request.release_file();

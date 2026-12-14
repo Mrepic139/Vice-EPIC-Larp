@@ -505,7 +505,7 @@ const STREAMING_BYTES: u64 = 16 << 20;
 
 /// `part` of `whole` in percent, at most 100.
 fn share(part: u64, whole: u64) -> u32 {
-    if whole == 0 { 0 } else { (part.saturating_mul(100) / whole).min(100) as u32 }
+    part.saturating_mul(100).checked_div(whole).map_or(0, |p| p.min(100) as u32)
 }
 
 /// The likely cause of `r`, from what was measured over its frame; one of
@@ -591,7 +591,7 @@ fn clock(at_ms: u64) -> String {
 /// What was seen over `r`'s frame, in words: only what moved.
 pub fn evidence(r: &Record) -> String {
     let of = |c: Counter| r.of(c);
-    let mb = |bytes: u64| format!("{}.{}", bytes >> 20, (bytes & 0xf_ffff) * 10 >> 20);
+    let mb = |bytes: u64| format!("{}.{}", bytes >> 20, ((bytes & 0xf_ffff) * 10) >> 20);
     let mut parts: Vec<String> = Vec::new();
     if of(Counter::PipelineWaits) + of(Counter::PipelinesCompiled) + of(Counter::PipelinesLoaded) > 0 {
         parts.push(format!(
