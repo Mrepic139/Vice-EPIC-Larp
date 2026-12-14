@@ -8,6 +8,23 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-14.3 | New GG menus, mods from inside the game, aim assist
+[New]
+- GG Mod (F9) and GG Engine (F11) are a side panel now, in the
+  launcher's look, so the game stays in view. Full page names, more rows.
+- F9 > Mods: turn a mod on or off, or add one from the extras folder,
+  while you play. The change happens at the next start.
+- F9 > Weapons: aim assist for mouse and keyboard (slowdown near a
+  target, soft pull). Off unless you turn it on.
+- F9 > Realism: recoil, weapon sway, health regeneration, harder falls,
+  damage affects driving. All off unless you turn them on.
+[Fixed]
+- A mouse button whose release was lost no longer stays held.
+- A replacement pipeline the driver refused is made again.
+[Better]
+- The 5-second log line says how many pipelines were made in play and
+  how long draws waited for them.
+
 == 2026-12-14.2 | Signs on every option, mods on trial, freezes on record
 [New]
 - Every option carries a sign for this PC: Highly recommended,
