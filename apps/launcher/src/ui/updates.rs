@@ -12,6 +12,8 @@
 //! like any zip found.
 //! Another card can start an install of its own with [`App::start_update`]
 //! (it is its own confirmation) and read [`App::newer_update`].
+//! At the card's foot, Repair install (`repair`) checks this build's files
+//! and puts back the missing or damaged ones from its own zip.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,11 +25,15 @@ use eframe::egui::{self, RichText, ViewportCommand};
 use super::App;
 use super::pages::progress;
 use super::theme::*;
-use super::widgets::{self, Icon, bad_line, button, card_with, chip, combo, setting, warn_line};
+use super::widgets::{
+    self, Icon, bad_line, button, card_with, chip, combo, divider, setting, warn_line,
+};
 use crate::fmt;
 use crate::run::Wake;
 use crate::update::github::{self, Release};
 use crate::update::{self, Candidate, Relation, Stamp};
+
+mod repair;
 
 const COMBO_W: f32 = 270.0;
 /// How long the first click of Install waits for the second.
@@ -130,6 +136,8 @@ pub struct UpdatesView {
     /// An update a power cut stopped could not be all put back: no other
     /// is installed until a start puts it back.
     unfinished: bool,
+    /// Repair install's check and repair.
+    repair: repair::RepairView,
 }
 
 impl UpdatesView {
@@ -399,6 +407,7 @@ impl App {
                 None => ctx.request_repaint_after(Duration::from_millis(150)),
             }
         }
+        self.poll_repair(ctx);
         if let Some((_, at)) = self.updates.armed {
             let left = ARM_SECS - (ctx.input(|i| i.time) - at);
             if left <= 0.0 {
@@ -480,13 +489,18 @@ impl App {
         if self.updates.unfinished {
             return Some("An earlier update did not finish: close ViceLarp and start it again to put its files back first.");
         }
+        if self.repairing() {
+            return Some("Wait for the files being put back.");
+        }
         None
     }
 
-    /// An install going, or an update a power cut stopped being undone:
-    /// the game and a prep wait.
+    /// An install or a repair going, or an update a power cut stopped being
+    /// undone: the game and a prep wait.
     pub(super) fn updating(&self) -> bool {
-        self.updates.job.is_some() || self.updates.recovering.load(Ordering::Relaxed)
+        self.updates.job.is_some()
+            || self.repairing()
+            || self.updates.recovering.load(Ordering::Relaxed)
     }
 
     /// While [`Self::updating`]: says so, and true.
@@ -494,12 +508,12 @@ impl App {
         if !self.updating() {
             return false;
         }
-        self.toast(
-            ctx,
-            Icon::Clock,
-            WARN,
-            "One moment: ViceLarp is installing an update",
-        );
+        let text = if self.repairing() {
+            "One moment: ViceLarp is putting files back"
+        } else {
+            "One moment: ViceLarp is installing an update"
+        };
+        self.toast(ctx, Icon::Clock, WARN, text);
         true
     }
 
@@ -515,6 +529,7 @@ impl App {
             .job
             .as_ref()
             .is_some_and(|j| j.progress.now().0 == update::Stage::Replacing)
+            || self.repair_holds_close()
     }
 
     /// Starts installing `candidate` now, with no confirmation of its own:
@@ -625,6 +640,7 @@ impl App {
             || matches!(&self.updates.chosen, Some(Ok(c)) if c.relation(running.as_ref()) == Relation::Newer);
         let blocked = self.update_blocked();
         let installed_now = self.updates.installed_now.clone();
+        let repairing = self.repairing();
         card_with(
             ui,
             Icon::Disk,
@@ -632,6 +648,8 @@ impl App {
             |ui| {
                 if job.is_some() {
                     chip(ui, "Installing", WARN);
+                } else if repairing {
+                    chip(ui, "Repairing", WARN);
                 } else if installed_now.is_some() {
                     chip(ui, "Restart", WARN);
                 } else if ready {
@@ -773,6 +791,8 @@ impl App {
                         combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, COMBO_W);
                     },
                 );
+                divider(ui);
+                self.repair_rows(ui);
             },
         );
     }
