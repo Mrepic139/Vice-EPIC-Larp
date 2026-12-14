@@ -312,6 +312,16 @@ pub const SWITCHES: &[Switch] = &[
         read: word,
         default: "default",
     },
+    // What of the multiplier asked for the generator that answers makes
+    // on the run's card ([`with_fg_runs`]): no variable and no file.
+    Switch {
+        key: crate::fgtruth::RUNS_KEY,
+        label: "Frame generation that runs",
+        var: None,
+        kept: Kept::Nowhere,
+        read: word,
+        default: crate::fgtruth::NOT_KNOWN,
+    },
     Switch {
         key: "ray_tracing",
         label: "Ray tracing",
@@ -431,6 +441,7 @@ pub fn words(key: &str, value: &str) -> String {
         "upscaler" => config::label(config::UPSCALERS, plain),
         "frame_generator" => config::label(config::FRAME_GENERATORS, plain),
         "upscaler_scale" => config::label(config::UPSCALER_SCALES, plain),
+        k if k == crate::fgtruth::RUNS_KEY => crate::fgtruth::run_words(plain),
         "pipeline_wait" if plain == "0" => "off".into(),
         "pipeline_wait" => format!("{plain} ms"),
         _ => plain.to_owned(),
@@ -468,6 +479,17 @@ pub fn switches_from(
             )
         })
         .collect()
+}
+
+/// `switches` with what frame generation runs on a card of `vendor`
+/// (`crate::fgtruth::runs` of the two switches asked) in place of the
+/// not-known every reading starts with.
+pub fn with_fg_runs(switches: &mut [(String, String)], vendor: Option<u32>) {
+    let get = |key: &str| switches.iter().find(|(k, _)| k == key).map_or(String::new(), |(_, v)| v.clone());
+    let runs = crate::fgtruth::runs(&get("frame_generation"), &get("frame_generator"), vendor);
+    if let Some(entry) = switches.iter_mut().find(|(k, _)| k == crate::fgtruth::RUNS_KEY) {
+        entry.1 = crate::fgtruth::run_word(runs);
+    }
 }
 
 /// The switches the next start with `settings` takes, read now.
@@ -961,6 +983,30 @@ fn with_times(mut out: String, times: Option<(&CardTimes, &str)>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_keeps_what_its_frame_generation_made_on_the_card() {
+        let f10: BTreeMap<String, String> =
+            [("frame_generation", "6x")].iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+        let mut s = switches_from(&Settings::default(), |_| None, &f10, &BTreeMap::new());
+        let get = |s: &[(String, String)], k: &str| s.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+        assert_eq!(get(&s, crate::fgtruth::RUNS_KEY).as_deref(), Some(crate::fgtruth::NOT_KNOWN));
+        // Asked 6x in F10 with both generator rows automatic, on an AMD card.
+        with_fg_runs(&mut s, Some(crate::gpu::AMD));
+        assert_eq!(get(&s, "frame_generation").as_deref(), Some("6x"));
+        assert_eq!(get(&s, crate::fgtruth::RUNS_KEY).as_deref(), Some("2x fsr"));
+        assert_eq!(words(crate::fgtruth::RUNS_KEY, "2x fsr"), "2x (FSR)");
+        // The value survives a run's line.
+        let run = Run {
+            number: 1,
+            ended: 0,
+            seconds: 0,
+            report: crate::run::parse_short("60.0 fps average · 99th percentile 20.00 ms · 1% low 50.0 fps").unwrap(),
+            switches: s,
+        };
+        let back = Run::parse_line(&run.to_line()).unwrap();
+        assert_eq!(back.switch(crate::fgtruth::RUNS_KEY), Some("2x fsr"));
+    }
 
     fn report_with(average: f64, p99: f64, low: f64) -> FrameReport {
         FrameReport {

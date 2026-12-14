@@ -15,6 +15,8 @@ mod cardtimes;
 mod config;
 mod crc32;
 mod detect;
+mod f10rows;
+mod fgtruth;
 mod firstrun;
 mod discord;
 mod faces;

@@ -1,0 +1,163 @@
+//! What frame generation really runs, on the Play page's list, the status
+//! line and under the Graphics page's frame generation rows
+//! (`crate::fgtruth`): the multiplier asked for against what the generator
+//! that answers makes, a one-click MVFG for 3x to 6x, and the caps and
+//! multipliers that reach the display's rate.
+
+use eframe::egui::{self, RichText};
+
+use super::App;
+use super::theme::*;
+use super::widgets::{self, Icon, button, callout};
+use crate::fgtruth::{self, Aim, Runs};
+
+impl App {
+    /// What the next start runs, read again at most every two seconds and
+    /// never while the game runs (its start's reading stays).
+    pub(super) fn fg_runs(&mut self) -> Runs {
+        if !self.game.phase().busy() {
+            self.f10_seen.refresh(&self.settings, &self.paths);
+        }
+        self.f10_seen.runs(self.card.as_ref().map(|c| c.vendor))
+    }
+
+    /// The Play page's "Frame gen" entry.
+    pub(super) fn fg_spec(&mut self) -> String {
+        let runs = self.fg_runs();
+        if self.settings.frame_generation.is_empty() && self.f10_seen.switch("frame_generation") != "" {
+            format!("From F10: {}", runs.short())
+        } else {
+            runs.short()
+        }
+    }
+
+    /// The cap and what frame generation makes of it, for the status line
+    /// and the Play page's headline: "60 fps cap × 2x (6x asked) = 120 on
+    /// screen".
+    pub(super) fn pace_words(&mut self) -> String {
+        let runs = self.fg_runs();
+        let cap = match self.f10_seen.switch("frame_rate") {
+            "" | "default" => self.settings.frame_rate.clone(),
+            seen => seen.to_owned(),
+        };
+        pace_words(&cap, runs)
+    }
+
+    /// Under the Graphics page's frame generation rows.
+    pub(super) fn fg_truth_rows(&mut self, ui: &mut egui::Ui) {
+        let runs = self.fg_runs();
+        if let Some(line) = runs.line() {
+            ui.add_space(6.0);
+            match runs {
+                Runs::Times { asked, runs: made, .. } if asked > made => callout(ui, Icon::Warn, WARN, &line),
+                Runs::NoDlss { .. } => callout(ui, Icon::Warn, WARN, &line),
+                _ => widgets::icon_line(ui, Icon::Info, &line, SOFT),
+            }
+        }
+        if runs.mvfg_makes_more() {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if button(ui, None, "Use MVFG for 3x to 6x", false, true).clicked() {
+                    self.settings.frame_generator = "mvfg".into();
+                }
+                if button(ui, None, "Ask for 2x", false, true).clicked() {
+                    self.settings.frame_generation = "2x".into();
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "MVFG is ViceLarp's own generator, made from the game's motion vectors: up to 6x on any card. \
+                     How it looks on your card has not been measured by us: try it and compare with 2x.",
+                )
+                .size(12.0)
+                .color(WEAK),
+            );
+        }
+        self.aim_rows(ui);
+    }
+
+    /// The caps and multipliers that reach the display's rate, each a
+    /// button that sets the three rows.
+    fn aim_rows(&mut self, ui: &mut egui::Ui) {
+        let mut picked: Option<Aim> = None;
+        for target in fgtruth::targets(self.refresh_hz) {
+            let aims = fgtruth::aims(target);
+            if aims.is_empty() {
+                continue;
+            }
+            ui.add_space(10.0);
+            ui.label(widgets::caps_job(&format!("Aim for {target} on screen"), display_strong(10.5), WEAK));
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                for aim in aims {
+                    if button(ui, None, &aim.words(), false, true).clicked() {
+                        picked = Some(aim);
+                    }
+                }
+            });
+        }
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(
+                "On screen = the cap × the multiplier. The cap is what your card renders and how the game \
+                 responds; generated frames only smooth what you see, and the card has to hold the cap.",
+            )
+            .size(12.0)
+            .color(WEAK),
+        );
+        if let Some(aim) = picked {
+            self.settings.frame_rate = aim.cap.to_string();
+            self.settings.frame_generation = fgtruth::word(aim.times).to_owned();
+            if aim.needs_mvfg() {
+                self.settings.frame_generator = "mvfg".into();
+            }
+        }
+    }
+}
+
+/// [`App::pace_words`] of a cap word (`60`, `uncap`, empty: F10's) and
+/// what runs.
+fn pace_words(cap: &str, runs: Runs) -> String {
+    let cap_words = match cap {
+        "" | "default" => "frame rate from F10".to_owned(),
+        "uncap" => "uncapped".to_owned(),
+        r => format!("{r} fps cap"),
+    };
+    let shown = fgtruth::on_screen(cap, runs).map(|n| format!(" = {n} on screen")).unwrap_or_default();
+    match runs {
+        Runs::Off => cap_words,
+        Runs::Times { asked, runs: made, generator } if asked > made => {
+            format!("{cap_words} × {made}x {} ({asked}x asked){shown}", generator.name())
+        }
+        Runs::Times { runs: made, generator, .. } => format!("{cap_words} × {made}x {}{shown}", generator.name()),
+        Runs::ByCard { asked } | Runs::NoCard { asked } => format!("{cap_words}  ·  frame generation {asked}x asked"),
+        Runs::NoDlss { asked } => format!("{cap_words}  ·  no frame generation ({asked}x asked of DLSS)"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pace_words;
+    use crate::fgtruth::runs;
+    use crate::gpu;
+
+    #[test]
+    fn the_status_line_says_what_reaches_the_screen() {
+        let amd = Some(gpu::AMD);
+        assert_eq!(pace_words("60", runs("6x", "", amd)), "60 fps cap × 2x FSR (6x asked) = 120 on screen");
+        assert_eq!(pace_words("60", runs("2x", "fsr", amd)), "60 fps cap × 2x FSR = 120 on screen");
+        assert_eq!(pace_words("40", runs("3x", "mvfg", amd)), "40 fps cap × 3x MVFG = 120 on screen");
+        assert_eq!(pace_words("60", runs("off", "", amd)), "60 fps cap");
+        assert_eq!(pace_words("uncap", runs("2x", "", amd)), "uncapped × 2x FSR");
+        assert_eq!(pace_words("", runs("", "", amd)), "frame rate from F10");
+        assert_eq!(pace_words("default", runs("6x", "", amd)), "frame rate from F10 × 2x FSR (6x asked)");
+        assert_eq!(
+            pace_words("120", runs("4x", "", Some(gpu::NVIDIA))),
+            "120 fps cap  ·  frame generation 4x asked"
+        );
+        assert_eq!(
+            pace_words("60", runs("4x", "dlss", amd)),
+            "60 fps cap  ·  no frame generation (4x asked of DLSS)"
+        );
+    }
+}

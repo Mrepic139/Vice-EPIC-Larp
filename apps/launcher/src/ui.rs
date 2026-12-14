@@ -6,6 +6,7 @@
 
 mod anim;
 mod autopilot;
+mod fgrow;
 mod firstrun;
 mod language;
 mod modlib;
@@ -199,6 +200,8 @@ pub struct App {
     timeline: timeline::TimelineView,
     /// "Hold my frame rate" on the Graphics page (`holdrow`).
     hold: crate::holdswitch::Switch,
+    /// The graphics rows as the next start takes them (`crate::f10rows`).
+    f10_seen: crate::f10rows::Seen,
     game_text: crate::gametext::GameText,
     /// The Tools page's Windows check (`crate::pccheck`).
     pc_check: crate::pccheck::Reader,
@@ -369,6 +372,7 @@ impl App {
             savefind: crate::savefind::Finder::default(),
             timeline: timeline::TimelineView::default(),
             hold: Default::default(),
+            f10_seen: Default::default(),
             game_text: Default::default(),
             pc_check: Default::default(),
             font_samples: Default::default(),
@@ -980,9 +984,10 @@ impl App {
         self.fsr_probe.stop();
         // Read now, as larp.exe takes them at its start: what the F10 menu
         // changes during the run counts for the next one.
-        self.run_switches = Some(runs::switches_at_start(&self.settings, &self.paths, |k| {
-            std::env::var(k).ok()
-        }));
+        let mut switches = runs::switches_at_start(&self.settings, &self.paths, |k| std::env::var(k).ok());
+        // What of the multiplier asked for runs on this card, kept with the run.
+        runs::with_fg_runs(&mut switches, self.card.as_ref().map(|c| c.vendor));
+        self.run_switches = Some(switches);
         run::start(
             Arc::clone(&self.game),
             self.paths.clone(),
@@ -1082,6 +1087,8 @@ impl App {
             // The run's frame times as larp last logged them (its average,
             // 99th percentile and 1% low), kept for the Play page, and kept
             // whole with the switches it started with for the Runs page.
+            // The F10 menu may have changed what the next start takes.
+            self.f10_seen.forget();
             let figures = self.game.report();
             let switches = self.run_switches.take().unwrap_or_default();
             let autopilot_switches = switches.clone();
@@ -1705,6 +1712,7 @@ impl App {
             .filter(|_| phase.busy() && self.run_kind == RunKind::Hunt);
         let test_hint = self.test_hint(&phase);
         let away = self.away_line();
+        let pace = self.pace_words();
         let detail = match &phase {
             _ if self.close_blocked && phase.busy() => {
                 "The launcher stays open while the game runs: stop the game, or close it in game, first.".into()
@@ -1726,7 +1734,7 @@ impl App {
                 "{}  ·  {}  ·  {}",
                 short_console(&self.settings.console),
                 short_controls(&self.settings.controls),
-                frame_rate_words(&self.settings.frame_rate)
+                pace
             ),
         };
 
