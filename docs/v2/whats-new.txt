@@ -8,6 +8,23 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-14.2 | Signs on every option, mods on trial, freezes on record
+[New]
+- Every option carries a sign for this PC: Highly recommended,
+  Recommended, Depends, Optional or Not important. Click a sign for why,
+  what it costs and a drawn example.
+- Mods rows show the GitHub page, the last update and a warning where
+  one applies. A new mod installs on trial: a checkpoint is taken first,
+  and a crash on the next run takes the mod out again.
+- Freezes are written to logs\freezes.txt with what ran around each
+  long frame, and the Runs page groups the causes.
+- A short welcome as the window opens. Reduce motion turns it off.
+[Better]
+- Frame generation says what really runs: FSR makes 2x; MVFG makes up
+  to 6x. The Play line shows cap x multiplier.
+- What you change in F10 while playing shows in the launcher afterwards.
+- The mark is redrawn for small sizes.
+
 == 2026-12-14.1 | WASD driving comes back
 [Fixed]
 - Vehicles drive with W / S again. Older versions could switch keyboard
