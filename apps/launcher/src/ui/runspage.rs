@@ -209,6 +209,7 @@ impl App {
         let kept = self.settings.runs.clone();
         let found = self.found_card_times();
         let now = fmt::now();
+        self.test_card(ui);
         self.share_section(ui);
         self.advice_card(ui, &kept, found.as_ref());
         self.compare_card(ui, &kept, found.as_ref(), now);

@@ -267,6 +267,9 @@ pub struct Settings {
     pub runs: Vec<crate::runs::Run>,
     /// The window's place and size, `x,y,width,height` in points.
     pub window: String,
+    /// "Test my PC" (`crate::testpc`): the test whose game runs or ran, or
+    /// its result, as `testpc::State::to_line` keeps it (empty: none).
+    pub pc_test: String,
     /// When the last whole-disk search for saves finished (seconds since
     /// 1970, 0: never), the data folder it was for, and the newest place it
     /// found (empty: none). A search that found nothing is not run again by
@@ -347,6 +350,7 @@ impl Default for Settings {
             last_report: String::new(),
             runs: Vec::new(),
             window: String::new(),
+            pc_test: String::new(),
             saves_searched: 0,
             saves_searched_for: String::new(),
             saves_found: String::new(),
@@ -440,6 +444,7 @@ const KNOWN_KEYS: &[&str] = &[
     "no_tearing",
     "not_mine",
     "offer_resume",
+    "pc_test",
     "phone_map",
     "play_seconds",
     "potato",
@@ -562,6 +567,7 @@ impl Settings {
                 "last_report" => s.last_report = value.to_owned(),
                 "run" => s.runs.extend(crate::runs::Run::parse_line(value)),
                 "window" if parse_window(value).is_some() => s.window = value.to_owned(),
+                "pc_test" => s.pc_test = value.to_owned(),
                 "last_search" => s.saves_searched = value.parse().unwrap_or(0),
                 "last_search_for" => s.saves_searched_for = value.to_owned(),
                 "last_search_found" => s.saves_found = value.to_owned(),
@@ -704,6 +710,9 @@ impl Settings {
         }
         if !self.window.is_empty() {
             put("window", &self.window);
+        }
+        if !self.pc_test.is_empty() {
+            put("pc_test", &one_line(&self.pc_test));
         }
         if !self.runs.is_empty() {
             out.push_str("\n[runs]\n");
@@ -1259,8 +1268,41 @@ pub fn stamp(unix_secs: u64) -> String {
     )
 }
 
+/// The seconds since 1970 (UTC) a `yyyymmdd-hhmmss` [`stamp`] stands for.
+pub fn unstamp(stamp: &str) -> Option<u64> {
+    let b = stamp.as_bytes();
+    if b.len() != 15 || b[8] != b'-' || !b.iter().enumerate().all(|(i, c)| i == 8 || c.is_ascii_digit()) {
+        return None;
+    }
+    let digits = |r: std::ops::Range<usize>| stamp.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (digits(0..4)?, digits(4..6)?, digits(6..8)?);
+    let (hh, mm, ss) = (digits(9..11)?, digits(11..13)?, digits(13..15)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil, the inverse of `stamp`.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + hh * 3600 + mm * 60 + ss).ok()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unstamp_reads_back_what_stamp_writes() {
+        for secs in [0, 951_782_400, 1_796_774_399, 4_102_444_799] {
+            assert_eq!(super::unstamp(&super::stamp(secs)), Some(secs));
+        }
+        for bad in ["", "20261211-20150", "20261211 201503", "2026121a-201503", "20261311-201503", "+0261211-201503"] {
+            assert_eq!(super::unstamp(bad), None, "{bad}");
+        }
+    }
+
     #[test]
     fn write_replacing_swaps_the_whole_file_and_leaves_no_new_file() {
         let dir = std::env::temp_dir().join(format!("larp-write-replacing-{}", std::process::id()));
@@ -1714,6 +1756,30 @@ mod tests {
         assert_eq!(get(&s.environment(&layout()), "LARP_CARD_TIMES"), Some("1"));
         assert!(Settings::parse(&s.to_ini()).card_times);
         assert!(!Settings::parse(&Settings::default().to_ini()).card_times);
+    }
+
+    #[test]
+    fn a_pc_test_is_kept_under_stats_and_none_writes_nothing() {
+        assert!(!Settings::default().to_ini().contains("pc_test"));
+        let line = "running|launched=1796774399|card_times=0|key=F9|chord=1|menu=1|shaders=Not checked.|sw.frame_rate=120";
+        let s = Settings {
+            pc_test: line.into(),
+            ..Settings::default()
+        };
+        let ini = s.to_ini();
+        let stats = ini.split("[stats]").nth(1).unwrap_or_default();
+        assert!(stats.contains(&format!("\npc_test={line}\n")), "{ini}");
+        let back = Settings::parse(&ini);
+        assert_eq!(back.pc_test, line);
+        assert!(back.unknown.is_empty(), "a key of its own, not kept as unknown");
+        // Written on one line, whatever it held.
+        let s = Settings {
+            pc_test: "done|file=vicelarp-test-1.txt\r\n[launcher]\ngame_dir=X".into(),
+            ..Settings::default()
+        };
+        let back = Settings::parse(&s.to_ini());
+        assert_eq!(back.pc_test, "done|file=vicelarp-test-1.txt [launcher] game_dir=X");
+        assert_eq!(back.game_dir, "");
     }
 
     #[test]

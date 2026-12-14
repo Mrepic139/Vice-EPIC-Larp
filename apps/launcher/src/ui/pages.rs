@@ -492,6 +492,7 @@ impl App {
         self.savefind_banner(ui);
         self.hunt_notice(ui);
         self.ended_notice(ui);
+        self.test_notice(ui);
         self.autopilot_notice(ui);
         self.hero(ui);
         self.firstrun_card(ui);
