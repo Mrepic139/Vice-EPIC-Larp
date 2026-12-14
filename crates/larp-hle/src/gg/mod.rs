@@ -1,5 +1,6 @@
 //! GG Engine: the in-game modding menu (F11, or RB + d-pad up on a
-//! controller). A panel of glass docked to a side of the screen, with tabs
+//! controller). A panel in the launcher's look, as tall as the screen and
+//! docked against a side of it so the game stays in view, with pages
 //! of the settings that matter while playing (each changed exactly as the
 //! F10 menu changes it: written at once, given to the game at once or at
 //! the next start), favorites, the menu's own look, and the controls of
@@ -1441,22 +1442,31 @@ impl Anim {
     }
 }
 
-/// The panel's scale for the output `out` and the size preference.
-fn scale_for(out: u64, size: usize) -> f32 {
-    let (w, h) = if out == 0 {
-        (1920.0, 1080.0)
-    } else {
-        ((out >> 32) as f32, (out & 0xFFFF_FFFF) as f32)
-    };
-    let k = (h / 1080.0) * tabs::scale(size);
-    // At most 1.6: the picture is copied at each new frame, and a 4K panel at 2x is four times the pixels for no gain.
-    let k = k
-        .min(1.6)
-        .min(h * 0.96 / (paint::H + 2.0 * paint::PAD))
-        .min(w * 0.9 / (paint::W + 2.0 * paint::PAD))
-        .max(0.4);
-    // Down to a 64th, so neither cap above is ever passed by the rounding.
-    (k * 64.0).floor() / 64.0
+/// A menu's layout as last measured, and what it was measured for: the
+/// output, the size preference, the card, the menu and the text's look.
+/// The page names are measured again only when one of those changes.
+type LayoutMemo = Option<((u64, usize, bool, paint::Theme, (u64, bool)), paint::Layout)>;
+
+/// The layout of the menu `theme` with the page names `labels`, for the
+/// output `out` and the size preference `size`.
+fn layout_of<'a, G: paint::Glyphs>(
+    memo: &mut LayoutMemo,
+    out: u64,
+    size: usize,
+    card: bool,
+    theme: paint::Theme,
+    labels: impl Iterator<Item = &'a str>,
+    g: &mut paint::Cached<G>,
+) -> paint::Layout {
+    let key = (out, size, card, theme, paint::look_now());
+    if let Some((k, lay)) = memo
+        && *k == key
+    {
+        return *lay;
+    }
+    let lay = paint::layout_for(paint::Layout::fit(out, tabs::scale(size)), labels, card, g);
+    *memo = Some((key, lay));
+    lay
 }
 
 fn painter(w: u32, h: u32, px: Vec<[u8; 4]>) -> overlay::Painter {
@@ -1484,6 +1494,7 @@ fn worker() {
     let mut glyphs: Option<paint::Cached<gdi::Gdi>> = None;
     let mut glyphs_failed = false;
     let mut base = None;
+    let mut layout: LayoutMemo = None;
     let mut last: Option<Model> = None;
     let mut last_toasts: Option<(Vec<ToastView>, f32)> = None;
     let mut showing = Showing::Nothing;
@@ -1521,7 +1532,8 @@ fn worker() {
             std::thread::park_timeout(Duration::from_millis(500));
             continue;
         };
-        let k = scale_for(OUTPUT.load(Ordering::Relaxed), snap.pref(Pref::Scale));
+        let out = OUTPUT.load(Ordering::Relaxed);
+        let k = paint::Layout::fit(out, tabs::scale(snap.pref(Pref::Scale))).k;
         let speed = snap.speed();
         if !snap.open && snap.opening <= 0.0 {
             anim.last = None;
@@ -1584,7 +1596,16 @@ fn worker() {
             .collect();
         let sel = skip_headers(list, snap.sel);
         let card = TABS[snap.tab].label == "Home";
-        let shown_rows = paint::visible_rows(card) as f32;
+        let lay = layout_of(
+            &mut layout,
+            out,
+            snap.pref(Pref::Scale),
+            card,
+            paint::Theme::Engine,
+            TABS.iter().map(|t| t.label),
+            g,
+        );
+        let shown_rows = lay.visible_rows() as f32;
 
         // Ease what moves.
         let dt = anim.last.map_or(0.0, |t| {
@@ -1686,7 +1707,7 @@ fn worker() {
         let page_hint = take_page_hint(&mut footer);
         let model = Model {
             theme: paint::Theme::Engine,
-            k,
+            lay,
             accent: snap.accent(),
             opacity: tabs::opacity(snap.pref(Pref::Opacity)),
             side: snap.pref(Pref::Side).min(2) as u8,
@@ -1939,15 +1960,14 @@ mod tests {
     }
 
     #[test]
-    fn the_scale_fits_the_output() {
-        assert_eq!(scale_for(0, 2), 1.0);
-        let k1440 = scale_for((2560u64 << 32) | 1440, 2);
-        assert!((k1440 - 1.333).abs() < 0.02, "{k1440}");
+    fn the_scale_follows_the_outputs_height_up_to_a_cap() {
+        let k = |w: u64, h: u64, size: usize| paint::Layout::fit((w << 32) | h, tabs::scale(size)).k;
+        assert_eq!(paint::Layout::fit(0, tabs::scale(2)).k, 1.0);
+        assert!((k(2560, 1440, 2) - 1.333).abs() < 0.02);
         // 2x capped at 1.6, then down to a 64th: 102/64.
-        assert_eq!(scale_for((3840u64 << 32) | 2160, 2), 102.0 / 64.0);
-        assert!(scale_for((3840u64 << 32) | 2160, 5) <= 1.6);
-        // A small window still fits the panel.
-        let small = scale_for((800u64 << 32) | 600, 5);
-        assert!(small * (paint::H + 2.0 * paint::PAD) <= 600.0 * 0.97);
+        assert_eq!(k(3840, 2160, 2), 102.0 / 64.0);
+        assert!(k(3840, 2160, 5) <= 1.6);
+        // The largest size on a small window: the panel keeps its least height.
+        assert!(paint::Layout::fit((800u64 << 32) | 600, tabs::scale(5)).h() >= 640.0);
     }
 }

@@ -31,9 +31,8 @@ use crate::settings::{self, gg_bridge};
 /// held together they open and close the menu.
 const RB: u32 = 0x800;
 pub(super) const DPAD_DOWN: u32 = 0x80;
-/// Violet into orange: the tab pill, switches, sliders, the highlight and the
-/// lines along the panel's top and bottom.
-const ACCENT: ((u8, u8, u8), (u8, u8, u8)) = ((168, 85, 247), (249, 115, 22));
+/// The launcher's amber: the open page's line, switches, sliders and the highlight's bar.
+const ACCENT: ((u8, u8, u8), (u8, u8, u8)) = (paint::AMBER, paint::AMBER);
 
 #[cfg(not(test))]
 static OPEN: AtomicBool = AtomicBool::new(false);
@@ -167,9 +166,9 @@ impl Pref {
         match self {
             Pref::Key => "The key that opens and closes GG Mod. The game never sees it.",
             Pref::Chord => "Holding the right bumper and pressing down on the d-pad opens and closes GG Mod on a controller.",
-            Pref::Side => "Which edge of the screen GG Mod sits at, or the middle. The GG Engine (F11) docks on its own.",
-            Pref::Scale => "GG Mod's size on top of the output's (it always fits the screen).",
-            Pref::Opacity => "How much of the game shows through GG Mod's glass.",
+            Pref::Side => "Which edge of the screen GG Mod stands against, from top to bottom, or the middle. The GG Engine (F11) docks on its own.",
+            Pref::Scale => "The size of GG Mod's text and rows, and with it the panel's width (its height is the screen's).",
+            Pref::Opacity => "How much of the game shows through GG Mod's panel.",
             Pref::Anim => "How GG Mod moves: opening, the highlight gliding, switches and sliders. Off draws every change at once.",
             Pref::Stats => "The live frame rate and GPU load in GG Mod's header.",
             Pref::Hints => "The keys (or buttons) along the bottom of GG Mod.",
@@ -1147,11 +1146,6 @@ fn empty_text(kind: TabKind) -> String {
     }
 }
 
-/// The panel's scale for the output `out` and the size preference.
-fn scale_for(out: u64, size: usize) -> f32 {
-    super::scale_for(out, size)
-}
-
 fn painter(w: u32, h: u32, px: Vec<[u8; 4]>) -> overlay::Painter {
     let px = Arc::new(px);
     Arc::new(move |ow: u32, oh: u32| {
@@ -1170,6 +1164,7 @@ fn worker() {
     let mut glyphs: Option<paint::Cached<gdi::Gdi>> = None;
     let mut glyphs_failed = false;
     let mut base = None;
+    let mut layout: super::LayoutMemo = None;
     let mut last: Option<Model> = None;
     let mut showing = false;
     let mut anim = Anim::default();
@@ -1205,7 +1200,7 @@ fn worker() {
             std::thread::park_timeout(Duration::from_millis(500));
             continue;
         };
-        let k = scale_for(OUTPUT.load(Ordering::Relaxed), snap.pref(Pref::Scale));
+        let out = OUTPUT.load(Ordering::Relaxed);
         let speed = snap.speed();
 
         // The rows: read again after a press, a change of a mod, or a quarter
@@ -1244,7 +1239,16 @@ fn worker() {
             })
             .collect();
         let sel = skip_headers(list, snap.sel);
-        let shown_rows = paint::visible_rows(false) as f32;
+        let lay = super::layout_of(
+            &mut layout,
+            out,
+            snap.pref(Pref::Scale),
+            false,
+            Theme::Mod,
+            TABS.iter().map(|t| t.label),
+            g,
+        );
+        let shown_rows = lay.visible_rows() as f32;
 
         // Ease what moves.
         let dt = anim
@@ -1318,7 +1322,7 @@ fn worker() {
         let page_hint = super::take_page_hint(&mut footer);
         let model = Model {
             theme: Theme::Mod,
-            k,
+            lay,
             accent: ACCENT,
             opacity: tabs::opacity(snap.pref(Pref::Opacity)),
             side: snap.side(),

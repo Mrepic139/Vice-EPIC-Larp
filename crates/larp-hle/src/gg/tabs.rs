@@ -156,13 +156,14 @@ pub(super) const PREFS: [Pref; 12] = [
     Pref::StartHint,
 ];
 
-/// The accents: a name and the gradient's two ends.
+/// The accents: a name, the colour the menu is drawn with, and a second
+/// kept with it. The first is the launcher's amber.
 pub(super) const ACCENTS: [(&str, (u8, u8, u8), (u8, u8, u8)); 7] = [
-    ("Sunset", (255, 46, 99), (255, 138, 0)),
+    ("Sunset", (0xF5, 0xA5, 0x24), (255, 138, 0)),
     ("Violet", (124, 58, 237), (236, 72, 153)),
     ("Ocean", (14, 165, 233), (34, 211, 238)),
     ("Lime", (132, 204, 22), (16, 185, 129)),
-    ("Gold", (245, 158, 11), (250, 204, 21)),
+    ("Gold", (250, 204, 21), (245, 158, 11)),
     ("Crimson", (237, 28, 36), (255, 98, 0)),
     ("Ice", (148, 163, 184), (226, 232, 240)),
 ];
@@ -235,9 +236,9 @@ impl Pref {
             Pref::Anim => {
                 "How the menu moves: opening, the highlight gliding, switches and sliders. Off draws every change at once."
             }
-            Pref::Side => "Which edge of the screen the menu sits at, or the middle.",
-            Pref::Scale => "The menu's size on top of the output's (it always fits the screen).",
-            Pref::Opacity => "How much of the game shows through the menu's glass.",
+            Pref::Side => "Which edge of the screen the menu stands against, from top to bottom, or the middle.",
+            Pref::Scale => "The size of the menu's text and rows, and with it the panel's width (its height is the screen's).",
+            Pref::Opacity => "How much of the game shows through the menu's panel.",
             Pref::Stats => "The live frame rate and GPU load in the menu's header.",
             Pref::Hints => "The keys (or buttons) along the bottom of the menu.",
             Pref::Toasts => {
@@ -274,6 +275,8 @@ impl Pref {
             Pref::Scale => 2,
             Pref::Opacity => 1,
             Pref::Anim => 1,
+            // The right edge, as GG Mod.
+            Pref::Side => 1,
             _ => 0,
         }
     }

@@ -327,8 +327,8 @@ pub enum GgSide {
 }
 
 /// Shows, from the next present on, the GG Engine panel `painter` paints,
-/// docked to `side` (a margin in from that edge, in the middle of the
-/// height). Each call is a new picture: the menu's animation calls it once
+/// docked to `side`: against that edge when the picture is as tall as the
+/// output, else a margin in from it, in the middle of the height. Each call is a new picture: the menu's animation calls it once
 /// for each frame it paints, never the present.
 pub fn show_gg(painter: Painter, side: GgSide) {
     GG_SIDE.store(side as u8, Ordering::Relaxed);
@@ -364,8 +364,15 @@ fn gg_mod_at(size: (u32, u32), out: (u32, u32)) -> (u32, u32) {
 }
 
 /// Where a picture `size` docks on an output `out` at `side` ([`GgSide`]'s values).
+///
+/// A picture as tall as the output is a side panel: it sits against its edge.
+/// A smaller one keeps a margin from it.
 fn docked((w, h): (u32, u32), (width, height): (u32, u32), side: u8) -> (u32, u32) {
-    let margin = (12 * height).div_ceil(1080).min(width.saturating_sub(w) / 2);
+    let margin = if h >= height {
+        0
+    } else {
+        (12 * height).div_ceil(1080).min(width.saturating_sub(w) / 2)
+    };
     let y = height.saturating_sub(h) / 2;
     match side {
         0 => (margin, y),
@@ -1561,6 +1568,23 @@ mod tests {
 
     fn columns(row: &Row) -> Vec<u16> {
         row.spans.iter().map(|s| s.column).collect()
+    }
+
+    #[test]
+    fn a_picture_as_tall_as_the_output_docks_against_its_edge_and_a_smaller_one_keeps_a_margin() {
+        use super::docked;
+        let out = (1920, 1080);
+        // The GG menus' side panel: flush left, flush right, or the middle.
+        assert_eq!(docked((538, 1080), out, 0), (0, 0));
+        assert_eq!(docked((538, 1080), out, 1), (1920 - 538, 0));
+        assert_eq!(docked((538, 1080), out, 2), ((1920 - 538) / 2, 0));
+        // A smaller picture: 12 pixels in at 1080p, in the middle of the height.
+        assert_eq!(docked((500, 700), out, 0), (12, 190));
+        assert_eq!(docked((500, 700), out, 1), (1920 - 500 - 12, 190));
+        // The notices at the top keep their place.
+        assert_eq!(docked((300, 56), out, 3), (810, 40));
+        // A picture wider or taller than the output never goes past its corner.
+        assert_eq!(docked((4000, 3000), out, 1), (0, 0));
     }
 
     #[test]
