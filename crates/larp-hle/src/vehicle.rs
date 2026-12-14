@@ -193,6 +193,14 @@ pub fn keyboard_driving() -> bool {
     BUILD_OK.load(Ordering::Acquire) && KEYBOARD_DRIVING.load(Ordering::Relaxed)
 }
 
+/// Whether [`seat`] can tell where the player sits: only on the build whose
+/// layout it knows. Elsewhere it always reads [`Seat::None`], so the driving
+/// keys cannot follow the seat and are switched by hand (`F5`,
+/// `gameinput::mouse`).
+pub fn seat_read_available() -> bool {
+    BUILD_OK.load(Ordering::Acquire)
+}
+
 /// Turns keyboard driving on or off live (`F10 -> Controls`); it works once the build is known.
 pub fn set_keyboard_driving(on: bool) {
     KEYBOARD_DRIVING.store(on, Ordering::Relaxed);
@@ -212,7 +220,7 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
         if driving || hook_auto_center || weapon_read || flight_keys {
             tracing::warn!(
-                "vehicle controls: not for this build, keyboard driving and the auto-center switch stay off"
+                "vehicle controls: the seat cannot be read on this build. Keyboard driving is switched by hand (F5 in a vehicle); the flight keys and the auto-center switch stay off"
             );
         }
         return;
@@ -412,17 +420,13 @@ pub fn seat() -> Seat {
                     }
                     Some(veh) => {
                         vehicle_handle = ((veh + 0x9c) as *const u32).read_unaligned();
-                        if is_driver_of(base, veh, player) {
-                            reason = "driver";
-                            if is_aircraft(veh) {
-                                Seat::AircraftPilot
-                            } else {
-                                Seat::Driver
-                            }
-                        } else {
-                            reason = "not_driver_or_seat_component_unavailable";
-                            Seat::Passenger
-                        }
+                        let driver = driver_of(base, veh, player);
+                        reason = match driver {
+                            DriverRead::Player => "driver",
+                            DriverRead::Unknown => "driver_seat_unreadable_taken_as_driver",
+                            DriverRead::Other => "not_driver",
+                        };
+                        seat_in_vehicle(driver, is_aircraft(veh))
                     }
                 }
             }
@@ -570,12 +574,23 @@ unsafe fn ped_comp(base: usize, ped_handle: u32, comp_id: usize) -> Option<u64> 
     unsafe { ped_comp_with_size(base, ped_handle, comp_id).map(|(ptr, _)| ptr) }
 }
 
+/// What a ped reference of the pool (a seat's occupant) names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PoolPed {
+    /// A live ped.
+    Ped(u64),
+    /// No ped: the reference is empty or stale (the pool itself was read).
+    Nobody,
+    /// The pool could not be read: nothing is known.
+    Unreadable,
+}
+
 /// # Safety
 /// `base` is the 1.0.2.1 image.
-unsafe fn ped_from_pool_ref(base: usize, ped_ref: u32) -> Option<u64> {
+unsafe fn ped_from_pool_ref(base: usize, ped_ref: u32) -> PoolPed {
     let idx = ped_ref & INVALID_HANDLE_IDX;
     if idx == INVALID_HANDLE_IDX {
-        return None;
+        return PoolPed::Nobody;
     }
     // SAFETY: the ped pool (a `.data` global), its fields pointer-checked.
     unsafe {
@@ -584,7 +599,7 @@ unsafe fn ped_from_pool_ref(base: usize, ped_ref: u32) -> Option<u64> {
             pool = ((base + ENTITY_POOL_PED) as *const u64).read_unaligned();
         }
         if !ptr_ok(pool) {
-            return None;
+            return PoolPed::Unreadable;
         }
         let storage = (pool as *const u64).read_unaligned();
         let elem_size = u64::from(((pool + 0x08) as *const u32).read_unaligned());
@@ -595,14 +610,20 @@ unsafe fn ped_from_pool_ref(base: usize, ped_ref: u32) -> Option<u64> {
             || occ_mask == 0
             || !(1..=0x4_0000).contains(&elem_size)
         {
-            return None;
+            return PoolPed::Unreadable;
         }
         let flag = ((flags_ptr + u64::from(idx) * 4) as *const u32).read_unaligned();
         if (flag & occ_mask) != occ_mask || (flag & 0x07fe_0000) != (ped_ref & 0xfffe_0000) {
-            return None;
+            return PoolPed::Nobody;
         }
-        let ped = storage.checked_add(u64::from(idx).checked_mul(elem_size)?)?;
-        (ptr_ok(ped) && ((ped + 0x30) as *const u8).read() == ENTITY_TYPE_PED).then_some(ped)
+        let Some(ped) = u64::from(idx).checked_mul(elem_size).and_then(|at| storage.checked_add(at)) else {
+            return PoolPed::Unreadable;
+        };
+        if ptr_ok(ped) && ((ped + 0x30) as *const u8).read() == ENTITY_TYPE_PED {
+            PoolPed::Ped(ped)
+        } else {
+            PoolPed::Nobody
+        }
     }
 }
 
@@ -658,22 +679,50 @@ unsafe fn veh_seat_comp(base: usize, veh_handle: u32) -> Option<u64> {
     }
 }
 
+/// Who sits in the driver's seat of the vehicle the player is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DriverRead {
+    /// The player.
+    Player,
+    /// Somebody else, or nobody: the seat was read and it is not the player's.
+    Other,
+    /// The vehicle's seats could not be read.
+    Unknown,
+}
+
+/// The seat of a player who is in a vehicle. A driver's seat that cannot be
+/// read counts as the player's: the player is in the vehicle, nearly always at
+/// its wheel, and taken for a passenger there the driving keys do nothing in
+/// any vehicle (W / S only lean), while taken for the driver as a passenger
+/// only moves the passenger's keys, which `F5` (on-foot keys) puts back.
+fn seat_in_vehicle(driver: DriverRead, aircraft: bool) -> Seat {
+    match driver {
+        DriverRead::Other => Seat::Passenger,
+        DriverRead::Player | DriverRead::Unknown if aircraft => Seat::AircraftPilot,
+        DriverRead::Player | DriverRead::Unknown => Seat::Driver,
+    }
+}
+
 /// # Safety
 /// `base` is the 1.0.2.1 image; `veh` a checked vehicle.
-unsafe fn is_driver_of(base: usize, veh: u64, player: u64) -> bool {
+unsafe fn driver_of(base: usize, veh: u64, player: u64) -> DriverRead {
     // SAFETY: the vehicle's seat manager (`seat_comp + 0x40`) and its driver's ped.
     unsafe {
         let veh_handle = ((veh + 0x9c) as *const u32).read_unaligned();
         let Some(seat_comp) = veh_seat_comp(base, veh_handle) else {
-            return false;
+            return DriverRead::Unknown;
         };
         let seat_mgr = seat_comp + 0x40;
         let driver_seat = (seat_mgr as *const u8).read() as usize;
         if driver_seat > 0x0f {
-            return false;
+            return DriverRead::Unknown;
         }
         let ped_ref = ((seat_mgr + 0x44 + (driver_seat * 4) as u64) as *const u32).read_unaligned();
-        ped_from_pool_ref(base, ped_ref) == Some(player)
+        match ped_from_pool_ref(base, ped_ref) {
+            PoolPed::Ped(ped) if ped == player => DriverRead::Player,
+            PoolPed::Ped(_) | PoolPed::Nobody => DriverRead::Other,
+            PoolPed::Unreadable => DriverRead::Unknown,
+        }
     }
 }
 
@@ -772,6 +821,105 @@ mod tests {
         assert!(!keyboard_driving());
         BUILD_OK.store(was.0, Ordering::Release);
         KEYBOARD_DRIVING.store(was.1, Ordering::Relaxed);
+    }
+
+    /// The seat can be read only on the build whose layout is known.
+    #[test]
+    fn the_seat_read_is_there_only_on_the_known_build() {
+        let was = BUILD_OK.load(Ordering::Relaxed);
+        BUILD_OK.store(false, Ordering::Release);
+        assert!(!seat_read_available());
+        BUILD_OK.store(true, Ordering::Release);
+        assert!(seat_read_available());
+        BUILD_OK.store(was, Ordering::Release);
+    }
+
+    /// In a vehicle whose seats cannot be read the player counts as its
+    /// driver (or pilot): the driving keys still drive. Only a seat that was
+    /// read and is somebody else's, or empty, makes a passenger.
+    #[test]
+    fn an_unreadable_driver_seat_counts_as_the_players() {
+        assert_eq!(seat_in_vehicle(DriverRead::Player, false), Seat::Driver);
+        assert_eq!(seat_in_vehicle(DriverRead::Unknown, false), Seat::Driver);
+        assert_eq!(seat_in_vehicle(DriverRead::Other, false), Seat::Passenger);
+        assert_eq!(seat_in_vehicle(DriverRead::Player, true), Seat::AircraftPilot);
+        assert_eq!(seat_in_vehicle(DriverRead::Unknown, true), Seat::AircraftPilot);
+        assert_eq!(seat_in_vehicle(DriverRead::Other, true), Seat::Passenger);
+    }
+
+    /// The driver's seat from the vehicle's seat component and the ped pool:
+    /// the player, somebody else, nobody, and each table that cannot be read.
+    #[test]
+    fn the_driver_seat_is_read_as_the_players_another_peds_or_unknown() {
+        const VEH_TYPE: usize = 2;
+        const SEAT_SLOT: usize = 1;
+        let mut arena = vec![0u8; GLOBAL_COMP_REGISTRY + (VEH_TYPE + 1) * GLOBAL_COMP_REG_STRIDE];
+        let base = arena.as_ptr() as usize;
+        let reg = GLOBAL_COMP_REGISTRY + VEH_TYPE * GLOBAL_COMP_REG_STRIDE;
+
+        // The vehicle (entity index 1 of type 2) and its seat component.
+        let mut veh = vec![0u64; 0x20];
+        let veh_bytes = |v: &mut Vec<u64>| unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr().cast::<u8>(), v.len() * 8) };
+        veh_bytes(&mut veh)[0x30] = ENTITY_TYPE_VEHICLE;
+        write_u32(veh_bytes(&mut veh), 0x9c, 0x0004_0001);
+        let stride = 4usize;
+        let mut comp_map = vec![0xffffu16; 2 * stride];
+        comp_map[stride + SEAT_SLOT] = 0;
+        let mut seat_comp = vec![0u64; 0x40];
+        let mut pools = vec![0u64; stride * 2];
+        pools[SEAT_SLOT * 2] = seat_comp.as_ptr() as u64;
+        pools[SEAT_SLOT * 2 + 1] = 0x200;
+        write_u32(&mut arena, reg + 0x14, stride as u32);
+        arena[reg + VEH_SEAT_COMP_SLOT_OFF] = SEAT_SLOT as u8;
+        write_u64(&mut arena, reg + 0x20, comp_map.as_ptr() as u64);
+        write_u64(&mut arena, reg + 0x30, pools.as_ptr() as u64);
+
+        // The ped pool: two live peds (indices 1 and 2) of 0x100 bytes each.
+        let elem = 0x100usize;
+        let mut storage = vec![0u64; 3 * elem / 8];
+        let mut flags = vec![0u32; 3];
+        for idx in [1usize, 2] {
+            veh_bytes(&mut storage)[idx * elem + 0x30] = ENTITY_TYPE_PED;
+            flags[idx] = 0x0006_0001;
+        }
+        let mut pool = vec![0u64; 8];
+        pool[0] = storage.as_ptr() as u64;
+        pool[1] = elem as u64;
+        pool[5] = flags.as_ptr() as u64;
+        pool[6] = 1;
+        write_u64(&mut arena, PED_POOL, pool.as_ptr() as u64);
+        let player = storage.as_ptr() as u64 + elem as u64;
+        let veh_ptr = veh.as_ptr() as u64;
+        // The driver's seat (seat 0) of the seat manager at `+0x40`.
+        let seat_ref = |seat_comp: &mut Vec<u64>, ped_ref: u32| write_u32(veh_bytes(seat_comp), 0x40 + 0x44, ped_ref);
+
+        // SAFETY: the arena and the tables above cover every offset `driver_of` reads.
+        unsafe {
+            seat_ref(&mut seat_comp, 0x0006_0001);
+            assert_eq!(driver_of(base, veh_ptr, player), DriverRead::Player);
+            seat_ref(&mut seat_comp, 0x0006_0002);
+            assert_eq!(driver_of(base, veh_ptr, player), DriverRead::Other, "another ped drives");
+            seat_ref(&mut seat_comp, INVALID_HANDLE_IDX);
+            assert_eq!(driver_of(base, veh_ptr, player), DriverRead::Other, "an empty driver's seat");
+            flags[1] = 0;
+            seat_ref(&mut seat_comp, 0x0006_0001);
+            assert_eq!(driver_of(base, veh_ptr, player), DriverRead::Other, "a stale reference");
+            flags[1] = 0x0006_0001;
+
+            // The ped pool is gone: nothing is known.
+            write_u64(&mut arena, PED_POOL, 0);
+            assert_eq!(driver_of(base, veh_ptr, player), DriverRead::Unknown);
+            write_u64(&mut arena, PED_POOL, pool.as_ptr() as u64);
+            // A seat manager whose driver seat number is not one.
+            veh_bytes(&mut seat_comp)[0x40] = 0x7f;
+            assert_eq!(driver_of(base, veh_ptr, player), DriverRead::Unknown);
+            veh_bytes(&mut seat_comp)[0x40] = 0;
+            // The vehicle's type has no seat component.
+            arena[reg + VEH_SEAT_COMP_SLOT_OFF] = 0xff;
+            assert_eq!(driver_of(base, veh_ptr, player), DriverRead::Unknown);
+            arena[reg + VEH_SEAT_COMP_SLOT_OFF] = SEAT_SLOT as u8;
+            assert_eq!(driver_of(base, veh_ptr, player), DriverRead::Player);
+        }
     }
 
     #[test]

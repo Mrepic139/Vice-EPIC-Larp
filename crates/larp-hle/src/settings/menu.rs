@@ -828,8 +828,13 @@ fn apply_control_edit(s: &mut State, row: ControlRow, idx: usize) {
             })
         }
         ControlRow::KeyboardDriving => {
-            let on = idx != 0;
-            mouse::set_keyboard_driving(on).map(|p| {
+            // 0 / 1 are the row's choices; `KEYBOARD_DRIVING_DEFAULT` takes the choice out of the file.
+            let saved = match idx {
+                KEYBOARD_DRIVING_DEFAULT => mouse::reset_keyboard_driving(),
+                _ => mouse::set_keyboard_driving(idx != 0),
+            };
+            saved.map(|p| {
+                let on = mouse::keyboard_driving_wanted();
                 let value = larp_core::i18n::text(if on { "menu.choice.on" } else { "menu.choice.off" });
                 let file = p.file_name().unwrap_or_default().to_string_lossy();
                 larp_core::i18n::format(
@@ -865,6 +870,14 @@ fn apply_control_edit(s: &mut State, row: ControlRow, idx: usize) {
 /// Changes keyboard driving from either menu style. It applies at once.
 pub(super) fn set_keyboard_driving(s: &mut State, on: bool) {
     apply_control_edit(s, ControlRow::KeyboardDriving, usize::from(on));
+}
+
+const KEYBOARD_DRIVING_DEFAULT: usize = 2;
+
+/// Puts keyboard driving back to its default (on, except in Modern PC) from
+/// either menu style: a reset must never be what takes W / S driving away.
+pub(super) fn reset_keyboard_driving(s: &mut State) {
+    apply_control_edit(s, ControlRow::KeyboardDriving, KEYBOARD_DRIVING_DEFAULT);
 }
 
 fn act_on_controls(s: &mut State, act: u32) {
@@ -1144,7 +1157,12 @@ fn control_row_info(item: ControlRow) -> (&'static str, String, &'static str, &'
             larp_core::i18n::text(if mouse::keyboard_driving_wanted() { "menu.choice.on" } else { "menu.choice.off" }).to_owned(),
             // (Never "restart": it applies at once, or this build of the title does not have it.)
             "now",
-            larp_core::i18n::text("controls.about.keyboard_driving"),
+            // Anything but plain "on and driving" is said here, where the player looks
+            // when W / S do not drive.
+            match mouse::driving_keys() {
+                mouse::DrivingKeys::AtTheWheel => larp_core::i18n::text("controls.about.keyboard_driving"),
+                other => larp_core::i18n::text(other.text_key()),
+            },
         ),
         ControlRow::Bind(i) => {
             let m = mouse::CONTROLS[i];

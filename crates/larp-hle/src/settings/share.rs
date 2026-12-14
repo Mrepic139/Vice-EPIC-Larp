@@ -107,7 +107,8 @@ pub(super) fn snapshot(s: &State) -> Vec<Entry> {
     out.push(entry(CONTROLS_SECTION, "invert_y", if mouse::look_invert_y() { "1" } else { "0" }));
     out.push(entry(CONTROLS_SECTION, "wheel_invert", if mouse::wheel_invert() { "1" } else { "0" }));
     out.push(entry(CONTROLS_SECTION, "vehicle_auto_center", mouse::vehicle_auto_center_mode().ini_value()));
-    out.push(entry(CONTROLS_SECTION, "keyboard_driving", if mouse::keyboard_driving_wanted() { "1" } else { "0" }));
+    // `off`, not `0`: see `keyboard_driving_import`.
+    out.push(entry(CONTROLS_SECTION, "keyboard_driving", if mouse::keyboard_driving_wanted() { "1" } else { "off" }));
     // A preset profile is its name; only a custom layout lists its keys.
     if profile == Profile::Custom {
         for key in mouse::CONTROLS
@@ -225,6 +226,17 @@ fn flag(value: &str) -> Option<bool> {
     }
 }
 
+/// An export's `keyboard_driving`. A plain `0` is skipped: versions before
+/// 2026-12-14 wrote it on their own for layouts they did not read as Classic
+/// PC, so an import of it switched W / S driving off without anyone asking.
+/// Exports now say `off`.
+fn keyboard_driving_import(value: &str) -> Result<bool, Option<&'static str>> {
+    match value.trim() {
+        "0" => Err(Some("an older export; write `off` to switch keyboard driving off")),
+        v => flag(v).ok_or(None),
+    }
+}
+
 fn not_a_value(plan: &mut Plan, name: &str, value: &str) {
     plan.skipped.push((name.to_owned(), format!("`{value}` is not a value it takes")));
 }
@@ -312,9 +324,10 @@ pub(super) fn plan(lines: &[Line]) -> Plan {
                     Some(v) => plan.controls.sensitivity = Some(v),
                     None => bad(&mut plan),
                 },
-                "keyboard_driving" => match flag(&l.value) {
-                    Some(v) => plan.controls.keyboard_driving = Some(v),
-                    None => bad(&mut plan),
+                "keyboard_driving" => match keyboard_driving_import(&l.value) {
+                    Ok(v) => plan.controls.keyboard_driving = Some(v),
+                    Err(Some(why)) => plan.skipped.push((name.clone(), why.to_owned())),
+                    Err(None) => bad(&mut plan),
                 },
                 "vehicle_auto_center" => match AutoCenterMode::parse(&l.value) {
                     Some(m) => plan.controls.vehicle_auto_center = Some(m),
@@ -760,6 +773,23 @@ mod tests {
             entry(CONTROLS_SECTION, "enter_vehicle", "F, E"),
             entry(CONTROLS_SECTION, "jump", "none"),
         ]
+    }
+
+    #[test]
+    fn an_old_zero_for_keyboard_driving_is_skipped_and_off_is_taken() {
+        assert_eq!(keyboard_driving_import("1"), Ok(true));
+        assert_eq!(keyboard_driving_import("on"), Ok(true));
+        assert_eq!(keyboard_driving_import("off"), Ok(false));
+        assert_eq!(keyboard_driving_import("false"), Ok(false));
+        assert!(matches!(keyboard_driving_import("0"), Err(Some(_))));
+        assert_eq!(keyboard_driving_import("maybe"), Err(None));
+        let p = plan(&parse(&render(&[entry(CONTROLS_SECTION, "keyboard_driving", "0")])).unwrap());
+        assert_eq!(p.controls.keyboard_driving, None);
+        assert_eq!(p.skipped.len(), 1);
+        assert_eq!(p.skipped[0].0, format!("{CONTROLS_SECTION}.keyboard_driving"));
+        let p = plan(&parse(&render(&[entry(CONTROLS_SECTION, "keyboard_driving", "off")])).unwrap());
+        assert_eq!(p.controls.keyboard_driving, Some(false));
+        assert!(p.skipped.is_empty());
     }
 
     #[test]
