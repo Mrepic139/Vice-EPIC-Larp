@@ -364,8 +364,15 @@ fn gg_mod_at(size: (u32, u32), out: (u32, u32)) -> (u32, u32) {
 }
 
 /// Where a picture `size` docks on an output `out` at `side` ([`GgSide`]'s values).
+///
+/// A picture as tall as the output is a side panel: it sits against its edge.
+/// A smaller one keeps a margin from it.
 fn docked((w, h): (u32, u32), (width, height): (u32, u32), side: u8) -> (u32, u32) {
-    let margin = (12 * height).div_ceil(1080).min(width.saturating_sub(w) / 2);
+    let margin = if h >= height {
+        0
+    } else {
+        (12 * height).div_ceil(1080).min(width.saturating_sub(w) / 2)
+    };
     let y = height.saturating_sub(h) / 2;
     match side {
         0 => (margin, y),

@@ -140,11 +140,12 @@ impl Gdi {
         if self.chinese && face != Face::Icon {
             return (
                 "Microsoft YaHei UI",
-                if face == Face::Body { 400 } else { 700 },
+                if matches!(face, Face::Body | Face::Display) { 400 } else { 700 },
             );
         }
         match face {
             Face::Title => ("Bahnschrift SemiBold", 600),
+            Face::Display => ("Bahnschrift Light", 300),
             Face::Body => ("Segoe UI", 400),
             Face::Semi => ("Segoe UI Semibold", 600),
             Face::Icon => (ICON_FACE, 400),
@@ -222,8 +223,10 @@ impl Glyphs for Gdi {
         let mut size = GdiSize { cx: 0, cy: 0 };
         // SAFETY: as in `width`.
         unsafe { GetTextExtentPoint32W(self.dc, wide.as_ptr(), wide.len() as i32, &mut size) };
-        // A pixel of room each side for antialiasing and overhang.
-        let (w, h) = ((size.cx + 4).max(1), (size.cy + 2).max(1));
+        // Room each side for antialiasing and overhang, and at the right for
+        // a face that draws a little wider than it measures (a substitute
+        // for a missing one can): a line is never cut short of its last letter.
+        let (w, h) = ((size.cx + 4 + font.px as i32 / 2).max(1), (size.cy + 2).max(1));
         let info = BitmapInfo {
             header: BitmapInfoHeader {
                 size: size_of::<BitmapInfoHeader>() as u32,
@@ -273,6 +276,7 @@ impl Glyphs for Gdi {
             Some(Mask {
                 w: w as usize,
                 h: h as usize,
+                left: 2,
                 center,
                 cov,
             })
@@ -302,7 +306,7 @@ fn line_mask(line: &larp_gpu::overlay::text::Line, em: u32) -> Mask {
     let lw = line.width as usize;
     let cut = (line.origin as usize).saturating_sub(2).min(lw);
     let cov = line.cover.chunks_exact(lw.max(1)).flat_map(|row| row[cut..].iter().copied()).collect();
-    Mask { w: lw - cut, h: line.height as usize, center: line.middle(em), cov }
+    Mask { w: lw - cut, h: line.height as usize, left: line.origin as usize - cut, center: line.middle(em), cov }
 }
 
 fn px_at(cov: &[u8], w: usize, x: usize, y: usize) -> u8 {

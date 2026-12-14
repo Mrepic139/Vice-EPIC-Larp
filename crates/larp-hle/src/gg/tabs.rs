@@ -156,13 +156,14 @@ pub(super) const PREFS: [Pref; 12] = [
     Pref::StartHint,
 ];
 
-/// The accents: a name and the gradient's two ends.
+/// The accents: a name, the colour the menu is drawn with, and a second
+/// kept with it. The first is the launcher's amber.
 pub(super) const ACCENTS: [(&str, (u8, u8, u8), (u8, u8, u8)); 7] = [
-    ("Sunset", (255, 46, 99), (255, 138, 0)),
+    ("Sunset", (0xF5, 0xA5, 0x24), (255, 138, 0)),
     ("Violet", (124, 58, 237), (236, 72, 153)),
     ("Ocean", (14, 165, 233), (34, 211, 238)),
     ("Lime", (132, 204, 22), (16, 185, 129)),
-    ("Gold", (245, 158, 11), (250, 204, 21)),
+    ("Gold", (250, 204, 21), (245, 158, 11)),
     ("Crimson", (237, 28, 36), (255, 98, 0)),
     ("Ice", (148, 163, 184), (226, 232, 240)),
 ];
