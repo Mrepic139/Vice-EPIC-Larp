@@ -1497,6 +1497,7 @@ impl App {
             // The play time on the status line.
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
+        let away = self.away_line();
         let detail = match &phase {
             _ if self.close_blocked && phase.busy() => {
                 "The launcher stays open while the game runs: stop the game, or close it in game, first.".into()
@@ -1505,6 +1506,7 @@ impl App {
             Phase::Failed(e) => e.clone(),
             _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),
             _ if !self.paths.larp_exe.is_file() => "bin\\larp.exe is missing next to ViceLarp.exe.".into(),
+            _ if away.is_some() => away.unwrap_or_default(),
             _ => format!(
                 "{}  ·  {}  ·  {}",
                 short_console(&self.settings.console),

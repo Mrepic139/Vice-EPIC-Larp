@@ -6,6 +6,10 @@
 //! the card's device), no search of the drives, and Play never waits. The
 //! check runs when "Prepare automatically before Play" is on or after the
 //! player pressed one of the card's buttons; the search only when asked.
+//! One exception, on by default: after a driver or larp update, the prep
+//! starts by itself once the PC has been left alone (`crate::idleprep`),
+//! with a notice on the Play page, and Play never waits for it unless
+//! "Prepare automatically before Play" asks so.
 //!
 //! The work is in `crate::prep` (the runs of `larp prep`, on threads) and
 //! `crate::cachefind`; this is the window's side of it, built from `widgets`.
@@ -16,14 +20,21 @@ use std::sync::atomic::Ordering;
 use eframe::egui::{self, Align2, RichText, Sense, pos2, vec2};
 
 use super::theme::*;
-use super::widgets::{self, Icon, bad_line, button, callout, card_with, chip, icon_line, ok_line, setting, toggle, warn_line};
+use super::updates::Pending;
+use super::widgets::{
+    self, Icon, NoticeTone, bad_line, button, callout, card_with, chip, icon_line, notice_with, ok_line, setting, toggle,
+    warn_line,
+};
 use super::{App, Page};
 use crate::cachefind::{Findings, Verdict};
 #[cfg(feature = "preview")]
 use crate::cachefind::Kind;
 use crate::fmt;
-use crate::prep::protocol::{Identity, Need, Stage};
-use crate::prep::{BEFORE_FIRST_RUN, CHECK_LIMIT, Check, Outcome, Prep, identity_key};
+use crate::idleprep::{self, Idle, Step};
+#[cfg(any(test, feature = "preview"))]
+use crate::prep::protocol::Identity;
+use crate::prep::protocol::{Need, Stage};
+use crate::prep::{BEFORE_FIRST_RUN, CHECK_LIMIT, Check, Outcome, PLAY_STOP_LIMIT, Prep, held_back, identity_key};
 
 /// What Play is waiting for.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -61,6 +72,20 @@ pub struct PrepCard {
     moved: Option<String>,
     show_found: bool,
     confirm_free: bool,
+    /// The prep going started by itself while the player was away, and
+    /// what it prepares for ("the new driver").
+    away_run: Option<&'static str>,
+    /// How the last of those ended, for its notice until it is put away.
+    away_last: Option<(&'static str, Outcome)>,
+    /// What this PC has now (`idleprep::look`), with the mark of the time
+    /// away it was looked at in, and the look going.
+    away_seen: Option<(u64, String)>,
+    away_looking: Option<(u64, Pending<String>)>,
+    /// What the check started for a time away was asked for.
+    away_checked: Option<String>,
+    /// The preview's stand-in for the last input: the window's own.
+    #[cfg(not(windows))]
+    last_input: Option<f64>,
     #[cfg(feature = "preview")]
     previewed: bool,
 }
@@ -104,16 +129,28 @@ enum Gate {
     Prepare,
     /// Wait for the prep going (the player's own).
     WaitPrep,
+    /// Wait for the prep that started while the player was away, as the one
+    /// "Prepare automatically before Play" would have started.
+    TakeAway,
+    /// Stop the prep that started while the player was away (at once), and
+    /// start the game when it has stopped.
+    StopAway,
     /// Already waiting: say where.
     Waiting,
 }
 
-/// Play's gate. `auto`: "Prepare automatically before Play"; `failed`: the
+/// Play's gate. `away`: the prep going started by itself while the player
+/// was away; `auto`: "Prepare automatically before Play"; `failed`: the
 /// identity whose last prep failed or left the cache unprepared
 /// (`Settings::prep_failed`), which Play does not prepare again by itself.
-fn gate(waiting: Waiting, running: bool, auto: bool, check: Option<&Check>, failed: &str) -> Gate {
+fn gate(waiting: Waiting, running: bool, away: bool, auto: bool, check: Option<&Check>, failed: &str) -> Gate {
     if waiting != Waiting::No {
         return Gate::Waiting;
+    }
+    if running && away {
+        // The player did not ask for it: Play waits only if he asked Play to
+        // prepare first, which is what it is doing.
+        return if auto { Gate::TakeAway } else { Gate::StopAway };
     }
     if running {
         // Never both at once: the game starts when the prep ends.
@@ -130,11 +167,6 @@ fn gate(waiting: Waiting, running: bool, auto: bool, check: Option<&Check>, fail
     }
 }
 
-/// Whether Play leaves `identity` unprepared: its last prep failed.
-fn held_back(identity: &Identity, failed: &str) -> bool {
-    !failed.is_empty() && identity_key(identity) == failed
-}
-
 impl App {
     /// What the check depends on: the game and the variables of a run.
     fn check_key(&self) -> String {
@@ -145,6 +177,10 @@ impl App {
     /// it depends on, the search for older caches when asked, a run's end,
     /// and Play waiting.
     pub(super) fn poll_prep(&mut self, ctx: &egui::Context) {
+        // `LARPCITY_PREVIEW_IDLEPREP=away` runs the real thing, the PC taken
+        // as left alone since the window opened; its other states are shown.
+        #[cfg(feature = "preview")]
+        let away_shown = std::env::var("LARPCITY_PREVIEW_IDLEPREP").ok().filter(|k| k != "away");
         #[cfg(feature = "preview")]
         if !self.prepcard.previewed {
             self.prepcard.previewed = true;
@@ -152,9 +188,13 @@ impl App {
                 preview(&mut self.prepcard, &kind);
                 return;
             }
+            if let Some(kind) = &away_shown {
+                preview(&mut self.prepcard, &format!("away-{kind}"));
+                return;
+            }
         }
         #[cfg(feature = "preview")]
-        if std::env::var_os("LARPCITY_PREVIEW_PREP").is_some() {
+        if std::env::var_os("LARPCITY_PREVIEW_PREP").is_some() || away_shown.is_some() {
             return;
         }
         let now = ctx.input(|i| i.time);
@@ -239,7 +279,11 @@ impl App {
                     None => {}
                 }
             }
+            // One that started while the player was away says how it ended in
+            // its notice, which waits for him: a note would fade unseen.
+            let away = self.prepcard.away_run.take();
             match (&outcome, not_ready) {
+                _ if away.is_some() => {}
                 (Outcome::Done { .. }, Some(why)) => {
                     self.toast(ctx, Icon::Warn, WARN, format!("Shaders not all prepared: {why}"));
                 }
@@ -249,6 +293,9 @@ impl App {
                 }
                 (Outcome::Cancelled, _) => self.toast(ctx, Icon::Stop, WEAK, "Preparing stopped; what was done is kept"),
                 (Outcome::Failed(e), _) => self.toast(ctx, Icon::Cross, BAD, format!("Preparing failed: {e}")),
+            }
+            if let Some(what) = away {
+                self.prepcard.away_last = Some((what, outcome.clone()));
             }
             self.prepcard.last = Some(outcome);
         }
@@ -260,7 +307,8 @@ impl App {
         }
         match self.prepcard.waiting {
             Waiting::Check if !matches!(prep.check(), Some(Check::Checking)) => {
-                let wanted = matches!(gate(Waiting::No, false, true, prep.check().as_ref(), &self.settings.prep_failed), Gate::Prepare);
+                let wanted =
+                    matches!(gate(Waiting::No, false, false, true, prep.check().as_ref(), &self.settings.prep_failed), Gate::Prepare);
                 if wanted && self.settings.prep_before_play && self.start_prep(ctx) {
                     self.prepcard.waiting = Waiting::Prep;
                 } else {
@@ -269,6 +317,216 @@ impl App {
             }
             Waiting::Prep if !prep.is_running() => self.play_now(ctx),
             _ => {}
+        }
+        self.poll_away(ctx);
+    }
+
+    /// The prep while the player is away (`crate::idleprep`): its switch
+    /// turned off stops one going; otherwise the next step, once the PC has
+    /// been left alone after a driver or larp update.
+    fn poll_away(&mut self, ctx: &egui::Context) {
+        let prep = Arc::clone(&self.prepcard.prep);
+        let running = prep.is_running();
+        if self.prepcard.away_run.is_some() && running && !self.settings.prep_when_away && !prep.cancelling() {
+            prep.cancel(&self.wake);
+        }
+        if let Some((mark, seen)) = self.prepcard.away_looking.as_ref().and_then(|(m, p)| p.take().map(|s| (*m, s))) {
+            self.prepcard.away_looking = None;
+            self.prepcard.away_seen = Some((mark, seen));
+        }
+        let idle = self.idle_now(ctx);
+        // A look made in another time away is old: a driver may have come since.
+        let seen = match (&self.prepcard.away_seen, idle) {
+            (Some((mark, seen)), Some(idle)) if *mark == idle.mark => Some(seen.clone()),
+            _ => None,
+        };
+        let check = match (&self.prepcard.away_checked, &seen) {
+            (Some(asked), Some(seen)) if asked == seen => prep.check(),
+            _ => None,
+        };
+        let held = self.moving_percent().is_some()
+            || self.tool.is_busy()
+            || self.updating()
+            || self.repair_busy()
+            || prep.moving.load(Ordering::Relaxed)
+            || prep.finding.load(Ordering::Relaxed)
+            || self.prepcard.waiting != Waiting::No;
+        let step = idleprep::step(&idleprep::Inputs {
+            enabled: self.settings.prep_when_away,
+            ready: self.ready(),
+            game: self.game.phase().busy(),
+            prepping: running,
+            held,
+            idle,
+            seen: seen.as_deref(),
+            looking: self.prepcard.away_looking.is_some(),
+            decided: &self.settings.prep_away_seen,
+            check: check.as_ref(),
+            failed: &self.settings.prep_failed,
+        });
+        match step {
+            Step::Rest => {}
+            Step::LookIn(after) => ctx.request_repaint_after(after),
+            Step::Look => {
+                let (layout, mark) = (self.paths.clone(), idle.map_or(0, |i| i.mark));
+                self.prepcard.away_looking =
+                    Pending::spawn("prep-away-look", self.wake.clone(), move || idleprep::look(&layout)).map(|p| (mark, p));
+            }
+            Step::Check => {
+                if prep.start_check(&self.paths, &self.settings, &self.wake) {
+                    self.prepcard.away_checked = seen;
+                    self.prepcard.checked_for = Some(self.check_key());
+                    self.prepcard.pending = None;
+                }
+            }
+            Step::Start => {
+                let what = match &check {
+                    Some(Check::Known { need, .. }) => idleprep::what_is_new(need),
+                    _ => "the new driver",
+                };
+                // Once for this change, however it ends.
+                self.settings.prep_away_seen = seen.unwrap_or_default();
+                if prep.start(&self.paths, &self.settings, true, &self.wake).is_ok() {
+                    self.prepcard.away_run = Some(what);
+                    self.prepcard.away_last = None;
+                    self.prepcard.last = None;
+                    self.prepcard.checked_for = Some(self.check_key());
+                    self.prepcard.pending = None;
+                }
+            }
+            Step::Decided => self.settings.prep_away_seen = seen.unwrap_or_default(),
+        }
+    }
+
+    /// How long the PC has had no keyboard or mouse input.
+    #[cfg(windows)]
+    fn idle_now(&mut self, _ctx: &egui::Context) -> Option<Idle> {
+        idleprep::since_input()
+    }
+
+    /// The preview's stand-in: the window's own input (with
+    /// `LARPCITY_PREVIEW_IDLEPREP=away`, none since long before it opened).
+    #[cfg(not(windows))]
+    fn idle_now(&mut self, ctx: &egui::Context) -> Option<Idle> {
+        let (now, touched) = ctx.input(|i| {
+            let touched = i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key { .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::PointerMoved(_)
+                        | egui::Event::PointerButton { .. }
+                        | egui::Event::MouseWheel { .. }
+                )
+            });
+            (i.time, touched)
+        });
+        let away = std::env::var("LARPCITY_PREVIEW_IDLEPREP").as_deref() == Ok("away");
+        let last = self.prepcard.last_input.get_or_insert(if away { now - idleprep::AWAY.as_secs_f64() } else { now });
+        if touched {
+            *last = now;
+        }
+        let since = std::time::Duration::from_secs_f64((now - *last).max(0.0));
+        Some(Idle { since_input: since, mark: last.to_bits() })
+    }
+
+    /// The play bar's line while a prep that started by itself runs.
+    pub(super) fn away_line(&self) -> Option<String> {
+        let what = self.prepcard.away_run?;
+        let prep = &self.prepcard.prep;
+        if !prep.is_running() {
+            return None;
+        }
+        if prep.cancelling() {
+            return Some("Stopping the shader prep; what was done is kept".to_owned());
+        }
+        let p = prep.progress();
+        Some(match p.stage {
+            Some(stage) => format!(
+                "Preparing shaders for {what} while you're away  ·  {}  ·  {:.0}%",
+                stage.label(),
+                f64::from(p.fraction()) * 100.0
+            ),
+            None => format!("Preparing shaders for {what} while you're away"),
+        })
+    }
+
+    /// The Play page's notice while a prep that started by itself runs,
+    /// and how it ended until it is put away.
+    pub(super) fn away_notice(&mut self, ui: &mut egui::Ui) {
+        let prep = Arc::clone(&self.prepcard.prep);
+        if let Some(what) = self.prepcard.away_run
+            && prep.is_running()
+        {
+            let stopping = prep.cancelling();
+            let play = if self.settings.prep_before_play {
+                "Play waits for it, as Prepare automatically before Play is on."
+            } else {
+                "Play stops it and starts the game at once."
+            };
+            let mut stop = false;
+            notice_with(
+                ui,
+                "away-prep",
+                NoticeTone::Neutral,
+                "Shaders",
+                &format!("Preparing shaders for {what} while you're away"),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "So the first session after the update does not stutter. It runs at low priority. {play}"
+                            ))
+                            .size(13.0)
+                            .color(SOFT),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(4.0);
+                    self.prep_progress(ui, &prep);
+                    ui.add_space(4.0);
+                    if stopping {
+                        icon_line(ui, Icon::Clock, "Stopping; what was done is kept.", SOFT);
+                    } else if button(ui, Some(Icon::Stop), "Stop", false, true)
+                        .on_hover_text("Stops now; what was done is kept. It does not start by itself again until the next update")
+                        .clicked()
+                    {
+                        stop = true;
+                    }
+                },
+            );
+            if stop {
+                prep.cancel(&self.wake);
+            }
+            return;
+        }
+        let Some((what, outcome)) = &self.prepcard.away_last else { return };
+        let again = "It does not start by itself again for this driver and build; Prepare now on the Shaders card \
+                     below tries again.";
+        let (tone, title, body) = match (outcome, outcome.not_ready()) {
+            (Outcome::Done { left, .. }, None) => (
+                NoticeTone::Ok,
+                format!("Shaders prepared for {what} while you were away"),
+                if left.is_empty() {
+                    "The game makes none of them mid-game now.".to_owned()
+                } else {
+                    "A few are left for the game to make; the Shaders card below lists them.".to_owned()
+                },
+            ),
+            (Outcome::Cancelled, _) => (
+                NoticeTone::Neutral,
+                format!("Preparing shaders for {what} was stopped"),
+                format!("What was done is kept. {again}"),
+            ),
+            (_, Some(why)) => (
+                NoticeTone::Warn,
+                format!("Shaders for {what} are not all prepared"),
+                format!("{}: {why}. {again}", if matches!(outcome, Outcome::Failed(_)) { "It failed" } else { "It stopped short" }),
+            ),
+            (Outcome::Failed(_), None) => return,
+        };
+        if widgets::notice(ui, "away-prep-done", tone, &title, &body, &["OK"]).is_some() {
+            self.prepcard.away_last = None;
         }
     }
 
@@ -340,8 +598,28 @@ impl App {
         let prep = Arc::clone(&self.prepcard.prep);
         let auto = self.settings.prep_before_play && self.ready() && !self.game.phase().busy();
         let check = prep.check();
-        match gate(self.prepcard.waiting, prep.is_running(), auto, check.as_ref(), &self.settings.prep_failed) {
+        let away = self.prepcard.away_run.is_some();
+        match gate(self.prepcard.waiting, prep.is_running(), away, auto, check.as_ref(), &self.settings.prep_failed) {
             Gate::Go => false,
+            Gate::TakeAway => {
+                // Play's own now: its wait, Skip this time, and no notice.
+                self.prepcard.away_run = None;
+                self.prepcard.waiting = Waiting::Prep;
+                self.prepcard.waiting_auto = true;
+                self.go(Page::Play, ctx);
+                self.toast(ctx, Icon::Clock, ACCENT, "Preparing shaders first; the game starts when they are done");
+                true
+            }
+            Gate::StopAway => {
+                // Stopped at once (what it wrote is whole), and the game starts
+                // as soon as it is gone.
+                self.prepcard.away_run = None;
+                self.prepcard.waiting = Waiting::Prep;
+                self.prepcard.waiting_auto = false;
+                prep.cancel_within(PLAY_STOP_LIMIT, &self.wake);
+                self.toast(ctx, Icon::Play, ACCENT, "Stopping the shader prep; the game starts in a moment");
+                true
+            }
             Gate::Waiting => {
                 self.go(Page::Play, ctx);
                 self.toast(ctx, Icon::Clock, ACCENT, "Play is waiting for the shaders; Skip this time starts the game now");
@@ -596,6 +874,16 @@ impl App {
                     "Preparing leaves the processor to whatever else you are doing. Takes effect at the next prep.",
                     |ui| {
                         toggle(ui, &mut self.settings.prep_low_priority);
+                    },
+                );
+                setting(
+                    ui,
+                    "Prepare after a driver update while I'm away",
+                    "When the driver or ViceLarp is new, preparing starts by itself at low priority once this PC \
+                     has had no keyboard or mouse input for 2 minutes, once for each update. Play stops it, or \
+                     waits for it with Prepare automatically before Play on; it never runs with the game.",
+                    |ui| {
+                        toggle(ui, &mut self.settings.prep_when_away);
                     },
                 );
 
@@ -878,7 +1166,10 @@ fn duration(secs: f64) -> String {
 }
 
 /// The card as `LARPCITY_PREVIEW_PREP` asks (preview builds only):
-/// `unchecked`, `never`, `stale`, `running`, `waiting`, `ready`, `found`.
+/// `unchecked`, `never`, `stale`, `running`, `waiting`, `ready`, `found`;
+/// and the prep while the player is away as `LARPCITY_PREVIEW_IDLEPREP`
+/// asks (`away-` before it here): `running`, `stopping`, `play-auto` (Play
+/// waits for it), `play-stop` (Play stops it), `done`, `stopped`, `failed`.
 #[cfg(feature = "preview")]
 fn preview(card: &mut PrepCard, kind: &str) {
     use std::path::PathBuf;
@@ -968,6 +1259,43 @@ fn preview(card: &mut PrepCard, kind: &str) {
             card.prep.stand_in(known(Need::Ready, Some(stamp)), None, Some(found));
             card.show_found = true;
         }
+        "away-running" | "away-stopping" => {
+            card.prep.stand_in(known(Need::Stale(vec![Why::Driver]), Some(stamp)), Some(running()), None);
+            card.away_run = Some("the new driver");
+            if kind == "away-stopping" {
+                card.prep.stand_in_stopping();
+            }
+        }
+        "away-play-auto" | "away-play-stop" => {
+            card.prep.stand_in(known(Need::Stale(vec![Why::Driver]), Some(stamp)), Some(running()), None);
+            card.waiting = Waiting::Prep;
+            card.waiting_auto = kind == "away-play-auto";
+            if kind == "away-play-stop" {
+                card.prep.stand_in_stopping();
+            }
+        }
+        "away-done" | "away-stopped" | "away-failed" => {
+            let fresh = Stamp { finished: 1_797_010_000, ..stamp.clone() };
+            let (need, kept, outcome) = match kind {
+                "away-done" => (
+                    Need::Ready,
+                    fresh,
+                    Outcome::Done {
+                        summary: vec![("translations".into(), "41203".into()), ("pipelines".into(), "3120".into())],
+                        left: Vec::new(),
+                    },
+                ),
+                "away-stopped" => (Need::Stale(vec![Why::Driver]), stamp, Outcome::Cancelled),
+                _ => (
+                    Need::Stale(vec![Why::Driver]),
+                    stamp,
+                    Outcome::Failed("larp.exe ended with code 3; see logs\\prep.log".into()),
+                ),
+            };
+            card.prep.stand_in(known(need, Some(kept)), None, None);
+            card.last = Some(outcome.clone());
+            card.away_last = Some(("the new driver", outcome));
+        }
         _ => card.prep.stand_in(known(Need::Ready, Some(stamp)), None, None),
     }
 }
@@ -996,14 +1324,34 @@ mod tests {
     #[test]
     fn play_does_not_wait_unless_asked() {
         for check in [None, Some(Check::Checking), Some(known(Need::Never)), Some(Check::Failed("x".into()))] {
-            assert_eq!(gate(Waiting::No, false, false, check.as_ref(), ""), Gate::Go, "{check:?}");
+            assert_eq!(gate(Waiting::No, false, false, false, check.as_ref(), ""), Gate::Go, "{check:?}");
         }
-        assert_eq!(gate(Waiting::No, true, false, None, ""), Gate::WaitPrep);
+        assert_eq!(gate(Waiting::No, true, false, false, None, ""), Gate::WaitPrep);
+    }
+
+    /// A prep that started while the player was away is stopped by Play,
+    /// unless Play was asked to prepare first: then Play waits for it as for
+    /// its own.
+    #[test]
+    fn play_stops_a_prep_it_did_not_ask_for_or_takes_it_over() {
+        let stale = known(Need::Stale(vec![Why::Driver]));
+        for check in [None, Some(&stale), Some(&Check::Checking)] {
+            assert_eq!(gate(Waiting::No, true, true, false, check, ""), Gate::StopAway, "{check:?}");
+            assert_eq!(gate(Waiting::No, true, true, true, check, ""), Gate::TakeAway, "{check:?}");
+        }
+        // Held back or not, it is the run going that counts.
+        let failed = identity_key(&identity());
+        assert_eq!(gate(Waiting::No, true, true, true, Some(&stale), &failed), Gate::TakeAway);
+        // Play pressed again while it waits: it says where.
+        assert_eq!(gate(Waiting::Prep, true, true, false, Some(&stale), ""), Gate::Waiting);
+        // Not running any more (it ended as Play was pressed): Play's own gate.
+        assert_eq!(gate(Waiting::No, false, true, false, Some(&stale), ""), Gate::Go);
+        assert_eq!(gate(Waiting::No, false, true, true, Some(&stale), ""), Gate::Prepare);
     }
 
     #[test]
     fn play_prepares_first_when_asked_and_wanted() {
-        let gate = |check: Option<Check>, failed: &str| gate(Waiting::No, false, true, check.as_ref(), failed);
+        let gate = |check: Option<Check>, failed: &str| gate(Waiting::No, false, false, true, check.as_ref(), failed);
         assert_eq!(gate(None, ""), Gate::Check);
         assert_eq!(gate(Some(Check::Checking), ""), Gate::WaitCheck);
         assert_eq!(gate(Some(known(Need::Never)), ""), Gate::Prepare);
@@ -1019,19 +1367,19 @@ mod tests {
     #[test]
     fn a_failed_identity_is_not_prepared_again_by_play() {
         let failed = identity_key(&identity());
-        assert_eq!(gate(Waiting::No, false, true, Some(&known(Need::Never)), &failed), Gate::Go);
+        assert_eq!(gate(Waiting::No, false, false, true, Some(&known(Need::Never)), &failed), Gate::Go);
         let newer = Check::Known {
             identity: Identity { card: format!("blobs-windows-v1-{}-{:016x}-plain", "c".repeat(64), 8), ..identity() },
             need: Need::Stale(vec![Why::Driver]),
             stamp: None,
         };
-        assert_eq!(gate(Waiting::No, false, true, Some(&newer), &failed), Gate::Prepare);
+        assert_eq!(gate(Waiting::No, false, false, true, Some(&newer), &failed), Gate::Prepare);
     }
 
     #[test]
     fn play_pressed_again_while_waiting_says_where() {
         for waiting in [Waiting::Check, Waiting::Prep] {
-            assert_eq!(gate(waiting, true, true, Some(&Check::Checking), ""), Gate::Waiting);
+            assert_eq!(gate(waiting, true, false, true, Some(&Check::Checking), ""), Gate::Waiting);
         }
     }
 }
