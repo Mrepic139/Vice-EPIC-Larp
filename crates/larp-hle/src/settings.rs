@@ -1060,6 +1060,13 @@ pub fn load(path: PathBuf) {
         if o.def.target != Target::Language || o.written().is_some() {
             ours(o.def.target, o.written());
         }
+        // The file's cap is known to the frame clock and the display-mode list from the start,
+        // as the variable's is, not only once the title first applies its settings.
+        if o.def.key == "frame_rate"
+            && let Some(rate) = o.written()
+        {
+            larp_gpu::frame::setting_rate(rate as u32);
+        }
     }
     let set: Vec<String> = opts
         .iter()

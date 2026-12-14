@@ -96,7 +96,7 @@ static SETTING_RATE: AtomicU32 = AtomicU32::new(NO_SETTING);
 
 /// The cap asked for: `LARP_FRAME_RATE` when set and well formed (it fixes
 /// the setting), else the settings' `frame_rate`.
-fn asked_rate() -> Option<Rate> {
+pub(crate) fn asked_rate() -> Option<Rate> {
     larp_core::pacing::asked_rate().or_else(|| match SETTING_RATE.load(Ordering::Relaxed) {
         NO_SETTING => None,
         rate => larp_core::pacing::parse_rate(&rate.to_string()),
