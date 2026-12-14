@@ -236,7 +236,9 @@ fn create(device: &ID3D12Device, kind: Kind, latch: bool) -> Option<ID3D12Heap> 
     };
     let mut heap: Option<ID3D12Heap> = None;
     // SAFETY: plain creation.
+    let making = std::time::Instant::now();
     let made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    larp_core::hitches::add_since(larp_core::hitches::Counter::HeapsMade, larp_core::hitches::Counter::HeapMakeUs, making);
     let Some(heap) = made.as_ref().ok().and(heap) else {
         let out_of_memory = made.as_ref().err().is_some_and(|e| e.code().0 == crate::object::E_OUTOFMEMORY);
         refuse(&mut pools()[kind as usize], kind, latch, out_of_memory, Instant::now());

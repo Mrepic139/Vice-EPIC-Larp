@@ -95,6 +95,8 @@ fn write_every(path: &Path) {
         let secs = now.duration_since(since.0).as_secs_f64();
         let made = frames.saturating_sub(since.1);
         since = (now, frames);
+        // The run's hitches, when there is a new one (`logs\freezes.txt`).
+        crate::hitches::flush_if_dirty();
         let gpu = crate::runinfo::get("gpu").and_then(|fact| short_gpu(card_name(&fact)?));
         let body = text(pid, secs, made, crate::frametimes::shown(), gpu.as_deref());
         let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());

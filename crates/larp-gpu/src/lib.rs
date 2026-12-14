@@ -33,6 +33,7 @@ mod ahead;
 mod heaps;
 mod sparse;
 pub mod cardmem;
+mod hitchfeed;
 mod hostmem;
 mod poolheap;
 mod ownedslab;

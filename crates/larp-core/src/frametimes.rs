@@ -266,6 +266,11 @@ fn counted(first: Instant, now: Instant) -> Option<Duration> {
     Some(now.saturating_duration_since(first)).filter(|since| *since >= WARM)
 }
 
+/// How long after the first present `now` is; `None` before it.
+pub(crate) fn since_first(now: Instant) -> Option<Duration> {
+    FIRST.get().map(|first| now.saturating_duration_since(*first))
+}
+
 /// The title presented at `now`, `us` microseconds after its present before.
 pub fn present_interval(now: Instant, us: u32) {
     // The launcher's live figures count every present, the warm-up too,
@@ -280,6 +285,8 @@ pub fn present_interval(now: Instant, us: u32) {
         return;
     };
     RUN.record_us(us);
+    // Why it was long, if it was (`logs\freezes.txt`).
+    crate::hitches::frame(since, us);
     csv::write(since, us);
     let ns = u64::try_from(since.as_nanos()).unwrap_or(u64::MAX);
     let every = u64::try_from(LOG_EVERY.as_nanos()).unwrap_or(u64::MAX);
@@ -388,6 +395,7 @@ pub fn finish() {
     }
     log_line();
     csv::flush();
+    crate::hitches::finish();
     crate::live::finish();
 }
 

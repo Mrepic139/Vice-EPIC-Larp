@@ -2955,6 +2955,17 @@ fn presents_ahead_line() {
 static CARD_CLOCK_WATCHED: [std::sync::atomic::AtomicBool; 2] =
     [const { std::sync::atomic::AtomicBool::new(false) }; 2];
 
+/// Whether the card's clock counts its idle time ([`CARD_CLOCK_WATCHED`]).
+pub(crate) fn card_clock_watched() -> bool {
+    CARD_CLOCK_WATCHED.iter().all(|w| w.load(Ordering::Relaxed))
+}
+
+/// Whether the host's device is removed; not where no host is made.
+pub(crate) fn device_removed() -> bool {
+    // SAFETY: a plain query on the live device.
+    host_if_initialized().is_some_and(|h| unsafe { h.device.GetDeviceRemovedReason() }.is_err())
+}
+
 /// For the frame-rate line: [`CARD_CLOCK_US`] per frame, `ms` being the
 /// frame's time. Returns the card's busy share by this count, in percent;
 /// `None`, with no line, while the clock's threads do not watch both queues
@@ -8430,6 +8441,7 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     LATE_STATS[12].fetch_add(us, Ordering::Relaxed);
     LATE_WAITED[why.min(10)].fetch_add(us, Ordering::Relaxed);
     SUBMISSION_US[1].fetch_add(us, Ordering::Relaxed);
+    larp_core::hitches::add(larp_core::hitches::Counter::GpuWaitUs, us);
 }
 
 /// What the thread that lands flights fetches card copies' pieces with
@@ -10260,7 +10272,9 @@ impl Host {
         let _ = self.with_queue(queue, |q| unsafe { q.Signal(&clock.fences[queue], state.sent[queue]) });
         if state.idle[queue].take().is_some() {
             if let Some((since, worked_then)) = state.none.take() {
-                CARD_CLOCK_US[0].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
+                let idle = since.elapsed().as_micros() as u64;
+                CARD_CLOCK_US[0].fetch_add(idle, Ordering::Relaxed);
+                larp_core::hitches::add(larp_core::hitches::Counter::CardIdleUs, idle);
                 CARD_CLOCK_US[1].fetch_add(worked().saturating_sub(worked_then), Ordering::Relaxed);
             }
             clock_both(&mut state);
@@ -11314,7 +11328,9 @@ impl Host {
                 for flight in &flights {
                     release(flight);
                 }
-                COPY_BACK[0].fetch_add(landing.elapsed().as_micros() as u64, Ordering::Relaxed);
+                let us = landing.elapsed().as_micros() as u64;
+                COPY_BACK[0].fetch_add(us, Ordering::Relaxed);
+                larp_core::hitches::add(larp_core::hitches::Counter::CopyBackUs, us);
                 RELAY_STATS[0].fetch_add(1, Ordering::Relaxed);
                 RELAY_STATS[1].fetch_add(flights.len() as u64, Ordering::Relaxed);
             }
@@ -12711,7 +12727,9 @@ impl Host {
                     writes.push((at, what, bytes, mark));
                 }
             }
-            SUBMISSION_US[0].fetch_add((prepared - started).saturating_sub(settled).as_micros() as u64, Ordering::Relaxed);
+            let us = (prepared - started).saturating_sub(settled).as_micros() as u64;
+            SUBMISSION_US[0].fetch_add(us, Ordering::Relaxed);
+            larp_core::hitches::add(larp_core::hitches::Counter::SubmitUs, us);
             submitting(0, 0);
             #[cfg(feature = "diagnostics")]
             crate::copystat::submission_ends(lock, before);
@@ -12855,6 +12873,8 @@ impl Host {
         let gpu = prepared.elapsed();
         SUBMISSION_US[0].fetch_add((prepared - started).as_micros() as u64, Ordering::Relaxed);
         SUBMISSION_US[1].fetch_add(gpu.as_micros() as u64, Ordering::Relaxed);
+        larp_core::hitches::add(larp_core::hitches::Counter::SubmitUs, (prepared - started).as_micros() as u64);
+        larp_core::hitches::add(larp_core::hitches::Counter::GpuWaitUs, gpu.as_micros() as u64);
         #[cfg(feature = "diagnostics")]
         crate::copystat::card_waited(gpu.as_micros() as u64, || {
             let pipelines: std::collections::BTreeSet<String> = runs
@@ -12916,7 +12936,9 @@ impl Host {
             add(C::NothingBack, 1);
             add(C::NothingBackUs, gpu.as_micros() as u64);
         }
-        COPY_BACK[0].fetch_add(copying.elapsed().as_micros() as u64, Ordering::Relaxed);
+        let us = copying.elapsed().as_micros() as u64;
+        COPY_BACK[0].fetch_add(us, Ordering::Relaxed);
+        larp_core::hitches::add(larp_core::hitches::Counter::CopyBackUs, us);
         for list in runs {
             // Read backs first: a value written at the bottom of the pipe
             // may be what tells the title that they are there.
@@ -15028,6 +15050,7 @@ impl HostList {
             };
             PREPARING[0].fetch_add(since().saturating_sub(flushed), Ordering::Relaxed);
             PREPARING[1].fetch_add(copied as u64, Ordering::Relaxed);
+            larp_core::hitches::add(larp_core::hitches::Counter::UploadBytes, copied as u64);
         }
         had_deferred
     }
@@ -15186,6 +15209,7 @@ impl Batch {
             crate::copystat::range(*from, to - from, us, 0);
             took_ns += took.as_nanos() as u64;
             PREPARING[1].fetch_add(copied as u64, Ordering::Relaxed);
+            larp_core::hitches::add(larp_core::hitches::Counter::UploadBytes, copied as u64);
         }
         if !gathered.exact.is_empty() {
             let started = std::time::Instant::now();
@@ -15203,6 +15227,7 @@ impl Batch {
             }
             took_ns += took.as_nanos() as u64;
             PREPARING[1].fetch_add(copied as u64, Ordering::Relaxed);
+            larp_core::hitches::add(larp_core::hitches::Counter::UploadBytes, copied as u64);
         }
         took_ns
     }
@@ -18958,6 +18983,7 @@ impl Host {
             *presenter = None;
         }
         if presenter.is_none() {
+            larp_core::hitches::add(larp_core::hitches::Counter::SwapChains, 1);
             *presenter = match self.presenter(width, height, format) {
                 Ok(p) => Some(p),
                 Err(e) => {
@@ -18972,6 +18998,7 @@ impl Host {
             settle_now(WHY_SYNC);
             crate::dlssfg::before_resize();
             crate::slfg::resizing();
+            larp_core::hitches::add(larp_core::hitches::Counter::SwapChains, 1);
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
@@ -19164,6 +19191,7 @@ impl Host {
                 }
                 let presenting = std::time::Instant::now();
                 presented(self.present_swap_chain(&p.swap_chain));
+                larp_core::hitches::add(larp_core::hitches::Counter::PresentUs, presenting.elapsed().as_micros() as u64);
                 crate::submitzones::present_part(crate::submitzones::PRESENT_SWAP, presenting);
                 if streamline {
                     crate::slfg::after_present();
@@ -20171,7 +20199,9 @@ impl Host {
         };
         let mut heap: Option<ID3D12Heap> = None;
         // SAFETY: plain creation.
+        let making = std::time::Instant::now();
         let made = unsafe { self.device.CreateHeap(&desc, &mut heap) };
+        larp_core::hitches::add_since(larp_core::hitches::Counter::HeapsMade, larp_core::hitches::Counter::HeapMakeUs, making);
         let heap = match made.ok().and(heap) {
             Some(heap) => heap,
             None => {
@@ -20206,7 +20236,9 @@ impl Host {
         };
         let mut heap: Option<ID3D12Heap> = None;
         // SAFETY: plain creation.
+        let making = std::time::Instant::now();
         let made = unsafe { self.device.CreateHeap(&desc, &mut heap) };
+        larp_core::hitches::add_since(larp_core::hitches::Counter::HeapsMade, larp_core::hitches::Counter::HeapMakeUs, making);
         match made.as_ref().ok().and(heap) {
             Some(heap) => {
                 crate::hostmem::heap(pool, &heap);

@@ -582,6 +582,14 @@ fn io_error(dir: &Path, e: &std::io::Error) -> HRESULT {
 impl Update {
     /// Applies the update as one new version of the container.
     fn submit(&self) -> HRESULT {
+        // For the run's record of long frames, with the wait for the lock.
+        let began = std::time::Instant::now();
+        let hr = self.submit_locked();
+        larp_core::hitches::add_since(larp_core::hitches::Counter::SaveWrites, larp_core::hitches::Counter::SaveWriteUs, began);
+        hr
+    }
+
+    fn submit_locked(&self) -> HRESULT {
         let _saves = saves_lock();
         let current = match current(&self.dir) {
             Ok(v) => v,

@@ -21,6 +21,7 @@ mod faces;
 mod fmt;
 mod fontpreview;
 mod fsrprobe;
+mod freezes;
 mod modlib;
 mod modman;
 mod gpu;

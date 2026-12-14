@@ -692,6 +692,12 @@ pub(crate) fn in_play_counts() -> (InPlay, InPlay) {
     (one(&COUNTS.in_play_from_blob), one(&COUNTS.in_play_compiled))
 }
 
+/// The driver's time creating the pipelines title threads waited for, in µs
+/// since the start ([`in_play_counts`]'s two totals).
+pub(crate) fn in_play_driver_us() -> u64 {
+    COUNTS.in_play_from_blob.0[1].load(Relaxed) + COUNTS.in_play_compiled.0[1].load(Relaxed)
+}
+
 /// Blobs the host refused at creation, by result code.
 static REFUSED: Mutex<BTreeMap<i32, u64>> = Mutex::new(BTreeMap::new());
 

@@ -21,6 +21,7 @@ mod runspage;
 mod savebanner;
 mod sharecard;
 mod testcard;
+mod freezes;
 mod theme;
 mod timeline;
 mod whatsnew;
