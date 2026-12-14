@@ -19,7 +19,7 @@
 //! prologue matches that build's bytes.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
@@ -66,8 +66,25 @@ static CAM_DX: AtomicI32 = AtomicI32::new(0);
 static CAM_DY: AtomicI32 = AtomicI32::new(0);
 /// When the title last asked for the camera (µs since [`START`]; 0: never).
 static LAST_LOOK_US: AtomicU64 = AtomicU64::new(0);
-/// `(block, when, dx, dy)` of the last hand-out, for the second camera.
-static BLEND_LATCH: Mutex<(usize, u64, i32, i32)> = Mutex::new((0, 0, 0, 0));
+/// `(block, when, dx, dy, yaw, pitch)` of the last hand-out, for the second
+/// camera: the mouse's counts and the turn of a look assist.
+static BLEND_LATCH: Mutex<(usize, u64, i32, i32, f32, f32)> = Mutex::new((0, 0, 0, 0, 0.0, 0.0));
+
+/// A mod's look assist (GG Engine's `look_assist`) counts until this time (µs
+/// since [`START`]; 0: none asked for, the one load the look hook pays).
+static ASSIST_UNTIL_US: AtomicU64 = AtomicU64::new(0);
+/// The player's own mouse turn is multiplied by this meanwhile (f32 bits).
+static ASSIST_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
+/// The turn a mod asked for and the camera has not had yet (radians, f32 bits).
+static ASSIST_YAW_BITS: AtomicU32 = AtomicU32::new(0);
+static ASSIST_PITCH_BITS: AtomicU32 = AtomicU32::new(0);
+/// A look assist left alone this long is over (a mod calls every frame).
+const ASSIST_HOLD_US: u64 = 150_000;
+/// The slowest a look assist may make the mouse.
+const ASSIST_MIN_SCALE: f32 = 0.25;
+/// The most a look assist may turn the camera in one hand-out, each way
+/// (radians, about 1.7 degrees): whatever a mod asks for, the view never snaps.
+const ASSIST_MAX_TURN: f32 = 0.03;
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 fn parse_direct_camera(value: Option<&str>) -> bool {
@@ -157,6 +174,76 @@ pub fn add_motion(dx: i32, dy: i32) {
 pub fn clear_motion() {
     CAM_DX.store(0, Ordering::Relaxed);
     CAM_DY.store(0, Ordering::Relaxed);
+    if ASSIST_UNTIL_US.load(Ordering::Relaxed) != 0 {
+        clear_assist();
+    }
+}
+
+/// What a mod may ask of the look: the mouse's scale within
+/// [`ASSIST_MIN_SCALE`]`..=1`, each turn within [`ASSIST_MAX_TURN`]; anything
+/// not finite asks for nothing.
+fn assist_limits(scale: f32, yaw: f32, pitch: f32) -> (f32, f32, f32) {
+    let turn = |v: f32| if v.is_finite() { v.clamp(-ASSIST_MAX_TURN, ASSIST_MAX_TURN) } else { 0.0 };
+    let scale = if scale.is_finite() { scale.clamp(ASSIST_MIN_SCALE, 1.0) } else { 1.0 };
+    (scale, turn(yaw), turn(pitch))
+}
+
+fn add_turn(bits: &AtomicU32, by: f32) {
+    if by != 0.0 {
+        let _ = bits.fetch_update(Ordering::AcqRel, Ordering::Relaxed, |b| {
+            Some(assist_limits(1.0, f32::from_bits(b) + by, 0.0).1.to_bits())
+        });
+    }
+}
+
+fn clear_assist() {
+    ASSIST_UNTIL_US.store(0, Ordering::Relaxed);
+    ASSIST_SCALE_BITS.store(1.0f32.to_bits(), Ordering::Relaxed);
+    ASSIST_YAW_BITS.store(0, Ordering::Relaxed);
+    ASSIST_PITCH_BITS.store(0, Ordering::Relaxed);
+}
+
+/// A mod's look assist (GG Engine's `look_assist`), for the next looks: the
+/// player's own mouse turn times `scale`, and the camera turned by `yaw`
+/// (left) and `pitch` (up) radians once, both within [`assist_limits`]. Turns
+/// asked for before the camera took the last add up, within the same limit.
+/// False, and nothing is kept, unless the mouse turns the camera directly now
+/// ([`camera_live`]) and is captured: not in menus, on the map, with the
+/// weapon wheel open or with the mouse on the right stick.
+pub fn look_assist(scale: f32, yaw: f32, pitch: f32) -> bool {
+    if !camera_live() || !mouse::mouse_captured() {
+        return false;
+    }
+    let (scale, yaw, pitch) = assist_limits(scale, yaw, pitch);
+    ASSIST_SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
+    add_turn(&ASSIST_YAW_BITS, yaw);
+    add_turn(&ASSIST_PITCH_BITS, pitch);
+    ASSIST_UNTIL_US.store(now_us() + ASSIST_HOLD_US, Ordering::Release);
+    true
+}
+
+/// The look assist for this hand-out: `(scale, yaw, pitch)`, the turn taken
+/// (it is given once). `(1, 0, 0)` once the mod stopped asking.
+fn take_assist(now: u64) -> (f32, f32, f32) {
+    let until = ASSIST_UNTIL_US.load(Ordering::Acquire);
+    if until == 0 {
+        return (1.0, 0.0, 0.0);
+    }
+    if now >= until {
+        clear_assist();
+        return (1.0, 0.0, 0.0);
+    }
+    assist_limits(
+        f32::from_bits(ASSIST_SCALE_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(ASSIST_YAW_BITS.swap(0, Ordering::AcqRel)),
+        f32::from_bits(ASSIST_PITCH_BITS.swap(0, Ordering::AcqRel)),
+    )
+}
+
+/// The look deltas with a look assist: the mouse's own turn scaled, the
+/// mod's turn added.
+fn assisted(dh: f32, dp: f32, assist: (f32, f32, f32)) -> (f32, f32) {
+    (dh * assist.0 + assist.1, dp * assist.0 + assist.2)
 }
 
 /// Whether the mouse turns the camera directly now: the hook is in, the
@@ -173,19 +260,32 @@ pub fn camera_live() -> bool {
 /// The motion since the last hand-out; repeated for the second camera that
 /// asks within [`BLEND_US`]. Motion gathered while the camera was not asked
 /// for (menus, the map) is dropped, so the view does not jump afterwards.
-fn take_motion(block: usize) -> (i32, i32) {
+///
+/// With it, the look assist of this hand-out (`(scale, yaw, pitch)`, see
+/// [`take_assist`]): its turn is repeated for the second camera and dropped
+/// with the motion in the same cases.
+fn take_motion(block: usize) -> (i32, i32, (f32, f32, f32)) {
     let now = now_us();
     let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
     let mut latch = BLEND_LATCH.lock().unwrap_or_else(|e| e.into_inner());
-    let (last_block, last_us, last_dx, last_dy) = *latch;
+    let (last_block, last_us, last_dx, last_dy, last_yaw, last_pitch) = *latch;
     if block != last_block && last_block != 0 && now.saturating_sub(last_us) < BLEND_US {
-        return (last_dx, last_dy);
+        // The second camera: the same turn again, and nothing new taken.
+        let until = ASSIST_UNTIL_US.load(Ordering::Acquire);
+        if until == 0 || now >= until {
+            return (last_dx, last_dy, (1.0, 0.0, 0.0));
+        }
+        let scale = f32::from_bits(ASSIST_SCALE_BITS.load(Ordering::Relaxed));
+        return (last_dx, last_dy, assist_limits(scale, last_yaw, last_pitch));
     }
     let dx = CAM_DX.swap(0, Ordering::AcqRel);
     let dy = CAM_DY.swap(0, Ordering::AcqRel);
-    let (dx, dy) = if last == 0 || now.saturating_sub(last) >= LIVE_US { (0, 0) } else { (dx, dy) };
-    *latch = (block, now, dx, dy);
-    (dx, dy)
+    let assist = take_assist(now);
+    let stale = last == 0 || now.saturating_sub(last) >= LIVE_US;
+    let (dx, dy) = if stale { (0, 0) } else { (dx, dy) };
+    let assist = if stale { (1.0, 0.0, 0.0) } else { assist };
+    *latch = (block, now, dx, dy, assist.1, assist.2);
+    (dx, dy, assist)
 }
 
 unsafe extern "C" fn look_entered(regs: *mut Regs) {
@@ -219,8 +319,8 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
         LAST_LOOK_US.store(now_us(), Ordering::Relaxed);
         return;
     }
-    let (dx, dy) = take_motion(block as usize);
-    if dx == 0 && dy == 0 {
+    let (dx, dy, assist) = take_motion(block as usize);
+    if dx == 0 && dy == 0 && assist.1 == 0.0 && assist.2 == 0.0 {
         return;
     }
     let _ = std::panic::catch_unwind(|| {
@@ -238,6 +338,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
             // (-heading), the mouse up (-dy) raises the pitch.
             let dh = -(dx as f32) * sens * sx;
             let dp = if invert_y { dy as f32 } else { -(dy as f32) } * sens * sy;
+            let (dh, dp) = assisted(dh, dp, assist);
             let heading_ptr = (block as *mut u8).cast::<f32>();
             let pitch_ptr = (block as *mut u8).add(0x04).cast::<f32>();
             let cur_h = heading_ptr.read_unaligned();
@@ -402,6 +503,32 @@ mod tests {
         assert!(!parse_direct_camera(Some("off")));
         assert!(!parse_direct_camera(Some("false")));
         assert!(!parse_direct_camera(Some(" OFF ")));
+    }
+
+    /// A mod's look assist is held to what cannot snap the view or stop the mouse.
+    #[test]
+    fn look_assist_is_limited_and_added_to_the_mouse_turn() {
+        use super::{assist_limits, assisted, ASSIST_MAX_TURN, ASSIST_MIN_SCALE};
+        assert_eq!(assist_limits(0.5, 0.01, -0.02), (0.5, 0.01, -0.02));
+        assert_eq!(assist_limits(0.0, 9.0, -9.0), (ASSIST_MIN_SCALE, ASSIST_MAX_TURN, -ASSIST_MAX_TURN));
+        assert_eq!(assist_limits(7.0, 0.0, 0.0), (1.0, 0.0, 0.0));
+        assert_eq!(assist_limits(f32::NAN, f32::INFINITY, f32::NAN), (1.0, 0.0, 0.0));
+        assert_eq!(assisted(0.25, -0.5, (1.0, 0.0, 0.0)), (0.25, -0.5));
+        assert_eq!(assisted(0.5, -0.5, (0.5, 0.125, 0.0)), (0.375, -0.25));
+        assert_eq!(assisted(0.0, 0.0, (0.5, 0.0, -0.125)), (0.0, -0.125));
+    }
+
+    /// Turns asked for before the camera took the last add up, within the
+    /// limit; no assist is kept while the mouse does not turn the camera.
+    #[test]
+    fn look_assist_turns_add_up_within_the_limit() {
+        use std::sync::atomic::AtomicU32;
+        let bits = AtomicU32::new(0);
+        super::add_turn(&bits, 0.02);
+        super::add_turn(&bits, 0.02);
+        assert_eq!(f32::from_bits(bits.load(std::sync::atomic::Ordering::Relaxed)), super::ASSIST_MAX_TURN);
+        super::add_turn(&bits, -0.01);
+        assert!((f32::from_bits(bits.load(std::sync::atomic::Ordering::Relaxed)) - 0.02).abs() < 1e-6);
     }
 
     #[test]

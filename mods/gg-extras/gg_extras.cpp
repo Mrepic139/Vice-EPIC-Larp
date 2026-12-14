@@ -20,12 +20,17 @@
 // 1.2.0 also: the launcher's phone map (phone_map.inl) and Quick Resume (quick_resume.inl), both off unless switched on
 // in the launcher, through files in %LOCALAPPDATA%\larp (shared_files.inl).
 //
+// 1.3.0: a mouse aim assist on F9's Weapons page and a Realism page (recoil, weapon sway, health regeneration, harder
+// falls, vehicle damage that affects driving), in realism.inl with its arithmetic in gg_feel_math.h. The view is turned
+// only through larp's look_assist (GG Engine version 4).
+//
 // Needs Kerosene 0.10.0 or later (addon API 1.1) and ViceHook. Build with build.bat; copy GG-Extras.asi next to
 // Kerosene.asi in the mods folder.
 #define NOMINMAX
 #include "kerosene_addon.h"
 #include "gg_natives.h"
 #include "gg_engine.h"
+#include "gg_feel_math.h"
 
 #include <algorithm>
 #include <atomic>
@@ -647,9 +652,12 @@ void KEROSENE_CALL onForceSave(void*) {
 enum Flag : int {
     kGod, kNeverWanted, kPoliceIgnore, kEveryoneIgnore, kNoRagdoll, kInvisible, kStamina, kFastRun, kSuperJump,
     kInfAmmo, kVehGod, kAutoRepair, kSeatbelt, kFlee, kFreezeClock, kClockSync, kHoldWeather, kNoCops,
-    kAutoWaypoint, kFlagCount
+    kAutoWaypoint,
+    kAimSlow, kAimPull, kRecoil, kSway, kHardFalls, kCarDamage,  // realism.inl
+    kFlagCount
 };
-enum Pick : int { kRunRate, kWanted, kLoadout, kPower, kTimeScale, kGravity, kWeather, kTraffic, kPeds, kPickCount };
+enum Pick : int { kRunRate, kWanted, kLoadout, kPower, kTimeScale, kGravity, kWeather, kTraffic, kPeds, kRegen, kPickCount };
+enum Slide : int { sAimStrength, sAimCone, sRecoil, kSlideCount };  // realism.inl
 enum Cmd : int {
     cHeal, cClearWanted, cSetWanted, cLaunch, cGiveWeapons,
     cRepair, cFixTyres, cBoost, cStop, cFlip, cEngineOn, cNearestVehicle,
@@ -677,12 +685,14 @@ const char* const kWeatherNames[] = {"Sunny", "Clear", "High pressure", "Mixed",
 const float kDensity[] = {0.f, 0.25f, 0.5f, 0.75f, 1.f, 1.5f, 2.f};
 const char* const kDensityNames[] = {"None", "x0.25", "x0.5", "x0.75", "Normal", "x1.5", "x2"};
 constexpr int kDensityNormal = 4;
+const char* const kRegenNames[] = {"Normal", "Half", "None"};
+const float kSlideDefault[kSlideCount] = {0.5f, 6.f, 1.f};  // aim assist strength, its cone in degrees, recoil amount
 template <typename T, size_t N>
 constexpr int count(const T (&)[N]) { return int(N); }
 const int kPickSize[kPickCount] = {count(kRates), count(kWantedNames), count(kLoadouts), count(kPowers),
                                      count(kScales), count(kGravityNames), count(kWeathers), count(kDensity),
-                                     count(kDensity)};
-const int kPickDefault[kPickCount] = {2, 0, 0, 0, 0, 0, 0, kDensityNormal, kDensityNormal};
+                                     count(kDensity), count(kRegenNames)};
+const int kPickDefault[kPickCount] = {2, 0, 0, 0, 0, 0, 0, kDensityNormal, kDensityNormal, 0};
 
 std::atomic<bool> g_live{false};         // GG Extras is on in Kerosene (its tick runs)
 std::atomic<bool> g_want[kFlagCount];    // the F9 switches, as larp last called back
@@ -693,6 +703,10 @@ int g_picked[kPickCount];
 int32_t g_mod = -1;
 int32_t g_flagCtl[kFlagCount];
 int32_t g_pickCtl[kPickCount];
+std::atomic<float> g_slide[kSlideCount];  // the F9 sliders
+int32_t g_slideCtl[kSlideCount];
+double g_tickDt = 0.0;                   // the length of the frame Kerosene's tick is on, as it says it
+bool g_feelOn = false;                   // any switch of realism.inl is on: the one check its tick costs when none is
 bool g_ggAuto = false;                   // the F9 Auto Teleport switch as the tick last saw it
 int g_savedWanted = -1;
 bool g_jumped = false;
@@ -720,6 +734,10 @@ void onGgButton(void* u) {
     const int c = untag(u);
     if (!g_live.load()) return offNotice();
     if (c >= 0 && c < kCmdCount) g_cmds.fetch_or(uint64_t(1) << c);
+}
+void onGgSlide(float v, void* u) {
+    const int s = untag(u);
+    if (s >= 0 && s < kSlideCount && std::isfinite(v)) g_slide[s].store(v);
 }
 int picked(int k) {
     const int v = g_pick[k].load();
@@ -753,7 +771,7 @@ void ggAllOff() {
         g_want[f].store(false);
         if (g_flagCtl[f] >= 0) g_gg->set_value(g_flagCtl[f], 0.f);
     }
-    for (int k : {kPower, kTimeScale, kGravity, kTraffic, kPeds}) {
+    for (int k : {kPower, kTimeScale, kGravity, kTraffic, kPeds, kRegen}) {
         g_pick[k].store(kPickDefault[k]);
         if (g_pickCtl[k] >= 0) g_gg->set_value(g_pickCtl[k], float(kPickDefault[k]));
     }
@@ -802,6 +820,13 @@ bool enterSeat(const Entity& p, const Entity& v) {
     return false;
 }
 
+void feelSwitched(int f, bool on, const Entity& p);  // realism.inl
+void feelRegen(int v);
+void feelAny();
+void feelTick(const Entity& p);
+void feelWeaponRows();
+void feelRealismRows();
+
 // A switch went on or off: what it starts with, and what turning it off undoes.
 void switched(int f, bool on, const Entity& p) {
     switch (f) {
@@ -833,7 +858,7 @@ void switched(int f, bool on, const Entity& p) {
     case kHoldWeather: if (on) setWeather(picked(kWeather)); break;
     case kNoCops: if (!on) n::SET_CREATE_RANDOM_COPS(true); break;
     case kSuperJump: g_jumped = false; break;
-    default: break;
+    default: feelSwitched(f, on, p); break;
     }
 }
 
@@ -849,6 +874,7 @@ void chose(int k, int v, const Entity& p) {
         }
         break;
     case kWeather: if (g_on[kHoldWeather]) setWeather(v); break;
+    case kRegen: feelRegen(v); break;
     default: break;
     }
 }
@@ -862,10 +888,12 @@ void ggUndoAll() {
         if (g_on[f]) switched(f, false, p);
         g_on[f] = false;
     }
-    for (int k : {kPower, kTimeScale, kGravity}) {
-        if (g_picked[k] != kPickDefault[k]) chose(k, kPickDefault[k], p);
+    for (int k : {kPower, kTimeScale, kGravity, kRegen}) {
+        const bool changed = g_picked[k] != kPickDefault[k];
         g_picked[k] = kPickDefault[k];
+        if (changed) chose(k, kPickDefault[k], p);
     }
+    feelAny();
 }
 
 void everyFrame(const Entity& p) {
@@ -896,6 +924,7 @@ void everyFrame(const Entity& p) {
         const Entity car = vehicleOf(p);
         if (car.valid()) n::SET_VEHICLE_CHEAT_POWER_INCREASE(car, kPowers[g_picked[kPower]]);
     }
+    if (g_feelOn) feelTick(p);
 }
 
 void everyHalfSecond(const Entity& p) {
@@ -1102,12 +1131,17 @@ void ggRegister() {
         g_picked[k] = kPickDefault[k];
         g_pickCtl[k] = -1;
     }
+    for (int s = 0; s < kSlideCount; ++s) {
+        g_slide[s].store(kSlideDefault[s]);
+        g_slideCtl[s] = -1;
+    }
+    g_feelOn = false;
     g_cmds.store(0);
     g_ggAuto = false;
     g_godCar = Entity{};
-    g_mod = g_gg->register_mod("GG Extras", "1.2.0", "LarpCity",
-                               "Player, vehicle, weapon, teleport, world and fun rows, photo mode and a benchmark run, run "
-                               "through Kerosene.");
+    g_mod = g_gg->register_mod("GG Extras", "1.3.0", "LarpCity",
+                               "Player, vehicle, weapon, teleport, world, fun and realism rows, photo mode and a benchmark "
+                               "run, run through Kerosene.");
     if (g_mod < 0) return;
     // On before the rows: larp may call a row back with its kept value as soon as it is added.
     g_live.store(true);
@@ -1145,6 +1179,7 @@ void ggRegister() {
     flagRow(kInfAmmo, "Infinite ammo", "EXP: no reloads.");
     pickRow(kLoadout, "Weapon set", "The set Give weapon set hands you.", kLoadoutNames);
     buttonRow(cGiveWeapons, "Give weapon set", "EXP: the set chosen above.");
+    feelWeaponRows();
 
     page("Teleport");
     resume::rows();
@@ -1189,6 +1224,8 @@ void ggRegister() {
     buttonRow(cUnlockMissions, "Unlock all missions", "N/A in 1.0.2.1: press for why.");
     buttonRow(cForceSave, "Force save", "N/A in 1.0.2.1: press for what protects your progress.");
     shotsRows();  // Photo and Benchmark
+    page("Realism");
+    feelRealismRows();
     g_gg->set_page(g_mod, nullptr);
 
     g_ggAuto = !g_want[kAutoWaypoint].load();  // the first tick settles F3 on F9's value (unless F3's kept one comes first)
@@ -1220,7 +1257,8 @@ void blinkTick() {
     if (!ggMenu && !(g_api->get_state(g_api->context) & KEROSENE_STATE_MENU_OPEN)) blink();
 }
 
-void KEROSENE_CALL onTick(void*, double) {
+void KEROSENE_CALL onTick(void*, double dt) {
+    g_tickDt = dt;
     shared::tick();
     phone::tick();
     resume::tick();
@@ -1243,6 +1281,7 @@ void saved(KeroItem item) {
 }
 
 #include "gg_shots.inc"
+#include "realism.inl"
 }  // namespace
 
 extern "C" {
@@ -1251,7 +1290,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* o
     out->abi_minor = 1;
     snprintf(out->id, sizeof out->id, "io.github.larpcity.gg-extras");
     snprintf(out->name, sizeof out->name, "GG Extras");
-    snprintf(out->version, sizeof out->version, "1.2.0");
+    snprintf(out->version, sizeof out->version, "1.3.0");
     return KEROSENE_OK;
 }
 

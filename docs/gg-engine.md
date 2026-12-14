@@ -151,6 +151,7 @@ const GgApi *gg = get ? get() : NULL;
 | `photo()` *(version 3)* | A photo of the next frame presented, as the player sees it but with none of V2's panels, saved on a thread of its own to `Pictures\LarpCity V2\photo-YYYYMMDD-HHMMSS.png`; *Photo saved* shows. With frame generation on, that one frame is presented plainly, so the photo is the game's own frame and never a generated one. HDR is brought back to SDR: paper white just under white, brighter highlights rolled off. 1 if asked, 0 if a photo is waiting already. |
 | `photo_filter(filter)` *(version 3)* | A colour filter over the picture, drawn only while `overlay_hidden` is on: 0 none, 1 Warm, 2 Cool, 3 Noir (black and white), 4 Vivid, 5 Film. Photos have it; frame generation steps aside while one is drawn. |
 | `set_disabled(control, reason)` *(version 3)* | Greys a control out when what it needs is missing (a native the game build lacks), `reason` shown as its description; changing it is refused with that reason. NULL or `""` makes it usable again, and so does adding the control again. 1 if there is such a control. |
+| `look_assist(scale, yaw, pitch)` *(version 4)* | A look assist for the mouse, for the next looks: the player's own turn times `scale` (0.25 to 1), and the camera turned once by `yaw` (left) and `pitch` (up) radians, 0.03 at most each way per look, so the view never snaps. Call it every frame while it should last; 0.15 s after the last call it is over. 1 if taken; 0, and nothing happens, while the mouse does not turn the camera directly (a menu, the map, the weapon wheel, a controller, the mouse set to the right stick). |
 
 ```c
 if (gg->version >= 2) {
@@ -163,7 +164,7 @@ if (gg->version >= 2) {
 A mod whose rows are all on GG Mod pages shows one row on the Mods tab, *In
 GG Mod (F9)*, with how many rows it has there. Version 1 and 2 mods keep
 working unchanged: version 2 only adds `set_page` at the end of the table,
-version 3 the eight entries after it. Check an entry with `GG_HAS(api, entry)`
+version 3 the eight entries after it, version 4 `look_assist`. Check an entry with `GG_HAS(api, entry)`
 before calling it, so a mod built with the newer header still runs, without
 them, on a larp with an older table:
 

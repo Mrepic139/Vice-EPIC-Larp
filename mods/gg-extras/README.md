@@ -3,7 +3,8 @@
 A [Kerosene](https://github.com/ACDevkit/Kerosene) addon made for LarpCity V2. Kerosene is the mod menu (god mode,
 spawner, 1,400+ teleport locations, weather, wardrobe...); GG Extras adds its own pages under **Addons > GG Extras**,
 and (from 1.1.0) fills LarpCity's own **GG Mod** menu (**F9**, or **RB + D-pad Down** on a controller). 1.2.0 adds
-[Photo mode](#photo-mode) and a [Benchmark](#benchmark) run.
+[Photo mode](#photo-mode) and a [Benchmark](#benchmark) run; 1.3.0 a mouse [aim assist](#aim-assist-and-realism), recoil
+and a Realism page.
 
 Everything here is new code, and none of it has been checked in game yet. Rows marked **EXP** work in theory and use
 natives Kerosene already uses. Rows marked **N/A** explain why the game doesn't allow it yet. No button pretends.
@@ -19,13 +20,14 @@ GG Mod is LarpCity's game mod menu, separate from GG Engine (F11, the performanc
 |---|---|
 | Player | God mode, Heal and restore vitals, Never wanted, Clear wanted level, Wanted level + Set wanted level, Police ignore you, Everyone ignores you, No ragdoll, Invisible, Unlimited stamina, Fast run + Run speed |
 | Vehicle | Repair and clean, Indestructible, Auto repair, Engine power, Speed boost, Stop, Flip upright, Fix tyres, Engine on, Seatbelt, Into the nearest vehicle |
-| Weapons | Infinite ammo, Weapon set + Give weapon set |
+| Weapons | Infinite ammo, Weapon set + Give weapon set, Aim assist: slow near targets, Aim assist: soft pull, Aim assist strength, Aim assist cone. See [Aim assist and Realism](#aim-assist-and-realism) |
 | Teleport | Resume where you left off (Yes, resume / No, start here; see below), Teleport to waypoint, Auto teleport to waypoint (the same switch as in F3), Blink forward, Sky drop, Drop to ground, Back to where I died, Teleport to last vehicle, Save this spot, Go to saved spot, Go back |
 | World | Hour +1 / -1, Morning, Noon, Evening, Midnight, Freeze clock, Follow PC clock, Weather + Apply / Keep / Normal, Traffic, Pedestrians, No random police, Clear the area |
 | Fun | Super jump, Launch, Gravity, Slow motion, Pedestrians flee |
 | Missions | Skip mission, Unlock all missions, Force save: **N/A** rows that say what to use instead |
 | Photo | Photo mode on / off, World, Free camera, Camera speed, Field of view, Roll, Filter, Time of day, Weather, Take photo, Hide game HUD (**N/A**), Depth of field (**N/A**). See [Photo mode](#photo-mode) |
 | Benchmark | Set start here, Driving, Run benchmark (60 s), Last run. See [Benchmark](#benchmark) |
+| Realism (under Addons) | Recoil + Recoil amount, Weapon sway, Health regeneration, Harder falls, Damage affects driving. See [Aim assist and Realism](#aim-assist-and-realism) |
 
 All of it is **EXP** (not checked in game yet). The features, natives and timings follow ViceHook's sample menu: a
 switch you leave on is applied again every frame or every half second, because the game's scripts set some of these
@@ -150,6 +152,46 @@ written as "auto-drive, clear, 12:00" (only the parts that took) or "manual driv
 Without GG Extras, LarpCity V2's own row (**F9 > Benchmark > Run benchmark (60 s, you drive)**) measures 60 seconds of
 your driving after a 3-2-1, where you are, in the weather and time you have.
 
+## Aim assist and Realism
+
+New in 1.3.0, all **off** until you switch them on, all **EXP** (none checked in game yet). With all of them off they
+cost one check per frame.
+
+The aim assist, recoil and sway are for **mouse and keyboard**. They turn the view only through LarpCity's own mouse
+look (`look_assist`, GG Engine version 4), which holds any turn to 1.7 degrees per look and does nothing in menus, on
+the map, with the weapon wheel open, on a controller, or with the mouse set to the right stick
+(`LARP_MOUSE_CAMERA=stick`). In an older LarpCity those rows are greyed out and say why. Nothing acts in a cutscene
+(the gameplay camera not rendering), on a faded or loading screen, while you are dead, in photo mode or a benchmark, or
+with a GG or Kerosene menu open.
+
+| Row | What it does |
+|---|---|
+| Aim assist: slow near targets | The look slows a little (to 55 % at most, at full strength, with the crosshair on the target) while the crosshair is near someone who is **fighting you** and whom you can see. It never locks on. On foot always; in a vehicle only while you aim |
+| Aim assist: soft pull | While you hold aim, the crosshair drifts towards the attacker nearest the crosshair inside the cone: at most 14 degrees a second at full strength, fading in over 0.3 s, stopping at the edge of the body. It never snaps and never passes the target. A target behind cover is left alone (a line probe from the camera, the one Kerosene checked in game) |
+| Aim assist strength | 0.1 to 1 (0.5): how much the look slows and how firmly the pull draws |
+| Aim assist cone | 2 to 12 degrees (6) around the crosshair. Targets are looked for 1.5 to 80 m away, eight times a second |
+| Recoil | Each shot kicks the view up and a little to one side, by weapon class (pistol, revolver, SMG, rifle, repeater, machine gun, shotgun, sniper, heavy), over a few frames; the view comes part of the way back when you stop shooting. Up to 50 % stronger while you move, 25 % weaker crouched, 15 % weaker aiming |
+| Recoil amount | 0.25 to 2 (1) |
+| Weapon sway | While you aim on foot the view sways within half a degree, more while you move, less crouched; it comes back to where you aim when you let go |
+| Health regeneration | Normal, Half, None (the game's own recharge multiplier, set back to normal when you choose Normal) |
+| Harder falls | A drop of more than 3.5 m costs extra health on top of the game's own damage, and 14 m or more is deadly. Not in water, not from a vehicle, not with God mode, not after a teleport |
+| Damage affects driving | An engine below 40 % health cuts out for one or two seconds now and then (more often the worse it is), and a body below 70 % pulls the steering to one side. Repairing the vehicle cures both; leaving it or switching this off hands it back straight and running |
+
+Traffic and pedestrian density are on the World page already.
+
+What was left out, and why:
+
+- **Controller aim assist**: the game has its own, and no native reads or sets it.
+- **Turning the view by native**: this game build has getters for the gameplay camera's direction and no setter, and
+  the names of its control actions are not known, so the view is turned only through LarpCity's mouse look. Recoil and
+  sway therefore do nothing on a controller.
+- **Who counts as a target**: only peds the game says are in combat with you. The relationship values (dislike, hate)
+  are not confirmed for this game, so nobody is targeted on a guess.
+- **Crouching** is read with a native whose name is only inferred; if it is missing or always says no, recoil and sway
+  simply aren't reduced.
+- **Health numbers**: Harder falls takes its damage as a share of the ped's maximum health. If this game counts a ped
+  as dead well above 0, a fall kills from a lower height than the table says.
+
 ## Install
 
 1. Install Kerosene into LarpCity: launcher **Tools > Mod Manager > Get Kerosene**, or by hand: `ViceHook.dll`,
@@ -168,6 +210,11 @@ not on what is in `mods\`.
 
 - Windows: `build.bat` (Visual Studio 2022 with "Desktop development with C++"). Output: `build\GG-Extras.asi`.
 - Linux / MSYS2 check build: `./build-mingw.sh` (MinGW-w64).
+- Tests: `build.bat test` (MSVC), or `bash test/run.sh` (MinGW; the Windows parts run under Wine). They need no game:
+  `test/feel_math_test.cpp` checks the aim assist, recoil and Realism arithmetic (`gg_feel_math.h`, which has no game
+  calls), and `test/host.cpp` loads `GG-Extras.asi` with a fake Kerosene, a fake ViceHook and a fake GG Engine table
+  and drives those rows through a made-up world (no player, dead, cutscene, menu, no nearby-peds list, a target behind
+  a wall, a larp without `look_assist`...).
 
 Both build from this folder inside the LarpCity source tree: they read LarpCity's `include/gg_engine.h` (the GG Mod
 interface). GG Extras checks the table's version and `GG_HAS` before each entry, so it still loads in a LarpCity with
@@ -184,6 +231,8 @@ version 3 entries it uses:
 | `photo()` | Take photo |
 | `photo_filter(n)` | The Filter row |
 | `set_disabled(control, reason)` | Greys out a row whose natives this game build lacks, with the reason |
+
+And of version 4, `look_assist(scale, yaw, pitch)`: the aim assist, recoil and sway (greyed out without it).
 
 All of them are described in `include/gg_engine.h` and `docs/gg-engine.md`. The ViceHook import library is made from `third_party/ViceHook-imports.def`; no SDK download is needed.
 
@@ -211,5 +260,10 @@ All of them are described in `include/gg_engine.h` and `docs/gg-engine.md`. The 
 - Auto-drive is EXP: the drive task's style is not known, so the car drives the game's default way, and a car that
   doesn't move hands the run to you.
 - While a filter is on, LarpCity's frame generation steps aside (filters are for photo mode).
+- Aim assist, recoil and sway need the mouse to turn the camera directly (LarpCity's default with mouse and keyboard on
+  game build 1.0.2.1). The assist's target is looked for again every 0.12 s, so one that stops fighting or steps behind
+  a wall is let go of within that time.
+- Damage affects driving: the game may start a cut engine again as soon as you accelerate; the cut is put back every
+  half second until its time is up.
 
 Credits and licences: [NOTICE.md](NOTICE.md).

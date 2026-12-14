@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GG_API_VERSION 3
+#define GG_API_VERSION 4
 
 /* Whether `api` (a const GgApi *) has `entry`: its size covers it. */
 #define GG_HAS(api, entry) ((api)->size >= offsetof(GgApi, entry) + sizeof((api)->entry))
@@ -138,6 +138,20 @@ typedef struct GgApi {
      * refused with that reason. NULL or "" makes it usable again; adding the
      * control again does too. 1 if there is such a control. */
     int32_t (*set_disabled)(int32_t control, const char *reason);
+
+    /* Version 4 (check GG_HAS before calling it). */
+
+    /* A look assist for the mouse, for the next looks: the player's own turn
+     * is multiplied by `scale` (0.25 to 1: slower near a target), and the
+     * camera is turned once by `yaw` (to the left) and `pitch` (up) radians,
+     * 0.03 at most each way per look, so the view never snaps. Turns asked
+     * for before the camera took the last add up, within the same limit. Call
+     * it every frame while it should last: 0.15 s after the last call it is
+     * over. 1 if taken; 0, and nothing happens, while the mouse does not turn
+     * the camera directly (a menu, the map, the weapon wheel, a controller, or
+     * the mouse set to the right stick). Call it on the game's script thread
+     * or any other. */
+    int32_t (*look_assist)(float scale, float yaw, float pitch);
 } GgApi;
 
 #ifdef __cplusplus
