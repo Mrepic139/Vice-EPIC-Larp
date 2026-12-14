@@ -1310,6 +1310,12 @@ fn worker() {
         });
         let fps = super::fps();
         let close = KEYS[snap.pref(Pref::Key).min(KEYS.len() - 1)].0;
+        let mut footer = if snap.pref(Pref::Hints) == 0 {
+            super::key_hints(snap.from_pad, ps, close)
+        } else {
+            Vec::new()
+        };
+        let page_hint = super::take_page_hint(&mut footer);
         let model = Model {
             theme: Theme::Mod,
             k,
@@ -1341,11 +1347,9 @@ fn worker() {
             }),
             card: None,
             empty,
-            hints: if snap.pref(Pref::Hints) == 0 {
-                super::key_hints(snap.from_pad, ps, close)
-            } else {
-                Vec::new()
-            },
+            page_hint,
+            hints: footer,
+            motion: speed > 0.0,
             toasts: snap.toasts.clone(),
             version: format!("v{}", env!("CARGO_PKG_VERSION")),
         };
