@@ -877,12 +877,12 @@ mod tests {
         // The ped pool: two live peds (indices 1 and 2) of 0x100 bytes each.
         let elem = 0x100usize;
         let mut storage = vec![0u64; 3 * elem / 8];
-        let mut flags = vec![0u32; 3];
+        let mut flags = [0u32; 3];
         for idx in [1usize, 2] {
             veh_bytes(&mut storage)[idx * elem + 0x30] = ENTITY_TYPE_PED;
             flags[idx] = 0x0006_0001;
         }
-        let mut pool = vec![0u64; 8];
+        let mut pool = [0u64; 8];
         pool[0] = storage.as_ptr() as u64;
         pool[1] = elem as u64;
         pool[5] = flags.as_ptr() as u64;
