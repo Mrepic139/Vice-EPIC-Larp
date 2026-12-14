@@ -93,6 +93,7 @@ impl App {
     /// At start: whether it plays, and a thread for what takes a moment to
     /// ask (the driver, the saves folder), so the window never waits.
     pub(super) fn welcome_at_start(&mut self, first_start: bool) {
+        #[allow(unused_mut)]
         let mut v = WelcomeView {
             on: self.settings.welcome,
             done: !self.settings.welcome,

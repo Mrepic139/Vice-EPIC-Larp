@@ -1058,6 +1058,7 @@ impl App {
             "\"F10 menu decides\" keeps what you set in game; anything else wins over it at every start.",
         );
 
+        super::guideui::filter(ui);
         self.potato_card(ui);
 
         card(ui, Icon::Display, "Display", |ui| {

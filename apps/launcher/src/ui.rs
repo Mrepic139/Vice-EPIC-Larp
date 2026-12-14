@@ -10,7 +10,9 @@ mod firstrun;
 mod language;
 mod markpaint;
 mod modlib;
+mod diagram;
 mod discordcard;
+mod guideui;
 mod holdrow;
 mod hunt;
 mod pages;
@@ -1306,6 +1308,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
 
+        self.guide_install(&ctx);
         egui::Panel::top("top_bar")
             .exact_size(TOP_BAR)
             .resizable(false)

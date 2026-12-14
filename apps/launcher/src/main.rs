@@ -23,6 +23,7 @@ mod fontpreview;
 mod modlib;
 mod modman;
 mod gpu;
+mod guide;
 mod live;
 mod gametext;
 mod holdswitch;
