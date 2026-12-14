@@ -104,7 +104,7 @@ pub fn repo_url(full_name: &str) -> String {
 }
 
 /// `owner/name` with GitHub's characters only.
-fn valid_full_name(s: &str) -> bool {
+pub(crate) fn valid_full_name(s: &str) -> bool {
     let ok = |part: &str| {
         !part.is_empty()
             && part.len() <= 100

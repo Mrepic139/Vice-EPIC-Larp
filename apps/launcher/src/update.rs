@@ -34,7 +34,8 @@ pub mod github;
 pub(crate) mod sha256;
 #[cfg(test)]
 mod tests;
-mod zip;
+// The mod library's downloads are read with it too (`crate::modget`).
+pub(crate) mod zip;
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
