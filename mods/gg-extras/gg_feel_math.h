@@ -256,14 +256,14 @@ inline Turn recoilStep(RecoilState& s, float dt) {
     if (dt <= 0.f) return t;
     s.sinceShot = s.sinceShot + dt < 1000.f ? s.sinceShot + dt : 1000.f;
     if (recoilIdle(s)) return t;
-    const float in = approach(dt, 1.f / kRecoilKickSecs);
-    t.pitch = s.pendingPitch * in;
-    t.yaw = s.pendingYaw * in;
+    const float arrive = approach(dt, 1.f / kRecoilKickSecs);
+    t.pitch = s.pendingPitch * arrive;
+    t.yaw = s.pendingYaw * arrive;
     s.pendingPitch -= t.pitch;
     s.pendingYaw -= t.yaw;
     if (s.sinceShot >= kRecoilWait) {
-        const float out = approach(dt, 1.f / kRecoilBackSecs);
-        const float bp = s.backPitch * out, by = s.backYaw * out;
+        const float back = approach(dt, 1.f / kRecoilBackSecs);
+        const float bp = s.backPitch * back, by = s.backYaw * back;
         t.pitch -= bp;
         t.yaw -= by;
         s.backPitch -= bp;

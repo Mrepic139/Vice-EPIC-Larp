@@ -705,6 +705,7 @@ int32_t g_flagCtl[kFlagCount];
 int32_t g_pickCtl[kPickCount];
 std::atomic<float> g_slide[kSlideCount];  // the F9 sliders
 int32_t g_slideCtl[kSlideCount];
+double g_tickDt = 0.0;                   // the length of the frame Kerosene's tick is on, as it says it
 bool g_feelOn = false;                   // any switch of realism.inl is on: the one check its tick costs when none is
 bool g_ggAuto = false;                   // the F9 Auto Teleport switch as the tick last saw it
 int g_savedWanted = -1;
@@ -823,7 +824,6 @@ void feelSwitched(int f, bool on, const Entity& p);  // realism.inl
 void feelRegen(int v);
 void feelAny();
 void feelTick(const Entity& p);
-void feelSlow(const Entity& p);
 void feelWeaponRows();
 void feelRealismRows();
 
@@ -928,7 +928,6 @@ void everyFrame(const Entity& p) {
 }
 
 void everyHalfSecond(const Entity& p) {
-    if (g_feelOn) feelSlow(p);
     if (g_on[kGod]) {
         n::SET_ENTITY_INVINCIBLE(p, true);
         n::SET_ENTITY_CAN_BE_DAMAGED(p, false);
@@ -1258,7 +1257,8 @@ void blinkTick() {
     if (!ggMenu && !(g_api->get_state(g_api->context) & KEROSENE_STATE_MENU_OPEN)) blink();
 }
 
-void KEROSENE_CALL onTick(void*, double) {
+void KEROSENE_CALL onTick(void*, double dt) {
+    g_tickDt = dt;
     shared::tick();
     phone::tick();
     resume::tick();

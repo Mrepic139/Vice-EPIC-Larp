@@ -13,7 +13,8 @@ namespace feel = ggfeel;
 
 constexpr int kAimMax = 12;         // candidates kept from one scan
 constexpr int kAimLook = 64;        // nearby peds looked at in one scan
-constexpr double kAimScanSecs = 0.12;
+constexpr float kAimScanSecs = 0.12f;
+constexpr float kFeelSlowSecs = 0.5f;
 constexpr float kAimChest = 0.3f;   // metres above a ped's position: where the assist aims
 
 const char* const kWhyLook = "Needs a newer LarpCity: this larp.exe has no look assist (GG Engine version 4).";
@@ -27,6 +28,8 @@ struct FeelRt {
     double freq = 0.0;
     LONGLONG last = 0;
     bool haveClock = false;
+    float scanIn = 0.f;  // seconds until the next scan of the nearby peds
+    float slowIn = 0.f;  // and until the next feelSlow
     int player = 0;
     // aim assist
     Entity cand[kAimMax];
@@ -34,7 +37,6 @@ struct FeelRt {
     int count = 0;
     Entity target;
     float ramp = 0.f;
-    double scanAt = 0.0;
     // recoil and sway
     feel::RecoilState recoil;
     feel::SwayState sway;
@@ -58,7 +60,10 @@ bool feelCan(int f) { return g_on[f] && !g_feel.why[f]; }
 void feelAny() {
     g_feelOn = feelCan(kAimSlow) || feelCan(kAimPull) || feelCan(kRecoil) || feelCan(kSway) || feelCan(kHardFalls) ||
                feelCan(kCarDamage) || (g_picked[kRegen] != 0 && !g_feel.whyRegen);
-    if (!g_feelOn) g_feel.haveClock = false;
+    if (!g_feelOn) {
+        g_feel.haveClock = false;
+        g_feel.slowIn = g_feel.scanIn = 0.f;  // switched on again: both right away
+    }
 }
 
 feel::V3 v3(const Vec3& v) { return feel::V3{v.x, v.y, v.z}; }
@@ -211,8 +216,14 @@ void aimScan(const Entity& p, const Entity& car, const Vec3& cam, feel::Angles l
     g_feel.target = chosen;
 }
 
-// Script tick, every frame, while any switch of this file is on (p exists).
-void feelTick(const Entity& p) {
+void feelSlow(const Entity& p);
+
+// The frame's length: Kerosene's own (its tick says it), or measured here if it gives none.
+float feelFrame() {
+    if (g_tickDt > 0.0 && std::isfinite(g_tickDt)) {
+        g_feel.haveClock = false;
+        return feel::frame(float(g_tickDt));
+    }
     LARGE_INTEGER c;
     QueryPerformanceCounter(&c);
     if (g_feel.freq <= 0.0) {
@@ -223,7 +234,17 @@ void feelTick(const Entity& p) {
     const float dt = g_feel.haveClock ? float(double(c.QuadPart - g_feel.last) / g_feel.freq) : 0.f;
     g_feel.last = c.QuadPart;
     g_feel.haveClock = true;
+    return feel::frame(dt);
+}
 
+// Script tick, every frame, while any switch of this file is on (p exists).
+void feelTick(const Entity& p) {
+    const float dt = feelFrame();
+    g_feel.slowIn -= dt;
+    if (g_feel.slowIn <= 0.f) {
+        g_feel.slowIn = kFeelSlowSecs;
+        feelSlow(p);
+    }
     if (n::IS_ENTITY_DEAD(p) || worldHeld() || g_busy || menusOpen() || !n::IS_GAMEPLAY_CAM_RENDERING() ||
         !n::IS_SCREEN_FADED_IN()) {
         return feelRest();
@@ -291,8 +312,9 @@ void feelTick(const Entity& p) {
         const Vec3 cam = n::GET_GAMEPLAY_CAM_COORD(), rot = n::GET_GAMEPLAY_CAM_ROT();
         const float k = rotIsDegrees() ? feel::kRad : 1.f;
         const feel::Angles look{rot.z * k, rot.x * k};
-        if (now() - g_feel.scanAt >= kAimScanSecs) {
-            g_feel.scanAt = now();
+        g_feel.scanIn -= dt;
+        if (g_feel.scanIn <= 0.f) {
+            g_feel.scanIn = kAimScanSecs;
             aimScan(p, car, cam, look, cone);
         }
         if (g_feel.target.valid()) {
@@ -336,7 +358,8 @@ void feelTick(const Entity& p) {
     if (scale < 1.f || turn.yaw != 0.f || turn.pitch != 0.f) g_gg->look_assist(scale, turn.yaw, turn.pitch);
 }
 
-// Every half second while any switch of this file is on: what changes slowly, and what the game may set back.
+// Every half second of play while any switch of this file is on: what changes slowly, and what the game may set
+// back.
 void feelSlow(const Entity& p) {
     if (g_feel.hasPlayerIndex) g_feel.player = n::GET_PLAYER_INDEX();
     if (g_picked[kRegen] != 0 && !g_feel.whyRegen)

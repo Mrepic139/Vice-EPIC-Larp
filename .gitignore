@@ -7,6 +7,9 @@ __pycache__/
 
 # Mission Skipper's build and test output
 /mods/mission-skipper/build
+# GG Extras' build and test output
+/mods/gg-extras/build
+/mods/gg-extras/build-mingw
 
 # Prevent accidental commits of game, Windows, driver, or local runtime files
 *.exe

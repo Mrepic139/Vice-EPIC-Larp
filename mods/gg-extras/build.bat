@@ -1,7 +1,8 @@
 @echo off
 rem Builds GG-Extras.asi with Visual Studio's C++ compiler (double-click, or run from a prompt). Then copy
 rem GG-Extras.asi next to Kerosene.asi in LarpCity's Larp\mods folder. Nothing else is needed: the ViceHook import
-rem library is made here from third_party\ViceHook-imports.def.
+rem library is made here from third_party\ViceHook-imports.def. `build.bat test` also builds and runs the tests (no game
+rem needed): the arithmetic of the aim assist and Realism rows, and the addon itself against a fake ViceHook.
 setlocal
 cd /d "%~dp0"
 echo %CMDCMDLINE% | findstr /I /C:"/c " >nul && set "PAUSE_AT_END=1"
@@ -26,6 +27,17 @@ cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS /It
 if errorlevel 1 goto fail
 del "%OUT%\gg_extras.obj" "%OUT%\GG-Extras.exp" "%OUT%\GG-Extras.lib" "%OUT%\ViceHook.lib" "%OUT%\ViceHook.exp" 2>nul
 echo Built %OUT%\GG-Extras.asi
+if /i not "%~1"=="test" goto done
+set "T=%OUT%\test"
+if exist "%T%" rmdir /s /q "%T%"
+mkdir "%T%"
+cl /nologo /std:c++17 /O2 /EHsc /MT /utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS test\feel_math_test.cpp /Fo:"%T%\\" /Fe:"%T%\feel_math_test.exe" /link /NOLOGO || goto fail
+"%T%\feel_math_test.exe" || goto fail
+cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 test\fakehook.cpp /Fo:"%T%\\" /Fe:"%T%\ViceHook.dll" /link /NOLOGO || goto fail
+cl /nologo /std:c++17 /O2 /EHsc /MT /utf-8 /D_CRT_SECURE_NO_WARNINGS /Ithird_party /I..\..\include test\host.cpp /Fo:"%T%\\" /Fe:"%T%\host.exe" /link /NOLOGO || goto fail
+"%T%\host.exe" "%T%" "%OUT%\GG-Extras.asi" || goto fail
+"%T%\host.exe" "%T%" "%OUT%\GG-Extras.asi" v3 || goto fail
+echo GG Extras tests passed.
 goto done
 :fail
 echo Build stopped.

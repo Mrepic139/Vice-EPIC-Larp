@@ -225,10 +225,12 @@ jobs:
 
       # GG Extras, LarpCity's Kerosene addon: built with MSVC like Kerosene
       # itself; shipped in extras\ (not mods\), so it loads only once added.
-      - name: Build GG Extras (Kerosene addon)
+      # Its tests need no game: the aim assist and Realism arithmetic, and the
+      # addon loaded against a fake ViceHook.
+      - name: Build and test GG Extras (Kerosene addon)
         if: steps.filter.outputs.code_changed == 'true'
         shell: cmd
-        run: call mods\gg-extras\build.bat
+        run: call mods\gg-extras\build.bat test
 
       # Mission Skipper, the same way; its tests run it against a fake ViceHook
       # and the restore tool on made-up saves.
