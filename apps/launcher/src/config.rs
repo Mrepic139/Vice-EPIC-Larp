@@ -222,6 +222,14 @@ pub struct Settings {
     pub prep_before_play: bool,
     /// `larp prep` below normal priority. On by default.
     pub prep_low_priority: bool,
+    /// "Prepare after a driver update while I'm away" (`crate::idleprep`):
+    /// when the driver or larp changed, the prep starts by itself once the
+    /// PC has had no input for a while. On by default.
+    pub prep_when_away: bool,
+    /// What the PC had (driver, larp build) when that last looked at it and
+    /// decided (`crate::idleprep::fingerprint`): it starts at most once for
+    /// each change, done, failed or stopped. Empty: never.
+    pub prep_away_seen: String,
     /// The power plan while the game runs (`crate::pccheck::POWER_PLANS`):
     /// `keep` (the default) or `high`, put back when it ends.
     pub power_plan: String,
@@ -331,6 +339,8 @@ impl Default for Settings {
             discord_app_id: String::new(),
             prep_before_play: false,
             prep_low_priority: true,
+            prep_when_away: true,
+            prep_away_seen: String::new(),
             power_plan: "keep".into(),
             phone_map: false,
             offer_resume: false,
@@ -445,10 +455,12 @@ const KNOWN_KEYS: &[&str] = &[
     "potato",
     "potato_backup",
     "power_plan",
+    "prep_away_seen",
     "prep_before_play",
     "prep_failed",
     "prep_failed_why",
     "prep_low_priority",
+    "prep_when_away",
     "reduce_motion",
     "resolution",
     "run",
@@ -546,6 +558,8 @@ impl Settings {
                 "discord_app_id" => s.discord_app_id = value.to_owned(),
                 "prep_before_play" => toggle(&mut s.prep_before_play),
                 "prep_low_priority" => toggle(&mut s.prep_low_priority),
+                "prep_when_away" => toggle(&mut s.prep_when_away),
+                "prep_away_seen" => s.prep_away_seen = value.to_owned(),
                 "power_plan" => choice(&mut s.power_plan, crate::pccheck::POWER_PLANS),
                 "phone_map" => toggle(&mut s.phone_map),
                 "offer_resume" => toggle(&mut s.offer_resume),
@@ -667,6 +681,10 @@ impl Settings {
         put("discord_app_id", self.discord_app_id.trim());
         put("prep_before_play", flag(self.prep_before_play));
         put("prep_low_priority", flag(self.prep_low_priority));
+        put("prep_when_away", flag(self.prep_when_away));
+        if !self.prep_away_seen.is_empty() {
+            put("prep_away_seen", &one_line(&self.prep_away_seen));
+        }
         put("power_plan", &self.power_plan);
         put("phone_map", flag(self.phone_map));
         put("offer_resume", flag(self.offer_resume));
@@ -1764,9 +1782,26 @@ mod tests {
         full.autopilot_apply = true;
         full.autopilot_clean = "build".into();
         full.prep_failed = "x".into();
+        full.prep_away_seen = "y".into();
         full.window = "1,2,960,640".into();
         assert!(Settings::parse(&full.to_ini()).unknown.is_empty());
         assert!(full.unknown.is_empty());
+    }
+
+    /// "Prepare after a driver update while I'm away" is on unless turned
+    /// off, and what it last looked at is kept.
+    #[test]
+    fn the_prep_while_away_switch_and_what_it_saw_are_kept() {
+        let s = Settings::default();
+        assert!(s.prep_when_away && s.prep_away_seen.is_empty());
+        assert!(!s.to_ini().contains("prep_away_seen"), "nothing seen: no line");
+        // A launcher.ini from before the switch: on.
+        assert!(Settings::parse("game_dir=D:\\Game\n").prep_when_away);
+        let off = Settings { prep_when_away: false, prep_away_seen: "drv 1\nlarp 2".into(), ..Settings::default() };
+        let back = Settings::parse(&off.to_ini());
+        assert!(!back.prep_when_away);
+        assert_eq!(back.prep_away_seen, "drv 1 larp 2", "kept on one line");
+        assert!(back.unknown.is_empty());
     }
 
     #[test]
