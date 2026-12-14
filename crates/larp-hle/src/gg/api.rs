@@ -17,7 +17,7 @@ use crate::settings::gg_bridge;
 
 /// The table's version; a mod checks `version >= 1` and `size` before using an
 /// entry (`set_page` came with 2; the benchmark and photo entries with 3).
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// The GG Mod menu's pages a mod can put its controls on, as `set_page` names
 /// them (any case). A name not among them puts them on the Addons page.
@@ -128,6 +128,11 @@ pub struct GgApi {
     /// Version 3: greys a control out, `reason` shown as its description
     /// (a change is refused with it); null or empty makes it usable again.
     pub set_disabled: unsafe extern "C" fn(control: i32, reason: *const c_char) -> i32,
+    /// Version 4: for the next looks with the mouse, the player's own turn
+    /// times `scale` (0.25 to 1) and the camera turned once by `yaw` (left)
+    /// and `pitch` (up) radians (0.03 at most each); over when the mod stops
+    /// calling. 1 if taken; 0 while the mouse does not turn the camera.
+    pub look_assist: unsafe extern "C" fn(scale: f32, yaw: f32, pitch: f32) -> i32,
 }
 
 static API: GgApi = GgApi {
@@ -155,6 +160,7 @@ static API: GgApi = GgApi {
     photo: super::shots::c_photo,
     photo_filter: super::shots::c_photo_filter,
     set_disabled: c_set_disabled,
+    look_assist: c_look_assist,
 };
 
 /// The table, for a mod that asks larp.exe for it by name.
@@ -789,6 +795,10 @@ unsafe extern "C" fn c_set_disabled(control: i32, reason: *const c_char) -> i32 
     }
 }
 
+unsafe extern "C" fn c_look_assist(scale: f32, yaw: f32, pitch: f32) -> i32 {
+    i32::from(crate::mousehook::look_assist(scale, yaw, pitch))
+}
+
 unsafe extern "C" fn c_notify(text_ptr: *const c_char) {
     // SAFETY: as in `c_register_mod`.
     if let Some(t) = unsafe { text(text_ptr) }.filter(|t| !t.is_empty()) {
@@ -931,8 +941,8 @@ mod tests {
         assert_eq!(api.version, VERSION);
         assert_eq!(api.size as usize, size_of::<GgApi>());
         assert!(std::ptr::eq(gg_get_api(), api));
-        // As include/gg_engine.h lays it out: two u32, then twenty-two pointers.
-        assert_eq!(size_of::<GgApi>(), 8 + 22 * size_of::<usize>());
+        // As include/gg_engine.h lays it out: two u32, then twenty-three pointers.
+        assert_eq!(size_of::<GgApi>(), 8 + 23 * size_of::<usize>());
         assert_eq!(
             std::mem::offset_of!(GgApi, log),
             8 + 12 * size_of::<usize>()
@@ -951,6 +961,14 @@ mod tests {
         assert_eq!(std::mem::offset_of!(GgApi, photo), 8 + 19 * size_of::<usize>());
         assert_eq!(std::mem::offset_of!(GgApi, photo_filter), 8 + 20 * size_of::<usize>());
         assert_eq!(std::mem::offset_of!(GgApi, set_disabled), 8 + 21 * size_of::<usize>());
+        // Version 4's entry after version 3's.
+        assert_eq!(std::mem::offset_of!(GgApi, look_assist), 8 + 22 * size_of::<usize>());
+    }
+
+    #[test]
+    fn look_assist_is_refused_while_the_mouse_does_not_turn_the_camera() {
+        // No look hook in a test: nothing is kept and the mod is told so.
+        assert_eq!(unsafe { c_look_assist(0.5, 0.01, 0.01) }, 0);
     }
 
     #[test]
