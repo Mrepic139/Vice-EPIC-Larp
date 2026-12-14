@@ -37,13 +37,24 @@ pub enum Kind {
     BeforeRestore,
     /// The saves as they were before saves found elsewhere were copied in.
     BeforeBringIn,
+    /// The saves as they were before a mod from the library was installed
+    /// (`crate::trial`): its checkpoint. The mod's name is in the mark too
+    /// ([`note_of`]).
+    BeforeMod,
     /// A backup without a mark: made by an older launcher.
     Older,
 }
 
 impl Kind {
-    const ALL: [Kind; 6] =
-        [Kind::BeforeStart, Kind::WhilePlaying, Kind::Manual, Kind::BeforeRestore, Kind::BeforeBringIn, Kind::Older];
+    const ALL: [Kind; 7] = [
+        Kind::BeforeStart,
+        Kind::WhilePlaying,
+        Kind::Manual,
+        Kind::BeforeRestore,
+        Kind::BeforeBringIn,
+        Kind::BeforeMod,
+        Kind::Older,
+    ];
 
     /// Its word in [`MARK`].
     pub fn word(self) -> &'static str {
@@ -53,6 +64,7 @@ impl Kind {
             Kind::Manual => "manual",
             Kind::BeforeRestore => "before-restore",
             Kind::BeforeBringIn => "before-bring-in",
+            Kind::BeforeMod => "before-mod",
             Kind::Older => "older",
         }
     }
@@ -65,6 +77,7 @@ impl Kind {
             Kind::Manual => "Backed up",
             Kind::BeforeRestore => "Before a restore",
             Kind::BeforeBringIn => "Before saves were brought in",
+            Kind::BeforeMod => "Before installing a mod",
             Kind::Older => "Backup",
         }
     }
@@ -77,6 +90,23 @@ impl Kind {
         let word = text.lines().find_map(|l| l.strip_prefix("kind=")).unwrap_or("").trim();
         Kind::ALL.into_iter().find(|k| k.word() == word).unwrap_or(Kind::Older)
     }
+}
+
+/// Writes what a backup was made for into its mark, after its kind: the
+/// name of the mod a [`Kind::BeforeMod`] checkpoint was taken for.
+pub fn annotate(backup: &Path, note: &str) -> io::Result<()> {
+    let kind = Kind::of(backup);
+    let note: String = note.chars().filter(|c| !c.is_control()).take(80).collect();
+    std::fs::write(backup.join(MARK), format!("kind={}\nfor={}\n", kind.word(), note.trim()))
+}
+
+/// What a backup's mark says it was made for ([`annotate`]); `None`
+/// without one.
+pub fn note_of(backup: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(backup.join(MARK)).ok()?;
+    let note = text.lines().find_map(|l| l.strip_prefix("for="))?.trim();
+    let note: String = note.chars().filter(|c| !c.is_control()).take(80).collect();
+    (!note.is_empty()).then_some(note)
 }
 
 /// The data folder `larp.exe` will use: the last `LARP_DATA_DIR` in its
@@ -583,5 +613,28 @@ mod tests {
         let mut v = vec!["20261210-100000-10", "20261210-100000-9", "20261210-100000", "20261209-235959"];
         v.sort_by(|a, b| backup_order(a).cmp(&backup_order(b)));
         assert_eq!(v, ["20261209-235959", "20261210-100000", "20261210-100000-9", "20261210-100000-10"]);
+    }
+
+    #[test]
+    fn a_mod_checkpoint_is_marked_with_its_mod_and_not_pruned_by_starts() {
+        let t = Temp::new("before-mod");
+        let saves = t.0.join("AAAAAAAA").join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot0.sav"), b"one").unwrap();
+        let done = backup_as(&t.0, "20261201-100000", KEEP, Kind::BeforeMod).unwrap();
+        let folder = done.folders[0].clone();
+        assert_eq!(Kind::of(&folder), Kind::BeforeMod);
+        assert_eq!(note_of(&folder), None);
+        annotate(&folder, "Palm\tMenu\n").unwrap();
+        assert_eq!(Kind::of(&folder), Kind::BeforeMod);
+        assert_eq!(note_of(&folder).as_deref(), Some("PalmMenu"));
+        assert_eq!(Kind::BeforeMod.label(), "Before installing a mod");
+        // The mark is never copied back into the saves, and many starts do not push it out.
+        for i in 0..5 {
+            std::fs::write(saves.join("slot0.sav"), format!("start {i}")).unwrap();
+            backup_as(&t.0, &format!("2026120{}-110000", i + 2), 2, Kind::BeforeStart).unwrap();
+        }
+        assert!(folder.is_dir());
+        assert_eq!(note_of(&folder).as_deref(), Some("PalmMenu"));
     }
 }

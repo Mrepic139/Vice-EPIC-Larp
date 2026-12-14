@@ -514,6 +514,7 @@ impl App {
     pub(super) fn play_page(&mut self, ui: &mut egui::Ui) {
         self.savefind_banner(ui);
         self.hunt_notice(ui);
+        self.trial_notice(ui);
         self.ended_notice(ui);
         self.test_notice(ui);
         self.autopilot_notice(ui);

@@ -71,6 +71,10 @@ pub struct Repo {
     pub pushed: u64,
     pub fork: bool,
     pub topics: Vec<String>,
+    /// Its author archived it (a cache written before this was asked: no).
+    pub archived: bool,
+    /// When it was made, seconds since 1970 (0 when unknown).
+    pub created: u64,
 }
 
 impl Repo {
@@ -104,7 +108,7 @@ pub fn repo_url(full_name: &str) -> String {
 }
 
 /// `owner/name` with GitHub's characters only.
-fn valid_full_name(s: &str) -> bool {
+pub(crate) fn valid_full_name(s: &str) -> bool {
     let ok = |part: &str| {
         !part.is_empty()
             && part.len() <= 100
@@ -116,10 +120,25 @@ fn valid_full_name(s: &str) -> bool {
 }
 
 /// One line of the cache: id, full name, page, description, stars, licence,
-/// last push, fork, topics (by commas), apart by tabs. `None` for a line
-/// that is not one.
+/// last push, fork, topics (by commas), apart by tabs; then, in a cache
+/// this build wrote, whether it is archived and when it was made. `None`
+/// for a line that is not one.
 pub fn parse_line(line: &str) -> Option<Repo> {
-    let f: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
+    let mut f: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
+    let (archived, created) = match f.len() {
+        9 => (false, 0),
+        11 => {
+            let created = parse_time(f[10].trim()).unwrap_or(0);
+            let archived = match f[9].trim() {
+                "1" => true,
+                "0" | "" => false,
+                _ => return None,
+            };
+            f.truncate(9);
+            (archived, created)
+        }
+        _ => return None,
+    };
     let [
         id,
         full_name,
@@ -157,6 +176,8 @@ pub fn parse_line(line: &str) -> Option<Repo> {
             .map(|t| t.trim().to_ascii_lowercase())
             .filter(|t| !t.is_empty())
             .collect(),
+        archived,
+        created,
     })
 }
 
@@ -1064,16 +1085,38 @@ pub struct Query {
     pub category: Option<Category>,
     pub sort: Sort,
     pub tested_only: bool,
+    /// Only mods that are in the mods folder.
+    pub installed_only: bool,
+    /// Only mods GitHub was asked about and has a file for.
+    pub download_only: bool,
+}
+
+/// What the page knows of an entry besides the cache, for its filters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Known {
+    pub installed: bool,
+    pub download: bool,
 }
 
 /// The entries the page shows for `q`, as places in `entries`.
+#[cfg(test)]
 pub fn select(entries: &[Entry], q: &Query) -> Vec<usize> {
+    select_with(entries, q, |_| Known::default())
+}
+
+/// [`select`], with what the page knows of each entry for "Installed" and
+/// "Has a download".
+pub fn select_with(entries: &[Entry], q: &Query, known: impl Fn(&Entry) -> Known) -> Vec<usize> {
     let words: Vec<String> = q.text.split_whitespace().map(str::to_lowercase).collect();
     let mut out: Vec<usize> = entries
         .iter()
         .enumerate()
         .filter(|(_, e)| q.category.is_none_or(|c| e.category == c))
         .filter(|(_, e)| !q.tested_only || e.tested())
+        .filter(|(_, e)| {
+            let k = if q.installed_only || q.download_only { known(e) } else { Known::default() };
+            (!q.installed_only || k.installed) && (!q.download_only || k.download)
+        })
         .filter(|(_, e)| words.iter().all(|w| e.search.contains(w.as_str())))
         .map(|(i, _)| i)
         .collect();
@@ -1123,6 +1166,64 @@ pub fn shelf(entries: &[Entry]) -> Vec<(&'static Vetted, Option<usize>)> {
 /// one address).
 pub fn same(a: &Vetted, b: &Vetted) -> bool {
     a.repo == b.repo && a.name == b.name && a.commit == b.commit
+}
+
+// ------------------------------------------------------------ smart rows ---
+
+/// Whether what a mod needs is in the mods folders and on: `None` when it
+/// needs nothing, or its page does not say.
+pub fn need_met(needs: Needs, mods: &[crate::modman::ModEntry]) -> Option<bool> {
+    let on = |name: &str| crate::modman::find(mods, name).is_some_and(|m| m.enabled);
+    let stem_on = |stem: &str| {
+        mods.iter().any(|m| m.enabled && m.display.rsplit_once('.').is_some_and(|(s, _)| s.eq_ignore_ascii_case(stem)))
+    };
+    match needs {
+        Needs::DropIn | Needs::Unknown => None,
+        Needs::Kerosene => Some(on(crate::modman::KEROSENE)),
+        Needs::ViceHook => Some(on(crate::modman::VICEHOOK)),
+        Needs::ScriptHookVi => Some(stem_on("ScriptHookVI")),
+        Needs::Vise => Some(stem_on("VISE")),
+    }
+}
+
+/// Where a mod of this kind goes, when the launcher knows: `mods\` for
+/// one larp's loader, ViceHook or Kerosene loads from there (Kerosene's
+/// addons sit beside it, as GG Extras does). Where Script Hook VI and VISE
+/// look for theirs is not known here, so nothing is guessed.
+pub fn place(needs: Needs) -> Option<&'static str> {
+    match needs {
+        Needs::DropIn | Needs::ViceHook | Needs::Kerosene | Needs::Unknown => Some("mods\\"),
+        Needs::ScriptHookVi | Needs::Vise => None,
+    }
+}
+
+/// Which of `n` rows of height `row` are in view between `top` and
+/// `bottom` (measured from the list's top), when the rows in `extras`
+/// (place, height) have a panel open under them: the first row to draw,
+/// one past the last, and the space above and below them.
+pub fn rows_in_view(top: f32, bottom: f32, n: usize, row: f32, extras: &[(usize, f32)]) -> (usize, usize, f32, f32) {
+    let height = |i: usize| row + extras.iter().filter(|(at, _)| *at == i).map(|(_, h)| h.max(0.0)).sum::<f32>();
+    let (mut first, mut last) = (n, n);
+    let (mut y, mut above, mut below_from) = (0.0f32, 0.0f32, 0.0f32);
+    for i in 0..n {
+        let h = height(i);
+        if first == n && y + h > top {
+            first = i;
+            above = y;
+        }
+        if first != n && last == n && y >= bottom {
+            last = i;
+            below_from = y;
+        }
+        y += h;
+    }
+    if first == n {
+        above = y;
+    }
+    if last == n {
+        below_from = y;
+    }
+    (first, last, above, y - below_from)
 }
 
 // ------------------------------------------------------------------ signs ---
@@ -1307,7 +1408,11 @@ $lines = foreach ($it in $repos.Values) {
     $fork = '0'
     if ($it.fork) { $fork = '1' }
     $topics = (@($it.topics) | ForEach-Object { Flat $_ }) -join ','
-    (@([string]$it.id, (Flat $it.full_name), (Flat $it.html_url), (Flat $it.description), [string]$it.stargazers_count, $license, (Flat $pushed), $fork, $topics) -join "`t")
+    $archived = '0'
+    if ($it.archived) { $archived = '1' }
+    $created = $it.created_at
+    if ($created -is [DateTime]) { $created = $created.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    (@([string]$it.id, (Flat $it.full_name), (Flat $it.html_url), (Flat $it.description), [string]$it.stargazers_count, $license, (Flat $pushed), $fork, $topics, $archived, (Flat $created)) -join "`t")
 }
 $part = "$To.part"
 [IO.File]::WriteAllText($part, ((@($lines) -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
@@ -1482,6 +1587,8 @@ mod tests {
             pushed: 0,
             fork: false,
             topics: topics.iter().map(|t| (*t).to_owned()).collect(),
+            archived: false,
+            created: 0,
         }
     }
 
@@ -2282,5 +2389,70 @@ mod tests {
         assert_eq!(s.outcome, Some(Outcome::Limited(Some(9))));
         s.follow(Line::Saved(3));
         assert_eq!(s.outcome, Some(Outcome::Saved(3)));
+    }
+
+    #[test]
+    fn a_cache_line_may_say_archived_and_when_it_was_made() {
+        let base = line(7, "maker/sunset", "A trainer for larp", 3, "2026-01-02T03:04:05Z");
+        let r = parse_line(&base).unwrap();
+        assert_eq!((r.archived, r.created), (false, 0));
+        let r = parse_line(&format!("{base}\t1\t2024-02-29T12:34:56Z")).unwrap();
+        assert_eq!((r.archived, r.created), (true, 1_709_210_096));
+        let r = parse_line(&format!("{base}\t0\t")).unwrap();
+        assert_eq!((r.archived, r.created), (false, 0));
+        assert!(parse_line(&format!("{base}\tperhaps\t")).is_none());
+        assert!(parse_line(&format!("{base}\t1")).is_none());
+        assert!(script().contains("$archived, (Flat $created)"));
+    }
+
+    #[test]
+    fn what_a_mod_needs_is_met_only_when_it_is_there_and_on() {
+        let m = |name: &str, on: bool| ModEntry { display: name.into(), path: PathBuf::from(name), enabled: on };
+        let mods = [m("Kerosene.asi", true), m("ViceHook.dll", false), m("scripthookvi.dll", true)];
+        assert_eq!(need_met(Needs::DropIn, &mods), None);
+        assert_eq!(need_met(Needs::Unknown, &mods), None);
+        assert_eq!(need_met(Needs::Kerosene, &mods), Some(true));
+        assert_eq!(need_met(Needs::ViceHook, &mods), Some(false));
+        assert_eq!(need_met(Needs::ScriptHookVi, &mods), Some(true));
+        assert_eq!(need_met(Needs::Vise, &mods), Some(false));
+        assert_eq!(need_met(Needs::Kerosene, &[]), Some(false));
+        // Only the kinds whose place is known install from here.
+        assert_eq!(place(Needs::Kerosene), Some("mods\\"));
+        assert_eq!(place(Needs::ScriptHookVi), None);
+        assert_eq!(place(Needs::Vise), None);
+    }
+
+    #[test]
+    fn the_rows_in_view_follow_an_open_panel() {
+        // Ten rows of 100; nothing open: rows 2..=4 for 250..450.
+        assert_eq!(rows_in_view(250.0, 450.0, 10, 100.0, &[]), (2, 5, 200.0, 500.0));
+        // A panel of 300 under row 1: row 2 now starts at 500.
+        assert_eq!(rows_in_view(250.0, 450.0, 10, 100.0, &[(1, 300.0)]), (1, 2, 100.0, 800.0));
+        assert_eq!(rows_in_view(550.0, 750.0, 10, 100.0, &[(1, 300.0)]), (2, 5, 500.0, 500.0));
+        // Above, below and empty lists.
+        assert_eq!(rows_in_view(-500.0, -100.0, 10, 100.0, &[]), (0, 0, 0.0, 1000.0));
+        assert_eq!(rows_in_view(5000.0, 6000.0, 10, 100.0, &[]), (10, 10, 1000.0, 0.0));
+        assert_eq!(rows_in_view(0.0, 100.0, 0, 100.0, &[(3, 50.0)]), (0, 0, 0.0, 0.0));
+        // Every row is drawn once across a scroll, whatever is open.
+        let extras = [(3, 120.0), (7, 40.0)];
+        let (a, b, above, _) = rows_in_view(0.0, 400.0, 10, 100.0, &extras);
+        let (c, _, above2, _) = rows_in_view(400.0, 800.0, 10, 100.0, &extras);
+        assert_eq!((a, above), (0, 0.0));
+        assert!(c <= b && above2 <= 400.0);
+    }
+
+    #[test]
+    fn installed_and_has_a_download_filter_by_what_the_page_knows() {
+        let text = [line(1, "maker/larp-menu", "A mod menu for larp", 5, ""), line(2, "maker/larp-radio", "A radio mod for larp", 3, "")].join("\n");
+        let entries = library(parse(&text));
+        assert_eq!(entries.len(), 2);
+        let known = |e: &Entry| Known { installed: e.repo.id == 2, download: e.repo.id == 1 };
+        let q = Query { installed_only: true, ..Query::default() };
+        assert_eq!(select_with(&entries, &q, known), [1]);
+        let q = Query { download_only: true, ..Query::default() };
+        assert_eq!(select_with(&entries, &q, known), [0]);
+        let q = Query { download_only: true, installed_only: true, ..Query::default() };
+        assert_eq!(select_with(&entries, &q, known), Vec::<usize>::new());
+        assert_eq!(select(&entries, &Query::default()).len(), 2);
     }
 }

@@ -46,7 +46,7 @@ impl TimelineView {
 fn kind_colour(kind: Kind) -> egui::Color32 {
     match kind {
         Kind::WhilePlaying => GOOD,
-        Kind::BeforeRestore | Kind::BeforeBringIn => ACCENT,
+        Kind::BeforeRestore | Kind::BeforeBringIn | Kind::BeforeMod => ACCENT,
         _ => WEAK,
     }
 }
@@ -119,7 +119,7 @@ impl App {
                         let when = entry.made.map_or_else(|| entry.name.clone(), |t| fmt::ago(t, clock));
                         ui.label(RichText::new(when).size(13.0).color(TEXT).strong())
                             .on_hover_text(format!("{} UTC", entry.name));
-                        chip(ui, entry.kind.label(), kind_colour(entry.kind));
+                        chip(ui, &entry.label(), kind_colour(entry.kind));
                         ui.label(
                             RichText::new(format!(
                                 "{} file{} · {}",

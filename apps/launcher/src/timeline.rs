@@ -26,8 +26,21 @@ pub struct Entry {
     /// When it was made (Unix seconds), from its name.
     pub made: Option<u64>,
     pub kind: Kind,
+    /// What it was made for, when its mark says: the mod a checkpoint was
+    /// taken before.
+    pub note: Option<String>,
     pub files: u64,
     pub bytes: u64,
+}
+
+impl Entry {
+    /// As the timeline names it: its kind, with the mod for a checkpoint.
+    pub fn label(&self) -> String {
+        match (&self.kind, &self.note) {
+            (Kind::BeforeMod, Some(name)) => format!("Before installing {name}"),
+            _ => self.kind.label().to_owned(),
+        }
+    }
 }
 
 /// Every backup of every title in `data`, newest first.
@@ -55,6 +68,7 @@ pub fn entries(data: &Path) -> Vec<Entry> {
                 title: id.clone(),
                 made: stamp_secs(&name),
                 kind: Kind::of(&dir),
+                note: saves::note_of(&dir),
                 name,
                 dir,
                 files,
