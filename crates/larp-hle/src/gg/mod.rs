@@ -19,6 +19,7 @@
 mod api;
 mod gdi;
 mod modmenu;
+mod modpage;
 mod paint;
 mod shots;
 mod tabs;
@@ -1124,6 +1125,7 @@ fn view(e: Entry, row: Option<&gg_bridge::Row>, s: &Snap) -> RowView {
         pending: false,
         live: true,
         star,
+        warn: false,
         knob: 0.0,
         fill: 0.0,
         flash,

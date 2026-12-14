@@ -3,8 +3,8 @@
 //! violet running into orange. Its pages (Player, Vehicle, Weapons, Teleport,
 //! World, Fun, Missions) hold the controls of mods that name one with the C
 //! table's `set_page` (`api`, `include/gg_engine.h`); Quick holds the rows
-//! pinned from any page, Addons the pages mods named themselves, Settings the
-//! menu's own keys and look.
+//! pinned from any page, Addons the pages mods named themselves, Mods the mod
+//! files themselves (`modpage`), Settings the menu's own keys and look.
 //!
 //! Its state, input and painting thread ("gg-mod") are its own. It shares the
 //! GG Engine's painter (`paint`, as [`Theme::Mod`]), the mod registry, and
@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use larp_gpu::overlay::{self, GgSide};
 
+use super::modpage::{self, Job, Listing};
 use super::paint::{self, Chips, Control, Model, RowView, TabView, Theme, ToastKind, ToastView};
 use super::tabs::{self, SPEEDS};
 use super::{
@@ -292,10 +293,12 @@ enum TabKind {
     Page(&'static str),
     /// The controls on pages mods named themselves.
     Addons,
+    /// The mod files in the mods folders, to turn on and off at the next start.
+    Mods,
     Settings,
 }
 
-const TABS: [Tab; 12] = [
+const TABS: [Tab; 13] = [
     Tab {
         icon: '\u{E735}',
         letter: 'Q',
@@ -374,6 +377,13 @@ const TABS: [Tab; 12] = [
         kind: TabKind::Addons,
     },
     Tab {
+        icon: '\u{E7B8}',
+        letter: 'D',
+        label: "Mods",
+        about: "The mods in your mods folder. Turn one on or off, or add one that came with this release: the change is made at the next start, when the game has closed.",
+        kind: TabKind::Mods,
+    },
+    Tab {
         icon: '\u{E713}',
         letter: 'S',
         label: "Settings",
@@ -391,6 +401,8 @@ enum Entry {
     Header(usize),
     /// A mod's control, by its id.
     Mod(usize),
+    /// A row of the Mods page.
+    Disk(modpage::Row),
 }
 
 const SETTINGS: [Entry; 14] = [
@@ -417,8 +429,13 @@ impl Entry {
             Entry::Pref(p) => format!("p:{}", p.key()),
             Entry::Act(a) => format!("a:{}", a.key()),
             Entry::Mod(c) => format!("m:{}", super::mod_key(c)?),
-            Entry::Header(_) => return None,
+            Entry::Header(_) | Entry::Disk(_) => return None,
         })
+    }
+
+    /// A heading: shown, never chosen.
+    fn heading(self) -> bool {
+        matches!(self, Entry::Header(_) | Entry::Disk(modpage::Row::Installed | modpage::Row::Ready))
     }
 
     /// The entry pinned as `id`, if it is there now.
@@ -439,12 +456,13 @@ impl Entry {
 }
 
 /// A page's rows.
-fn listed(tab: usize, favorites: &[String]) -> Vec<Entry> {
+fn listed(tab: usize, favorites: &[String], mods: &Listing) -> Vec<Entry> {
     match TABS[tab].kind {
         TabKind::Quick => favorites.iter().filter_map(|id| Entry::from_id(id)).collect(),
         TabKind::Settings => SETTINGS.to_vec(),
         TabKind::Page(name) => paged(|p| p == name, false),
         TabKind::Addons => paged(|p| !api::PAGES.contains(&p), true),
+        TabKind::Mods => modpage::rows(mods).into_iter().map(Entry::Disk).collect(),
     }
 }
 
@@ -482,7 +500,7 @@ fn paged(want: impl Fn(&str) -> bool, headings: bool) -> Vec<Entry> {
 fn skip_headers(list: &[Entry], at: usize) -> usize {
     let at = at.min(list.len().saturating_sub(1));
     (at..list.len())
-        .find(|&i| !matches!(list[i], Entry::Header(_)))
+        .find(|&i| !list[i].heading())
         .unwrap_or(at)
 }
 
@@ -520,6 +538,10 @@ struct Gm {
     armed: Option<(Act, Instant)>,
     /// The GG Engine menu is to open (its row was pressed); done outside the lock.
     want_engine: bool,
+    /// The Mods page, as the file thread last read it off the disk.
+    mods: Arc<Listing>,
+    /// What the file thread is to do, given to it outside the lock.
+    jobs: Vec<Job>,
     /// One more at every press the menu took (the painting thread reads the rows again).
     version: u64,
 }
@@ -553,6 +575,8 @@ impl Gm {
             flash: HashMap::new(),
             armed: None,
             want_engine: false,
+            mods: Arc::new(Listing::default()),
+            jobs: Vec::new(),
             version: 0,
         }
     }
@@ -635,7 +659,27 @@ impl Gm {
         if self.pref(Pref::Remember) != 0 {
             self.tab = 0;
         }
+        self.mods_shown();
         OPEN.store(true, Ordering::Relaxed);
+    }
+
+    /// The Mods page came into view: its folders are read again (once, by
+    /// the file thread; never while another page shows).
+    fn mods_shown(&mut self) {
+        if TABS[self.tab].kind == TabKind::Mods && !self.jobs.contains(&Job::Scan) {
+            self.jobs.push(Job::Scan);
+        }
+    }
+
+    /// The file thread did a job: the page as it is on the disk now, and
+    /// what to tell the player (always shown: it says when the change is made).
+    fn files_done(&mut self, mods: Arc<Listing>, said: Option<(String, ToastKind)>, now: Instant) {
+        self.mods = mods;
+        if let Some((text, kind)) = said {
+            let life = if kind == ToastKind::Warn { 5200 } else { 2600 };
+            self.toast_at(&text, kind, now, Duration::from_millis(life));
+        }
+        self.version += 1;
     }
 
     /// Closes for the other GG menu, opening. Its chord shares this one's
@@ -761,9 +805,10 @@ impl Gm {
             self.tab_moved = now;
             self.tab_dir = if next { 1.0 } else { -1.0 };
             self.armed = None;
+            self.mods_shown();
             return;
         }
-        let list = listed(self.tab, &self.favorites);
+        let list = listed(self.tab, &self.favorites, &self.mods);
         if list.is_empty() {
             return;
         }
@@ -774,7 +819,7 @@ impl Gm {
             let mut i = at;
             loop {
                 i = (i + step) % len;
-                if !matches!(list[i], Entry::Header(_)) || i == at {
+                if !list[i].heading() || i == at {
                     break;
                 }
             }
@@ -864,6 +909,15 @@ impl Gm {
                     self.notice(&format!("{label}  ·  {shown}"), ToastKind::Done, now);
                 }
             }
+            Entry::Disk(row) => {
+                // Only noted for the next start, by the file thread: its
+                // answer comes back through `files_done`.
+                if let Some(job) = modpage::job_for(row, &self.mods, left, right, confirm, reset)
+                    && !self.jobs.contains(&job)
+                {
+                    self.jobs.push(job);
+                }
+            }
             Entry::Header(_) => {}
         }
     }
@@ -917,6 +971,7 @@ impl Gm {
                 .collect(),
             from_pad: self.from_pad,
             armed: self.armed.map(|(a, _)| a),
+            mods: self.mods.clone(),
             version: self.version,
         }
     }
@@ -942,7 +997,7 @@ pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
         return false;
     }
     let now = Instant::now();
-    let (block, busy, opened, hint, engine) = {
+    let (block, busy, opened, hint, engine, jobs) = {
         let mut guard = lock();
         let g = guard.get_or_insert_with(|| Gm::new(now));
         let first = !g.read && gg_bridge::ready();
@@ -953,8 +1008,12 @@ pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
         let changed = was != (g.open, g.sel, g.tab, g.toasts.len(), g.prefs, g.favorites.len())
             || g.flash.values().any(|t| *t == now);
         let engine = std::mem::take(&mut g.want_engine);
-        (block, changed || g.open, g.open && !was_open, hint, engine)
+        let jobs = std::mem::take(&mut g.jobs);
+        (block, changed || g.open, g.open && !was_open, hint, engine, jobs)
     };
+    if !jobs.is_empty() {
+        modpage::send(jobs, files_done);
+    }
     if opened {
         super::close_for_other();
     }
@@ -968,6 +1027,15 @@ pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
         wake();
     }
     block
+}
+
+/// From the file thread, a job done: the Mods page as it is on the disk now
+/// and what to tell the player.
+fn files_done(mods: Arc<Listing>, said: Option<(String, ToastKind)>) {
+    if let Some(g) = lock().as_mut() {
+        g.files_done(mods, said, Instant::now());
+    }
+    wake();
 }
 
 /// What the painting thread reads of the menu's state at one moment.
@@ -984,6 +1052,7 @@ struct Snap {
     flash: HashMap<String, f32>,
     from_pad: bool,
     armed: Option<Act>,
+    mods: Arc<Listing>,
     version: u64,
 }
 
@@ -1022,6 +1091,7 @@ fn view(e: Entry, s: &Snap) -> RowView {
         pending: false,
         live: true,
         star,
+        warn: false,
         knob: 0.0,
         fill: 0.0,
         flash,
@@ -1055,6 +1125,7 @@ fn view(e: Entry, s: &Snap) -> RowView {
             v.control = Control::Button;
         }
         Entry::Header(m) => super::mod_header_view(m, &mut v),
+        Entry::Disk(row) => modpage::view(row, &s.mods, &mut v),
         Entry::Mod(cid) => super::mod_view(cid, &mut v),
     }
     v
@@ -1071,6 +1142,7 @@ fn empty_text(kind: TabKind) -> String {
             name.to_lowercase()
         ),
         TabKind::Addons => "Mods that name pages of their own show them here.".to_owned(),
+        TabKind::Mods => String::new(),
         TabKind::Settings => String::new(),
     }
 }
@@ -1146,7 +1218,7 @@ fn worker() {
                 && began.saturating_duration_since(*at) < Duration::from_millis(250)
         });
         if !fresh {
-            let list = listed(snap.tab, &snap.favorites);
+            let list = listed(snap.tab, &snap.favorites, &snap.mods);
             let ps = gg_bridge::rows(&["+prompts"])
                 .pop()
                 .flatten()
@@ -1162,7 +1234,14 @@ fn worker() {
         let ids: Vec<String> = list
             .iter()
             .enumerate()
-            .map(|(i, e)| e.id().unwrap_or_else(|| format!("#{i}")))
+            .map(|(i, e)| match e {
+                // A mod file's switch keeps its place by the file's name.
+                Entry::Disk(modpage::Row::Mod(m)) => match snap.mods.mods.get(*m) {
+                    Some(d) => format!("d:{}", d.file),
+                    None => format!("#{i}"),
+                },
+                _ => e.id().unwrap_or_else(|| format!("#{i}")),
+            })
             .collect();
         let sel = skip_headers(list, snap.sel);
         let shown_rows = paint::visible_rows(false) as f32;
@@ -1216,6 +1295,7 @@ fn worker() {
         let count = match tab.kind {
             TabKind::Quick => format!("{} pinned", rows.len()),
             TabKind::Settings => format!("{controls} settings"),
+            TabKind::Mods => modpage::count_text(&snap.mods),
             TabKind::Page(_) | TabKind::Addons => {
                 if controls == 1 {
                     "1 control".to_owned()
@@ -1224,7 +1304,10 @@ fn worker() {
                 }
             }
         };
-        let empty = rows.is_empty().then(|| empty_text(tab.kind));
+        let empty = rows.is_empty().then(|| match tab.kind {
+            TabKind::Mods => modpage::empty_text(&snap.mods),
+            kind => empty_text(kind),
+        });
         let fps = super::fps();
         let close = KEYS[snap.pref(Pref::Key).min(KEYS.len() - 1)].0;
         let model = Model {
@@ -1429,7 +1512,7 @@ mod tests {
         assert!(api::set_page(m2, "Teleport"));
         let tp2 = api::add_for_test(m2, "Sky");
         let teleport = TABS.iter().position(|t| t.kind == TabKind::Page("Teleport")).unwrap();
-        let list = listed(teleport, &[]);
+        let list = listed(teleport, &[], &Listing::default());
         assert!(list.contains(&Entry::Mod(tp)));
         assert!(list.contains(&Entry::Mod(tp2)));
         assert!(!list.contains(&Entry::Mod(own)));
@@ -1437,13 +1520,13 @@ mod tests {
         let at = list.iter().position(|e| *e == Entry::Mod(tp)).unwrap();
         assert!(list[..at].contains(&Entry::Header(m as usize)));
         let addons = TABS.iter().position(|t| t.kind == TabKind::Addons).unwrap();
-        let list = listed(addons, &[]);
+        let list = listed(addons, &[], &Listing::default());
         assert!(list.contains(&Entry::Mod(own)));
         assert!(list.contains(&Entry::Header(m as usize)));
         // Pinned to Quick and found again by its id.
         let id = Entry::Mod(tp).id().unwrap();
         assert_eq!(Entry::from_id(&id), Some(Entry::Mod(tp)));
-        assert_eq!(listed(0, &[id]), vec![Entry::Mod(tp)]);
+        assert_eq!(listed(0, &[id], &Listing::default()), vec![Entry::Mod(tp)]);
     }
 
     #[test]
@@ -1455,6 +1538,103 @@ mod tests {
         let list = [Entry::Header(0), Entry::Mod(1), Entry::Header(2), Entry::Mod(3)];
         assert_eq!(skip_headers(&list, 0), 1);
         assert_eq!(skip_headers(&list, 2), 3);
+    }
+
+    fn mods_tab() -> usize {
+        TABS.iter().position(|t| t.kind == TabKind::Mods).unwrap()
+    }
+
+    fn two_mods() -> Arc<Listing> {
+        let disk = |file: &str, on: bool| modpage::DiskMod {
+            file: file.into(),
+            on,
+            pending: None,
+            name: None,
+            trial: None,
+            caution: None,
+        };
+        Arc::new(Listing {
+            mods: vec![disk("A.asi", true), disk("B.asi", false)],
+            extras: vec![modpage::Extra { rel: "E.asi".into(), queued: false }],
+            read: true,
+        })
+    }
+
+    #[test]
+    fn the_mods_page_is_read_when_it_comes_into_view_and_not_otherwise() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.open_menu(now);
+        assert!(g.jobs.is_empty(), "Quick shows: the disk is left alone");
+        g.tab = mods_tab() - 1;
+        g.act(settings::NEXT_PAGE, now);
+        assert_eq!(g.tab, mods_tab());
+        assert_eq!(g.jobs, vec![Job::Scan]);
+        g.act(settings::DOWN, now);
+        g.act(settings::UP, now);
+        assert_eq!(g.jobs, vec![Job::Scan], "moving on the page reads nothing");
+        g.jobs.clear();
+        g.act(settings::NEXT_PAGE, now);
+        assert!(g.jobs.is_empty());
+        // Opened again on the page it was left on.
+        g.tab = mods_tab();
+        g.close(now, false);
+        g.open_menu(now);
+        assert_eq!(g.jobs, vec![Job::Scan]);
+    }
+
+    #[test]
+    fn a_press_on_a_mod_only_asks_the_file_thread_and_its_answer_is_shown() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.tab = mods_tab();
+        g.mods = two_mods();
+        // The heading is passed over: the first mod is chosen.
+        g.act(settings::CONFIRM, now);
+        assert_eq!(g.jobs, vec![Job::Flip { file: "A.asi".into(), on_now: true }]);
+        g.act(settings::CONFIRM, now);
+        assert_eq!(g.jobs.len(), 1, "the same press is not asked twice before it is given over");
+        g.jobs.clear();
+        // Right on a mod that is on asks for nothing; pinning a file's row is refused.
+        g.act(settings::RIGHT, now);
+        assert!(g.jobs.is_empty());
+        g.act(settings::RESET_ALL, now);
+        assert!(g.favorites.is_empty());
+        // Down twice: B, then past the heading to the extra.
+        g.act(settings::DOWN, now);
+        g.act(settings::DOWN, now);
+        g.act(settings::CONFIRM, now);
+        assert_eq!(g.jobs, vec![Job::FlipAdd { rel: "E.asi".into() }]);
+        // The answer: the page as the disk has it, and the line that says when.
+        let toasts = g.toasts.len();
+        let version = g.version;
+        let mut after = (*two_mods()).clone();
+        after.mods[0].pending = Some(false);
+        g.files_done(Arc::new(after.clone()), Some(("A.asi turns off at the next start".into(), ToastKind::Later)), now);
+        assert_eq!(*g.mods, after);
+        assert_eq!(g.toasts.len(), toasts + 1);
+        assert!(g.version > version, "the painting thread reads the rows again");
+        let snap = g.snapshot(now);
+        let v = view(Entry::Disk(modpage::Row::Mod(0)), &snap);
+        assert!(v.pending && !v.live);
+        assert_eq!(v.knob, 0.0);
+        // A failure is shown even with notices switched off.
+        g.prefs[Pref::Toasts as usize] = 1;
+        let toasts = g.toasts.len();
+        g.files_done(two_mods(), Some(("Not noted".into(), ToastKind::Warn)), now);
+        assert_eq!(g.toasts.len(), toasts + 1);
+        assert_eq!(*g.mods, *two_mods(), "and the page shows what is on the disk");
+    }
+
+    #[test]
+    fn the_mods_pages_rows_are_its_files_under_headings_that_are_never_chosen() {
+        let list = listed(mods_tab(), &[], &two_mods());
+        assert_eq!(list.len(), 5);
+        assert!(list[0].heading() && list[3].heading());
+        assert_eq!(skip_headers(&list, 0), 1);
+        assert_eq!(skip_headers(&list, 3), 4);
+        assert!(list.iter().all(|e| e.id().is_none()), "a file's row is not pinned");
+        assert!(listed(mods_tab(), &[], &Listing::default()).is_empty());
     }
 
     #[test]

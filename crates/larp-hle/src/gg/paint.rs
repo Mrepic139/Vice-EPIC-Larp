@@ -558,6 +558,8 @@ pub(super) struct RowView {
     pub live: bool,
     /// Pinned to Favorites.
     pub star: bool,
+    /// A warning sign before its name.
+    pub warn: bool,
     /// The switch's knob, 0 off to 1 on (animated).
     pub knob: f32,
     /// The slider's fill, 0 to 1 (animated).
@@ -1295,6 +1297,13 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, x0: f32, y0: 
                 a,
             );
             label_x += 17.0 * k;
+        }
+        if r.warn {
+            // A warning sign: an amber disc with a mark in it.
+            let cx = label_x + 7.0 * k;
+            px.disc(cx, mid, 7.5 * k, Ink::Solid(WARN), 0.22 * a);
+            px.text_center(g, cx, mid, "!", font(Face::Semi, 11.0, k), Ink::Solid(WARN), a);
+            label_x += 21.0 * k;
         }
         let right = lx1 - 14.0 * k + shift;
         // The control first: what it leaves is the label's.
@@ -2117,6 +2126,7 @@ mod tests {
             pending: false,
             live: true,
             star: false,
+            warn: false,
             knob: 1.0,
             fill: 0.5,
             flash: 0.0,
