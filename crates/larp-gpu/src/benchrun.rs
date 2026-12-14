@@ -22,7 +22,7 @@ fn shown() -> Option<u64> {
     if crate::slfg::live() {
         return None;
     }
-    Some(crate::overlay::perf::presents() + crate::dlssfg::proxy_generated())
+    Some(crate::overlay::perf::shown())
 }
 
 /// `FSR 2x`, or `off`.

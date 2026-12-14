@@ -168,7 +168,14 @@ pub(crate) fn presented() {
     PRESENTS.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Swap chain presents so far (the GG Engine menu's frame rate counts them).
+/// Frames put on screen since the start: [`presents`], and the frames AMD's
+/// frame generation swap chain generated and showed itself (our presents
+/// count only the title's there). What every "on screen" rate is made from.
+pub fn shown() -> u64 {
+    presents() + crate::dlssfg::proxy_generated()
+}
+
+/// Swap chain presents so far.
 pub fn presents() -> u64 {
     PRESENTS.load(Ordering::Relaxed)
 }

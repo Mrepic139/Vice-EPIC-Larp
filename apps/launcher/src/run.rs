@@ -168,7 +168,9 @@ pub fn frame_report(line: &str) -> Option<FrameReport> {
         average_fps: number("; average ")?,
         p99_ms: number(", 99th ")?,
         low1_fps: number("; 1% low ")?,
-        on_screen_fps: number(" for each: about "),
+        // Counted by larp where it can (its presents and AMD's generated
+        // frames); else its estimate, the average times the multiplier.
+        on_screen_fps: number("; measured on screen ").or_else(|| number(" for each: about ")),
         compiled: number("; pipelines compiled during the run ").map(|n| n as u64),
         card_busy: number("; card busy "),
         card_at_limit: number(" at its limit in "),
@@ -884,6 +886,10 @@ mod tests {
         assert!(frame_report(&generated).unwrap().short().ends_with(" · about 251 fps on screen"));
         // A run that compiled many pipelines says its lows are those; a few
         // (new places in a cached run) are not worth a word.
+        // The rate larp counted goes before its estimate; a line without it reads as before.
+        let counted = format!("{generated}; measured on screen 118.4 fps; pipelines compiled during the run 12");
+        assert_eq!(frame_report(&counted).unwrap().on_screen_fps, Some(118.4));
+        assert_eq!(frame_report(&generated).unwrap().on_screen_fps, Some(251.0));
         let compiling = format!("{SAMPLE}; frame generation shows 2 for each: about 251 fps on screen; pipelines compiled during the run 3412");
         let c = frame_report(&compiling).unwrap();
         assert_eq!((c.on_screen_fps, c.compiled), (Some(251.0), Some(3412)));

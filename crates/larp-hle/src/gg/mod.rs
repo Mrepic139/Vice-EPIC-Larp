@@ -1361,7 +1361,8 @@ fn key_hints(from_pad: bool, ps: bool, close: &str) -> Vec<Hint> {
     ]
 }
 
-/// The frame rate, from the swap chain's presents.
+/// The frame rate on screen: the swap chain's presents and, under AMD's
+/// frame generation swap chain, the frames it generated itself.
 struct Meter {
     last: Option<(Instant, u64)>,
     fps: Option<f32>,
@@ -1371,7 +1372,7 @@ struct Meter {
 
 impl Meter {
     fn sample(&mut self, now: Instant) {
-        let presents = overlay::perf::presents();
+        let presents = overlay::perf::shown();
         let Some((at, was)) = self.last else {
             self.last = Some((now, presents));
             return;
