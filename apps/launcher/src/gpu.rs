@@ -10,6 +10,10 @@ pub struct Card {
     pub device: u32,
     /// Memory of its own, in MB.
     pub vram_mb: u64,
+    /// The driver package's version as DXGI gives it (`a.b.c.d` in four
+    /// 16-bit parts, [`Card::driver_text`]): the number larp's pipeline
+    /// folders are named by. None when Windows does not say.
+    pub driver: Option<u64>,
 }
 
 pub const AMD: u32 = 0x1002;
@@ -42,6 +46,13 @@ impl Card {
     /// The upscaler and frame generator that suit the card.
     pub fn recommended_upscaler(&self) -> &'static str {
         if self.vendor == NVIDIA { "dlss" } else { "fsr" }
+    }
+
+    /// The driver's version as Windows shows it (`32.0.21001.9024`), as
+    /// the Shaders card names it (`crate::prep::protocol::Card`).
+    pub fn driver_text(&self) -> Option<String> {
+        let driver = self.driver?;
+        Some(crate::prep::protocol::Card { adapter: "", driver, mode: "" }.driver_text())
     }
 
     /// The AMD generation, by PCI device id (as `larp_gpu::amdgen`).
@@ -137,6 +148,7 @@ pub fn detect() -> (Option<Card>, Option<u32>) {
             vendor: AMD,
             device: 0x743f,
             vram_mb: 4_080,
+            driver: Some(PREVIEW_DRIVER),
         };
         return (Some(card), Some(60));
     }
@@ -145,9 +157,14 @@ pub fn detect() -> (Option<Card>, Option<u32>) {
         vendor: AMD,
         device: 0x7550,
         vram_mb: 16_304,
+        driver: Some(PREVIEW_DRIVER),
     };
     (Some(card), Some(165))
 }
+
+/// The preview card's driver: 32.0.21001.9024.
+#[cfg(not(windows))]
+const PREVIEW_DRIVER: u64 = 0x0020_0000_5209_2340;
 
 /// The driver of the card [`detect`] finds, as larp names its pipelines'
 /// folder by it (DXGI's `CheckInterfaceSupport`, the driver package's
@@ -155,18 +172,13 @@ pub fn detect() -> (Option<Card>, Option<u32>) {
 /// device. None when Windows does not say.
 #[cfg(windows)]
 pub fn driver() -> Option<u64> {
-    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-    use windows::core::Interface;
-    let (adapter, _) = first_adapter()?;
-    // SAFETY: DXGI accepts this IID to report the adapter's driver package
-    // version, as larp asks it (`larp_gpu::host`).
-    unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok().map(|v| v as u64)
+    first_adapter()?.1.driver
 }
 
 /// The preview's stand-in driver.
 #[cfg(not(windows))]
 pub fn driver() -> Option<u64> {
-    Some(0x0020_0000_1234_0010)
+    Some(PREVIEW_DRIVER)
 }
 
 /// The PC's own memory in GiB, rounded down as `larp.exe` counts it for its
@@ -192,32 +204,19 @@ pub fn ram_gib() -> Option<u64> {
 
 #[cfg(windows)]
 fn first_card() -> Option<Card> {
-    let (_, desc) = first_adapter()?;
-    let end = desc
-        .Description
-        .iter()
-        .position(|&c| c == 0)
-        .unwrap_or(desc.Description.len());
-    Some(Card {
-        name: String::from_utf16_lossy(&desc.Description[..end])
-            .trim()
-            .to_owned(),
-        vendor: desc.VendorId,
-        device: desc.DeviceId,
-        vram_mb: (desc.DedicatedVideoMemory >> 20) as u64,
-    })
+    first_adapter().map(|(_, card)| card)
 }
 
-/// The first high-performance hardware adapter and its description.
+/// The first high-performance hardware adapter and what the launcher shows
+/// of it: the card the game runs on, and the one the FSR pre-check asks
+/// about (`crate::fsrprobe`).
 #[cfg(windows)]
-fn first_adapter() -> Option<(
-    windows::Win32::Graphics::Dxgi::IDXGIAdapter1,
-    windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC1,
-)> {
+pub fn first_adapter() -> Option<(windows::Win32::Graphics::Dxgi::IDXGIAdapter1, Card)> {
     use windows::Win32::Graphics::Dxgi::{
         CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS,
-        DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIFactory6,
+        DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
     };
+    use windows::core::Interface;
     // SAFETY: plain DXGI queries on objects this function owns.
     unsafe {
         let factory: IDXGIFactory6 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).ok()?;
@@ -234,7 +233,24 @@ fn first_adapter() -> Option<(
             if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
                 continue;
             }
-            return Some((adapter, desc));
+            let end = desc
+                .Description
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(desc.Description.len());
+            // The driver package's version, as larp reads it for its
+            // pipeline folders (shared by the card's D3D9 to D3D12 drivers).
+            let driver = adapter.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| v as u64);
+            let card = Card {
+                name: String::from_utf16_lossy(&desc.Description[..end])
+                    .trim()
+                    .to_owned(),
+                vendor: desc.VendorId,
+                device: desc.DeviceId,
+                vram_mb: (desc.DedicatedVideoMemory >> 20) as u64,
+                driver,
+            };
+            return Some((adapter, card));
         }
         None
     }
@@ -265,6 +281,7 @@ mod tests {
             vendor,
             device,
             vram_mb,
+            driver: None,
         }
     }
 
@@ -300,5 +317,13 @@ mod tests {
         assert_eq!(amd_generation(0x7590), Some("RDNA 4"));
         assert_eq!(amd_generation(0x1638), None);
         assert_eq!(card(NVIDIA, 0x7550, 1).amd_generation(), None);
+    }
+
+    #[test]
+    fn the_driver_reads_as_windows_shows_it() {
+        let mut c = card(AMD, 0x7550, 16_304);
+        assert_eq!(c.driver_text(), None);
+        c.driver = Some(0x0020_0000_5209_2340);
+        assert_eq!(c.driver_text().as_deref(), Some("32.0.21001.9024"));
     }
 }

@@ -297,6 +297,11 @@ pub struct Settings {
     /// Lines of Autopilot's history this build cannot read (another
     /// launcher's), written back as they were.
     pub autopilot_unread: Vec<crate::autopilot::Unread>,
+    /// The FSR pre-check's answer (`crate::fsrprobe`): which FSR versions
+    /// AMD's runtime offered on the card, with the files, card and driver it
+    /// was asked for. None: not asked yet, or a kept one that cannot be
+    /// trusted (asked again).
+    pub fsr_probe: Option<crate::fsrprobe::Cached>,
     /// `key=value` lines this build does not know (a newer launcher's),
     /// written back as they were so going back a version loses nothing.
     pub unknown: Vec<String>,
@@ -369,6 +374,7 @@ impl Default for Settings {
             autopilot_clean: String::new(),
             autopilot_fixes: Vec::new(),
             autopilot_unread: Vec::new(),
+            fsr_probe: None,
             unknown: Vec::new(),
         }
     }
@@ -413,7 +419,8 @@ fn pick(choices: &[Choice], v: &str) -> Option<String> {
 
 /// Every key [`Settings::parse`] reads: any other `key=value` line is kept
 /// as it was ([`Settings::unknown`]). The text style's keys
-/// (`larp_core::uifont::KEYS`) are read too.
+/// (`larp_core::uifont::KEYS`) and the FSR pre-check's
+/// (`crate::fsrprobe::INI_KEYS`) are read too.
 const KNOWN_KEYS: &[&str] = &[
     "adaptive_triggers",
     "autopilot_apply",
@@ -499,6 +506,7 @@ impl Settings {
         let mut s = Self::default();
         let mut extra = Vec::new();
         let mut text_kept: Vec<(String, String)> = Vec::new();
+        let mut fsr_kept: Vec<(String, String)> = Vec::new();
         // The time of the last history line read, for a line after it that
         // has none of its own.
         let mut history_at = 0;
@@ -557,6 +565,7 @@ impl Settings {
                 "backup_saves" => toggle(&mut s.backup_saves),
                 "reduce_motion" => toggle(&mut s.reduce_motion),
                 k if larp_core::uifont::KEYS.contains(&k) => text_kept.push((k.to_owned(), value.to_owned())),
+                k if crate::fsrprobe::INI_KEYS.contains(&k) => fsr_kept.push((k.to_owned(), value.to_owned())),
                 "potato" => toggle(&mut s.potato),
                 "potato_backup" => s.potato_backup = value.to_owned(),
                 "discord_status" => toggle(&mut s.discord_status),
@@ -612,6 +621,9 @@ impl Settings {
         s.extra_env = extra.join("\n");
         s.text = larp_core::uifont::Choice::from_values(|key| {
             text_kept.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+        });
+        s.fsr_probe = crate::fsrprobe::Cached::from_ini(|key| {
+            fsr_kept.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
         });
         let extra = s.runs.len().saturating_sub(crate::runs::KEPT);
         s.runs.drain(..extra);
@@ -768,6 +780,12 @@ impl Settings {
                 crate::autopilot::history_lines(&self.autopilot_fixes, &self.autopilot_unread)
             {
                 let _ = writeln!(out, "autopilot_fix={line}");
+            }
+        }
+        if let Some(kept) = &self.fsr_probe {
+            out.push_str("\n[fsr]\n");
+            for (k, v) in kept.ini_lines() {
+                let _ = writeln!(out, "{k}={}", one_line(&v));
             }
         }
         if !self.unknown.is_empty() {
@@ -2053,6 +2071,7 @@ mod tests {
         full.prep_failed = "x".into();
         full.prep_away_seen = "y".into();
         full.window = "1,2,960,640".into();
+        full.fsr_probe = Some(fsr_kept());
         assert!(Settings::parse(&full.to_ini()).unknown.is_empty());
         assert!(full.unknown.is_empty());
     }
@@ -2071,6 +2090,42 @@ mod tests {
         assert!(!back.prep_when_away);
         assert_eq!(back.prep_away_seen, "drv 1 larp 2", "kept on one line");
         assert!(back.unknown.is_empty());
+    }
+
+    fn fsr_kept() -> crate::fsrprobe::Cached {
+        use crate::fsrprobe::{Answer, Cached, Key, Offered};
+        Cached {
+            key: Key { files: "0f".repeat(32), card: "AMD Radeon RX 9070 XT".into(), driver: "32.0.21001.9024".into() },
+            answer: Answer::Offered(Offered {
+                adapter: "AMD Radeon RX 9070 XT".into(),
+                upscaler: vec!["4.1.2".into(), "3.1.6".into()],
+                framegen: vec!["4.0.2".into()],
+            }),
+        }
+    }
+
+    #[test]
+    fn the_fsr_pre_checks_answer_is_kept_in_its_own_section() {
+        let s = Settings { fsr_probe: Some(fsr_kept()), ..Settings::default() };
+        let text = s.to_ini();
+        assert!(text.contains("\n[fsr]\nfsr_probe_for=1;"), "{text}");
+        assert!(text.contains("\nfsr_probe_upscaler=4.1.2,3.1.6\n"), "{text}");
+        assert_eq!(Settings::parse(&text), s);
+        // None kept: no section.
+        assert!(!Settings::default().to_ini().contains("[fsr]"));
+        // A kept answer that cannot be trusted is dropped (asked again), never kept as an unknown line.
+        let broken = text.replace("fsr_probe_for=1;", "fsr_probe_for=9;");
+        let back = Settings::parse(&broken);
+        assert_eq!(back.fsr_probe, None);
+        assert!(back.unknown.is_empty(), "{:?}", back.unknown);
+        let failed = Settings {
+            fsr_probe: Some(crate::fsrprobe::Cached {
+                answer: crate::fsrprobe::Answer::CouldNotAsk("the check crashed with code 0xC0000005".into()),
+                ..fsr_kept()
+            }),
+            ..Settings::default()
+        };
+        assert_eq!(Settings::parse(&failed.to_ini()), failed);
     }
 
     #[test]

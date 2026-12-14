@@ -20,6 +20,7 @@ mod discord;
 mod faces;
 mod fmt;
 mod fontpreview;
+mod fsrprobe;
 mod modlib;
 mod modman;
 mod gpu;
@@ -91,6 +92,13 @@ const fn stamp_of(value: Option<&'static str>) -> Option<&'static str> {
 fn main() -> eframe::Result {
     use eframe::egui;
 
+    // `ViceLarp.exe --fsr-probe <folder>`: the FSR pre-check's own process
+    // (`fsrprobe`), before the single-instance guard and any window. It
+    // prints its answer and ends.
+    #[cfg(windows)]
+    if let Some(folder) = fsrprobe::probe_folder(std::env::args_os()) {
+        std::process::exit(fsrprobe::probe_main(folder.as_deref()));
+    }
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(std::path::Path::to_path_buf))

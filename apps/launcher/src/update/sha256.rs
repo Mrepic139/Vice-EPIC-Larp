@@ -135,7 +135,6 @@ pub fn digest(data: &[u8]) -> [u8; 32] {
 }
 
 /// A digest as 64 lowercase hex digits.
-#[cfg(test)]
 pub fn hex(digest: &[u8; 32]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }

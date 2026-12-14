@@ -444,6 +444,7 @@ mod tests {
                 vendor: crate::gpu::AMD,
                 device: 0x7550,
                 vram_mb: 16_304,
+                driver: None,
             }),
             refresh_hz: Some(165),
             ram_gib: Some(31),

@@ -190,6 +190,9 @@ pub struct App {
     /// Which upscaler version answered in the latest run ("FSR 4.0.2"), read
     /// with the card's times.
     upscaler_ran: Arc<Mutex<Option<String>>>,
+    /// The FSR pre-check: which FSR versions AMD's runtime offers on the
+    /// card, asked before the game starts (`crate::fsrprobe`).
+    fsr_probe: crate::fsrprobe::Asker,
     /// "Find my saves": the Play page's notice and its search (`savebanner`).
     savefind: crate::savefind::Finder,
     /// The save timeline on the Tools page (`timeline`).
@@ -362,6 +365,7 @@ impl App {
             card_times: Arc::new(Mutex::new(None)),
             card_times_busy: Arc::new(AtomicBool::new(false)),
             upscaler_ran: Arc::new(Mutex::new(None)),
+            fsr_probe: crate::fsrprobe::Asker::default(),
             savefind: crate::savefind::Finder::default(),
             timeline: timeline::TimelineView::default(),
             hold: Default::default(),
@@ -608,10 +612,11 @@ impl App {
         self.card_times.lock().ok().and_then(|f| f.clone())
     }
 
-    /// What the ready check depends on among the settings.
+    /// What the ready check depends on among the settings, and what the FSR
+    /// pre-check knows.
     fn ready_key(&self) -> String {
         let s = &self.settings;
-        [
+        let mut key = [
             &s.game_dir,
             &s.upscaler,
             &s.frame_generator,
@@ -619,7 +624,49 @@ impl App {
             &s.extra_env,
         ]
         .map(|v| v.as_str())
-        .join("\u{1f}")
+        .join("\u{1f}");
+        key.push('\u{1f}');
+        key.push_str(&format!("{:?}", self.fsr_shown()));
+        key
+    }
+
+    /// What the FSR pre-check knows for the files, card and driver now.
+    fn fsr_shown(&self) -> crate::fsrprobe::Shown {
+        self.fsr_probe.shown(self.settings.fsr_probe.as_ref())
+    }
+
+    /// Whether FSR is of use here, so worth asking about: a Radeon, or FSR
+    /// picked.
+    fn fsr_wanted(&self) -> bool {
+        self.card.as_ref().is_some_and(|c| c.vendor == gpu::AMD)
+            || self.settings.upscaler == "fsr"
+            || self.settings.frame_generator == "fsr"
+    }
+
+    /// Every frame: the FSR pre-check's answer taken in (and kept in
+    /// launcher.ini), its probe ended while the game runs, and a look
+    /// started when one is wanted and nothing else has the card or the
+    /// files: no game, no download, no update, no move.
+    fn poll_fsr_probe(&mut self) {
+        if let Some(kept) = self.fsr_probe.take() {
+            self.settings.fsr_probe = Some(kept);
+        }
+        if self.game.phase().busy() {
+            self.fsr_probe.stop();
+            return;
+        }
+        if !self.fsr_probe.wanted()
+            || !self.fsr_wanted()
+            || self.tool.is_busy()
+            || self.updating()
+            || self.moving_percent().is_some()
+        {
+            return;
+        }
+        let Some(card) = &self.card else { return };
+        let env = self.settings.environment(&self.paths);
+        let dir = ready::upscaler_dirs(&env, &self.paths.larp_exe, &self.paths.root).0;
+        self.fsr_probe.start(dir, card, self.settings.fsr_probe.clone(), self.wake.clone());
     }
 
     /// Runs the ready check on a thread of its own when the settings it
@@ -638,15 +685,23 @@ impl App {
             return;
         }
         self.ready_at = now;
+        // The FSR files may have changed too: the pre-check looks again
+        // (their sums are read again only if they did).
+        self.fsr_probe.want();
         let (settings, layout) = (self.settings.clone(), self.paths.clone());
         let amd = self.card.as_ref().is_some_and(|c| c.vendor == gpu::AMD);
+        let rdna4 = self.card.as_ref().and_then(Card::amd_generation) == Some("RDNA 4");
+        let fsr_offered = self.fsr_shown();
         let slot = Arc::clone(&self.ready);
         let busy = Arc::clone(&self.ready_busy);
         let wake = self.wake.clone();
         let _ = std::thread::Builder::new()
             .name("ready-check".into())
             .spawn(move || {
-                let checks = ready::checks(&ready::gather(&settings, &layout, amd));
+                let mut facts = ready::gather(&settings, &layout, amd);
+                facts.fsr_offered = fsr_offered;
+                facts.rdna4 = rdna4;
+                let checks = ready::checks(&facts);
                 if let Ok(mut r) = slot.lock() {
                     *r = Some((key, checks));
                 }
@@ -921,6 +976,8 @@ impl App {
         // The PC test's run has "Where frame time goes" on, before its
         // switches are read.
         let test = self.test_before_launch();
+        // Nothing is asked of the card while the game starts and runs.
+        self.fsr_probe.stop();
         // Read now, as larp.exe takes them at its start: what the F10 menu
         // changes during the run counts for the next one.
         self.run_switches = Some(runs::switches_at_start(&self.settings, &self.paths, |k| {
@@ -1277,6 +1334,7 @@ impl eframe::App for App {
         self.poll_prep(&ctx);
         self.poll_test(&ctx);
         self.poll_updates(&ctx);
+        self.poll_fsr_probe();
         // No tool starts while an update replaces the files it uses.
         self.tool.hold(self.updating());
         self.shortcuts(&ctx);
@@ -1370,6 +1428,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // A prep or a check going is ended with the launcher.
         self.prepcard.end();
+        self.fsr_probe.stop();
         // After an update the new launcher has started and has launcher.ini:
         // this one saved before starting it.
         if self.updates.handed_over() {
