@@ -236,9 +236,9 @@ impl Pref {
             Pref::Anim => {
                 "How the menu moves: opening, the highlight gliding, switches and sliders. Off draws every change at once."
             }
-            Pref::Side => "Which edge of the screen the menu sits at, or the middle.",
-            Pref::Scale => "The menu's size on top of the output's (it always fits the screen).",
-            Pref::Opacity => "How much of the game shows through the menu's glass.",
+            Pref::Side => "Which edge of the screen the menu stands against, from top to bottom, or the middle.",
+            Pref::Scale => "The size of the menu's text and rows, and with it the panel's width (its height is the screen's).",
+            Pref::Opacity => "How much of the game shows through the menu's panel.",
             Pref::Stats => "The live frame rate and GPU load in the menu's header.",
             Pref::Hints => "The keys (or buttons) along the bottom of the menu.",
             Pref::Toasts => {
@@ -275,6 +275,8 @@ impl Pref {
             Pref::Scale => 2,
             Pref::Opacity => 1,
             Pref::Anim => 1,
+            // The right edge, as GG Mod.
+            Pref::Side => 1,
             _ => 0,
         }
     }

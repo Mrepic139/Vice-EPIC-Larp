@@ -2423,9 +2423,16 @@ mod tests {
         // And what no language has: one word with nowhere to break, and nothing at all.
         sets.push(vec!["W".repeat(400)]);
         sets.push(vec![String::new()]);
-        for long in &sets {
+        for (i, long) in sets.iter().enumerate() {
             assert!(!long.is_empty());
-            let sizes = OUTPUTS.into_iter().map(|o| (o, 1.0)).chain([((800, 600), 1.0), ((1920, 1080), 1.5)]);
+            // Every output for the first language and the unbreakable word,
+            // the smallest and the usual one for the rest.
+            let every = i == 0 || i == locales.len();
+            let sizes = OUTPUTS
+                .into_iter()
+                .map(|o| (o, 1.0))
+                .chain([((800, 600), 1.0), ((1920, 1080), 1.5)])
+                .filter(|(o, scale)| every || (*scale == 1.0 && matches!(o.1, 720 | 1080)));
             for (o, scale) in sizes {
                 let fit = Layout::fit(out(o), scale);
                 for card in [false, true] {

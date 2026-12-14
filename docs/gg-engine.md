@@ -7,12 +7,21 @@ game's files and every row drives a setting larp already has.
 It has two menus, each on its own key:
 
 - **GG Engine** (**F11**): performance, visuals, the overlay and larp's own
-  settings, plus mods' rows on its Mods tab. Its look is the original one.
-- **GG Mod** (**F9**, or **RB + D-pad Down**): the game mod menu, black glass
-  lit violet to orange, with pages that mods fill (Player, Vehicle, Weapons,
-  Teleport, World, Fun, Missions, Addons, Mods). See [GG Mod](#gg-mod-f9).
+  settings, plus mods' rows on its Mods tab.
+- **GG Mod** (**F9**, or **RB + D-pad Down**): the game mod menu, with pages
+  that mods fill (Player, Vehicle, Weapons, Teleport, World, Fun, Missions,
+  Addons, Mods). See [GG Mod](#gg-mod-f9).
 
 Opening one closes the other. The performance panel's key is **F2**.
+
+Both are a side panel in the launcher's look: a column as tall as the screen,
+against its right edge (or the left, or the middle: *Dock to*), about 28 % of
+the screen's width, so the game stays in view beside it. Near black, the
+launcher's amber as the one accent, hairlines between rows, page and section
+names in spaced capitals. From top to bottom: the menu's name with the live
+FPS and GPU load, the pages by name (the open one over a line of the
+accent), the page's name and count, the rows, the description of the chosen
+row, and the key hints.
 
 ## Opening it
 
@@ -48,7 +57,7 @@ a key to bind); F10 pressed in GG Engine closes it and opens F10.
 | **Overlay** | Performance panel size (F2), the panel at start, the corner panel (shown, corner, scale, opacity, colour, detail), the advisor, the F10 menu's style, text size and transparency. |
 | **Favorites** | Rows pinned from any tab. |
 | **Mods** | Each registered mod with its controls, then every DLL larp loaded from the mods folders. |
-| **GG settings** | Accent colour (Sunset, Violet, Ocean, Lime, Gold, Crimson, Ice), animation (Smooth, Normal, Fast, Off), dock side (left, right, middle), size, glass opacity, FPS / GPU chips, key hints, change notices, the open key, the controller chord (RB + D-pad Up, L3 + R3 or off), reopening on the last tab, the start hint; clear favorites, reset these preferences. |
+| **GG settings** | Accent colour (Sunset, the launcher's amber and the default; Violet, Ocean, Lime, Gold, Crimson, Ice), animation (Smooth, Normal, Fast, Off), dock side (right, left, middle), size, glass opacity, FPS / GPU chips, key hints, change notices, the open key, the controller chord (RB + D-pad Up, L3 + R3 or off), reopening on the last tab, the start hint; clear favorites, reset these preferences. |
 
 A row shows its state the way F10 does: greyed when the setting is not used
 as things stand (or fixed by an environment variable), a **RESTART** badge
@@ -64,13 +73,23 @@ favorites are kept as `gg_*` keys in `menu_style.ini`.
 ## How it is drawn
 
 A thread of its own ("gg-engine") eases every moving part by the time that
-passed (opening slide and fade, the highlight, the tab pill, switches,
-sliders, value glow, notices) and paints the panel on the CPU: shapes by
+passed (the panel sliding in from its edge, the rows following it, the
+highlight, the line under the open page, switches, sliders, a changed value
+ticking into place, notices; all at once with *Animation* off) and paints
+the panel on the CPU: shapes by
 signed distance, letters from GDI in Windows' own fonts (Segoe UI,
 Bahnschrift, Segoe MDL2 Assets for the icons). Only a new picture is handed
 to the overlay, which blends it over the frame at the next present; while
 nothing moves, nothing is repainted (the FPS chip updates a few times a
 second). The present never waits for the painting.
+
+Where each part sits is one layout (`paint::Layout` in
+`crates/larp-hle/src/gg/paint.rs`), worked out from the output's size and the
+*Menu size* preference: the scale follows the output's height (1 at 1080
+lines, at most 1.6), the width is 28 % of the output's between 440 and 640
+reference pixels, and the list shows as many whole rows as fit (17 at the
+default size with two lines of page names). Text that could leave its room
+is cut with an ellipsis or wrapped.
 
 ## GG Mod (F9)
 
@@ -80,9 +99,8 @@ second). The present never waits for the painting.
 | Move, change, pages, back to default, pin to Quick, close | as in GG Engine | as in GG Engine |
 | Hand over to F10 | F10 | View + Menu |
 
-GG Mod is drawn by its own thread ("gg-mod") in the same way as GG Engine,
-docked on the right by default, with a darker glass and a violet-to-orange
-glow along the bottom. Its pages:
+GG Mod is drawn by its own thread ("gg-mod") in the same way and the same
+look as GG Engine, docked on the right by default. Its pages:
 
 | Page | Rows |
 |---|---|

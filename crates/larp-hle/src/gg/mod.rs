@@ -1,5 +1,6 @@
 //! GG Engine: the in-game modding menu (F11, or RB + d-pad up on a
-//! controller). A panel of glass docked to a side of the screen, with tabs
+//! controller). A panel in the launcher's look, as tall as the screen and
+//! docked against a side of it so the game stays in view, with pages
 //! of the settings that matter while playing (each changed exactly as the
 //! F10 menu changes it: written at once, given to the game at once or at
 //! the next start), favorites, the menu's own look, and the controls of

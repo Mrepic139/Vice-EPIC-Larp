@@ -166,9 +166,9 @@ impl Pref {
         match self {
             Pref::Key => "The key that opens and closes GG Mod. The game never sees it.",
             Pref::Chord => "Holding the right bumper and pressing down on the d-pad opens and closes GG Mod on a controller.",
-            Pref::Side => "Which edge of the screen GG Mod sits at, or the middle. The GG Engine (F11) docks on its own.",
-            Pref::Scale => "GG Mod's size on top of the output's (it always fits the screen).",
-            Pref::Opacity => "How much of the game shows through GG Mod's glass.",
+            Pref::Side => "Which edge of the screen GG Mod stands against, from top to bottom, or the middle. The GG Engine (F11) docks on its own.",
+            Pref::Scale => "The size of GG Mod's text and rows, and with it the panel's width (its height is the screen's).",
+            Pref::Opacity => "How much of the game shows through GG Mod's panel.",
             Pref::Anim => "How GG Mod moves: opening, the highlight gliding, switches and sliders. Off draws every change at once.",
             Pref::Stats => "The live frame rate and GPU load in GG Mod's header.",
             Pref::Hints => "The keys (or buttons) along the bottom of GG Mod.",
