@@ -214,7 +214,7 @@ impl App {
         }
         let now = ctx.input(|i| i.time);
         let text_focused = ctx.text_edit_focused();
-        let mut undo = !text_focused && !self.qol.pal.open && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
+        let mut undo = !text_focused && !super::qol::sheet_up(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
         use glass::tokens::*;
         let screen = ctx.content_rect();
         let at = egui::pos2(screen.center().x + SIDEBAR_W / 2.0, screen.bottom() - PLAY_BAR_H - 16.0);

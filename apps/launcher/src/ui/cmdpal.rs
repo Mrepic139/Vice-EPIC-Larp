@@ -563,7 +563,10 @@ impl App {
     /// shortcut sheet, and either one when open.
     pub(super) fn cmdpal_frame(&mut self, ctx: &egui::Context) {
         expire_goto(ctx);
-        let open_palette = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K));
+        // Over another sheet (the key bindings, What's new…), the palette's
+        // keys wait for it to close.
+        let free = !super::qol::other_sheet_up(ctx);
+        let open_palette = free && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K));
         if open_palette {
             if self.qol.pal.open {
                 self.qol.pal.close();
@@ -572,7 +575,7 @@ impl App {
             }
             ctx.request_repaint();
         }
-        if !self.qol.pal.open && !ctx.text_edit_focused() {
+        if free && !self.qol.pal.open && !ctx.text_edit_focused() {
             let sheet = ctx.input_mut(|i| {
                 i.consume_key(Modifiers::NONE, Key::F1)
                     || i.consume_key(Modifiers::SHIFT, Key::Slash)

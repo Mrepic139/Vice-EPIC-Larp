@@ -928,9 +928,10 @@ mod view_tests {
     }
 }
 
-/// What an Escape no sheet took closes, the nearest first: a row's sign
-/// panel, else Glass's Undo note. (Sheets, the palette, the close question
-/// and lists close on it themselves, and take it.)
+/// What an Escape closes, the nearest first: nothing of the page's while a
+/// sheet is up (the palette, the key bindings, the close question and the
+/// rest close on it themselves), else a row's sign panel, else Glass's
+/// Undo note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EscCloses {
     SignPanel,
@@ -938,8 +939,10 @@ pub enum EscCloses {
     Nothing,
 }
 
-pub fn esc_closes(sign_panel_open: bool, undo_note: bool) -> EscCloses {
-    if sign_panel_open {
+pub fn esc_closes(sheet_up: bool, sign_panel_open: bool, undo_note: bool) -> EscCloses {
+    if sheet_up {
+        EscCloses::Nothing
+    } else if sign_panel_open {
         EscCloses::SignPanel
     } else if undo_note {
         EscCloses::UndoNote
@@ -948,14 +951,29 @@ pub fn esc_closes(sign_panel_open: bool, undo_note: bool) -> EscCloses {
     }
 }
 
+/// Whether a sheet (egui's modal kind) was up at the last frame: its keys
+/// are its own then.
+pub fn sheet_up(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.top_modal_layer()).is_some()
+}
+
+/// Whether a sheet other than the palette and the shortcut sheet was up
+/// at the last frame (the key bindings, What's new, the close question…):
+/// the palette's keys wait for it to close.
+pub fn other_sheet_up(ctx: &egui::Context) -> bool {
+    let ours = [egui::Id::unique("qol-palette"), egui::Id::unique("qol-shortcuts")];
+    ctx.memory(|m| m.top_modal_layer()).is_some_and(|l| !ours.contains(&l.id))
+}
+
 impl App {
     /// Escape, once the sheets have had it: see [`esc_closes`].
     pub(super) fn escape_frame(&mut self, ctx: &egui::Context) {
         if !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             return;
         }
-        let panel = super::guideui::close(ctx);
-        if esc_closes(panel, self.qol.undo.is_some()) == EscCloses::UndoNote {
+        let sheet = sheet_up(ctx);
+        let panel = !sheet && super::guideui::close(ctx);
+        if esc_closes(sheet, panel, self.qol.undo.is_some()) == EscCloses::UndoNote {
             self.qol.undo = None;
         }
         ctx.request_repaint();
@@ -968,9 +986,41 @@ mod esc_tests {
 
     #[test]
     fn escape_closes_the_nearest_thing_first() {
-        assert_eq!(esc_closes(true, true), EscCloses::SignPanel);
-        assert_eq!(esc_closes(false, true), EscCloses::UndoNote);
-        assert_eq!(esc_closes(false, false), EscCloses::Nothing);
+        assert_eq!(esc_closes(false, true, true), EscCloses::SignPanel);
+        assert_eq!(esc_closes(false, false, true), EscCloses::UndoNote);
+        assert_eq!(esc_closes(false, false, false), EscCloses::Nothing);
+        // A sheet up has the Escape to itself.
+        assert_eq!(esc_closes(true, true, true), EscCloses::Nothing);
+    }
+
+    #[test]
+    fn a_sheet_is_known_by_the_layer_egui_keeps_for_it() {
+        let ctx = egui::Context::default();
+        let frame = |show: &dyn Fn(&egui::Context)| {
+            ctx.run_pass(egui::RawInput::default(), |ctx| show(ctx)).textures_delta.clear();
+        };
+        frame(&|_| {});
+        assert!(!sheet_up(&ctx) && !other_sheet_up(&ctx));
+        // The palette is up: a sheet, but the palette's own.
+        frame(&|ctx| {
+            egui::Modal::new(egui::Id::unique("qol-palette")).show(ctx, |_| {});
+        });
+        frame(&|ctx| {
+            egui::Modal::new(egui::Id::unique("qol-palette")).show(ctx, |_| {});
+        });
+        assert!(sheet_up(&ctx) && !other_sheet_up(&ctx));
+        // Another sheet (the key bindings): not the palette's.
+        frame(&|ctx| {
+            egui::Modal::new(egui::Id::unique("keys-sheet")).show(ctx, |_| {});
+        });
+        frame(&|ctx| {
+            egui::Modal::new(egui::Id::unique("keys-sheet")).show(ctx, |_| {});
+        });
+        assert!(sheet_up(&ctx) && other_sheet_up(&ctx));
+        // Gone the frame after it is not drawn.
+        frame(&|_| {});
+        frame(&|_| {});
+        assert!(!sheet_up(&ctx));
     }
 }
 
