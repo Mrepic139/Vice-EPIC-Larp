@@ -405,14 +405,21 @@ fn it_builds_only_what_changed() {
         assert!(!b.build(w, now, &i, &[]));
     }
     // The game running, the window in front and the pointer on it (the
-    // play time's tick each second): nothing built, no frame asked for.
+    // play time's tick each second): nothing built, no frame asked for,
+    // and only the field drawn, its lights out (kept for its return).
     let playing = Inputs { game_running: true, ..i };
+    let lit: [bool; LAYERS] = std::array::from_fn(|k| b.shown(k).is_some());
+    assert_eq!(lit, [true, true, true, true, true, false, false]);
     for f in 20..40 {
         let now = f as f64;
         let pace = b.tick(tick(now, true, Some(pos2(f as f32 * 30.0, 300.0))), &playing);
         assert_eq!((pace, pace.next_frame()), (Pace::Still, None));
         assert!(!b.build(w, now, &playing, &[]));
+        let shown: [bool; LAYERS] = std::array::from_fn(|k| b.shown(k).is_some());
+        assert_eq!(shown, [true, false, false, false, false, false, false]);
     }
+    assert!(!b.build(w, 20.0, &i, &[]), "back as it was");
+    assert_eq!(std::array::from_fn(|k| b.shown(k).is_some()), lit);
     // The hero scrolled: only its shade.
     let field_ptr = Arc::as_ptr(&b.meshes()[1]);
     let hero = Inputs { hero: Some(Rect::from_min_size(pos2(300.0, 90.0), vec2(900.0, 320.0))), ..i };
@@ -606,8 +613,8 @@ fn inks(under: Under) -> &'static [(Color32, f32)] {
 /// For each panel, the lightest the backdrop makes it anywhere, at `clock`
 /// with the layers pulled `pull`, the blooms turned for `page`; its
 /// pin-point lights (stars and the far city's rooms, a point or two
-/// across) left out.
-fn lightest(sky: Sky, accent: Color32, clock: f32, pull: [f32; 2], page: usize) -> [[f32; 3]; 5] {
+/// across) left out; `asleep`, the field alone (the game running).
+fn lightest(sky: Sky, accent: Color32, clock: f32, pull: [f32; 2], page: usize, asleep: bool) -> [[f32; 3]; 5] {
     let (w, h) = (1280.0, 800.0);
     let win = window(w, h);
     let mut f = field(sky, accent);
@@ -621,14 +628,16 @@ fn lightest(sky: Sky, accent: Color32, clock: f32, pull: [f32; 2], page: usize) 
     let mut canvas = Canvas::new(win);
     build_base(&mut m, win, &f);
     canvas.draw(&m);
-    build_sky(&mut m, &circle, &th, &view);
-    canvas.draw(&m);
-    build_city(&mut m, &circle, &th, &view);
-    canvas.draw(&m);
-    build_floor(&mut m, &circle, &view);
-    canvas.draw(&m);
-    build_near(&mut m, &circle, &th, &view);
-    canvas.draw(&m);
+    if !asleep {
+        build_sky(&mut m, &circle, &th, &view);
+        canvas.draw(&m);
+        build_city(&mut m, &circle, &th, &view);
+        canvas.draw(&m);
+        build_floor(&mut m, &circle, &view);
+        canvas.draw(&m);
+        build_near(&mut m, &circle, &th, &view);
+        canvas.draw(&m);
+    }
     let mut out = [[0.0f32; 3]; 5];
     for (i, px) in canvas.px.iter().enumerate() {
         let p = canvas.at(i);
@@ -678,15 +687,17 @@ fn text_reads_over_every_panel_the_backdrop_shows_through() {
     let mut worst = [[f32::MAX; 3]; 5];
     let mut failed = Vec::new();
     for (i, sky) in SKIES.into_iter().enumerate() {
-        for (j, (clock, pull, page)) in MOMENTS.into_iter().enumerate() {
-            // Each accent the player may pick, in turn.
-            let light = lightest(sky, tokens::ACCENTS[(i + j) % tokens::ACCENTS.len()].0, clock, pull, page);
+        // At each moment (each accent the player may pick, in turn), and
+        // asleep while the game runs.
+        let asleep = (0.0, [0.0, 0.0], 0, true);
+        for (j, (clock, pull, page, asleep)) in MOMENTS.into_iter().map(|(c, p, g)| (c, p, g, false)).chain([asleep]).enumerate() {
+            let light = lightest(sky, tokens::ACCENTS[(i + j) % tokens::ACCENTS.len()].0, clock, pull, page, asleep);
             for (u, bg) in light.iter().enumerate() {
                 for (k, &(ink, floor)) in inks(UNDER[u]).iter().enumerate() {
                     let c = contrast(rgb3(ink), *bg);
                     worst[u][k] = worst[u][k].min(c);
                     if c < floor {
-                        failed.push(format!("{sky:?} at {clock} {:?} ink {k}: {c:.2} on {bg:?}", UNDER[u % 5]));
+                        failed.push(format!("{sky:?} at {clock} (asleep {asleep}) {:?} ink {k}: {c:.2} on {bg:?}", UNDER[u % 5]));
                     }
                 }
             }

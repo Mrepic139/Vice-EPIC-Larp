@@ -22,11 +22,13 @@
 //! not minimized, the game is not running, motion is not reduced and
 //! `moving_background` is on: 30 frames a second, 10 once the pointer and
 //! the keys have rested 20 s. Otherwise it is one still picture and asks
-//! for no frame at all; while the game runs it is built again only if the
-//! window or the page on it changes. The field is built once a size and sky; the moving layers are rebuilt
-//! in place, their buffers kept, only on a frame where something in them
-//! moved. Every point and particle sits in a fixed-size array made from
-//! one seed.
+//! for no frame at all. While the game runs it sleeps: only the field, the
+//! hero's shade and the shade under the text are drawn, its lights are
+//! neither built nor drawn, and the shade is built again only when the
+//! page's text moves. The field is built once a size and sky; the moving
+//! layers are rebuilt in place, their buffers kept, only on a frame where
+//! something in them moved. Every point and particle sits in a fixed-size
+//! array made from one seed.
 
 use std::cell::RefCell;
 use std::f32::consts::TAU;
@@ -1334,6 +1336,11 @@ pub struct Tick {
 /// The layers, back to front.
 pub const LAYERS: usize = 7;
 
+/// Which layers are the backdrop's lights (the sky, the city, the floor and
+/// the near things), put out while the game runs; the field, the hero's
+/// shade and the cover under the text stay.
+pub const LIGHT_LAYERS: [bool; LAYERS] = [false, true, true, true, true, false, false];
+
 /// The places kept for the backdrop's layers at the very start of the
 /// frame, under everything; filled once the page is drawn.
 pub struct Slots([ShapeIdx; LAYERS]);
@@ -1367,6 +1374,7 @@ pub struct Backdrop {
     page: Option<usize>,
     turn: Turn,
     pace: Pace,
+    asleep: bool,
 }
 
 impl Default for Backdrop {
@@ -1390,6 +1398,7 @@ impl Default for Backdrop {
             page: None,
             turn: Turn::default(),
             pace: Pace::Still,
+            asleep: false,
         }
     }
 }
@@ -1442,6 +1451,9 @@ impl Backdrop {
     /// round `hero` and the cover under `covers`), keeping the buffers.
     /// Gives whether anything was built.
     pub fn build(&mut self, window: Rect, now: f64, inputs: &Inputs, covers: &[Cover]) -> bool {
+        // While the game runs only the field, the hero's shade and the
+        // cover are drawn: the lights are neither built nor drawn.
+        self.asleep = inputs.game_running;
         let accent = accent();
         if self.field_for != Some((inputs.sky, accent)) {
             self.field = field(inputs.sky, accent);
@@ -1463,7 +1475,7 @@ impl Backdrop {
             pose: self.turn.at(now),
             field: self.field,
         };
-        if self.view_for != Some(view) {
+        if !self.asleep && self.view_for != Some(view) {
             let [_, sky, city, floor, near, _, _] = &mut self.meshes;
             build_sky(Arc::make_mut(sky), &self.circle, &self.things, &view);
             build_city(Arc::make_mut(city), &self.circle, &self.things, &view);
@@ -1490,6 +1502,13 @@ impl Backdrop {
     /// The meshes, back to front.
     pub fn meshes(&self) -> &[Arc<Mesh>; LAYERS] {
         &self.meshes
+    }
+
+    /// Layer `i` as it is drawn this frame: none when it is empty, or
+    /// while the game runs when it is one of the lights.
+    pub fn shown(&self, i: usize) -> Option<&Arc<Mesh>> {
+        let mesh = self.meshes.get(i)?;
+        (!mesh.is_empty() && !(self.asleep && LIGHT_LAYERS[i])).then_some(mesh)
     }
 }
 
@@ -1545,12 +1564,8 @@ pub fn paint(ctx: &egui::Context, p: &Painter, slots: &Slots, inputs: Inputs) {
             });
             b.build(tick.window, tick.now, &inputs, out)
         });
-        for (slot, mesh) in slots.0.iter().zip(b.meshes()) {
-            if mesh.is_empty() {
-                p.set(*slot, Shape::Noop);
-            } else {
-                p.set(*slot, Shape::Mesh(Arc::clone(mesh)));
-            }
+        for (i, slot) in slots.0.iter().enumerate() {
+            p.set(*slot, b.shown(i).map_or(Shape::Noop, |mesh| Shape::Mesh(Arc::clone(mesh))));
         }
         (pace, built)
     });
