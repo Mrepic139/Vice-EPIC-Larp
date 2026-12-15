@@ -4,8 +4,8 @@
 //! page. Under the pointer it tilts a degree or two toward it (its corners
 //! move, nothing is skewed) and a light follows the pointer over the glass.
 //!
-//! What is on it: the mark (an extruded tile and V, a glint each time the
-//! window gains focus, a lean toward the pointer), the pages with their
+//! What is on it: the mark (an extruded tile and V, a glint now and then
+//! while the player uses the dock, a lean toward the pointer), the pages with their
 //! group captions (a divider draws in and the caption slides in once, as the
 //! window opens), a glass pill on the page on show that slides on a spring,
 //! stretching like liquid and leaving a short light trail, the card at the
@@ -14,15 +14,18 @@
 //! switch (a liquid thumb).
 //!
 //! Each page's icon has its own short movement, played under the pointer
-//! and again, stronger, when its page is picked; the row under the pointer
-//! grows (its neighbours a little), and a click sends out a ripple and a
-//! few sparks. Everything moves only while it changes: at rest the dock
+//! and again, stronger, when its page is picked, as the icon pops out of
+//! the glass on its own sides and settles; the row under the pointer grows
+//! (its neighbours a little). The rows take Glass's light (`fx`): a
+//! spotlight following the pointer, a sheen as it comes in, a ripple from
+//! the point pressed; a page picked flashes where the pill goes and sends
+//! out sparks. Everything moves only while it changes: at rest the dock
 //! asks for no frame. With Reduce motion nothing tilts, grows or moves:
 //! changes show at once.
 //!
 //! The pure parts (the spring, the pill, magnification, tilt, the icons'
-//! poses, the sparks, the vendor colours, contrast) are plain functions,
-//! tested below; `App::dock` draws with them.
+//! poses and pop, the glint's timing, the vendor colours, contrast) are
+//! plain functions, tested below; `App::dock` draws with them.
 
 use std::sync::Arc;
 
@@ -33,6 +36,7 @@ use eframe::egui::{
 
 use super::super::{App, PAGES, Page, anim, markpaint, page_keys, tabdots, widgets as classic};
 use super::depth;
+use super::fx;
 use super::shell;
 use super::tokens::*;
 use super::touch;
@@ -83,6 +87,7 @@ fn tint_at(dy: f32) -> Color32 {
 
 /// The slab's colour (opaque) `dy` points below its top, its light
 /// included, over `behind`.
+#[cfg(test)]
 pub fn glass_at(behind: Color32, dy: f32) -> Color32 {
     let a = SLAB_ALPHA;
     let t = tint_at(dy);
@@ -92,6 +97,7 @@ pub fn glass_at(behind: Color32, dy: f32) -> Color32 {
 }
 
 /// `c` (opaque) with white at `share` over it.
+#[cfg(test)]
 pub fn lit(c: Color32, share: f32) -> Color32 {
     let s = share.clamp(0.0, 1.0);
     let ch = |v: u8| (f32::from(v) * (1.0 - s) + 255.0 * s).round() as u8;
@@ -99,6 +105,7 @@ pub fn lit(c: Color32, share: f32) -> Color32 {
 }
 
 /// WCAG contrast between two opaque colours, 1 to 21.
+#[cfg(test)]
 pub fn contrast(a: Color32, b: Color32) -> f32 {
     fn lum(c: Color32) -> f32 {
         let ch = |v: u8| {
@@ -582,6 +589,7 @@ pub enum Glyph {
 }
 
 impl Glyph {
+    #[cfg(test)]
     pub const ALL: [Glyph; 8] =
         [Glyph::Play, Glyph::Mods, Glyph::Runs, Glyph::Graphics, Glyph::Controls, Glyph::Language, Glyph::Tools, Glyph::About];
 
@@ -830,94 +838,82 @@ fn paint_glyph_with(out: &mut Vec<Shape>, g: Glyph, c: Pos2, size: f32, ink: Col
     }
 }
 
-// ---------------------------------------------------------------- sparks ---
+// ------------------------------------------------------------------- pop ---
 
-/// Sparks alive at once at most, and how many a click sends.
-pub const SPARKS: usize = 16;
-pub const BURST: usize = 10;
+/// A picked page's icon pops out of the glass: it grows by up to this
+/// share, standing out on its own sides, and settles in this long.
+pub const POP_GROW: f32 = 0.28;
+pub const POP_SECS: f32 = 0.5;
+/// The top of the pop's curve, `(1 - t)³ sin(2.5πt)`, near `t` = 0.147.
+const POP_PEAK: f32 = 0.5676;
 
+/// The icon's pop `t` (0 to 1) of the way through: how large it is drawn
+/// (1 at rest) and how far out of the glass it stands (0 to 1). It comes
+/// out quickly, dips a little under its size on the way back and is
+/// exactly at rest at both ends.
+pub fn pop(t: f32) -> (f32, f32) {
+    if !(t > 0.0 && t < 1.0) {
+        return (1.0, 0.0);
+    }
+    let f = (1.0 - t).powi(3) * (2.5 * std::f32::consts::PI * t).sin() / POP_PEAK;
+    (1.0 + POP_GROW * f, f.clamp(0.0, 1.0))
+}
+
+/// An icon `out` (0 to 1) of the way out of the glass: at 0 as
+/// [`embossed`]; further out its face comes up toward the light, it stands
+/// on its own sides (a deep `accent`) and its shadow falls further.
+#[allow(clippy::too_many_arguments)]
+fn raised(shapes: &mut Vec<Shape>, g: Glyph, c: Pos2, size: f32, ink: Color32, accent: Color32, pose: Pose, out: f32) {
+    if out <= 0.01 {
+        embossed(shapes, g, c, size, ink, accent, pose);
+        return;
+    }
+    let face = c - vec2(1.2, 2.2) * out;
+    paint_glyph_with(shapes, g, c + vec2(0.6, 1.1) + vec2(1.6, 2.8) * out, size, shadow(0.85 - 0.35 * out), accent, pose, false);
+    let side = mix(accent, BAY_NIGHT, 0.55);
+    const SIDES: usize = 4;
+    for k in (1..=SIDES).rev() {
+        let at = face + (c - face) * (k as f32 / SIDES as f32);
+        paint_glyph_with(shapes, g, at, size, side, accent, pose, false);
+    }
+    paint_glyph_with(shapes, g, face - vec2(0.5, 0.6), size, light(0.14 + 0.12 * out), accent, pose, false);
+    paint_glyph(shapes, g, face, size, ink, accent, pose);
+}
+
+// ----------------------------------------------------------------- glint ---
+
+/// The mark's glint: this soon after the pointer comes over the dock (the
+/// window having the focus), then at most this often while the player
+/// keeps using the window, and never once they have done nothing for this
+/// long, so a pointer left still on the dock soon draws nothing.
+pub const GLINT_FIRST: f64 = 0.35;
+pub const GLINT_EVERY: f64 = 6.0;
+pub const GLINT_IDLE: f64 = 5.0;
+
+/// Whether the mark glints: now, at a time to come (a frame is asked for
+/// then), or not.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Spark {
-    at: Pos2,
-    dir: Vec2,
-    reach: f32,
-    born: f64,
-    life: f32,
-    warm: bool,
+pub enum Glint {
+    Now,
+    At(f64),
+    Not,
 }
 
-impl Spark {
-    const NONE: Spark = Spark { at: Pos2::ZERO, dir: Vec2::ZERO, reach: 0.0, born: f64::NEG_INFINITY, life: 0.0, warm: false };
-
-    fn age(&self, now: f64) -> Option<f32> {
-        let a = (now - self.born) as f32;
-        (a >= 0.0 && a < self.life).then_some(a / self.life)
-    }
-}
-
-/// A fixed ring of sparks: a burst takes the oldest places.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sparks {
-    items: [Spark; SPARKS],
-    next: usize,
-    bursts: u32,
-}
-
-impl Default for Sparks {
-    fn default() -> Self {
-        Self { items: [Spark::NONE; SPARKS], next: 0, bursts: 0 }
-    }
-}
-
-/// 0 to 1 from two small numbers (a hash, so each burst looks different).
-fn scatter(a: u32, b: u32) -> f32 {
-    let mut x = a.wrapping_mul(0x9E37_79B9) ^ b.wrapping_mul(0x85EB_CA6B);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x2C1B_3C6D);
-    x ^= x >> 12;
-    (x & 0xFFFF) as f32 / 65535.0
-}
-
-impl Sparks {
-    /// Sends a burst out from `at` (none with Reduce motion).
-    pub fn burst(&mut self, at: Pos2, now: f64, strength: f32, reduced: bool) {
-        if reduced || !at.x.is_finite() || !at.y.is_finite() {
-            return;
-        }
-        self.bursts = self.bursts.wrapping_add(1);
-        let b = self.bursts;
-        for k in 0..BURST {
-            let j = scatter(b, k as u32);
-            let a = std::f32::consts::TAU * (k as f32 + 0.6 * j) / BURST as f32 + b as f32 * 0.7;
-            self.items[self.next] = Spark {
-                at,
-                dir: vec2(a.cos(), a.sin()),
-                reach: (13.0 + 9.0 * scatter(b, k as u32 + 31)) * strength.clamp(0.5, 2.0),
-                born: now,
-                life: 0.38 + 0.2 * scatter(b, k as u32 + 77),
-                warm: k % 3 == 0,
-            };
-            self.next = (self.next + 1) % SPARKS;
-        }
-    }
-
-    pub fn alive(&self, now: f64) -> usize {
-        self.items.iter().filter(|s| s.age(now).is_some()).count()
-    }
-
-    /// Their shapes now; whether any is alive.
-    fn shapes(&self, now: f64, out: &mut Vec<Shape>) -> bool {
-        let mut any = false;
-        for s in &self.items {
-            let Some(u) = s.age(now) else { continue };
-            any = true;
-            let head = s.at + s.dir * s.reach * motion::ease_out(u);
-            let tail = head - s.dir * 6.0 * (1.0 - u);
-            let ink = if s.warm { mix(SODIUM, Color32::WHITE, 0.4) } else { mix(TIDE, Color32::WHITE, 0.25) };
-            let a = (1.0 - u) * (1.0 - u);
-            out.push(Shape::line_segment([tail, head], Stroke::new(0.6 + 1.2 * (1.0 - u), fade(ink, a))));
-        }
-        any
+/// The mark's glint at `now`: the pointer came over the dock at
+/// `over_since` (none while it is elsewhere), the mark last glinted at
+/// `last` and the player last did something (moved, clicked, typed) at
+/// `active`. Never without the window's focus, nor while loops may not run
+/// (the game runs, Reduce motion), nor once the player is idle.
+pub fn glint(now: f64, focused: bool, may_loop: bool, over_since: Option<f64>, last: f64, active: f64) -> Glint {
+    let Some(since) = over_since.filter(|_| focused && may_loop) else { return Glint::Not };
+    let due = (since + GLINT_FIRST).max(last + GLINT_EVERY);
+    let idle_from = active + GLINT_IDLE;
+    if due > idle_from || now > idle_from {
+        Glint::Not
+    } else if due <= now {
+        Glint::Now
+    } else {
+        Glint::At(due)
     }
 }
 
@@ -1002,16 +998,21 @@ struct Dock {
     hovered: [bool; 8],
     /// Each row's icon movement: when it started and how strong.
     plays: [(f64, f32); 8],
-    /// Each row's light sweep: when it started.
-    sweeps: [f64; 8],
-    /// The ripple: its row, where it started (from the row's middle), when.
-    ripple: Option<(usize, Vec2, f64)>,
-    sparks: Sparks,
+    /// Each row's icon popping out of the glass: when it started.
+    pops: [f64; 8],
+    /// The ripple from a row's icon when a key picked its page: the row,
+    /// when (a click's ripple is its own, from where it was pressed).
+    ripple: Option<(usize, f64)>,
+    /// The row clicked last, and when.
+    clicked: Option<(usize, f64)>,
+    /// The row a pick's sparks fly from.
+    burst_row: Rect,
     /// The window opened (the captions come in from here).
     opened: Option<f64>,
-    /// The glint: wanted (the window gained focus), and when it started.
-    focused: bool,
-    glint_wanted: bool,
+    /// The glint: since when the pointer is over the dock, when the
+    /// player last did something, when it last started.
+    over_since: Option<f64>,
+    active_at: f64,
     glint_at: f64,
     /// The look switch's thumb (its edges), the look it goes to and when.
     thumb: Option<(Spring, Spring)>,
@@ -1035,12 +1036,13 @@ impl Default for Dock {
             picked: None,
             hovered: [false; 8],
             plays: [(f64::NEG_INFINITY, 0.0); 8],
-            sweeps: [f64::NEG_INFINITY; 8],
+            pops: [f64::NEG_INFINITY; 8],
             ripple: None,
-            sparks: Sparks::default(),
+            clicked: None,
+            burst_row: Rect::NOTHING,
             opened: None,
-            focused: false,
-            glint_wanted: false,
+            over_since: None,
+            active_at: f64::NEG_INFINITY,
             glint_at: f64::NEG_INFINITY,
             thumb: None,
             look_to: None,
@@ -1056,6 +1058,11 @@ fn key() -> Id {
     Id::unique("g-dock")
 }
 
+/// The sparks and flash of a page picked (one burst for the whole dock).
+fn burst_id() -> Id {
+    Id::unique("g-dock-pick")
+}
+
 fn glide(ctx: &egui::Context, id: Id, target: f32, secs: f32) -> f32 {
     classic::glide_with(ctx, id, target, secs, motion::spring)
 }
@@ -1064,7 +1071,7 @@ fn glide(ctx: &egui::Context, id: Id, target: f32, secs: f32) -> f32 {
 /// is now, or none when it is not under way.
 fn running(now: f64, since: f64, secs: f32) -> Option<f32> {
     let t = ((now - since) as f32) / secs;
-    (t >= 0.0 && t < 1.0).then_some(t)
+    (0.0..1.0).contains(&t).then_some(t)
 }
 
 /// The caption's entrance `delay` seconds after the window opened, over
@@ -1078,9 +1085,6 @@ pub fn reveal(since_open: f32, delay: f32, secs: f32, reduced: bool) -> f32 {
 
 /// The glint over the mark lasts this long.
 pub const GLINT_SECS: f32 = 0.9;
-/// A row's light sweep, a click's ripple.
-const SWEEP_SECS: f32 = 0.55;
-const RIPPLE_SECS: f32 = 0.5;
 /// The card turns over in this long.
 const FLIP_SECS: f32 = 0.42;
 /// The look switch's thumb springs, and the look changes once it is there.
@@ -1166,11 +1170,22 @@ impl App {
         let owned = self.welcome.owns_brand(reduced);
         let mark = Rect::from_center_size(pos2(slab.left() + 28.0, slab.top() + 30.0), vec2(32.0, 32.0));
         self.welcome.slot = Some(mark);
-        let focused = ctx.input(|i| i.focused);
-        if focused && !d.focused {
-            d.glint_wanted = !reduced;
+        // The mark glints now and then while the player uses the dock
+        // (the window has the focus), never while they leave it be.
+        d.over_since = if over { Some(d.over_since.unwrap_or(now)) } else { None };
+        let acted = ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. } | egui::Event::Key { .. } | egui::Event::MouseWheel { .. })
+            })
+        });
+        if acted {
+            d.active_at = now;
         }
-        d.focused = focused;
+        match glint(now, ctx.input(|i| i.focused), anim::ambient(&ctx), d.over_since, d.glint_at, d.active_at) {
+            Glint::Now if !owned => d.glint_at = now,
+            Glint::At(due) => ctx.request_repaint_after(std::time::Duration::from_secs_f64((due - now).max(0.0))),
+            _ => {}
+        }
         let word_font = strong(HEADLINE);
         let vice_w = p.layout_no_wrap("Vice".into(), word_font.clone(), TEXT).size().x;
         let larp_w = p.layout_no_wrap("Larp".into(), word_font.clone(), NEON).size().x;
@@ -1181,7 +1196,7 @@ impl App {
         let my = glide(&ctx, id.with("mark-y"), mark_lean.y, 0.2);
         let mark_amount = glide(&ctx, id.with("mark"), if brand_hover.hovered() && !reduced { 1.0 } else { 0.0 }, 0.25);
         if !owned {
-            busy |= self.paint_mark(&p, &mut d, mark, moved(mark.center()), vec2(mx, my) * mark_amount, now, reduced);
+            busy |= self.paint_mark(&p, &mut d, mark, moved(mark.center()), vec2(mx, my) * mark_amount, now);
         }
         let shown = if owned { 0.0 } else { 1.0 };
         let name_at = pos2(mark.right() + 11.0, mark.center().y) + moved(mark.center()) + vec2(mx, my) * mark_amount;
@@ -1248,10 +1263,15 @@ impl App {
             indicator.go(base(picked).top(), now, reduced || d.picked.is_none());
             if d.picked.is_some() && !reduced {
                 d.plays[picked] = (now, STRENGTH_PICK);
-                let icon = pos2(base(picked).left() + 20.0, base(picked).center().y + push[picked]);
-                d.sparks.burst(icon + moved(icon), now, 1.0, reduced);
-                if d.ripple.is_none_or(|r| r.0 != picked || now - r.2 > 0.05) {
-                    d.ripple = Some((picked, vec2(-base(picked).width() / 2.0 + 20.0, 0.0), now));
+                d.pops[picked] = now;
+                let row = base(picked).translate(vec2(0.0, push[picked]));
+                let icon = pos2(row.left() + 20.0, row.center().y);
+                fx::burst(&ctx, burst_id(), row, icon + moved(icon), 11.0, TIDE);
+                d.burst_row = row;
+                // A key picked it: a ripple from its icon (a click's comes
+                // from where it was pressed).
+                if !d.clicked.is_some_and(|(r, at)| r == picked && now - at < 0.5) {
+                    d.ripple = Some((picked, now));
                 }
             }
             d.picked = Some(picked);
@@ -1281,7 +1301,13 @@ impl App {
         if breathing {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
+        // A pick flashes where the pill goes: a bloom of Tide under the row
+        // and its face lit, settling to the pill's glow (as a choice, `fx`).
+        let flash = fx::flash(&ctx, burst_id());
+        let goal = pill_at(base(picked).top(), base(picked).bottom());
+        shapes.push(fx::bloom(goal, R_CONTROL, TIDE, flash));
         pill_shapes(&mut shapes, pill, glow);
+        shapes.push(fx::flare(goal, R_CONTROL, TIDE, flash));
         p.extend(std::mem::take(&mut shapes));
 
         let dots = self.tab_dots();
@@ -1300,15 +1326,15 @@ impl App {
             let selected = i == picked;
             let glyph = Glyph::of(*page);
             let t = touch::touch(ui, response, true, 0.0);
-            if response.hovered() && !d.hovered[i] && !reduced {
-                if running(now, d.plays[i].0, glyph.secs()).is_none() {
-                    d.plays[i] = (now, STRENGTH_HOVER);
-                }
-                d.sweeps[i] = now;
+            if response.hovered() && !d.hovered[i] && !reduced && running(now, d.plays[i].0, glyph.secs()).is_none() {
+                d.plays[i] = (now, STRENGTH_HOVER);
             }
             d.hovered[i] = response.hovered();
             let s = scales[i] * t.scale;
-            let mid = base(i).center() + vec2(0.0, push[i]);
+            // Under the pointer a row rises a little (the picked one stays
+            // on its pill).
+            let lift = if selected { Vec2::ZERO } else { t.lift };
+            let mid = base(i).center() + vec2(0.0, push[i]) + lift;
             let mid = mid + moved(mid);
             let grow = (scales[i] - 1.0) * 20.0;
             let plate = Rect::from_center_size(mid, vec2(row_w + 2.0 * grow, SIDEBAR_ROW_H * s));
@@ -1316,38 +1342,23 @@ impl App {
                 depth::surface_shapes(&mut shapes, plate, R_CONTROL, 0.8 * t.hover, fade(white(7), t.hover), depth::Tilt::NONE);
             }
             p.extend(std::mem::take(&mut shapes));
-            let clip = p.with_clip_rect(plate.intersect(p.clip_rect()));
-            if let Some(u) = running(now, d.sweeps[i], SWEEP_SECS) {
-                busy = true;
-                let x = plate.left() - 40.0 + (plate.width() + 80.0) * motion::ease_in_out(u);
-                let a = light(0.11 * (std::f32::consts::PI * u).sin());
-                let (y0, y1) = (plate.top(), plate.bottom());
-                let mut m = Mesh::default();
-                for (dx, c) in [(-22.0, Color32::TRANSPARENT), (0.0, a), (22.0, Color32::TRANSPARENT)] {
-                    m.colored_vertex(pos2(x + dx + 10.0, y0), c);
-                    m.colored_vertex(pos2(x + dx - 10.0, y1), c);
-                }
-                for k in 0..2u32 {
-                    let o = 2 * k;
-                    m.add_triangle(o, o + 1, o + 2);
-                    m.add_triangle(o + 1, o + 3, o + 2);
-                }
-                clip.add(Shape::mesh(m));
-            }
-            if let Some((row, from, at)) = d.ripple
+            // Glass's light on it (`fx`): a spotlight following the pointer, a
+            // sheen as the pointer comes in, a ripple from the point pressed
+            // (from its icon when a key picked its page).
+            let mut live = t.fx;
+            if let Some((row, since)) = d.ripple
                 && row == i
+                && live.ripple.is_none()
             {
-                if let Some(u) = running(now, at, RIPPLE_SECS) {
+                let age = (now - since) as f32;
+                if fx::ripple_at(age).is_some() {
                     busy = true;
-                    let c = plate.center() + from;
-                    let r = 4.0 + plate.width() * 0.8 * motion::ease_out(u);
-                    let ink = mix(TIDE, Color32::WHITE, 0.35);
-                    clip.circle_filled(c, r, fade(ink, 0.07 * (1.0 - u)));
-                    clip.circle_stroke(c, r, Stroke::new(1.0 + 5.0 * (1.0 - u), fade(ink, 0.32 * (1.0 - u) * (1.0 - u))));
+                    live.ripple = Some((vec2((20.0 + grow) / plate.width().max(1.0), 0.5), age));
                 } else {
                     d.ripple = None;
                 }
             }
+            fx::spot(&p, plate, R_CONTROL, &live, TIDE);
 
             // The icon, playing its movement.
             let pose = match running(now, d.plays[i].0, anim::secs(&ctx, glyph.secs())) {
@@ -1361,13 +1372,22 @@ impl App {
             let ink = if selected { TEXT } else { mix(TEXT_2, TEXT, t.hover) };
             let icon_ink = if selected { TIDE } else { ink };
             let icon_at = pos2(plate.left() + 20.0 + grow + nudge, plate.center().y);
+            // Picked: the icon pops out of the glass and settles.
+            let (big, out) = match running(now, d.pops[i], anim::secs(&ctx, POP_SECS)) {
+                Some(u) => {
+                    busy = true;
+                    pop(u)
+                }
+                None => (1.0, 0.0),
+            };
             if selected {
+                let lamp = 20.0 + 10.0 * out;
                 shapes.push(Shape::Rect(
-                    RectShape::filled(Rect::from_center_size(icon_at, vec2(20.0, 20.0)), corner(10.0), fade(TIDE, 0.30 * glow))
+                    RectShape::filled(Rect::from_center_size(icon_at, vec2(lamp, lamp)), corner(lamp / 2.0), fade(TIDE, 0.30 * glow + 0.3 * out))
                         .with_blur_width(14.0),
                 ));
             }
-            embossed(&mut shapes, glyph, icon_at, 17.0 * s, icon_ink, TIDE, pose);
+            raised(&mut shapes, glyph, icon_at, 17.0 * s * big, icon_ink, TIDE, pose, out);
             p.extend(std::mem::take(&mut shapes));
             let font = if selected { strong(BODY) } else { body(BODY) };
             let slide = if reduced { 0.0 } else { 4.0 * t.hover };
@@ -1418,10 +1438,7 @@ impl App {
             glass::focus_ring(ui, response, plate, R_CONTROL);
             if response.clicked() {
                 go = Some(*page);
-                if !reduced {
-                    let from = response.interact_pointer_pos().map_or(Vec2::ZERO, |q| q - plate.center());
-                    d.ripple = Some((i, from, now));
-                }
+                d.clicked = Some((i, now));
             }
             if response.has_focus() {
                 let step = ui.input(|inp| {
@@ -1435,8 +1452,8 @@ impl App {
                 }
             }
         }
-        busy |= d.sparks.shapes(now, &mut shapes);
-        p.extend(std::mem::take(&mut shapes));
+        // A pick's sparks, kept to the slab.
+        fx::sparks(&p.with_clip_rect(slab.intersect(p.clip_rect())), &ctx, burst_id(), d.burst_row);
 
         // At the foot: the look's switch, and the card over it.
         let foot = slab.bottom() - 12.0;
@@ -1467,11 +1484,11 @@ impl App {
     }
 
     /// The mark with depth: its tile in layers behind it (the sides darker),
-    /// the scene, the V standing out of it on its own sides, the glint once
-    /// the window gains focus; leaning with `lean` toward the pointer.
+    /// the scene, the V standing out of it on its own sides, the glint while
+    /// it runs ([`glint`]); leaning with `lean` toward the pointer.
     /// Whether it moves.
     #[allow(clippy::too_many_arguments)]
-    fn paint_mark(&self, p: &Painter, d: &mut Dock, mark: Rect, shift: Vec2, lean: Vec2, now: f64, reduced: bool) -> bool {
+    fn paint_mark(&self, p: &Painter, d: &mut Dock, mark: Rect, shift: Vec2, lean: Vec2, now: f64) -> bool {
         let ppp = p.ctx().pixels_per_point();
         let (scene, v) = match &d.mark {
             Some((r, s, a, b)) if *r == mark && *s == ppp => (a.clone(), b.clone()),
@@ -1523,10 +1540,6 @@ impl App {
         }
         out.push(place(&v));
         let mut moving = false;
-        if d.glint_wanted && !reduced {
-            d.glint_at = now;
-            d.glint_wanted = false;
-        }
         if let Some(u) = running(now, d.glint_at, GLINT_SECS) {
             moving = true;
             let m = markpaint::shine_mesh(mark, motion::ease_in_out(u), 1.0, ppp);
@@ -1708,9 +1721,7 @@ impl App {
 /// the top, a bright top edge and a darker foot. `glow` 1 at rest (more
 /// while it breathes).
 fn pill_shapes(out: &mut Vec<Shape>, pill: Rect, glow: f32) {
-    out.push(Shape::Rect(
-        RectShape::filled(pill.expand(3.0), corner(R_CONTROL + 3.0), fade(TIDE, 0.20 * glow)).with_blur_width(24.0),
-    ));
+    fx::halo(out, pill, R_CONTROL, TIDE, 0.4 * glow);
     depth::shadow(out, pill, R_CONTROL, &elevation(1.5), Vec2::ZERO);
     let (top, h) = (pill.top(), pill.height().max(1.0));
     out.push(Shape::mesh(rounded_fill(pill, R_CONTROL, &[top + h * 0.45], |y| {
@@ -1842,7 +1853,7 @@ mod tests {
             }
             assert!(stretched, "{from}->{to} stretches on the way");
             // A small overshoot: under 6% of the way, never more than 16 pt.
-            assert!(over <= ((to - from) as f32).abs() * 0.06 + 0.5 && over <= 16.0, "{from}->{to}: {over}");
+            assert!(over <= (to - from).abs() * 0.06 + 0.5 && over <= 16.0, "{from}->{to}: {over}");
             let end = ind.settled_at() + 0.001;
             assert_eq!(ind.at(end), (to, to + h));
             assert!(!ind.moving(end));
@@ -1938,32 +1949,55 @@ mod tests {
     }
 
     #[test]
-    fn sparks_are_bounded_and_die_out() {
-        let mut s = Sparks::default();
-        for k in 0..20 {
-            s.burst(pos2(50.0, 50.0), 1.0 + k as f64 * 0.01, 1.0, false);
-            assert!(s.alive(1.0 + k as f64 * 0.01) <= SPARKS);
+    fn a_picked_icon_pops_out_and_settles_exactly() {
+        assert_eq!(pop(0.0), (1.0, 0.0));
+        assert_eq!(pop(1.0), (1.0, 0.0));
+        assert_eq!(pop(3.0), (1.0, 0.0));
+        assert_eq!(pop(f32::NAN), (1.0, 0.0));
+        let (mut top, mut low, mut out) = (1.0f32, 1.0f32, 0.0f32);
+        for k in 1..400 {
+            let (s, o) = pop(k as f32 / 400.0);
+            assert!(s.is_finite() && (0.0..=1.0).contains(&o), "{k}: {s} {o}");
+            top = top.max(s);
+            low = low.min(s);
+            out = out.max(o);
         }
-        assert_eq!(s.items.len(), SPARKS);
-        assert!(s.alive(1.2) > 0);
-        assert_eq!(s.alive(5.0), 0);
-        let mut out = Vec::new();
-        assert!(!s.shapes(5.0, &mut out) && out.is_empty());
-        assert!(s.shapes(1.2, &mut out) && out.len() <= SPARKS);
-        const { assert!(BURST <= SPARKS) };
-        let mut none = Sparks::default();
-        none.burst(pos2(1.0, 1.0), 1.0, 1.0, true);
-        none.burst(pos2(f32::NAN, 1.0), 1.0, 1.0, false);
-        assert_eq!(none.alive(1.0), 0);
+        assert!((1.26..=1.29).contains(&top), "{top}");
+        assert!(low < 1.0 && low > 0.95, "a small dip: {low}");
+        assert!(out > 0.99);
+        // Out early (a pop), back in later, nearly at rest just before the end.
+        assert!(pop(0.15).0 > 1.25 && pop(0.15).1 > 0.95);
+        assert_eq!(pop(0.6).1, 0.0);
+        assert!((pop(0.98).0 - 1.0).abs() < 0.01);
+        assert!((0.3..=0.6).contains(&POP_SECS));
+    }
+
+    #[test]
+    fn the_mark_glints_only_while_the_player_uses_the_dock() {
+        let never = f64::NEG_INFINITY;
+        // The pointer came over the dock at 10 s, moving: a glint soon after.
+        assert_eq!(glint(10.0, true, true, Some(10.0), never, 10.0), Glint::At(10.0 + GLINT_FIRST));
+        assert_eq!(glint(10.5, true, true, Some(10.0), never, 10.4), Glint::Now);
+        // Not again for a while, and only if the player is still at it.
+        assert_eq!(glint(11.0, true, true, Some(10.0), 10.5, 11.0), Glint::Not);
+        assert_eq!(glint(12.0, true, true, Some(10.0), 10.5, 12.0), Glint::At(10.5 + GLINT_EVERY));
+        assert_eq!(glint(16.5, true, true, Some(10.0), 10.5, 16.4), Glint::Now);
+        // Idle (nothing done for a while): never, the pointer on the dock or not.
+        assert_eq!(glint(30.0, true, true, Some(10.0), 16.5, 20.0), Glint::Not);
+        assert_eq!(glint(10.5, true, true, Some(10.0), never, never), Glint::Not);
+        // Nor off the dock, without the window's focus, or while loops may
+        // not run (the game runs, Reduce motion).
+        assert_eq!(glint(10.5, true, true, None, never, 10.4), Glint::Not);
+        assert_eq!(glint(10.5, false, true, Some(10.0), never, 10.4), Glint::Not);
+        assert_eq!(glint(10.5, true, false, Some(10.0), never, 10.4), Glint::Not);
+        // A still pointer gets one more glint at most, then the dock is quiet.
+        const { assert!(GLINT_IDLE < GLINT_EVERY) };
     }
 
     #[test]
     fn reduce_motion_turns_the_movement_off() {
         assert_eq!(magnification(2, Some(2), true), 1.0);
         assert_eq!(tilt_angles(vec2(1.0, -1.0), 1.0, true), Vec2::ZERO);
-        let mut s = Sparks::default();
-        s.burst(pos2(0.0, 0.0), 0.0, 2.0, true);
-        assert_eq!(s.alive(0.0), 0);
         let mut ind = Indicator::new(0.0, 36.0);
         ind.go(300.0, 0.0, true);
         assert!(!ind.moving(0.0) && ind.at(0.0) == (300.0, 336.0));
@@ -2084,7 +2118,7 @@ mod tests {
             }
         }
         // The glass lets something through, but only a little.
-        assert!(SLAB_ALPHA < 1.0 && SLAB_ALPHA >= 0.85);
+        const { assert!(SLAB_ALPHA < 1.0 && SLAB_ALPHA >= 0.85) };
         assert_ne!(glass_at(Color32::WHITE, 400.0), glass_at(Color32::BLACK, 400.0));
         assert!((contrast(Color32::WHITE, Color32::BLACK) - 21.0).abs() < 0.01);
         // Lit from the top: lighter there than lower down.

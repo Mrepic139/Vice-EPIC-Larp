@@ -133,10 +133,10 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 116 | Dock pill: its glow breathes twice once it lands, then is still | pill lands | 2 x 1.7 s (30 frames a second) |
 | 117 | Dock row: grows to 1.08, its neighbours to 1.03 | hover | 200 ms (spring) |
 | 118 | Dock rows: part round the grown row | hover | 200 ms (spring) |
-| 119 | Dock row: a band of light sweeps across it | pointer enters the row | 550 ms |
+| 119 | Dock row: Glass's sheen (row 92) crosses it once, and its spotlight (row 91) follows the pointer along it | pointer enters the row, pointer moves | 550 ms, HOVER |
 | 120 | Dock row: its key chip (Ctrl and its number) fades and slides in at its right | hover, keyboard focus | HOVER |
-| 121 | Dock row: a ring ripples out from the click (from the icon for a key) | click, page change by key | 500 ms |
-| 122 | Dock row: a burst of 10 sparks round the icon | page change | 0.38 to 0.58 s |
+| 121 | Dock row: Glass's ripple (row 93) goes out from the point pressed, kept to the row's shape (from the icon when a key picks the page) | press, page change by key | 620 ms |
+| 122 | Dock: 12 to 16 sparks with light trails fly out from the picked page's icon (Glass's sparks, row 97), kept to the dock | page change | 600 ms |
 | 123 | Play icon: a light crosses the triangle and a ring pulses out | hover; stronger on pick | 560 ms |
 | 124 | Mods icon: the plus turns a quarter, past it a little and back | hover; stronger on pick | 420 ms |
 | 125 | Runs icon: the needle sweeps back, forward past rest, and settles | hover; stronger on pick | 520 ms |
@@ -146,17 +146,19 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 129 | Tools icon: the sliders slide out and back | hover; stronger on pick | 500 ms |
 | 130 | About icon: the i bounces twice, lower the second time | hover; stronger on pick | 520 ms |
 | 131 | Mark: leans toward the pointer and its sides shift the other way | hover on the mark or the name | 200 ms (spring) |
-| 132 | Mark: a glint sweeps across it | the window gains focus (once each time) | 900 ms |
+| 132 | Mark: a glint sweeps across it | the pointer comes over the dock, then every 6 s at most while the player keeps using the window (never with the window in the background, while the game runs, or once the player has done nothing for 5 s) | 900 ms |
 | 133 | Dock captions: the divider draws in from the left, caption after caption | the window opens (once) | 500 ms, 120 ms apart |
 | 134 | Dock captions: the caption fades in and slides 8 px into place | the window opens (once) | 380 ms, 120 ms apart |
-| 135 | Card at the dock's foot: turns over to the driver and the refresh rate | hover | 420 ms |
+| 135 | Card at the dock's foot: turns over to the driver and the refresh rate; its rim lights with a touch of Tide | hover | 420 ms |
 | 136 | Look switch: the thumb slides, stretching and squashing; the look changes once it is there | click | spring; the look changes at 300 ms |
 | 137 | Look switch: the thumb reaches 6 px toward the other side | hover | HOVER |
 | 138 | Look switch: the thumb slides over from Classic | back in Glass from Classic | spring |
 | 139 | Mods count in the dock: pops in from small, a little past its size | the count comes or changes | 380 ms |
 | 140 | Dot on Runs (a run not seen yet): pops in | a run ends | 380 ms |
+| 141 | Dock: the picked page's icon pops out of the glass (grows to 1.28, its face rising on its own sides as its shadow falls further) and settles with a small dip | page change (click, Ctrl and a number, arrows) | 500 ms |
+| 142 | Dock: the row the pill goes to flashes, a bloom of Tide spreading under it, settling to the pill's glow (as a choice, row 108) | page change | 450 ms |
 
-**Count: 140** distinct animations drawn by Glass.
+**Count: 142** distinct animations drawn by Glass.
 
 Rows 91 to 109 are the light and motion over the controls (`glass/fx.rs`).
 With Reduce motion there is no ripple, sparks, flash, sheen, squash, lift
@@ -164,9 +166,10 @@ or spring back and every change lands at once; the light (the top light,
 the rim, the spotlight under the pointer, the glow round what is on)
 stays, still.
 
-The dock (rows 110 to 140, `glass/dock.rs`): with Reduce motion nothing
-tilts, grows, sparks, ripples, trails, glints or plays; the pill, the
-card and the look switch change at once. Each asks for frames only while
+The dock (rows 110 to 142, `glass/dock.rs`; its rows' light, ripple,
+sparks and flash are Glass's own, `glass/fx.rs`): with Reduce motion
+nothing tilts, grows, pops, sparks, flashes, ripples, trails, glints or
+plays; the pill, the card and the look switch change at once. Each asks for frames only while
 it moves: once the pointer rests (or leaves) and they end, the dock draws
 nothing.
 
