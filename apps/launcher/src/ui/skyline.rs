@@ -15,8 +15,9 @@ use std::sync::Arc;
 use eframe::egui::{self, Color32, Mesh, Painter, Pos2, Rect, Vec2, pos2, vec2};
 use crate::skyline_scene::{self as scene, FAR, FRONT, Hue, LAYERS, MID, NEAR, Roof, SKY, Scene};
 
-/// The hero's corner radius.
+/// The hero's corner radius, and its height on the Play page.
 pub const RADIUS: f32 = 22.0;
+pub const HEIGHT: f32 = 320.0;
 
 // The Glass palette (the design brief's tokens), kept here until the
 // theme carries them.
@@ -254,16 +255,41 @@ fn quadratic(a: Pos2, b: Pos2, c: Pos2, t: f32) -> Pos2 {
 
 // ------------------------------------------------------------ geometry ---
 
+/// How a group's brightness moves with the clock.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Wave {
+    Steady,
+    /// A reflection on the water.
+    Shimmer(f32),
+    /// A star.
+    Twinkle(f32),
+    /// A mast's warning light.
+    Blink(f32),
+    /// A room going dark now and then.
+    Toggle(f32),
+}
+
+impl Wave {
+    fn at(self, t: f32) -> f32 {
+        match self {
+            Wave::Steady => 1.0,
+            Wave::Shimmer(p) => scene::shimmer(p, t),
+            Wave::Twinkle(p) => scene::twinkle(p, t),
+            Wave::Blink(p) => scene::blink(p, t),
+            Wave::Toggle(p) => scene::toggle(p, t),
+        }
+    }
+}
+
 /// A run of a layer's vertices that dims together: a window coming on in
-/// the welcome, a reflection shimmering.
+/// the welcome, a reflection shimmering, a star, a beacon.
 #[derive(Debug, Clone, Copy)]
 struct Group {
     first: u32,
     count: u32,
     /// The window's place in the welcome's ripple (none: always on).
     order: Option<f32>,
-    /// A reflection's shimmer (none: steady).
-    phase: Option<f32>,
+    wave: Wave,
 }
 
 struct Layer {
@@ -278,6 +304,8 @@ pub struct Geometry {
     h: f32,
     horizon: f32,
     promenade: f32,
+    road: (f32, f32),
+    cars: Vec<scene::Car>,
     layers: [Layer; LAYERS],
 }
 
@@ -293,11 +321,11 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
         let layer = &mut layers[SKY];
         let mut pen = Pen { mesh: &mut layer.base, feather };
         for s in &scene.stars {
-            pen.rect(
-                Rect::from_center_size(pos2(s.x, s.y), vec2(s.size, s.size)),
-                additive(Color32::from_rgb(0xE8, 0xE4, 0xFF), s.level),
-                additive(Color32::from_rgb(0xE8, 0xE4, 0xFF), s.level),
-            );
+            let first = pen.mesh.vertices.len() as u32;
+            let c = additive(Color32::from_rgb(0xE8, 0xE4, 0xFF), s.level);
+            pen.rect(Rect::from_center_size(pos2(s.x, s.y), vec2(s.size, s.size)), c, c);
+            let count = pen.mesh.vertices.len() as u32 - first;
+            layer.groups.push(Group { first, count, order: None, wave: Wave::Twinkle(s.phase) });
         }
         let (sx, sy, sr) = scene.sun;
         let at_sun = sx / w;
@@ -412,7 +440,13 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
                 first,
                 count: pen.mesh.vertices.len() as u32 - first,
                 order: Some(light.order),
-                phase: None,
+                wave: if light.hue == Hue::Beacon {
+                    Wave::Blink(light.phase)
+                } else if light.toggles {
+                    Wave::Toggle(light.phase)
+                } else {
+                    Wave::Steady
+                },
             });
         }
         // Haze where the towers meet the water: the far city sinks into it.
@@ -440,6 +474,18 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
             }
         }
         if l == MID {
+            // The shore road: a dark embankment along the water, its
+            // lamps, and (drawn with the clock) its traffic.
+            pen.rect(
+                Rect::from_min_max(pos2(-reach, scene.road.0 - 2.5), pos2(w + reach, horizon + 1.0)),
+                rgb(TOWER[NEAR].0),
+                rgb(TOWER[NEAR].1),
+            );
+            let mut x = -reach;
+            while x < w + reach {
+                pen.glow(pos2(x, scene.road.0 - 3.5), vec2(2.6, 1.8), additive(SODIUM, 0.55));
+                x += (w * 0.018).max(9.0);
+            }
             // The waterfront's lights along the shore.
             pen.streak(horizon - 0.5, -reach, w + reach, 3.0, additive(SODIUM, 0.55), &|t| 0.5 + 0.5 * (t * 37.0).sin().abs());
             for g in scene.glints.iter().filter(|g| g.layer == MID) {
@@ -471,7 +517,7 @@ fn glint((pen, groups): (&mut Pen, &mut Vec<Group>), g: &scene::Glint) {
     let first = pen.mesh.vertices.len() as u32;
     let c = additive(hue_colour(g.hue), g.level);
     pen.streak(g.y, g.x - g.half_w, g.x + g.half_w, g.thick * 2.0, c, &|t| (std::f32::consts::PI * t).sin());
-    groups.push(Group { first, count: pen.mesh.vertices.len() as u32 - first, order: None, phase: Some(g.phase) });
+    groups.push(Group { first, count: pen.mesh.vertices.len() as u32 - first, order: None, wave: Wave::Shimmer(g.phase) });
 }
 
 fn bridge(pen: &mut Pen, scene: &Scene, colour: Color32) {
@@ -569,6 +615,8 @@ impl Geometry {
             h,
             horizon: s.horizon,
             promenade: s.promenade,
+            road: s.road,
+            cars: s.cars.clone(),
             layers: build(&s, ppp),
         }
     }
@@ -594,8 +642,9 @@ pub struct Camera {
     pub pull: [f32; 2],
     /// The welcome's lights: 0 none on, 1 all on.
     pub lights: f32,
-    /// The water's clock.
-    pub water: f32,
+    /// The clock of what lives in the scene: reflections, stars, beacons,
+    /// rooms, cars, ripples. It moves only while the scene does.
+    pub clock: f32,
     pub opacity: f32,
 }
 
@@ -625,9 +674,14 @@ pub struct Live {
     meshes: Vec<Arc<Mesh>>,
     places: Vec<Option<Place>>,
     lights: f32,
-    water: f32,
+    clock: f32,
     backdrop: Arc<Mesh>,
     backdrop_for: Option<(Rect, f32, Place)>,
+    /// The ripples on the water and the cars on the shore road, made again
+    /// only when the clock or their layer moves.
+    ripples: Arc<Mesh>,
+    cars: Arc<Mesh>,
+    traffic_for: Option<(f32, Place, Place)>,
 }
 
 impl Live {
@@ -636,8 +690,9 @@ impl Live {
         self.meshes = g.layers.iter().map(|l| Arc::new(l.base.clone())).collect();
         self.places = vec![None; LAYERS];
         self.lights = 1.0;
-        self.water = 0.0;
+        self.clock = 0.0;
         self.backdrop_for = None;
+        self.traffic_for = None;
     }
 }
 
@@ -713,6 +768,41 @@ fn backdrop(mesh: &mut Mesh, g: &Geometry, frame: Rect, radius: f32, place: Plac
     }
 }
 
+/// The ripple bands drifting on the water and the cars' light streaks on
+/// the shore road, on the screen, at the clock's moment.
+fn moving_parts(ripples: &mut Mesh, cars: &mut Mesh, g: &Geometry, (clock, sky, mid): (f32, Place, Place), feather: f32) {
+    ripples.clear();
+    cars.clear();
+    let reach = scene::SHIFT[0] + 12.0;
+    let at = |p: Place, x: f32, y: f32| pos2(x * p.s + p.d.x, y * p.s + p.d.y);
+    let mut pen = Pen { mesh: ripples, feather };
+    const BANDS: usize = 7;
+    for k in 0..BANDS {
+        let r = scene::ripple(k, BANDS, clock);
+        let y = g.horizon + 3.0 + r * (g.promenade - g.horizon - 6.0);
+        let (a, b) = (at(sky, -reach, y), at(sky, g.w + reach, y));
+        // Faint where they start at the water line and as they reach us.
+        let k = (r * 6.0).min(1.0) * (1.0 - r).powf(0.5);
+        let c = additive(Color32::from_rgb(0x8A, 0x5C, 0xD8), 0.09 * k);
+        pen.streak(a.y, a.x, b.x, (1.5 + 7.0 * r) * sky.s, c, &|t| 0.4 + 0.6 * (std::f32::consts::PI * t).sin());
+    }
+    let mut pen = Pen { mesh: cars, feather };
+    let span = g.w + 2.0 * reach;
+    for car in &g.cars {
+        let x = -reach + scene::car_at(car, clock) * span;
+        let (y, c) = if car.lane == 0 {
+            (g.road.0, additive(Color32::from_rgb(0xFF, 0x46, 0x36), 0.85))
+        } else {
+            (g.road.1, additive(Color32::from_rgb(0xFF, 0xE2, 0xA8), 0.95))
+        };
+        // The streak trails behind the car.
+        let (from, to) = if car.lane == 0 { (x - car.length, x) } else { (x, x + car.length) };
+        let (a, b) = (at(mid, from, y), at(mid, to, y));
+        let lead = car.lane == 0;
+        pen.streak(a.y, a.x, b.x, 2.4 * mid.s, c, &move |t| if lead { t } else { 1.0 - t });
+    }
+}
+
 /// Draws the scene `g` as `cam` sees it, keeping what it moved in `live`.
 fn paint(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
     if live.key != g.key || live.meshes.len() != LAYERS {
@@ -739,11 +829,16 @@ fn paint(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
         pos2(cam.frame.left(), cam.frame.top() + r),
         pos2(cam.frame.right(), cam.frame.bottom() - r),
     ));
-    let (lights_changed, water_changed) = (live.lights != cam.lights, live.water != cam.water);
+    let (lights_changed, clock_changed) = (live.lights != cam.lights, live.clock != cam.clock);
+    let traffic = (cam.clock, sky, cam.place(g, MID));
+    if live.traffic_for != Some(traffic) {
+        moving_parts(Arc::make_mut(&mut live.ripples), Arc::make_mut(&mut live.cars), g, traffic, feather);
+        live.traffic_for = Some(traffic);
+    }
     for (i, layer) in g.layers.iter().enumerate() {
         let place = cam.place(g, i);
         let moved = live.places[i] != Some(place);
-        let recolour = |gr: &Group| (lights_changed && gr.order.is_some()) || (water_changed && gr.phase.is_some());
+        let recolour = |gr: &Group| (lights_changed && gr.order.is_some()) || (clock_changed && gr.wave != Wave::Steady);
         if moved || layer.groups.iter().any(recolour) {
             let mesh = Arc::make_mut(&mut live.meshes[i]);
             if moved {
@@ -754,7 +849,7 @@ fn paint(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
             }
             for gr in layer.groups.iter().filter(|gr| recolour(gr)) {
                 let k = gr.order.map_or(1.0, |o| scene::window_on(cam.lights, o))
-                    * gr.phase.map_or(1.0, |ph| scene::shimmer(ph, cam.water));
+                    * gr.wave.at(cam.clock);
                 let range = gr.first as usize..(gr.first + gr.count) as usize;
                 for (v, b) in mesh.vertices[range.clone()].iter_mut().zip(&layer.base.vertices[range]) {
                     v.color = b.color.gamma_multiply(k);
@@ -762,9 +857,14 @@ fn paint(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
             }
         }
         inner.add(egui::Shape::Mesh(Arc::clone(&live.meshes[i])));
+        if i == SKY {
+            inner.add(egui::Shape::Mesh(Arc::clone(&live.ripples)));
+        } else if i == MID {
+            inner.add(egui::Shape::Mesh(Arc::clone(&live.cars)));
+        }
     }
     live.lights = cam.lights;
-    live.water = cam.water;
+    live.clock = cam.clock;
 }
 
 // ---------------------------------------------------------------- state ---
@@ -781,7 +881,9 @@ pub struct SkylineState {
     pull: [f32; 2],
     target: [f32; 2],
     last_pointer: Option<Pos2>,
-    water: f32,
+    clock: f32,
+    /// When the last ambient frame was drawn (the clock steps by real time).
+    ambient_at: f64,
     appeared: f64,
     last_pass: Option<u64>,
     /// The hero's place, and the pass it was drawn in.
@@ -818,8 +920,8 @@ impl SkylineState {
         self.pull
     }
 
-    pub(super) fn water(&self) -> f32 {
-        self.water
+    pub(super) fn clock(&self) -> f32 {
+        self.clock
     }
 
     pub(super) fn draw(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
@@ -832,9 +934,15 @@ impl SkylineState {
     }
 }
 
+/// How often the scene's own slow life (stars, beacons, cars, ripples) is
+/// drawn while the pointer rests on it: 30 frames a second at most.
+const AMBIENT_FRAME: f32 = 1.0 / 30.0;
+
 /// The living skyline in `rect`: the Play page's hero. Moves with the
-/// pointer (eased, deeper layers less), drifts for two seconds after its
-/// page appears, and is still otherwise; with motion reduced, always still.
+/// pointer (eased, deeper layers less) and drifts for two seconds after its
+/// page appears. While the pointer rests on it, in a focused window, its
+/// slow life goes on at 30 frames a second; otherwise it is still and asks
+/// for no frame. With motion reduced it is always still.
 pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_motion: bool) {
     #[cfg(feature = "preview")]
     let started = std::time::Instant::now();
@@ -851,9 +959,8 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     if !ui.is_visible() || !ui.is_rect_visible(rect) {
         return;
     }
-    let dt = ctx.input(|i| i.stable_dt).min(1.0 / 20.0);
+    let (dt, pointer, focused) = ctx.input(|i| (i.stable_dt.min(1.0 / 20.0), i.pointer.latest_pos(), i.focused));
     // The pull follows the pointer only while it moves over the window.
-    let pointer = ctx.input(|i| i.pointer.latest_pos());
     if !reduce_motion
         && let Some(at) = pointer
         && state.last_pointer.is_some_and(|before| before != at)
@@ -871,10 +978,20 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     let since = (now - state.appeared) as f32;
     let drift = if reduce_motion || state.no_drift { 0.0 } else { scene::drift(since) };
     let moving = state.pull != before || state.pull != state.target || drift > 0.0;
+    // The slow life: only under a resting pointer, in a focused window,
+    // and when loops may run at all (not while the game runs).
+    let alive = !reduce_motion
+        && focused
+        && super::anim::ambient(&ctx)
+        && pointer.is_some_and(|p| rect.contains(p));
     if moving {
-        state.water += dt;
+        state.clock += dt;
         ctx.request_repaint();
+    } else if alive {
+        state.clock += (now - state.ambient_at).clamp(0.0, 0.1) as f32;
+        ctx.request_repaint_after(std::time::Duration::from_secs_f32(AMBIENT_FRAME));
     }
+    state.ambient_at = now;
     let cam = Camera {
         frame: rect,
         radius: RADIUS,
@@ -882,7 +999,7 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
         dolly: 1.0,
         pull: [state.pull[0] + drift, state.pull[1]],
         lights: 1.0,
-        water: state.water,
+        clock: state.clock,
         opacity: 1.0,
     };
     paint(ui.painter(), &g, &mut state.hero, &cam);
@@ -891,9 +1008,33 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
         let took = started.elapsed().as_micros() as u64;
         DRAW_MICROS.store(took, std::sync::atomic::Ordering::Relaxed);
         if std::env::var_os("LARPCITY_PREVIEW_FRAMES").is_some() {
-            eprintln!("skyline {:.3} ms{}", took as f64 / 1000.0, if moving { " moving" } else { "" });
+            let what = if moving { " moving" } else if alive { " ambient" } else { "" };
+            eprintln!("skyline {:.3} ms{what}", took as f64 / 1000.0);
         }
     }
+}
+
+/// The words over the hero, at its foot on the left: what the game's state
+/// is (22 points, semibold) and one line of detail under it (13), on a
+/// soft shade so they read over the city. `alpha` fades them.
+pub fn caption(p: &Painter, rect: Rect, title: &str, detail: &str, alpha: f32) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let inner = p.with_clip_rect(Rect::from_min_max(pos2(rect.left(), rect.top() + RADIUS), pos2(rect.right(), rect.bottom() - RADIUS)));
+    // The shade: from clear to the promenade's dark, over the lower part.
+    let shade = Rect::from_min_max(pos2(rect.left(), rect.bottom() - rect.height() * 0.42), rect.right_bottom());
+    let mut m = Mesh::default();
+    let mut pen = Pen { mesh: &mut m, feather: 0.0 };
+    let dark = |a: f32| Color32::from_rgba_premultiplied(0x06, 0x04, 0x0C, (a * 255.0) as u8);
+    pen.rect(shade, Color32::TRANSPARENT, dark(0.62 * alpha));
+    inner.add(egui::Shape::mesh(m));
+    let left = rect.left() + 28.0;
+    let foot = rect.bottom() - 22.0;
+    let text = Color32::from_rgb(0xF4, 0xF2, 0xFA).gamma_multiply(alpha);
+    let soft = Color32::from_rgb(0xAB, 0xA5, 0xC2).gamma_multiply(alpha);
+    let detail_rect = p.text(pos2(left, foot), egui::Align2::LEFT_BOTTOM, detail, super::theme::regular(13.0), soft);
+    p.text(pos2(left, detail_rect.top() - 4.0), egui::Align2::LEFT_BOTTOM, title, super::theme::semibold(22.0), text);
 }
 
 /// The welcome's view of the scene filling `area`: as wide as it, the
@@ -911,15 +1052,32 @@ pub fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
 }
 
 impl super::App {
-    /// The hero on the Play page, as wide as the column and a third as
-    /// tall (the Glass look's call).
+    /// The hero on the Play page: as wide as the column, 320 points tall,
+    /// with the game's state over it (the Glass look's call).
     #[allow(dead_code)]
     pub(super) fn skyline_hero(&mut self, ui: &mut egui::Ui) -> Rect {
         let w = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(vec2(w, (w * 0.34).clamp(220.0, 420.0).round()), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(w, HEIGHT), egui::Sense::hover());
         let reduced = self.settings.reduce_motion;
         hero(ui, rect, &mut self.welcome.skyline, reduced);
+        let (title, detail) = self.hero_words();
+        caption(ui.painter(), rect, &title, &detail, 1.0);
         rect
+    }
+
+    /// What the hero says: the game's state, and one line under it, from
+    /// what the launcher knows (as the Play page's top says it).
+    pub(super) fn hero_words(&mut self) -> (String, String) {
+        if let (Some(pct), Some(m)) = (self.moving_percent(), &self.moving) {
+            return ("Bringing your things over".into(), format!("From {}: {pct}%", m.from.display()));
+        }
+        if self.ready() {
+            return ("Ready to play".into(), self.pace_words());
+        }
+        if !self.game_ok() {
+            return ("Let's find your game".into(), "Pick the folder with game_scarlett_master.exe below".into());
+        }
+        ("Almost there".into(), "bin\\larp.exe is missing: keep ViceLarp.exe in the Larp folder".into())
     }
 
     /// The preview's `LARPCITY_PREVIEW_SKYLINE=1`: the hero in place of the
@@ -977,7 +1135,7 @@ mod tests {
     fn at_rest_the_layers_land_on_the_hero_and_the_pull_moves_them() {
         let g = Geometry::new((0, 0, 0), 1000.0, 360.0, 1.0);
         let rect = Rect::from_min_size(pos2(100.0, 50.0), vec2(1000.0, 360.0));
-        let cam = Camera { frame: rect, radius: RADIUS, view: rect, dolly: 1.0, pull: [0.0, 0.0], lights: 1.0, water: 0.0, opacity: 1.0 };
+        let cam = Camera { frame: rect, radius: RADIUS, view: rect, dolly: 1.0, pull: [0.0, 0.0], lights: 1.0, clock: 0.0, opacity: 1.0 };
         for layer in 0..LAYERS {
             let p = cam.place(&g, layer);
             assert!((p.s - 1.0).abs() < 1e-6);

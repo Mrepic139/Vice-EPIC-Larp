@@ -152,6 +152,11 @@ pub struct Light {
     pub order: f32,
     /// It casts a soft glow around itself.
     pub glow: bool,
+    /// Its own moment in the slow cycles (a beacon's flash, a room's light
+    /// going off and on), radians.
+    pub phase: f32,
+    /// A room whose light goes off and on now and then.
+    pub toggles: bool,
 }
 
 /// A frond of a palm: its angle from the crown (degrees, 0 to the right,
@@ -179,6 +184,19 @@ pub struct Star {
     pub y: f32,
     pub size: f32,
     pub level: f32,
+    /// Where in its twinkle it starts, radians.
+    pub phase: f32,
+}
+
+/// A car on the shore road: its lane (0 runs right, its rear lights red
+/// toward us; 1 runs left, headlights), where along the road it starts (0
+/// to 1), how fast (road lengths a second) and how long its streak is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Car {
+    pub lane: usize,
+    pub start: f32,
+    pub speed: f32,
+    pub length: f32,
 }
 
 /// A light's broken reflection on the water: a short dash that shimmers.
@@ -224,6 +242,9 @@ pub struct Scene {
     pub bridge: Bridge,
     /// The promenade's top edge (the palms stand on it).
     pub promenade: f32,
+    /// The shore road under the city: its two lanes' heights, and its cars.
+    pub road: (f32, f32),
+    pub cars: Vec<Car>,
 }
 
 /// A soft bump at `at`, `wide` across (shares of the width).
@@ -260,8 +281,8 @@ struct Spec {
 
 const SPECS: [Spec; 3] = [
     Spec { layer: FAR, width: (0.022, 0.06), height: (0.03, 0.13), floor: 0.35, storey: 0.0105, lit: 0.05 },
-    Spec { layer: MID, width: (0.036, 0.095), height: (0.08, 0.4), floor: 0.16, storey: 0.02, lit: 0.11 },
-    Spec { layer: NEAR, width: (0.08, 0.15), height: (0.13, 0.27), floor: 1.0, storey: 0.03, lit: 0.14 },
+    Spec { layer: MID, width: (0.036, 0.095), height: (0.08, 0.4), floor: 0.16, storey: 0.02, lit: 0.15 },
+    Spec { layer: NEAR, width: (0.08, 0.15), height: (0.13, 0.27), floor: 1.0, storey: 0.03, lit: 0.17 },
 ];
 
 fn hue(rng: &mut Rng) -> Hue {
@@ -370,6 +391,8 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
                             level: rng.range(0.5, 1.0) * if spec.layer == FAR { 0.7 } else { 1.0 },
                             order: order(&mut rng, wx, y),
                             glow: spec.layer != FAR && rng.chance(0.06),
+                            phase: 0.0,
+                            toggles: false,
                         });
                     }
                 }
@@ -389,6 +412,8 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
                     level: rng.range(0.55, 0.85),
                     order: order(&mut rng, tower.left + width * 0.5, top),
                     glow: false,
+                    phase: 0.0,
+                    toggles: false,
                 });
             }
             if spec.layer == MID && tall_px > h * 0.15 && rng.chance(0.09) {
@@ -404,6 +429,8 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
                     level: rng.range(0.6, 0.9),
                     order: order(&mut rng, tower.left, horizon - len),
                     glow: true,
+                    phase: 0.0,
+                    toggles: false,
                 });
             }
             if spec.layer == MID && tower.peak() < horizon - h * 0.3 {
@@ -418,6 +445,8 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
                     level: 0.9,
                     order: order(&mut rng, cx, tower.peak()),
                     glow: true,
+                    phase: 0.0,
+                    toggles: false,
                 });
             }
             let gap = if spec.layer == NEAR { rng.range(0.0, 0.03) * h } else if rng.chance(0.25) { rng.range(0.0, 0.012) * h } else { 0.0 };
@@ -446,8 +475,16 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
             level: rng.range(0.7, 1.0),
             order: o,
             glow: false,
+            phase: 0.0,
+            toggles: false,
         });
         x += (w * 0.009).max(4.0);
+    }
+
+    // Every light its own moment; a few rooms go dark and light again.
+    for l in &mut lights {
+        l.phase = rng.range(0.0, std::f32::consts::TAU);
+        l.toggles = l.layer != FAR && matches!(l.hue, Hue::Warm | Hue::Pale | Hue::Cool) && l.h < 8.0 && rng.chance(0.05);
     }
 
     // Stars: few and faint, none near the sun.
@@ -457,8 +494,9 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
         let near_sun = ((x - sun.0).powi(2) + (y - sun.1).powi(2)).sqrt() < sun.2 * 2.0;
         let size = rng.range(0.6, 1.5);
         let level = rng.range(0.12, 0.6);
+        let phase = rng.range(0.0, std::f32::consts::TAU);
         if !near_sun {
-            stars.push(Star { x, y, size, level });
+            stars.push(Star { x, y, size, level, phase });
         }
     }
 
@@ -551,7 +589,18 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
         palms.push(Palm { foot, crown, girth: (h * 0.028 * (tall / h).sqrt()).max(4.0), fronds });
     }
 
-    Scene { w, h, horizon, sun, haze, towers, lights, palms, stars, glints, bridge, promenade }
+    // The shore road along the water's edge, and its traffic.
+    let road = (horizon - 3.4, horizon - 1.4);
+    let cars = (0..30)
+        .map(|i| Car {
+            lane: i % 2,
+            start: rng.unit(),
+            speed: rng.range(0.012, 0.022),
+            length: rng.range(7.0, 14.0),
+        })
+        .collect();
+
+    Scene { w, h, horizon, sun, haze, towers, lights, palms, stars, glints, bridge, promenade, road, cars }
 }
 
 // ------------------------------------------------------------- movement ---
@@ -609,6 +658,42 @@ pub fn window_on(ripple: f32, order: f32) -> f32 {
 /// A reflection's brightness, `phase` its own, `t` the water's clock.
 pub fn shimmer(phase: f32, t: f32) -> f32 {
     0.72 + 0.28 * (phase + t * 1.7).sin() * (phase * 1.3 + t * 0.9).cos()
+}
+
+/// A star's brightness, `t` the ambient clock: a slow, faint twinkle.
+pub fn twinkle(phase: f32, t: f32) -> f32 {
+    0.78 + 0.22 * (phase + t * 2.3).sin() * (phase * 0.7 + t * 1.1).sin()
+}
+
+/// A mast's warning light: a short flash every two seconds or so, dim
+/// between.
+pub fn blink(phase: f32, t: f32) -> f32 {
+    let at = (phase / std::f32::consts::TAU + t / 1.9).rem_euclid(1.0);
+    if at < 0.12 { 1.0 } else if at < 0.24 { 1.0 - (at - 0.12) / 0.12 * 0.65 } else { 0.35 }
+}
+
+/// A room that goes dark now and then: on most of a long cycle, off for a
+/// while, fading each way.
+pub fn toggle(phase: f32, t: f32) -> f32 {
+    let at = (phase / std::f32::consts::TAU + t / 9.0).rem_euclid(1.0);
+    let edge = |x: f32| x.clamp(0.0, 1.0);
+    // Off between 0.6 and 0.85 of the cycle, a fifth of a second to fade.
+    1.0 - edge((at - 0.6) * 45.0) * edge((0.85 - at) * 45.0)
+}
+
+/// Where a car is along the road (0 left end, 1 right end), `t` the ambient
+/// clock.
+pub fn car_at(car: &Car, t: f32) -> f32 {
+    let run = car.start + car.speed * t;
+    if car.lane == 0 { run.rem_euclid(1.0) } else { 1.0 - run.rem_euclid(1.0) }
+}
+
+/// The `k`th of `n` ripple bands on the water, `t` the ambient clock: how
+/// far down from the water line (0) to the promenade (1). They drift toward
+/// the viewer and spread as they come, the nearer ones further apart.
+pub fn ripple(k: usize, n: usize, t: f32) -> f32 {
+    let at = (k as f32 / n.max(1) as f32 + t * 0.035).rem_euclid(1.0);
+    at * at
 }
 
 #[cfg(test)]
@@ -698,6 +783,33 @@ mod tests {
         assert!(follow([0.0, 0.0], [1.0, 0.0], 1.0 / 60.0)[0] > 0.08);
         // No time, no move.
         assert_eq!(follow([0.2, 0.2], target, 0.0), [0.2, 0.2]);
+    }
+
+    #[test]
+    fn the_ambient_cycles_stay_in_range_and_repeat() {
+        for i in 0..400 {
+            let t = i as f32 * 0.05;
+            let p = (i % 7) as f32;
+            assert!((0.5..=1.0).contains(&twinkle(p, t)));
+            assert!((0.35..=1.0).contains(&blink(p, t)));
+            assert!((0.0..=1.0).contains(&toggle(p, t)));
+            assert!((0.0..1.0).contains(&ripple(i % 6, 6, t)));
+        }
+        // A beacon flashes and rests; a room is mostly on.
+        let flashes: Vec<f32> = (0..190).map(|i| blink(0.0, i as f32 * 0.01)).collect();
+        assert_eq!(flashes[0], 1.0);
+        assert_eq!(flashes[100], 0.35);
+        let on = (0..900).filter(|i| toggle(1.0, *i as f32 * 0.01) > 0.99).count();
+        assert!((600..800).contains(&on), "{on}");
+        // A car comes round again, each lane its own way.
+        let car = Car { lane: 0, start: 0.25, speed: 0.1, length: 4.0 };
+        assert!((car_at(&car, 0.0) - 0.25).abs() < 1e-6);
+        assert!((car_at(&car, 10.0) - 0.25).abs() < 1e-4);
+        assert!(car_at(&car, 1.0) > car_at(&car, 0.0));
+        let back = Car { lane: 1, ..car };
+        assert!(car_at(&back, 1.0) < car_at(&back, 0.0));
+        // The bands are spread wider nearer the viewer.
+        assert!(ripple(5, 6, 0.0) - ripple(4, 6, 0.0) > ripple(1, 6, 0.0) - ripple(0, 6, 0.0));
     }
 
     #[test]
