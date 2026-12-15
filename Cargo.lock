@@ -1795,6 +1795,7 @@ dependencies = [
  "larp-pipeline",
  "larp-shader",
  "larp-tracy",
+ "loom",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
