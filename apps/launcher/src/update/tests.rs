@@ -1187,3 +1187,17 @@ fn settings_backups_are_the_players_and_a_package_may_not_write_them() {
     assert!(players("settings-backups/notes.txt"));
     assert!(!players("bin/larp.exe"));
 }
+
+#[test]
+fn problem_reports_are_the_players_and_a_package_may_not_write_them() {
+    use crate::problems::store::{LOG_FILE, QUEUE_DIR, SEEN_FILE, SENT_DIR};
+    for rel in [
+        format!("logs/{LOG_FILE}"),
+        format!("logs/{SEEN_FILE}"),
+        format!("logs/{QUEUE_DIR}/20261215-103100-crash-0a1b2c3d.txt"),
+        format!("logs/{SENT_DIR}/20261215-103100-crash-0a1b2c3d.txt"),
+        "logs/problems-20261215-103140.zip".to_owned(),
+    ] {
+        assert!(players(&rel), "{rel}");
+    }
+}

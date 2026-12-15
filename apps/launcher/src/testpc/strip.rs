@@ -36,11 +36,11 @@ const PLACEHOLDERS: [&str; 8] = [GAME_FOLDER, LARP_FOLDER, USER_FOLDER, USER, CO
 /// GitHub's token prefixes: classic (`ghp_`), OAuth (`gho_`), user-to-server
 /// (`ghu_`), server-to-server (`ghs_`), refresh (`ghr_`) and fine-grained
 /// (`github_pat_`).
-const TOKEN_PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
+pub const TOKEN_PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
 
 /// A token's body after its prefix is at least this long: shorter, the
 /// prefix is more likely a word (`ghp_test` in a sentence) than a token.
-const TOKEN_BODY: usize = 20;
+pub const TOKEN_BODY: usize = 20;
 
 /// A secret the caller names is taken out from this length; a shorter one
 /// would take ordinary words with it.

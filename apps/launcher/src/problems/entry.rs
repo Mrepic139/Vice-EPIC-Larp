@@ -154,7 +154,7 @@ pub fn cut(text: &str, max: usize) -> &str {
 
 /// A log line as an entry keeps it: no control characters but tabs, at
 /// most [`LINE_MAX`] characters.
-fn kept_line(line: &str) -> String {
+pub fn kept_line(line: &str) -> String {
     let clean: String = crate::run::strip_ansi(line)
         .chars()
         .filter(|c| *c == '\t' || !c.is_control())
@@ -485,7 +485,7 @@ pub fn text(f: &Facts, private: &Private, secrets: &[&str]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::testpc::strip::{COMPUTER, GAME_FOLDER, USER, USER_FOLDER};
 

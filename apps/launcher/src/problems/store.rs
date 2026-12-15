@@ -215,7 +215,7 @@ pub fn mark_sent(logs: &Path, name: &str) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::entry::FOOT;
     use super::super::file_name;
     use super::*;

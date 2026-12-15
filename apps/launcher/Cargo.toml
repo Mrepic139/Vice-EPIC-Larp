@@ -51,6 +51,9 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    # Problem reports sent to the owner's private repo (`problems::winhttp`):
+    # in-process HTTPS, so the token is never on a command line.
+    "Win32_Networking_WinHttp",
     "Win32_Networking_WinSock",
     "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
