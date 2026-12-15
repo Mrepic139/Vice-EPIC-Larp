@@ -12,6 +12,7 @@ use eframe::egui::{self, Align2, Id, Rect, Vec2, emath::TSTransform, pos2, vec2}
 
 use super::markpaint::{self, Parts};
 use super::theme::*;
+use super::glass::fx;
 use super::{App, PLAY_BAR, anim, skyline, theme, widgets};
 use crate::motion;
 use crate::welcome::{self, Facts, Greeting, Line, Shaders, Timeline};
@@ -246,6 +247,9 @@ impl App {
             previous_run: s.runs.len().checked_sub(2).map(|i| s.runs[i].report.average_fps),
             ready: self.ready(),
             news: self.welcome.news.clone(),
+            // The newest normal run as Autopilot for mods kept it: a crash
+            // only when it is the last session counted.
+            crashed: s.mod_runs.last().filter(|r| r.crashed && r.number == s.sessions).map(|r| r.seconds),
         }
     }
 
@@ -405,7 +409,7 @@ impl App {
 const SKY_HIGH: f32 = 0.5;
 
 /// How many light streaks run in at the start.
-const STREAKS: usize = 16;
+const STREAKS: usize = 10;
 /// The name's size and its gap from the mark, of the mark's size: the
 /// sidebar's (17 pt and 10 pt beside a 30 pt mark), so the pair lands
 /// there as one.
@@ -476,6 +480,32 @@ fn glow(p: &egui::Painter, rect: Rect, colour: egui::Color32, blur: f32) {
     ));
 }
 
+/// A lens's line of light through `centre`: `half` long each way and
+/// `thick` high, white in the middle and Neon toward its clear ends,
+/// `strength` 0 to 1.
+fn flare_line(p: &egui::Painter, centre: egui::Pos2, half: f32, thick: f32, strength: f32) {
+    use super::glass::tokens::{NEON, fade, mix};
+    if strength <= 0.01 || half < 1.0 {
+        return;
+    }
+    let core = fade(egui::Color32::WHITE, 0.9 * strength);
+    let tint = fade(mix(NEON, egui::Color32::WHITE, 0.35), 0.5 * strength);
+    let mut m = egui::Mesh::default();
+    // Along it: clear, Neon, white, Neon, clear; thinner toward the ends.
+    let stops = [(-1.0, 0.0, egui::Color32::TRANSPARENT), (-0.45, 0.55, tint), (0.0, 1.0, core), (0.45, 0.55, tint), (1.0, 0.0, egui::Color32::TRANSPARENT)];
+    for (x, h, c) in stops {
+        m.colored_vertex(centre + vec2(x * half, -thick * (0.25 + h)), c);
+        m.colored_vertex(centre + vec2(x * half, thick * (0.25 + h)), c);
+    }
+    for i in 0..4u32 {
+        let k = i * 2;
+        m.add_triangle(k, k + 1, k + 2);
+        m.add_triangle(k + 1, k + 3, k + 2);
+    }
+    p.add(egui::Shape::mesh(m));
+    glow(p, Rect::from_center_size(centre, vec2(half * 1.1, thick * 6.0)), fade(NEON, 0.22 * strength), thick * 10.0);
+}
+
 /// The streaks of light running in to `centre` from far out, `t` 0 to 1.
 fn streaks(p: &egui::Painter, centre: egui::Pos2, far: f32, near: f32, t: f32, opacity: f32) {
     use super::glass::tokens::{NEON, SODIUM, TIDE};
@@ -493,7 +523,7 @@ fn streaks(p: &egui::Painter, centre: egui::Pos2, far: f32, near: f32, t: f32, o
         let reach = far * (0.82 + 0.18 * ((i * 7) % 5) as f32 / 4.0);
         let head = motion::lerp(reach, near, motion::ease_in(u));
         let tail = head + reach * 0.32 * (1.0 - 0.55 * u);
-        let side = vec2(-dir.y, dir.x) * (1.1 + (i % 3) as f32 * 0.5);
+        let side = vec2(-dir.y, dir.x) * (0.8 + (i % 3) as f32 * 0.35);
         let alpha = (std::f32::consts::PI * u).sin() * opacity;
         let c = colours[i % colours.len()].gamma_multiply(alpha);
         let base = mesh.vertices.len() as u32;
@@ -540,13 +570,15 @@ impl App {
         let tip_facts = welcome::tips::TipFacts {
             mod_menu: self.settings.mod_menu,
             radeon: facts.card.as_deref().is_some_and(|c| c.contains("Radeon")),
+            rdna4: self.card.as_ref().and_then(crate::gpu::Card::amd_generation) == Some("RDNA 4"),
             runs: self.settings.runs.len(),
             backups: self.settings.backup_saves,
         };
         let tip = welcome::tips::pick(&tip_facts, &recent.tips, seed.rotate_left(17));
         recent.note(Some(said.id), Some(tip.id));
         self.settings.welcome_recent = recent.value();
-        let card = facts.card.clone().map(|c| match facts.refresh_hz {
+        // The card once: not in the chip when the greeting names it.
+        let card = facts.card.clone().filter(|_| !said.id.starts_with("card-")).map(|c| match facts.refresh_hz {
             Some(hz) => format!("{c}  ·  {hz} Hz"),
             None => c,
         });
@@ -655,7 +687,7 @@ impl App {
     /// going to their place in the sidebar. A click or a key jumps to its
     /// end (a click on the tip goes where the tip shows).
     fn reel_frame(&mut self, ctx: &egui::Context) {
-        use super::glass::tokens::{self as tk, BAY_NIGHT, NEON, SODIUM, TEXT, TEXT_2, TIDE, fade};
+        use super::glass::tokens::{self as tk, BAY_NIGHT, NEON, TEXT, TEXT_2, TIDE, fade};
         let Some(t) = self.welcome_clock(ctx) else {
             return;
         };
@@ -759,7 +791,10 @@ impl App {
         let alone = Rect::from_center_size(pos2(cx, cy), vec2(big, big));
         let placed = Rect::from_min_max(alone.min.lerp(home.min, b.slide), alone.max.lerp(home.max, b.slide));
         let slot = self.welcome.slot.unwrap_or(Rect::from_min_size(pos2(19.0, 19.0), vec2(MARK, MARK)));
-        let mark = Rect::from_min_max(placed.min.lerp(slot.min, b.travel), placed.max.lerp(slot.max, b.travel));
+        // On its way its size comes down ahead of its place (`shrink`), so
+        // it is small before it crosses the page coming in.
+        let side = motion::lerp(placed.width(), slot.width(), b.shrink);
+        let mark = Rect::from_center_size(placed.center().lerp(slot.center(), b.travel), Vec2::splat(side));
         let snap = |v: f32| (v * ppp).round() / ppp;
         let mark = Rect::from_min_size(pos2(snap(mark.left()), snap(mark.top())), vec2(snap(mark.width()), snap(mark.width())));
         let stay = 1.0 - b.settle;
@@ -773,26 +808,30 @@ impl App {
             streaks(&p, alone.center(), far, big * 0.2, b.streaks, o);
             if b.spark > 0.0 {
                 let r = big * 0.05 * (0.4 + b.spark);
-                glow(&p, Rect::from_center_size(alone.center(), Vec2::splat(r * 9.0)), fade(NEON, 0.55 * b.spark), r * 6.0);
-                p.circle_filled(alone.center(), r, fade(egui::Color32::WHITE, b.spark));
+                let c = alone.center();
+                // A lens's line of light through the spark, drawn out wide.
+                flare_line(&p, c, area.width() * 0.46 * b.spark.sqrt(), (big * 0.012).max(1.2), b.spark);
+                glow(&p, Rect::from_center_size(c, Vec2::splat(r * 9.0)), fade(NEON, 0.55 * b.spark), r * 6.0);
+                p.circle_filled(c, r, fade(egui::Color32::WHITE, b.spark));
             }
         }
         // The glow under the mark: its pulse as it lands, then a little.
         glow(&p, mark.expand(big * 0.1), fade(NEON, 0.42 * b.glow * o * stay), big * 0.55);
-        // The ring going out from it as it lands, and a second after it.
-        for (lag, colour, strength) in [(0.0, NEON, 0.95), (0.16, SODIUM, 0.6)] {
-            let s = b.shock - lag;
-            if (0.0..1.0).contains(&s) {
-                let e = motion::ease_out(s) * big * 0.85;
-                let ring = mark.expand(e);
-                let width = motion::lerp(3.0, 0.6, s) * (big / 170.0).max(0.7);
-                p.rect_stroke(
-                    ring,
-                    tk::corner(big * 0.21 + e),
-                    egui::Stroke::new(width, fade(colour, strength * (1.0 - s).powf(1.6) * o)),
-                    egui::StrokeKind::Middle,
-                );
-            }
+        // As it lands: the bloom of a choice (`fx`), spreading under it.
+        let radius = mark.width() * crate::icon_art::RADIUS;
+        let flash = if pace == welcome::Pace::Still { 0.0 } else { fx::flash_at(b.landed) * o };
+        p.add(fx::bloom(mark, radius, NEON, flash));
+        // The ring going out from it as it lands.
+        if (0.0..1.0).contains(&b.shock) {
+            let s = b.shock;
+            let e = motion::ease_out(s) * big * 0.85;
+            let width = motion::lerp(2.4, 0.5, s) * (big / 170.0).max(0.7);
+            p.rect_stroke(
+                mark.expand(e),
+                tk::corner(radius + e),
+                egui::Stroke::new(width, fade(NEON, 0.8 * (1.0 - s).powf(1.6) * o)),
+                egui::StrokeKind::Middle,
+            );
         }
         // The mark, tipped back as it assembles.
         let parts = Parts {
@@ -811,6 +850,19 @@ impl App {
             let scale = motion::lerp(0.42, 1.0, b.grow);
             lp.add(egui::Shape::mesh(turned(mesh, mark.center(), mark.width(), b.tilt, scale)));
         }
+        // Landed: its face flashes and sparks fly clear of it (`fx`), the
+        // same light a choice makes on Glass's controls.
+        if flash > 0.0 {
+            lp.add(fx::flare(mark, radius, NEON, flash));
+        }
+        if pace != welcome::Pace::Still && (0.0..fx::SPARK_LIFE).contains(&b.landed) {
+            let burst = fx::Burst::new(mark.size() / 2.0, mark.width() * 0.5, 0.0, NEON, fx::MAX_SPARKS, 0x5EED);
+            let mut sparks = fx::burst_mesh(&burst, b.landed, mark);
+            if o < 1.0 {
+                sparks.vertices.iter_mut().for_each(|v| v.color = v.color.gamma_multiply(o));
+            }
+            lp.add(egui::Shape::mesh(sparks));
+        }
         // The light over the mark, as it crosses the lockup.
         let band = name_px * GLINT_HALF;
         let glint_x = motion::lerp(-band, lockup_w + band, b.glint);
@@ -825,7 +877,8 @@ impl App {
         // short trail, its edges split cyan and pink while it moves; it
         // is never drawn over the mark while the mark moves aside.
         let scale = mark.width() / big;
-        let origin = home.min.lerp(slot.min, b.travel);
+        // The name keeps to the mark: from beside it at rest, along with it.
+        let origin = if b.travel > 0.0 { mark.min } else { home.min };
         let to_screen = TSTransform::new(vec2(origin.x, origin.y + mark.height() / 2.0), scale);
         ctx.set_transform_layer(name_layer, to_screen);
         // A layer painter clips to the screen in the layer's own space,
@@ -940,6 +993,12 @@ impl App {
                 let top = area.bottom() - area.height() * 0.06 - card_h + rise(b.tip);
                 let card = Rect::from_min_size(pos2((cx - card_w / 2.0).round(), top.round()), vec2(card_w.round(), card_h));
                 super::glass::depth::surface(&p, card, tk::R_GROUP, 2.0, fade(egui::Color32::from_rgb(0x1B, 0x16, 0x30), a * 0.92), super::glass::depth::Tilt::NONE);
+                // Lit as Glass's controls are (`fx`): the light from above,
+                // the lip, and one sheen across it as it arrives.
+                let live = fx::Live { sheen: (b.tip < 1.0).then_some(b.tip), ..fx::Live::NONE };
+                let mut lit = fx::over(card, tk::R_GROUP, 0.0, &live, NEON, 1.0);
+                lit.vertices.iter_mut().for_each(|v| v.color = v.color.gamma_multiply(a));
+                p.add(egui::Shape::mesh(lit));
                 let chip = Rect::from_min_size(pos2(card.left() + 14.0, card.center().y - 11.0), vec2(chip_g.size().x + 16.0, 22.0));
                 p.rect_filled(chip, tk::corner(11.0), fade(NEON, 0.16 * a));
                 p.galley(pos2(chip.left() + 8.0, chip.center().y - chip_g.size().y / 2.0), chip_g, fade(NEON, a));

@@ -1044,7 +1044,13 @@ pub fn sparks(p: &Painter, ctx: &Context, id: Id, rect: Rect) {
         return;
     }
     ctx.request_repaint();
-    let age = (now - b.since) as f32;
+    p.add(Shape::mesh(burst_mesh(&b, (now - b.since) as f32, rect)));
+}
+
+/// The sparks of burst `b` at `age` over `rect`, as one mesh: each a short
+/// streak, bright at its head, with a soft glow round it. Empty once they
+/// have died.
+pub fn burst_mesh(b: &Burst, age: f32, rect: Rect) -> Mesh {
     let hot = mix(b.tint, Color32::WHITE, 0.55);
     let mut mesh = Mesh::default();
     mesh.reserve_vertices(9 * b.n);
@@ -1074,7 +1080,7 @@ pub fn sparks(p: &Painter, ctx: &Context, id: Id, rect: Rect) {
             mesh.add_triangle(base, base + 1 + k, base + 1 + (k + 1) % 4);
         }
     }
-    p.add(Shape::mesh(mesh));
+    mesh
 }
 
 /// How much of the flash of a choice on the control `id` is left (1 at the

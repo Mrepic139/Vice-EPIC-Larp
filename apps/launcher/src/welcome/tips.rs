@@ -25,6 +25,8 @@ pub enum Needs {
     ModMenu,
     /// An AMD Radeon card.
     Radeon,
+    /// An RX 9000 (RDNA 4), which runs FSR 4.
+    Rdna4,
     /// At least this many runs kept.
     Runs(usize),
     /// Save backups are on (`backup_saves`).
@@ -46,6 +48,7 @@ pub struct Tip {
 pub struct TipFacts {
     pub mod_menu: bool,
     pub radeon: bool,
+    pub rdna4: bool,
     pub runs: usize,
     pub backups: bool,
 }
@@ -65,10 +68,10 @@ use Show::*;
 /// Every tip. Ids are kept in `launcher.ini`: an id, once given, keeps its
 /// meaning.
 pub const TIPS: &[Tip] = &[
-    // In the game: the menus.
+    // In game: the menus.
     tip(
         "f9-ggmod",
-        "Press F9 in game for GG Mod: player, vehicle, weapons, teleport, world and fun.",
+        "F9 in game opens GG Mod: player, vehicle, weapons, teleport, world and fun pages.",
         Some(Page("controls")),
         ModMenu,
     ),
@@ -91,8 +94,20 @@ pub const TIPS: &[Tip] = &[
         ModMenu,
     ),
     tip(
+        "ggmod-benchmark",
+        "The game's benchmark is in GG Mod: Benchmark, then Run benchmark.",
+        Some(Page("runs")),
+        ModMenu,
+    ),
+    tip(
         "f11-engine",
-        "F11 in game opens GG Engine: performance and settings.",
+        "F11 in game opens GG Engine, the performance and settings menu.",
+        Some(Page("controls")),
+        ModMenu,
+    ),
+    tip(
+        "ggengine-pad",
+        "On a controller, RB + D-pad Up opens GG Engine.",
         Some(Page("controls")),
         ModMenu,
     ),
@@ -104,13 +119,13 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "f3-kerosene",
-        "With Kerosene installed, F3 opens its menu in game.",
-        Some(Page("mods")),
-        Nothing,
+        "With Kerosene on, F3 opens its menu in game.",
+        Some(Page("controls")),
+        ModMenu,
     ),
     tip(
         "f2-overlay",
-        "F2 in game shows the overlay: frame rate, frame times and memory.",
+        "F2 in game shows the frame rate. Press it again for the full panel, once more to hide it.",
         Some(Page("controls")),
         Nothing,
     ),
@@ -165,7 +180,7 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "f1-keys",
-        "F1 lists every key the launcher answers.",
+        "F1 shows every launcher shortcut.",
         Some(Shortcuts),
         Nothing,
     ),
@@ -189,14 +204,20 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "drop-zip",
-        "Drop a ViceLarp zip on this window to install it.",
+        "Drop a ViceLarp zip on this window and it offers to install it.",
         Some(Page("tools")),
+        Nothing,
+    ),
+    tip(
+        "graphics-search",
+        "The box at the top of Graphics narrows the page to the settings you type.",
+        Some(Page("graphics")),
         Nothing,
     ),
     // Starting, and when something goes wrong.
     tip(
         "safe-mode",
-        "Safe mode starts the game with every mod off and plain graphics, this start only.",
+        "Safe mode, beside Play, starts once with every mod off and plain graphics.",
         Some(Page("play")),
         Nothing,
     ),
@@ -214,7 +235,7 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "test-my-pc",
-        "Test my PC makes one benchmark run and a report to send.",
+        "Test my PC, on Runs, makes one benchmark run and a report you can send.",
         Some(Page("runs")),
         Nothing,
     ),
@@ -232,24 +253,21 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "this-pc",
-        "This PC shows your card's memory, temperature and clocks where Windows reports them.",
+        "This PC, on Tools, shows your card's memory, temperature and clocks.",
         Some(Page("tools")),
         Nothing,
     ),
     tip(
         "all-updates",
-        "All updates lists what changed in each ViceLarp build, newest first.",
-        Some(Page("tools")),
+        "All updates, on About, lists what changed in each ViceLarp build.",
+        Some(Page("about")),
         Nothing,
     ),
     // Backups.
     tip(
         "save-backups",
         "Your saves are copied before every start and after every new save.",
-        Some(Row(
-            "tools",
-            "Back up saves before every start and after every new save",
-        )),
+        Some(Row("tools", "Back up saves before every start and after every new save")),
         Backups,
     ),
     tip(
@@ -273,7 +291,7 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "section-reset",
-        "Reset, by a Graphics section's name, puts that section's values back.",
+        "Reset, by a Graphics section's name, puts that section back to ViceLarp's defaults.",
         Some(Page("graphics")),
         Nothing,
     ),
@@ -285,7 +303,7 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "hold-fps",
-        "Hold my frame rate steps a few details down when frames come slower than the cap.",
+        "Hold my frame rate lowers a few details when frames fall behind the cap, and raises them after.",
         Some(Row("graphics", "Hold my frame rate")),
         Nothing,
     ),
@@ -315,13 +333,13 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "where-time-goes",
-        "Where frame time goes logs the card's time by kind of work for one run.",
+        "Where frame time goes logs the card's time by kind of work for one run, to find stutter.",
         Some(Row("graphics", "Where frame time goes (one run)")),
         Nothing,
     ),
     tip(
         "skip-intro",
-        "Skip the intro movie gets you into the game sooner.",
+        "Skip the intro movie goes straight to the title screen.",
         Some(Row("graphics", "Skip the intro movie")),
         Nothing,
     ),
@@ -338,15 +356,15 @@ pub const TIPS: &[Tip] = &[
         Radeon,
     ),
     tip(
-        "graphics-search",
-        "Ctrl+K finds any setting by name and lights its row.",
-        Some(Shortcuts),
-        Nothing,
+        "fsr4",
+        "On your RX 9000, FSR version Newest runs FSR 4, AMD's machine-learning upscaler.",
+        Some(Row("graphics", "FSR version")),
+        Rdna4,
     ),
     // Shaders and the next start.
     tip(
         "prep-shaders",
-        "Shaders prepared ahead let the game start smooth: see Shaders on Play.",
+        "Prepare automatically before Play readies the shaders after a driver or ViceLarp update.",
         Some(Row("play", "Prepare automatically before Play")),
         Nothing,
     ),
@@ -372,13 +390,13 @@ pub const TIPS: &[Tip] = &[
         "phone-map",
         "Your phone can be the map: open a link on it, on the same Wi-Fi.",
         Some(Row("play", "Your phone becomes the map")),
-        Nothing,
+        ModMenu,
     ),
     tip(
         "resume",
-        "GG Extras can offer to put you back where you left off, at the next start.",
+        "With GG Extras, the next start can offer to put you back where you left off.",
         Some(Row("play", "Offer to resume where I left off")),
-        Nothing,
+        ModMenu,
     ),
     // Runs.
     tip(
@@ -389,26 +407,26 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "compare-runs",
-        "Compare runs puts two runs side by side, with what changed.",
+        "Compare, on Runs, puts the latest run beside an earlier one, with what changed.",
         Some(Page("runs")),
         Runs(2),
     ),
     tip(
         "share-run",
-        "Share makes a card of a run to post.",
+        "Share, on Runs, makes a picture of a run's figures to post.",
         Some(Page("runs")),
         Runs(1),
     ),
     tip(
         "kept-runs",
-        "Each run's figures are kept when the game closes, on the Runs page.",
+        "Runs keeps the figures of your last eight runs, each with the settings it ran with.",
         Some(Page("runs")),
         Nothing,
     ),
     // Controls.
     tip(
         "key-bindings",
-        "Controls has your key bindings: press Edit, then a key, to bind it.",
+        "Key bindings, on Controls: click an action's key, press the new one, then Save.",
         Some(Page("controls")),
         Nothing,
     ),
@@ -457,19 +475,19 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "reduce-motion",
-        "Reduce motion turns the launcher's animations, this welcome too, into fades.",
+        "Reduce motion stills the launcher's animations, this welcome included.",
         Some(Row("tools", "Reduce motion")),
         Nothing,
     ),
     tip(
         "welcome-off",
-        "Welcome at start switches this welcome off.",
+        "Welcome at start, on Tools, turns this welcome off.",
         Some(Row("tools", "Welcome at start")),
         Nothing,
     ),
     tip(
         "discord",
-        "Discord friends can see what you play, under your own Discord application.",
+        "Show what I play lets Discord friends see your card, frame rate and time played.",
         Some(Row("tools", "Show what I play")),
         Nothing,
     ),
@@ -482,7 +500,7 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "game-text-size",
-        "Text size changes the game's subtitles and menus.",
+        "Picked a font for the game's text? Language also sets its size and shadow.",
         Some(Row("language", "Text size")),
         Nothing,
     ),
@@ -494,6 +512,7 @@ impl TipFacts {
             Nothing => true,
             ModMenu => self.mod_menu,
             Radeon => self.radeon,
+            Rdna4 => self.rdna4,
             Runs(n) => self.runs >= n,
             Backups => self.backups,
         }
@@ -526,6 +545,7 @@ mod tests {
     const ALL: TipFacts = TipFacts {
         mod_menu: true,
         radeon: true,
+        rdna4: true,
         runs: 8,
         backups: true,
     };
@@ -551,6 +571,19 @@ mod tests {
             let mut r = super::super::Recent::default();
             r.note(None, Some(t.id));
             assert_eq!(r.tips, vec![t.id.to_owned()], "{} would not be kept", t.id);
+        }
+    }
+
+    #[test]
+    fn the_figures_a_tip_names_are_the_launchers() {
+        // "Runs keeps the figures of your last eight runs".
+        assert_eq!(crate::runs::KEPT, 8);
+        let kept = TIPS.iter().find(|t| t.id == "kept-runs").map(|t| t.text);
+        assert!(kept.is_some_and(|t| t.contains("last eight runs")), "{kept:?}");
+        // An RX 9000 tip only on one.
+        let radeon = TipFacts { radeon: true, ..TipFacts::default() };
+        for seed in 0..400 {
+            assert_ne!(pick(&radeon, &[], seed).id, "fsr4");
         }
     }
 

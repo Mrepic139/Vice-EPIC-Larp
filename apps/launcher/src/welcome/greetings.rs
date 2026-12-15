@@ -87,6 +87,16 @@ struct Ctx<'a> {
     prev: Option<f64>,
     /// The most telling fact, for a line that states none of its own.
     fact: Option<String>,
+    /// When the game last closed on the local clock, and how many local
+    /// days before today that was (0: today; none: never, or a clock that
+    /// went back).
+    closed: Option<Local>,
+    days_ago: Option<i64>,
+}
+
+/// The local day number of `at` (days since 1970 on the local clock).
+fn day(at: u64, offset: i64) -> i64 {
+    (at as i64 + offset).div_euclid(86_400)
 }
 
 fn fps(v: f64) -> Option<f64> {
@@ -106,7 +116,39 @@ impl<'a> Ctx<'a> {
             low: f.last_run.and_then(|r| fps(r.1)),
             prev: f.previous_run.and_then(fps),
             fact: super::greeting(f).line,
+            closed: local(f.last_played, f.utc_offset).filter(|_| f.last_played <= f.now),
+            days_ago: (f.now > 0 && f.last_played > 0 && f.last_played <= f.now)
+                .then(|| day(f.now, f.utc_offset) - day(f.last_played, f.utc_offset)),
         }
+    }
+
+    /// How the last run ended, when it crashed.
+    fn crash_words(&self) -> Option<String> {
+        let secs = self.f.crashed?;
+        Some(if secs >= MIN {
+            format!("The last run crashed {} in", fmt::play_time(secs))
+        } else {
+            "The last run ended in a crash".to_owned()
+        })
+    }
+
+    /// The last session was long and ended yesterday (on the local clock).
+    fn long_yesterday(&self) -> bool {
+        self.days_ago == Some(1) && self.f.last_session >= 2 * HOUR
+    }
+
+    /// The game closed late last night (after 23:00 yesterday, or before
+    /// 05:00 today), and it is morning or later now: the time it closed.
+    fn closed_late(&self) -> Option<String> {
+        let (at, now) = (self.closed?, self.at?);
+        let late = now.hour >= 8
+            && match self.days_ago? {
+                0 => at.hour < 5,
+                1 => at.hour >= 23,
+                _ => false,
+            };
+        let minute = (self.f.last_played as i64 + self.f.utc_offset).rem_euclid(3_600) / 60;
+        late.then(|| format!("The game closed at {:02}:{minute:02}", at.hour))
     }
 
     fn hour_in(&self, from: u32, to: u32) -> bool {
@@ -258,6 +300,35 @@ const POOL: &[Line] = &[
             "Fresh drivers.",
             Some(format!("Driver {}, new since last time", driver_words(d))),
         )
+    }),
+    // The last run crashed.
+    ("crash-again", Tier::Event, |c| {
+        say("Let's try that again.", Some(c.crash_words()?))
+    }),
+    ("crash-back", Tier::Event, |c| {
+        say("Back after a crash.", Some(c.crash_words()?))
+    }),
+    ("crash-safe", Tier::Event, |c| {
+        c.f.crashed?;
+        say(
+            "Rough ride last time.",
+            Some("If it crashes again, Safe mode is beside Play".to_owned()),
+        )
+    }),
+    // A long session yesterday, a late one last night.
+    ("yesterday-long", Tier::Event, |c| {
+        c.long_yesterday().then(|| {
+            (
+                "Long one yesterday.".to_owned(),
+                Some(format!(
+                    "You played {} in one go",
+                    fmt::play_time(c.f.last_session)
+                )),
+            )
+        })
+    }),
+    ("late-night", Tier::Fact, |c| {
+        say("Up late last night.", Some(c.closed_late()?))
     }),
     // A long break.
     ("away-week", Tier::Event, |c| {
@@ -828,6 +899,9 @@ mod tests {
         for id in &unreached {
             assert!(
                 id.starts_with("new-")
+                    || id.starts_with("crash-")
+                    || id.starts_with("yesterday-")
+                    || *id == "late-night"
                     || id.starts_with("away-")
                     || id.starts_with("day-")
                     || id.ends_with("-mark")
@@ -947,6 +1021,70 @@ mod tests {
                 ..back()
             })
             .contains(&"fps-up")
+        );
+    }
+
+    #[test]
+    fn a_crash_a_long_day_and_a_late_night_are_said_as_they_were() {
+        // Played until 01:40 local, the session 3 h 12 min, and it is 20:00.
+        let closed = NOW - 18 * 3_600 - 20 * 60;
+        let f = Facts {
+            last_played: closed,
+            last_session: 3 * 3_600 + 12 * 60,
+            ..back()
+        };
+        let got: std::collections::HashMap<_, _> =
+            eligible(&f).into_iter().map(|(_, s)| (s.id, s)).collect();
+        assert_eq!(
+            got["late-night"].line.as_deref(),
+            Some("The game closed at 01:40")
+        );
+        // It closed after midnight today: not "yesterday".
+        assert!(!got.contains_key("yesterday-long"));
+        // Closed at 22:00 yesterday, long: "yesterday", not late.
+        let f = Facts {
+            last_played: NOW - 22 * 3_600,
+            last_session: 3 * 3_600 + 12 * 60,
+            ..back()
+        };
+        let got: std::collections::HashMap<_, _> =
+            eligible(&f).into_iter().map(|(_, s)| (s.id, s)).collect();
+        assert_eq!(
+            got["yesterday-long"].line.as_deref(),
+            Some("You played 3 h 12 min in one go")
+        );
+        assert!(!got.contains_key("late-night"));
+        // Closed at 23:30 yesterday but it is 00:30 now: not "last night".
+        let f = Facts {
+            now: NOW + 4 * 3_600 + 30 * 60,
+            last_played: NOW + 3 * 3_600 + 30 * 60,
+            ..back()
+        };
+        assert!(!said(&f).contains(&"late-night"));
+        // A crash: what it said, as an event, only when known.
+        assert!(!said(&back()).iter().any(|id| id.starts_with("crash-")));
+        let crash = Facts {
+            crashed: Some(12 * 60 + 5),
+            ..back()
+        };
+        let got: std::collections::HashMap<_, _> =
+            eligible(&crash).into_iter().map(|(_, s)| (s.id, s)).collect();
+        assert_eq!(
+            got["crash-again"].line.as_deref(),
+            Some("The last run crashed 12 min in")
+        );
+        for seed in 0..20 {
+            assert!(pick(&crash, &[], seed).id.starts_with("crash-"));
+        }
+        let early = Facts {
+            crashed: Some(20),
+            ..back()
+        };
+        let got: std::collections::HashMap<_, _> =
+            eligible(&early).into_iter().map(|(_, s)| (s.id, s)).collect();
+        assert_eq!(
+            got["crash-back"].line.as_deref(),
+            Some("The last run ended in a crash")
         );
     }
 

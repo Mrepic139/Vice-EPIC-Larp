@@ -71,6 +71,9 @@ pub struct Facts {
     /// The newest "What's new" entry this build brings that was not seen
     /// yet: its title (none: nothing new, or a first start).
     pub news: Option<String>,
+    /// The last run crashed, this many seconds in (none: it ended well,
+    /// or it is not known). Only the Glass reel's lines read it.
+    pub crashed: Option<u64>,
 }
 
 /// How a line is marked: plainly, as good news, or as worth a look.
@@ -520,9 +523,15 @@ pub struct Beat {
     pub dolly: f32,
     pub lights: f32,
     /// The scene from filling the window (0) to the hero (1), and the mark
-    /// from big to its place (1).
+    /// from big to its place (1): `travel` is where it is on its way,
+    /// `shrink` its size, which comes down sooner, so the big mark and name
+    /// are near the sidebar's size before they cross the page.
     pub settle: f32,
     pub travel: f32,
+    pub shrink: f32,
+    /// Seconds since the mark landed (negative before): its flash and the
+    /// sparks it throws.
+    pub landed: f32,
     /// The hero's own words, fading in as it lands.
     pub caption: f32,
     /// The whole welcome's opacity (only the still fades).
@@ -582,6 +591,8 @@ impl Reel {
             lights: 1.0,
             settle: 0.0,
             travel: 0.0,
+            shrink: 0.0,
+            landed: 9.0,
             caption: 0.0,
             opacity: 1.0,
         }
@@ -644,6 +655,8 @@ impl Reel {
             lights: motion::progress(t - LIGHTS.0, LIGHTS.1 - LIGHTS.0),
             settle: within(SETTLE, motion::ease_in_out),
             travel: within(SETTLE, motion::ease_in_out),
+            shrink: within(SETTLE, motion::ease_out),
+            landed: t - LAND,
             caption: span(t, SETTLE.1 - 0.2, SETTLE.1, motion::ease_out),
             opacity: 1.0,
         }
@@ -1040,7 +1053,7 @@ mod tests {
         // the hero, and nothing is over the page.
         for reel in [full, short] {
             let end = reel.at(reel.total());
-            assert_eq!((end.settle, end.travel, end.caption, end.opacity), (1.0, 1.0, 1.0, 1.0));
+            assert_eq!((end.settle, end.travel, end.shrink, end.caption, end.opacity), (1.0, 1.0, 1.0, 1.0, 1.0));
             assert_eq!((end.veil, end.text), (0.0, 0.0));
             assert_eq!((end.shock, end.glint, end.spark), (-1.0, -1.0, 0.0));
             assert_eq!(end.letters, [1.0; LETTERS]);
@@ -1080,6 +1093,8 @@ mod tests {
                 (b.lights, last.lights),
                 (b.settle, last.settle),
                 (b.travel, last.travel),
+                (b.shrink, last.shrink),
+                (b.landed, last.landed),
                 (b.caption, last.caption),
             ] {
                 // The springs' settle is the only give: under 1%.
@@ -1105,7 +1120,10 @@ mod tests {
         assert_eq!((rest.tile, rest.grow, rest.slide, rest.white, rest.neon, rest.tilt), (1.0, 1.0, 1.0, 1.0, 1.0, 0.0));
         assert_eq!((rest.title, rest.line, rest.chips, rest.tip, rest.text), (1.0, 1.0, 1.0, 1.0, 1.0));
         assert_eq!(rest.letters, [1.0; LETTERS]);
-        assert_eq!((rest.settle, rest.travel), (0.0, 0.0));
+        assert_eq!((rest.settle, rest.travel, rest.shrink), (0.0, 0.0, 0.0));
+        // On its way the mark comes down in size before it is half way.
+        let mid = reel.at((SETTLE.0 + SETTLE.1) / 2.0);
+        assert!(mid.shrink > mid.travel + 0.2, "{mid:?}");
         // The words are gone before the scene is half way to the hero.
         let leaving = reel.at(LEAVE.1);
         assert_eq!(leaving.text, 0.0);
