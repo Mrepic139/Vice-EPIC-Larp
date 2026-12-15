@@ -32,7 +32,6 @@ pub enum Kind {
     Tool,
     /// Source code only: nothing a player installs.
     SourceOnly,
-    Other,
 }
 
 impl Kind {
@@ -44,7 +43,6 @@ impl Kind {
             Kind::Pack => "Scripts or data files",
             Kind::Tool => "A program of its own",
             Kind::SourceOnly => "Source code only",
-            Kind::Other => "Something else",
         }
     }
 }
@@ -73,7 +71,9 @@ pub enum Verdict {
 pub struct Sandboxed {
     /// The GitHub repository id: what a row is matched by.
     pub github_id: u64,
-    /// `owner/name` on the day.
+    /// `owner/name` on the day: rows are matched by id, so this is for
+    /// the eye and the table's tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub repo: &'static str,
     /// The default branch's head commit that was scanned.
     pub commit: &'static str,
@@ -175,9 +175,11 @@ pub fn tip(s: &Sandboxed) -> String {
         (None, None) => format!("its source at {}", short(s.commit)),
     };
     format!(
-        "{what}\n\nLooked at on {}: {looked}. {}\n\nNot played, nothing run, and its source not read in full. \
+        "{what}\n\nWhat it is: {}.\nLooked at on {}: {looked}. {}\n\nNot played, nothing run, and its source not read in full. \
          Once it changes on GitHub this goes back to Not tested.",
-        s.date, s.result
+        s.kind.words(),
+        s.date,
+        s.result
     )
 }
 
@@ -244,6 +246,7 @@ mod tests {
         let t = tip(&ROW);
         assert!(t.starts_with("Nothing to install: it has no release"), "{t}");
         assert!(t.contains("Looked at on 2026-12-15: its source at 0123456789ab."), "{t}");
+        assert!(t.contains("What it is: "), "{t}");
         assert!(t.contains("Not played, nothing run, and its source not read in full."), "{t}");
         let warn = Sandboxed { verdict: Verdict::Warning("starts other programs"), ..ROW };
         assert!(tip(&warn).starts_with("Warning: it starts other programs."));
