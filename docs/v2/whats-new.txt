@@ -8,6 +8,12 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-15.4 | Smoother sound
+[Fixed]
+- Sound decoding moved off the game's own audio thread, which held it
+  up and is heard as crackling while driving. Decoding now runs on its
+  own threads, as on the console (from larp-amd).
+
 == 2026-12-15.3 | A living window, Leonida Menu, mod signs
 [New]
 - Glass: the window's background is alive. Aurora, a neon grid and the
