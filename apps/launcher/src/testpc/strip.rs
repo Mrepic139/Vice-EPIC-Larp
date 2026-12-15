@@ -1,5 +1,6 @@
-//! Personal details out of a test report: this PC's folders (the game's,
-//! the Larp folder, the user's profile), any other profile path, e-mail
+//! Personal details out of a report: this PC's folders (the game's, the
+//! Larp folder, the user's profile), any other profile path, e-mail
+//! addresses, GitHub tokens (and any secret the caller names), network
 //! addresses, the computer's name and the Windows user name, each replaced
 //! by a word in angle brackets that says what was there.
 //!
@@ -11,6 +12,11 @@
 //! `Raytracing`, `Max` in `max_fps`) leaves that word alone; names of one
 //! or two letters, and the accounts Windows names for everyone (`User`,
 //! `Admin`, `Public`), are taken out of paths only, not out of the text.
+//!
+//! A network address is an IPv4 address (not a loopback one, nor
+//! `0.0.0.0`), an IPv6 address, or a network card's MAC address. Version
+//! numbers of four small parts (`1.2.3.4`) read as IPv4 and go too: a lost
+//! version is the safer mistake.
 
 use std::path::Path;
 
@@ -20,10 +26,25 @@ pub const USER_FOLDER: &str = "<user folder>";
 pub const USER: &str = "<user>";
 pub const COMPUTER: &str = "<computer>";
 pub const EMAIL: &str = "<e-mail>";
+pub const TOKEN: &str = "<token>";
+pub const NETWORK: &str = "<network address>";
 
 /// Every word a detail becomes: never taken for a detail itself, so a text
 /// stripped twice reads as it did once.
-const PLACEHOLDERS: [&str; 6] = [GAME_FOLDER, LARP_FOLDER, USER_FOLDER, USER, COMPUTER, EMAIL];
+const PLACEHOLDERS: [&str; 8] = [GAME_FOLDER, LARP_FOLDER, USER_FOLDER, USER, COMPUTER, EMAIL, TOKEN, NETWORK];
+
+/// GitHub's token prefixes: classic (`ghp_`), OAuth (`gho_`), user-to-server
+/// (`ghu_`), server-to-server (`ghs_`), refresh (`ghr_`) and fine-grained
+/// (`github_pat_`).
+const TOKEN_PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
+
+/// A token's body after its prefix is at least this long: shorter, the
+/// prefix is more likely a word (`ghp_test` in a sentence) than a token.
+const TOKEN_BODY: usize = 20;
+
+/// A secret the caller names is taken out from this length; a shorter one
+/// would take ordinary words with it.
+const SHORTEST_SECRET: usize = 8;
 
 /// Account names that are no one's own: left in the text.
 const SHARED_ACCOUNTS: [&str; 9] = [
@@ -124,13 +145,23 @@ fn replace(pieces: Vec<Piece>, find: impl Fn(&str) -> Vec<(usize, usize)>, word:
     out
 }
 
-/// `text` with every personal detail `private` names, any profile folder
-/// and any e-mail address taken out.
+/// `text` with every personal detail `private` names, any profile folder,
+/// e-mail address, GitHub token and network address taken out.
 pub fn strip(text: &str, private: &Private) -> String {
+    strip_secrets(text, private, &[])
+}
+
+/// [`strip`], with each of `secrets` (a token the launcher holds, written
+/// out whole) taken out too, before anything else can split it.
+pub fn strip_secrets(text: &str, private: &Private, secrets: &[&str]) -> String {
     let mut pieces = vec![Piece::Text(text.to_owned())];
     for word in PLACEHOLDERS {
         pieces = replace(pieces, |t| t.match_indices(word).map(|(i, w)| (i, i + w.len())).collect(), word);
     }
+    for secret in secrets.iter().map(|s| s.trim()).filter(|s| s.len() >= SHORTEST_SECRET) {
+        pieces = replace(pieces, |t| t.match_indices(secret).map(|(i, w)| (i, i + w.len())).collect(), TOKEN);
+    }
+    pieces = replace(pieces, token_spans, TOKEN);
     let mut folders: Vec<(Vec<&str>, &'static str)> = private
         .folders
         .iter()
@@ -144,6 +175,9 @@ pub fn strip(text: &str, private: &Private) -> String {
     }
     pieces = replace(pieces, profile_names, USER);
     pieces = replace(pieces, email_spans, EMAIL);
+    pieces = replace(pieces, ipv4_spans, NETWORK);
+    pieces = replace(pieces, ipv6_spans, NETWORK);
+    pieces = replace(pieces, mac_dash_spans, NETWORK);
     if let Some(name) = private.computer.as_deref().filter(|n| worth_a_word(n)) {
         pieces = replace(pieces, |t| word_spans(t, name), COMPUTER);
     }
@@ -252,6 +286,32 @@ fn path_spans(text: &str, parts: &[&str]) -> Vec<(usize, usize)> {
     spans
 }
 
+/// The folders profiles are kept in: Windows' (and Wine's, and macOS's),
+/// Windows XP's, and Linux's.
+const PROFILE_ROOTS: [&str; 3] = ["Users", "Documents and Settings", "home"];
+
+/// Whether a path that goes on after `before` can reach a profile folder
+/// although `before` ends in a name: a drive as a folder (`/mnt/c`, `/c`),
+/// `/var` (`/var/home`, as image-based Linux keeps profiles) or another
+/// PC's name (`\\DESKTOP-TEST`).
+fn leads_to_profiles(before: &str) -> bool {
+    let sep = ['/', '\\'];
+    let Some(cut) = before.rfind(sep) else { return false };
+    let (head, last) = (&before[..cut], &before[cut + 1..]);
+    let starts_path = |s: &str| !s.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    let drive = last.len() == 1 && last.chars().all(|c| c.is_ascii_alphabetic());
+    let var = last == "var" && starts_path(head) && !head.ends_with(sep);
+    // `\\host\Users\...`: two backslashes, the second at `cut` (a web
+    // address's `//host/users/` is not a PC's).
+    let host = !last.is_empty()
+        && last.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && before[cut..].starts_with('\\')
+        && head.ends_with('\\')
+        && starts_path(&head[..head.len() - 1])
+        && !head[..head.len() - 1].ends_with(sep);
+    drive || var || host
+}
+
 /// The names in profile paths (`C:\Users\<name>`, `/home/<name>`),
 /// whoever's: by the folder above them, wherever the profile is written.
 fn profile_names(text: &str) -> Vec<(usize, usize)> {
@@ -264,7 +324,9 @@ fn profile_names(text: &str) -> Vec<(usize, usize)> {
         }
         // Only where a path starts: `data/users/` of a game's own files is
         // left alone.
-        if text[..i].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\')) {
+        if text[..i].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\'))
+            && !leads_to_profiles(&text[..i])
+        {
             continue;
         }
         if text[i..].starts_with("//") && (text[..i].ends_with("http:") || text[..i].ends_with("https:")) {
@@ -273,7 +335,7 @@ fn profile_names(text: &str) -> Vec<(usize, usize)> {
         let path = text[i..].trim_start_matches(sep);
         let Some(end) = path.find(sep) else { continue };
         let root = &path[..end];
-        if !root.eq_ignore_ascii_case("Users") && !root.eq_ignore_ascii_case("home") {
+        if !PROFILE_ROOTS.iter().any(|r| root.eq_ignore_ascii_case(r)) {
             continue;
         }
         let rest = path[end..].trim_start_matches(sep);
@@ -351,6 +413,193 @@ fn word_spans(text: &str, name: &str) -> Vec<(usize, usize)> {
         {
             spans.push((start, start + len));
             after = start + len;
+        }
+    }
+    spans
+}
+
+/// A character of a token's body.
+fn token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Where GitHub tokens are written (a prefix of [`TOKEN_PREFIXES`] and a
+/// body of [`TOKEN_BODY`] characters or more), and the value after
+/// `Bearer ` in an authorization header, whatever it is.
+fn token_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut after = 0;
+    for (start, _) in text.char_indices() {
+        if start < after || text[..start].ends_with(token_char) {
+            continue;
+        }
+        let rest = &text[start..];
+        let Some(prefix) = TOKEN_PREFIXES.iter().find(|p| rest.starts_with(*p)) else { continue };
+        let body = rest[prefix.len()..].len() - rest[prefix.len()..].trim_start_matches(token_char).len();
+        if body >= TOKEN_BODY {
+            let end = start + prefix.len() + body;
+            spans.push((start, end));
+            after = end;
+        }
+    }
+    let lower = text.to_ascii_lowercase();
+    for (at, word) in lower.match_indices("bearer ") {
+        if text[..at].ends_with(token_char) {
+            continue;
+        }
+        let start = at + word.len();
+        let rest = &text[start..];
+        let len = rest.len()
+            - rest
+                .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~' | '+' | '/' | '='))
+                .len();
+        if len >= SHORTEST_SECRET && !spans.iter().any(|&(s, e)| s < start + len && start < e) {
+            spans.push((start, start + len));
+        }
+    }
+    spans.sort_unstable();
+    spans
+}
+
+/// The four parts of an IPv4 address at the start of `text`, and where it
+/// ends; none when it is not one (a part over 255 or of more than three
+/// digits, or more parts after: `1.2.3.4.5`).
+fn ipv4_at(text: &str) -> Option<([u8; 4], usize)> {
+    let b = text.as_bytes();
+    let mut at = 0;
+    let mut parts = [0u8; 4];
+    for (n, part) in parts.iter_mut().enumerate() {
+        if n > 0 {
+            if b.get(at) != Some(&b'.') {
+                return None;
+            }
+            at += 1;
+        }
+        let digits = b[at..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if digits == 0 || digits > 3 {
+            return None;
+        }
+        *part = text[at..at + digits].parse().ok()?;
+        at += digits;
+    }
+    // A longer number or name goes on: not an address.
+    let next = text[at..].chars().next();
+    let dotted_on = text[at..].starts_with('.') && text[at + 1..].starts_with(|c: char| c.is_ascii_digit());
+    if next.is_some_and(|c| c.is_alphanumeric() || c == '_') || dotted_on {
+        return None;
+    }
+    Some((parts, at))
+}
+
+/// Where IPv4 addresses are written, but for the loopback ones and
+/// `0.0.0.0`, which say nothing of the PC.
+fn ipv4_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut after = 0;
+    for (start, c) in text.char_indices() {
+        if start < after || !c.is_ascii_digit() {
+            continue;
+        }
+        if text[..start].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.')) {
+            continue;
+        }
+        if let Some((parts, len)) = ipv4_at(&text[start..]) {
+            after = start + len;
+            if parts[0] != 127 && parts != [0, 0, 0, 0] {
+                spans.push((start, start + len));
+            }
+        }
+    }
+    spans
+}
+
+/// Whether `run` (hex digits and colons only) is an IPv6 address or a MAC
+/// address written with colons: eight groups, or fewer around one `::`
+/// with a digit in it (`a::b` is more likely a name's path), or six
+/// groups of two. A clock (`20:15:02`) is neither.
+fn colon_address(run: &str) -> bool {
+    if matches!(run, "::" | "::1") {
+        return false;
+    }
+    let groups: Vec<&str> = run.split(':').collect();
+    if groups.iter().any(|g| g.len() > 4) {
+        return false;
+    }
+    let squeezed = run.matches("::").count();
+    match squeezed {
+        0 => {
+            let full = groups.len() == 8 && groups.iter().all(|g| !g.is_empty());
+            let mac = groups.len() == 6 && groups.iter().all(|g| g.len() == 2);
+            full || mac
+        }
+        1 => {
+            // `:::` is no address; one `::` and fewer than eight groups.
+            !run.contains(":::")
+                && groups.len() <= 9
+                && run.bytes().any(|b| b.is_ascii_digit())
+                && groups.iter().filter(|g| !g.is_empty()).count() < 8
+        }
+        _ => false,
+    }
+}
+
+/// Where IPv6 addresses (with a `%zone` after) and MAC addresses written
+/// with colons are.
+fn ipv6_spans(text: &str) -> Vec<(usize, usize)> {
+    let part = |c: char| c.is_ascii_hexdigit() || c == ':';
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &text[at..];
+        let Some(skip) = rest.find(part) else { break };
+        let mut start = at + skip;
+        let len = text[start..].len() - text[start..].trim_start_matches(part).len();
+        let mut end = start + len;
+        at = end;
+        let joined = |c: char| c.is_alphanumeric() || c == '_';
+        if text[end..].starts_with(joined) {
+            continue;
+        }
+        // A colon after a label (`ip:fe80::1`) or at a sentence's end is
+        // not the address's own.
+        if text[start..end].starts_with(':') && !text[start..end].starts_with("::") {
+            start += 1;
+        } else if text[..start].ends_with(joined) {
+            continue;
+        }
+        if text[start..end].ends_with(':') && !text[start..end].ends_with("::") {
+            end -= 1;
+        }
+        if start < end && colon_address(&text[start..end]) {
+            let mut stop = end;
+            if let Some(zone) = text[stop..].strip_prefix('%') {
+                let n = zone.len() - zone.trim_start_matches(|c: char| c.is_ascii_alphanumeric()).len();
+                if n > 0 {
+                    stop += 1 + n;
+                }
+            }
+            spans.push((start, stop));
+            at = stop;
+        }
+    }
+    spans
+}
+
+/// Where MAC addresses written with dashes are (`00-1A-2B-3C-4D-5E`, as
+/// Windows' `ipconfig /all` writes them).
+fn mac_dash_spans(text: &str) -> Vec<(usize, usize)> {
+    const LEN: usize = 17;
+    let mut spans = Vec::new();
+    let mut after = 0;
+    for (start, _) in text.char_indices() {
+        if start < after || text[..start].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')) {
+            continue;
+        }
+        let Some(cand) = text.get(start..start + LEN) else { continue };
+        let fits = cand.bytes().enumerate().all(|(i, b)| if i % 3 == 2 { b == b'-' } else { b.is_ascii_hexdigit() });
+        if fits && !text[start + LEN..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')) {
+            spans.push((start, start + LEN));
+            after = start + LEN;
         }
     }
     spans
@@ -561,5 +810,134 @@ mod tests {
         // No game folder: none to take out.
         let p = Private::of_this_pc("", Path::new("/nowhere/larp"));
         assert!(!p.folders.iter().any(|(_, w)| *w == GAME_FOLDER));
+    }
+
+    /// Tokens as tests write them: built at run time, so no file holds one
+    /// a scanner could take for a real token.
+    fn fake_token(prefix: &str, body: usize) -> String {
+        let chars = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v2W3x4Y5z6";
+        format!("{prefix}{}", chars.chars().cycle().take(body).collect::<String>())
+    }
+
+    #[test]
+    fn every_form_of_github_token_goes() {
+        let p = Private::default();
+        for prefix in TOKEN_PREFIXES {
+            let token = fake_token(prefix, 40);
+            for (input, expected) in [
+                (format!("GH_TOKEN={token}"), "GH_TOKEN=<token>".to_owned()),
+                (format!("\"{token}\","), "\"<token>\",".to_owned()),
+                (format!("https://x-access-token:{token}@github.com/a/b"), "https://x-access-token:<token>@github.com/a/b".to_owned()),
+                (format!("[launcher] LARP_X={token} rest"), "[launcher] LARP_X=<token> rest".to_owned()),
+            ] {
+                assert_eq!(strip(&input, &p), expected, "{input}");
+            }
+        }
+        // Fine-grained tokens have an underscore inside their body.
+        let fine = format!("{}_{}", fake_token("github_pat_", 22), fake_token("", 59));
+        assert_eq!(strip(&format!("token {fine} end"), &p), "token <token> end");
+        // A bearer header's value, whatever its form.
+        assert_eq!(
+            strip("Authorization: Bearer abc.DEF-123_xyz~+/= next", &p),
+            "Authorization: Bearer <token> next"
+        );
+        assert_eq!(strip("authorization: bearer 0123456789", &p), "authorization: bearer <token>");
+        // Decoys: a prefix alone, a short body, a prefix inside a word, a
+        // short bearer value.
+        for input in ["ghp_", "ghp_short", "the ghp_ prefix", "xghp_A1b2C3d4E5f6G7h8I9j0K1", "github_pat_", "Bearer abc", "unbearer 0123456789"] {
+            assert_eq!(strip(input, &p), input, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_named_secret_goes_wherever_it_is_and_only_when_named() {
+        let p = Private::default();
+        let secret = "Not-A-Pattern-But-Secret.42";
+        let text = format!("one {secret} two{secret}three");
+        assert_eq!(strip_secrets(&text, &p, &[secret]), "one <token> two<token>three");
+        // Not named: left (it matches no pattern).
+        assert_eq!(strip(&text, &p), text);
+        // Too short to name: ordinary words stay.
+        assert_eq!(strip_secrets("a short word", &p, &["short"]), "a short word");
+        // Named before a folder or address can split it.
+        let p = Private { folders: vec![(r"C:\Games\Larp".into(), LARP_FOLDER)], ..Private::default() };
+        let inside = r"C:\Games\Larp-10.1.2.3-key";
+        assert_eq!(strip_secrets(&format!("x {inside} y"), &p, &[inside]), "x <token> y");
+    }
+
+    #[test]
+    fn ip_addresses_go_and_versions_of_large_parts_stay() {
+        let p = Private::default();
+        for (input, expected) in [
+            ("phone map at http://192.168.1.23:8080/map", "phone map at http://<network address>:8080/map"),
+            ("lan 10.0.0.5, gateway 10.0.0.1.", "lan <network address>, gateway <network address>."),
+            ("(172.16.254.1)", "(<network address>)"),
+            ("[fe80::1c2b:3a4d:5e6f:7a8b%12]:8080", "[<network address>]:8080"),
+            ("v6 2001:db8:0:0:0:ff00:42:8329 up", "v6 <network address> up"),
+            ("ip:2001:db8::1", "ip:<network address>"),
+            ("Physical address: 00:1a:2b:3c:4d:5e", "Physical address: <network address>"),
+            ("Physical Address. . . : 00-1A-2B-3C-4D-5E", "Physical Address. . . : <network address>"),
+        ] {
+            assert_eq!(strip(input, &p), expected, "{input}");
+        }
+        for input in [
+            "listening on 127.0.0.1:8080 and 0.0.0.0",
+            "driver 32.0.21001.9005",
+            "Windows 10.0 build 26100.2605",
+            "FSR 4.0.2",
+            "1.2.3.4.5",
+            "256.1.1.1",
+            "v1.2.3.4x",
+            "at 20:15:02 on 2026-12-14T20:15:02Z",
+            "larp_core::hitches::parse and std::vector and Cause::ShaderCompile",
+            "loopback ::1",
+            "id 123e4567-e89b-12d3-a456-426614174000",
+            "sha 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "0x887A0005",
+        ] {
+            assert_eq!(strip(input, &p), input, "{input}");
+        }
+    }
+
+    #[test]
+    fn profile_paths_lose_their_name_on_any_drive_and_in_any_form() {
+        let p = Private::default();
+        for (input, expected) in [
+            (r"E:\Users\Sam\Desktop", r"E:\Users\<user>\Desktop"),
+            (r"\\?\C:\Users\Sam\AppData", r"\\?\C:\Users\<user>\AppData"),
+            ("file:///C:/Users/Sam/x.txt", "file:///C:/Users/<user>/x.txt"),
+            ("/mnt/c/Users/Sam/x", "/mnt/c/Users/<user>/x"),
+            ("/c/Users/Sam/x", "/c/Users/<user>/x"),
+            ("/var/home/sam/.local/share", "/var/home/<user>/.local/share"),
+            (r"C:\Documents and Settings\Sam\x", r"C:\Documents and Settings\<user>\x"),
+            (r"\\DESKTOP-TEST\Users\Sam\share", r"\\DESKTOP-TEST\Users\<user>\share"),
+            ("/Users/sam/Library/Logs", "/Users/<user>/Library/Logs"),
+            (r"Z:\home\sam\Games", r"Z:\home\<user>\Games"),
+        ] {
+            assert_eq!(strip(input, &p), expected, "{input}");
+        }
+        for input in ["https://github.com/users/sam", "data/users/mesh", "x/var/home/sam", "game/c2/Users/Sam"] {
+            assert_eq!(strip(input, &p), input, "{input}");
+        }
+    }
+
+    #[test]
+    fn everything_stripped_strips_to_itself_with_the_new_words() {
+        let p = Private {
+            folders: vec![(r"C:\Users\Sam".into(), USER_FOLDER)],
+            user: Some("Sam".into()),
+            computer: Some("DESKTOP-TEST".into()),
+        };
+        let token = fake_token("ghp_", 36);
+        let text = format!(
+            "Sam on DESKTOP-TEST sam@example.com {token} 192.168.0.7 fe80::1 C:\\Users\\Sam\\x D:\\Users\\Other\\y Bearer {token}"
+        );
+        let once = strip_secrets(&text, &p, &[&token]);
+        assert!(!once.contains("Sam") && !once.contains("192.168") && !once.contains(&token) && !once.contains("Other"), "{once}");
+        assert_eq!(strip_secrets(&once, &p, &[&token]), once);
+        assert_eq!(strip(&once, &p), once);
+        // A name that is a word of a new placeholder does not eat it.
+        let p = Private { user: Some("network".into()), computer: Some("token".into()), ..Private::default() };
+        assert_eq!(strip("<network address> <token> network token", &p), "<network address> <token> <user> <computer>");
     }
 }
