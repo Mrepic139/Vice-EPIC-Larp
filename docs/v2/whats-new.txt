@@ -8,6 +8,19 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-15.6 | Settings backups keep your play time, tidier pages
+[Fixed]
+- Tools, Settings backups: putting one back keeps today's play time,
+  runs, what each setting costs and the What's New already seen. Before,
+  a start right after could read the backup's older ones.
+- Language: before the Arabic pack is in, each font's line is whole,
+  not cut off at the bottom of its row.
+- Runs: "Learn next" shows its whole sentence, and the costs card has a
+  subtitle like the others.
+[Better]
+- Play: the hero's day figures say "Since" and "First run", short
+  enough to fit.
+
 == 2026-12-15.5 | Saves off the game's thread, stick tuning, your photos
 [New]
 - Controls, with a controller: a dead zone for each stick (for a worn
