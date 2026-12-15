@@ -16,6 +16,8 @@ use crate::fmt;
 use crate::gpu;
 use crate::modman;
 use crate::ready::{self, Level};
+use crate::keyref;
+use crate::readysum;
 use crate::run;
 
 /// The width of a setting's drop-down.
@@ -713,12 +715,14 @@ impl App {
         self.output_card(ui);
     }
 
-    /// The top of the Play page: what the next run will be, large, with
-    /// the card and its settings listed beside it; while the drives are
-    /// swept or a move copies, how far it is.
+    /// The top of the Play page: whether the game can start, large, with
+    /// what is not ready under it (each with its fix), and how the next run
+    /// will be set beside it; while the drives are swept or a move copies,
+    /// how far it is.
     fn hero(&mut self, ui: &mut egui::Ui) {
         let pace = self.pace_words();
         let frame_gen = self.fg_spec();
+        let summary = (self.ready() && self.moving_percent().is_none()).then(|| self.ready_summary(ui.input(|i| i.time)));
         let (title, sub) = if let (Some(pct), Some(m)) = (self.moving_percent(), &self.moving) {
             (
                 "Bringing your things over",
@@ -727,16 +731,10 @@ impl App {
                     m.from.display()
                 ),
             )
+        } else if self.ready() && summary.as_ref().is_some_and(|s| s.as_ref().is_some_and(|s| s.items.first().is_some_and(|i| i.level == Level::Bad))) {
+            ("Almost ready", pace)
         } else if self.ready() {
-            (
-                "Ready when you are",
-                format!(
-                    "{}  ·  {}  ·  {}",
-                    super::short_console(&self.settings.console),
-                    super::short_controls(&self.settings.controls),
-                    pace
-                ),
-            )
+            ("Ready when you are", pace)
         } else if !self.game_ok() {
             (
                 "Let's find your game",
@@ -755,15 +753,15 @@ impl App {
             "" => "From F10".to_owned(),
             u => config::label(config::UPSCALERS, u),
         };
-        let mut spec: Vec<(&str, String)> = Vec::new();
-        if let Some(c) = &self.card {
-            spec.push(("Card", super::short_card(&c.name)));
-        }
-        if let Some(hz) = self.refresh_hz {
-            spec.push(("Display", format!("{hz} Hz")));
-        }
-        spec.push(("Upscaler", upscaler));
-        spec.push(("Frame gen", frame_gen));
+        // The card and display are in the top bar: here, how the run is set.
+        let spec: Vec<(&str, String)> = vec![
+            ("Profile", super::short_console(&self.settings.console).to_owned()),
+            ("Controls", super::short_controls(&self.settings.controls).to_owned()),
+            ("Upscaler", upscaler),
+            ("Frame gen", frame_gen),
+        ];
+        let blocked = self.fix_blocked();
+        let mut fix = None;
 
         anim::entering(ui, |ui, _| {
             let width = ui.available_width();
@@ -800,6 +798,10 @@ impl App {
                             };
                             ui.label(RichText::new(text).size(12.5).color(WEAK));
                         }
+                        if let Some(summary) = &summary {
+                            ui.add_space(12.0);
+                            fix = summary_rows(ui, summary.as_ref(), blocked);
+                        }
                     },
                 );
                 if wide {
@@ -819,10 +821,43 @@ impl App {
             });
         });
         ui.add_space(40.0);
+        if let Some(f) = fix {
+            self.apply_fix(ui.ctx(), f);
+        }
     }
 
-    /// Time played, sessions, when last, and the cache: four readouts in a
-    /// row, each after a hairline.
+    /// The ready checks and the shaders, summed up for the hero; `None`
+    /// while the checks are still being made.
+    fn ready_summary(&mut self, now: f64) -> Option<readysum::Summary> {
+        self.refresh_ready(now, false);
+        let checks = self.ready.lock().ok().and_then(|r| r.as_ref().map(|(_, c)| c.clone()))?;
+        Some(readysum::summarize(&checks, self.shader_state(), self.fsr_wanted()))
+    }
+
+    /// Why each kind of fix can't be pressed now, if it can't.
+    fn fix_blocked(&self) -> FixBlocked {
+        let busy = self.tool.is_busy() || self.game.phase().busy();
+        FixBlocked {
+            get: busy.then_some("Wait for the game or the download under way"),
+            prepare: self.prep_blocked(),
+            check: (!self.ready() || self.game.phase().busy()).then_some("Not while the game runs"),
+            ask: (self.fsr_probe.busy() || busy).then_some("Wait for the game or the check under way"),
+        }
+    }
+
+    /// Does what a summary line's button says.
+    fn apply_fix(&mut self, ctx: &egui::Context, fix: readysum::Fix) {
+        match fix {
+            readysum::Fix::Get(f) => self.fetch_runtime(f),
+            readysum::Fix::Prepare => self.prep_now(ctx),
+            readysum::Fix::CheckShaders => self.check_shaders_now(),
+            readysum::Fix::AskFsr => self.fsr_probe.again(),
+        }
+    }
+
+    /// Time played, sessions, when last, and the shader cache on disk (the
+    /// summary under the title says whether it is prepared): four readouts
+    /// in a row, each after a hairline.
     fn stats_row(&mut self, ui: &mut egui::Ui) {
         let gap = 12.0;
         let w = ((ui.available_width() - gap * 3.0) / 4.0).max(140.0);
@@ -843,14 +878,7 @@ impl App {
                 };
                 stat(ui, w, Icon::Play, ACCENT, &sessions, runs);
                 stat(ui, w, Icon::Spark, ACCENT, &last, "last played");
-                let (value, caption) = match cache {
-                    Some(c) if c.files > 0 => (
-                        fmt::bytes(c.bytes),
-                        format!("cache · {} files", fmt::count(c.files)),
-                    ),
-                    Some(_) => ("Empty".into(), "first start compiles".into()),
-                    None => ("...".into(), "counting the cache".into()),
-                };
+                let (value, caption) = readysum::cache_stat(cache.map(|c| (c.bytes, c.files)));
                 stat(ui, w, Icon::Disk, GOOD, &value, &caption);
             });
         });
@@ -933,23 +961,7 @@ impl App {
                         });
                         if let Some(f) = c.fetch
                             && button(ui, None, "Get it", c.level >= Level::Warn, !busy)
-                                .on_hover_text(match f {
-                                    ready::Fetch::Agility => {
-                                        "Microsoft's Agility SDK 1.620.2 from nuget.org, checked by SHA-256, into D3D12\\ beside larp.exe"
-                                    }
-                                    ready::Fetch::Fsr => {
-                                        "AMD's FidelityFX SDK 2.4.0 runtime from its GitHub repository, checked by SHA-256, into the FSR folder (files there before are kept in a previous- folder)"
-                                    }
-                                    ready::Fetch::Kerosene => {
-                                        "Kerosene's larp release from its GitHub page, checked by SHA-256, into mods\\"
-                                    }
-                                    ready::Fetch::Meritline => {
-                                        "Meritline's release Achievements.dll from its GitHub page, checked by SHA-256, into mods\\"
-                                    }
-                                    ready::Fetch::Arabic => {
-                                        "Tetn_5's Arabic pack v0.5 from its GitHub release, checked by SHA-256, into arabic\\"
-                                    }
-                                })
+                                .on_hover_text(if busy { "Wait for the game or the download under way" } else { fetch_tip(f) })
                                 .clicked()
                         {
                             fetch = Some(f);
@@ -1097,7 +1109,7 @@ impl App {
         header(
             ui,
             "Graphics",
-            "The frame-rate cap, upscaler, render size and frame generation start with what you pick here, and F10 can change them while you play: what you change there shows here afterwards. Rows marked \"needs a restart\" apply at the next start.",
+            "What the game starts with; F10 changes it while you play, and that shows here after. \"Needs a restart\" rows apply at the next start.",
         );
 
         super::guideui::filter(ui);
@@ -1450,46 +1462,101 @@ impl App {
                 run::edit(&ini);
             }
         });
-        card(ui, Icon::Keyboard, "In game", |ui| {
-            for (keys, what) in [
-                (
-                    &["F10"][..],
-                    "Settings menu: graphics, controls, console, frame rate",
-                ),
-                (&["F11"][..], "GG Engine: performance and settings menu"),
-                (
-                    &["F9"][..],
-                    "GG Mod: player, vehicle, weapons, teleport, world, fun",
-                ),
-                (&["F2"][..], "Overlay: frame rate, frame times, memory"),
-                (&["F7"][..], "First-person camera"),
-                (&["F5"][..], "Back on foot"),
-                (&["F6"][..], "Free the mouse cursor"),
-                (&["[", "]"][..], "Mouse sensitivity down and up"),
-                (&["Alt", "Enter"][..], "Fullscreen on and off"),
-                (&["View", "Menu"][..], "Settings menu on a controller"),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.set_min_height(30.0);
-                    // The keys in a column of their own, so the words line up.
-                    ui.allocate_ui_with_layout(
-                        vec2(150.0, 26.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(150.0);
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            for (i, key) in keys.iter().enumerate() {
-                                if i > 0 {
-                                    ui.label(RichText::new("+").size(12.0).color(WEAK));
-                                }
-                                keycap(ui, key);
-                            }
-                        },
-                    );
-                    ui.label(RichText::new(what).color(SOFT));
-                });
+        let (controls_ini, kerosene_ini) = self.key_files(ui.ctx());
+        let launcher_driving = (self.settings.controls == "kbm").then_some(self.settings.keyboard_driving);
+        let reference = keyref::reference(controls_ini.as_deref(), launcher_driving);
+        card(ui, Icon::Keyboard, "Playing", |ui| {
+            let source = if reference.from_file {
+                format!("{} keys from controls.ini, as the game reads it at start.", reference.layout.name())
+            } else {
+                "Classic PC keys, the defaults: there is no controls.ini yet.".to_owned()
+            };
+            ui.label(
+                RichText::new(format!("{source} F10 → Controls changes them."))
+                    .size(12.5)
+                    .color(WEAK),
+            );
+            ui.add_space(4.0);
+            let width = ui.available_width();
+            let gap = 32.0;
+            let col = ((width - gap) / 2.0).max(240.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for (i, (title, lines)) in [("On foot", &reference.on_foot), ("At the wheel", &reference.driving)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if i > 0 {
+                        ui.add_space(gap);
+                    }
+                    ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.set_width(col);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(widgets::caps_job(title, display_strong(11.0), SOFT));
+                        ui.add_space(4.0);
+                        for line in lines.iter() {
+                            key_row(ui, &line.keys, line.sep, line.action, 128.0);
+                        }
+                    });
+                }
+            });
+        });
+        // Kerosene's menu, when it loads.
+        if self.settings.mod_menu && !self.mods_scanned {
+            self.refresh_mods();
+        }
+        let kerosene_on = crate::vetted::VETTED.iter().find(|v| v.name == "Kerosene").is_some_and(|v| {
+            crate::modlib::installed(&crate::modlib::files_of(v, &self.mods)) == crate::modlib::Installed::On
+        });
+        let kerosene = (self.settings.mod_menu && kerosene_on).then(|| keyref::kerosene_keys(kerosene_ini.as_deref()));
+        card(ui, Icon::Keyboard, "Menus and hotkeys", |ui| {
+            let mut rows: Vec<(Vec<String>, String, Option<String>)> = Vec::new();
+            let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
+            row(&["F10"], "Settings menu: graphics, controls, console, frame rate");
+            row(&["F11"], "GG Engine: performance and settings menu");
+            row(&["F9"], "GG Mod: player, vehicle, weapons, teleport, world, fun");
+            if let Some((menu, others)) = &kerosene {
+                let more = others.iter().map(|(what, key)| format!("{key}: {what}")).collect::<Vec<_>>().join("\n");
+                rows.push((vec![menu.clone()], "Kerosene menu".to_owned(), (!more.is_empty()).then(|| format!("Kerosene's other keys, from mods\\Kerosene\\settings.ini:\n{more}"))));
+            }
+            let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
+            row(&["F2"], "Overlay: frame rate, frame times, memory");
+            row(&["F7"], "First-person camera");
+            row(&["F5"], "On-foot keys at the wheel, on and off");
+            row(&["F6"], "Free the mouse cursor, or take it back");
+            row(&["F8"], "Vehicle camera centring: auto, off, on");
+            row(&["[", "]"], "Mouse sensitivity down and up");
+            row(&["Alt", "Enter"], "Fullscreen on and off");
+            row(&["View", "Menu"], "Settings menu on a controller");
+            for (keys, what, tip) in &rows {
+                // "[" and "]" are one each way; the rest are pressed together.
+                let sep = if keys.first().is_some_and(|k| k == "[") { keyref::Sep::Pair } else { keyref::Sep::Chord };
+                let r = key_row(ui, keys, sep, what, 150.0);
+                if let Some(tip) = tip {
+                    r.on_hover_text(tip.as_str());
+                }
             }
         });
+    }
+
+    /// `controls.ini` and Kerosene's `settings.ini` as they are now, read
+    /// at most every 2 s while the Controls page is drawn (it is drawn only
+    /// when something changes).
+    fn key_files(&self, ctx: &egui::Context) -> (Option<String>, Option<String>) {
+        type Read = (f64, Option<String>, Option<String>);
+        let id = egui::Id::unique("controls-key-files");
+        let now = anim::now(ctx);
+        if let Some((at, a, b)) = ctx.data(|d| d.get_temp::<Read>(id))
+            && now - at < 2.0
+            && now >= at
+        {
+            return (a, b);
+        }
+        let read = |p: std::path::PathBuf| std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+        let controls = read(self.paths.root.join("controls.ini"));
+        let kerosene = read(self.mods_folder().join("Kerosene").join("settings.ini"));
+        ctx.data_mut(|d| d.insert_temp(id, (now, controls.clone(), kerosene.clone())));
+        (controls, kerosene)
     }
 
     /// Windows' settings that bear on smooth play, read only, each with
@@ -1702,9 +1769,8 @@ impl App {
                 ui,
                 "Back up saves before every start and after every new save",
                 &format!(
-                    "Copies the game's saves into save-backups\\ beside them, newest {} kept: before the game \
-                     starts, and while you play each time the game has written a new save. This is what protects \
-                     your progress from a mod or a crash.",
+                    "Copies the game's saves into save-backups\\ beside them, newest {} kept, before each \
+                     start and after each new save. This protects your progress from a mod or a crash.",
                     crate::saves::KEEP
                 ),
                 |ui| {
@@ -1803,8 +1869,7 @@ impl App {
             setting(
                 ui,
                 "Reduce motion",
-                "Turns the launcher's animations off: pages, figures, switches and notices change at once. \
-                 Only this window; the game is not affected.",
+                "No launcher animations; the game is not affected.",
                 |ui| {
                     toggle(ui, &mut self.settings.reduce_motion);
                 },
@@ -1813,7 +1878,7 @@ impl App {
             setting(
                 ui,
                 "Welcome at start",
-                "As ViceLarp opens, the mark draws itself and a few lines say what happened since last time, for about two seconds. Any click or key ends it, and Play works all through it.",
+                "Two seconds on what changed since last time. Any click or key ends it; Play always works.",
                 |ui| {
                     toggle(ui, &mut self.settings.welcome);
                 },
@@ -1929,11 +1994,11 @@ impl App {
             for (i, (title, line)) in [
                 (
                     "RX 9000 (RDNA 4) support",
-                    "The larp-amd fixes for amdxc64 shader crashes, page faults after tile copies and the frame-rate collapse after respawn at 4K.",
+                    "The larp-amd fixes: amdxc64 shader crashes, page faults after tile copies, the 4K frame-rate collapse after respawn.",
                 ),
                 (
                     "Rendering fixes",
-                    "No black textures after a texture is placed again, no NaN blotches in water, wave32 ballots counted whole on AMD's 64-lane waves, and more from the forks below.",
+                    "No black re-placed textures, no NaN blotches in water, whole wave32 ballots on AMD's 64-lane waves, and more.",
                 ),
                 (
                     "Over 60 fps",
@@ -1941,7 +2006,7 @@ impl App {
                 ),
                 (
                     "Faster starts",
-                    "Input held only for the pipelines the first frames draw, kept world-load pipelines, merged DirectStorage reads, no shader compiled twice, and controls or frame-rate changes no longer re-check every shader.",
+                    "Only the first frames' pipelines hold input, world-load pipelines kept, merged DirectStorage reads, no shader compiled twice.",
                 ),
                 (
                     "GG Engine",
@@ -1949,7 +2014,7 @@ impl App {
                 ),
                 (
                     "This launcher",
-                    "The card's console, FSR or DLSS, frame generation, controls and fixes in one window, with logs zipped when a run ends badly.",
+                    "Console, upscaler, frame generation, controls and fixes in one window; logs zipped when a run ends badly.",
                 ),
             ]
             .into_iter()
@@ -2117,6 +2182,153 @@ pub(super) fn progress(ui: &mut egui::Ui, width: f32, pct: u32) {
 
 /// Labels in capitals over a hairline, each with its value: the Play
 /// page's list of what the next run starts with.
+/// A row of key caps in a column `keys_w` wide, then what they do; the
+/// row, for a hover.
+fn key_row(ui: &mut egui::Ui, keys: &[String], sep: keyref::Sep, what: &str, keys_w: f32) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.set_min_height(30.0);
+        // The keys in a column of their own, so the words line up.
+        ui.allocate_ui_with_layout(
+            vec2(keys_w, 26.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(keys_w);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (i, key) in keys.iter().enumerate() {
+                    let between = match sep {
+                        keyref::Sep::Set => "",
+                        keyref::Sep::Or => "or",
+                        keyref::Sep::Pair => "/",
+                        keyref::Sep::Chord => "+",
+                    };
+                    if i > 0 && !between.is_empty() {
+                        ui.label(RichText::new(between).size(12.0).color(WEAK));
+                    }
+                    keycap(ui, key);
+                }
+            },
+        );
+        ui.label(RichText::new(what).color(SOFT));
+    })
+    .response
+}
+
+/// What a Get it button downloads, for its hover.
+fn fetch_tip(f: ready::Fetch) -> &'static str {
+    match f {
+        ready::Fetch::Agility => {
+            "Microsoft's Agility SDK 1.620.2 from nuget.org, checked by SHA-256, into D3D12\\ beside larp.exe"
+        }
+        ready::Fetch::Fsr => {
+            "AMD's FidelityFX SDK 2.4.0 runtime from its GitHub repository, checked by SHA-256, into the FSR folder (files there before are kept in a previous- folder)"
+        }
+        ready::Fetch::Kerosene => "Kerosene's larp release from its GitHub page, checked by SHA-256, into mods\\",
+        ready::Fetch::Meritline => {
+            "Meritline's release Achievements.dll from its GitHub page, checked by SHA-256, into mods\\"
+        }
+        ready::Fetch::Arabic => "Tetn_5's Arabic pack v0.5 from its GitHub release, checked by SHA-256, into arabic\\",
+    }
+}
+
+/// Why each kind of summary fix can't be pressed now, if it can't.
+#[derive(Clone, Copy, Default)]
+struct FixBlocked {
+    get: Option<&'static str>,
+    prepare: Option<&'static str>,
+    check: Option<&'static str>,
+    ask: Option<&'static str>,
+}
+
+impl FixBlocked {
+    fn of(self, fix: readysum::Fix) -> Option<&'static str> {
+        match fix {
+            readysum::Fix::Get(_) => self.get,
+            readysum::Fix::Prepare => self.prepare,
+            readysum::Fix::CheckShaders => self.check,
+            readysum::Fix::AskFsr => self.ask,
+        }
+    }
+}
+
+/// How many of the summary's lines the hero shows; the rest are counted.
+const SUMMARY_SHOWN: usize = 3;
+
+/// The hero's ready summary: one green line when all is well, else what is
+/// not, worst first, each cut to a line (whole on hover) with its fix at
+/// the right. The first fix of a warning is the accent. Gives the fix
+/// pressed.
+fn summary_rows(ui: &mut egui::Ui, summary: Option<&readysum::Summary>, blocked: FixBlocked) -> Option<readysum::Fix> {
+    let Some(s) = summary else {
+        widgets::icon_line(ui, Icon::Clock, "Checking what a start needs…", WEAK);
+        return None;
+    };
+    if s.clear() {
+        ok_line(ui, &s.clear_line());
+        return None;
+    }
+    let mut pressed = None;
+    ui.spacing_mut().item_spacing.y = 4.0;
+    for (i, item) in s.items.iter().take(SUMMARY_SHOWN).enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let room = ui.available_width() - if item.fix.is_some() { 128.0 } else { 0.0 };
+            ui.allocate_ui_with_layout(
+                vec2(room, 30.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(room);
+                    let (icon, colour) = match item.level {
+                        Level::Bad => (Icon::Cross, BAD),
+                        Level::Warn => (Icon::Warn, WARN),
+                        _ => (Icon::Info, SOFT),
+                    };
+                    let (r, _) = ui.allocate_exact_size(vec2(14.0, 19.0), Sense::hover());
+                    widgets::line_glyph(ui.painter(), icon, r.center(), colour);
+                    let ink = if item.level >= Level::Warn { TEXT } else { SOFT };
+                    let words = RichText::new(format!("{}: {}", item.title, item.line)).color(ink);
+                    let r = ui.add(egui::Label::new(words).truncate());
+                    if !item.detail.is_empty() {
+                        r.on_hover_text(item.detail.as_str());
+                    }
+                },
+            );
+            if let Some(fix) = item.fix {
+                let why = blocked.of(fix);
+                let accent = i == 0 && item.level >= Level::Warn;
+                let r = button(ui, None, fix.words(), accent, why.is_none());
+                let r = match (why, fix) {
+                    (Some(why), _) => r.on_hover_text(why),
+                    (None, readysum::Fix::Get(f)) => r.on_hover_text(fetch_tip(f)),
+                    (None, _) => r,
+                };
+                if r.clicked() {
+                    pressed = Some(fix);
+                }
+            }
+        });
+    }
+    let more = s.items.len().saturating_sub(SUMMARY_SHOWN);
+    let passed = match s.passed {
+        0 => String::new(),
+        1 => "1 check passes".to_owned(),
+        n => format!("{n} checks pass"),
+    };
+    let tail = match (more, passed.is_empty()) {
+        (0, true) => String::new(),
+        (0, false) => passed,
+        (m, true) => format!("{m} more under Ready check below"),
+        (m, false) => format!("{m} more under Ready check below · {passed}"),
+    };
+    if !tail.is_empty() {
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.add_space(22.0);
+            ui.label(RichText::new(tail).size(12.5).color(WEAK));
+        });
+    }
+    pressed
+}
+
 fn spec_list(ui: &mut egui::Ui, rows: &[(&str, String)]) {
     let width = ui.available_width();
     let label_w = 96.0;

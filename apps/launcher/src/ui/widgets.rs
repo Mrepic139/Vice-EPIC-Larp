@@ -719,6 +719,39 @@ pub fn unfold(ui: &Ui, open: Id, index: usize) -> f32 {
     motion::ease_out(t)
 }
 
+/// A line of words with a chevron that opens and closes what is under it:
+/// closed until clicked, and kept open or closed for this session only
+/// (egui's memory, not launcher.ini). Whether it is open.
+pub fn disclosure(ui: &mut Ui, id: Id, text: &str) -> bool {
+    let mut open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), semibold(13.0), SOFT);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 24.0), Sense::click());
+    if response.clicked() {
+        open = !open;
+        ui.ctx().data_mut(|d| d.insert_temp(id, open));
+    }
+    let turn = anim::toward(ui.ctx(), id.with("turn"), open, motion::QUICK);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let ink = if response.hovered() { TEXT } else { SOFT };
+        // Pointing right when closed, down when open.
+        let a = turn * std::f32::consts::FRAC_PI_2;
+        let (sin, cos) = a.sin_cos();
+        let c = pos2(rect.left() + 5.0, rect.center().y);
+        let points = [vec2(-2.0, -4.0), vec2(2.0, 0.0), vec2(-2.0, 4.0)]
+            .map(|v| c + vec2(v.x * cos - v.y * sin, v.x * sin + v.y * cos));
+        p.line(points.to_vec(), Stroke::new(1.4, ink));
+        p.galley_with_override_text_color(
+            pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            ink,
+        );
+    }
+    focus_ring(ui, &response, rect, 2.0);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    open
+}
+
 /// The drop-down `open` closed: the next opening unfolds again.
 pub fn folded(ui: &Ui, open: Id) {
     ui.ctx().data_mut(|d| d.remove::<f64>(open));
@@ -1033,7 +1066,7 @@ pub fn split_unit(text: &str) -> (&str, &str) {
 
 /// The glyph a line of text starts with: a check, a cross or a warning
 /// sign for status, a short dash for anything else.
-fn line_glyph(p: &egui::Painter, icon: Icon, c: Pos2, colour: Color32) {
+pub fn line_glyph(p: &egui::Painter, icon: Icon, c: Pos2, colour: Color32) {
     match icon {
         Icon::Check | Icon::Cross | Icon::Warn => paint_icon(p, icon, c, 11.0, colour),
         _ => {
@@ -1126,13 +1159,25 @@ pub fn button(
     primary: bool,
     enabled: bool,
 ) -> Response {
-    button_with(ui, icon, text, primary, enabled, false)
+    button_with(ui, icon, text, primary, enabled, false, 0.0)
+}
+
+/// A [`button`] at least `width` wide, for a column of them that lines up.
+pub fn button_wide(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    text: &str,
+    primary: bool,
+    enabled: bool,
+    width: f32,
+) -> Response {
+    button_with(ui, icon, text, primary, enabled, false, width)
 }
 
 /// A button that copies: once clicked its words turn over to a tick and
 /// "Copied" for a moment, in place, then back. The caller copies.
 pub fn copy_button(ui: &mut Ui, text: &str, primary: bool, enabled: bool) -> Response {
-    button_with(ui, None, text, primary, enabled, true)
+    button_with(ui, None, text, primary, enabled, true, 0.0)
 }
 
 /// How long "Copied" stays on a copy button.
@@ -1179,6 +1224,7 @@ fn button_with(
     primary: bool,
     enabled: bool,
     copies: bool,
+    min_w: f32,
 ) -> Response {
     let font = semibold(13.0);
     let galley = ui
@@ -1188,7 +1234,7 @@ fn button_with(
     let opens = matches!(icon, Some(Icon::Folder | Icon::Log));
     // Wide enough for either label, so the row beside it never jumps.
     let words = done.as_ref().map_or(galley.size().x, |d| galley.size().x.max(d.size().x + 16.0));
-    let w = words + 28.0 + if opens { 14.0 } else { 0.0 };
+    let w = (words + 28.0 + if opens { 14.0 } else { 0.0 }).max(min_w);
     let sense = if enabled {
         Sense::click()
     } else {

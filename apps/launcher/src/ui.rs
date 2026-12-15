@@ -1766,6 +1766,8 @@ impl App {
             _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),
             _ if !self.paths.larp_exe.is_file() => "bin\\larp.exe is missing next to ViceLarp.exe.".into(),
             _ if away.is_some() => away.unwrap_or_default(),
+            // The Play page's own top says all this, larger.
+            _ if self.page == Page::Play => String::new(),
             _ => format!(
                 "{}  ·  {}  ·  {}",
                 short_console(&self.settings.console),

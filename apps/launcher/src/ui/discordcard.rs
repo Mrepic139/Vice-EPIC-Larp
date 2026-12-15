@@ -50,9 +50,8 @@ impl App {
                 setting(
                     ui,
                     "Show what I play",
-                    "While the game runs, your Discord friends see Playing on ViceLarp, your card and \
-                     frame rate, and the time played. It goes to the Discord app on this PC only, and goes \
-                     when the game closes.",
+                    "While the game runs, Discord friends see Playing on ViceLarp, your card, frame rate \
+                     and time played. Sent to the Discord app on this PC only; cleared when the game closes.",
                     |ui| {
                         toggle(ui, &mut self.settings.discord_status);
                     },

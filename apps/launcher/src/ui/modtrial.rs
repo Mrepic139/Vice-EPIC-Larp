@@ -190,6 +190,21 @@ impl App {
         trial::presence(&self.trial_mods_dir(), r)
     }
 
+    /// Each mod installed from the library: on, off, or gone (as not installed).
+    pub(super) fn trial_installed(&self) -> Vec<crate::modlib::Installed> {
+        use crate::modlib::Installed;
+        self.trial
+            .state
+            .mods
+            .iter()
+            .map(|r| match self.trial_presence(r) {
+                Presence::On => Installed::On,
+                Presence::Off => Installed::Off,
+                Presence::Gone => Installed::No,
+            })
+            .collect()
+    }
+
     fn trial_save(&mut self, ctx: &egui::Context) -> bool {
         self.trial.version += 1;
         if self.trial.preview {

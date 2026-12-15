@@ -669,9 +669,9 @@ impl App {
                 ui.add(
                     egui::Label::new(
                         RichText::new(
-                            "Installs a newer ViceLarp from GitHub or from a zip you downloaded. Every file is \
-                             checked against the zip's list first and swapped in with the game closed; if one cannot \
-                             be replaced, every file is put back. Your cache, saves and settings are never touched.",
+                            "Installs a newer ViceLarp from GitHub or a zip. Every file is checked first and swapped \
+                             in with the game closed; if one can't be, all are put back. Your cache, saves and \
+                             settings are never touched.",
                         )
                         .size(13.0)
                         .color(SOFT),
@@ -682,7 +682,9 @@ impl App {
                 setting(ui, "This build", &this_build(running.as_ref()), |_| {});
                 let (title, line) = self.found_row(running.as_ref());
                 setting(ui, title, &line, |_| {});
-                self.github_row(ui, running.as_ref(), job.is_none() && installed_now.is_none());
+                // One accent in the section: Install when an update is ready,
+                // else GitHub's Download, else the repair's.
+                let github_accent = self.github_row(ui, running.as_ref(), job.is_none() && installed_now.is_none(), !ready);
 
                 if let Some((short, (stage, done, total))) = &job {
                     ui.add_space(4.0);
@@ -740,11 +742,12 @@ impl App {
                                 "Install update…".to_owned()
                             };
                             let primary = armed || *relation == Relation::Newer;
-                            let clicked = button(ui, None, &label, primary, idle && blocked.is_none())
-                                .on_hover_text(if armed {
-                                    "Click again to install it now"
-                                } else {
-                                    "Checks every file, swaps them in, and restarts ViceLarp"
+                            let why_not = install_why_not(job.is_some(), installed_now.is_some(), blocked);
+                            let clicked = button(ui, None, &label, primary, why_not.is_none())
+                                .on_hover_text(match (why_not, armed) {
+                                    (Some(why), _) => why,
+                                    (None, true) => "Click again to install it now",
+                                    (None, false) => "Checks every file, swaps them in, and restarts ViceLarp",
                                 })
                                 .clicked();
                             if clicked && armed {
@@ -791,15 +794,14 @@ impl App {
                 setting(
                     ui,
                     "New builds on GitHub",
-                    "Checked when ViceLarp starts, once an hour at most. A newer build is downloaded into the \
-                     Larp folder's updates folder and checked before it is offered; nothing is installed without \
-                     your click.",
+                    "Checked at start, once an hour at most; a newer build is downloaded into updates\\ and \
+                     checked first. Nothing is installed without your click.",
                     |ui| {
                         combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, COMBO_W);
                     },
                 );
                 divider(ui);
-                self.repair_rows(ui);
+                self.repair_rows(ui, !ready && !github_accent);
             },
         );
     }
@@ -841,7 +843,8 @@ impl App {
     /// The card's GitHub row: the newest build and how it compares, a
     /// check or download going, or why GitHub could not be read; with a
     /// Download button for a newer build not here yet.
-    fn github_row(&mut self, ui: &mut egui::Ui, running: Option<&Stamp>, idle: bool) {
+    /// `accent`: its Download may have the section's accent; whether it took it.
+    fn github_row(&mut self, ui: &mut egui::Ui, running: Option<&Stamp>, idle: bool, accent: bool) -> bool {
         let u = &self.updates;
         if let Some(f) = &u.fetching {
             let (got, size) = (github::downloaded(&f.release, &self.paths.root), f.release.zip.size);
@@ -854,7 +857,7 @@ impl App {
             );
             let pct = (got.min(size) * 100).checked_div(size).unwrap_or(0) as u32;
             progress(ui, ui.available_width(), pct);
-            return;
+            return false;
         }
         let line = if u.checking.is_some() {
             "Checking…".to_owned()
@@ -902,9 +905,12 @@ impl App {
         setting(ui, "On GitHub", &line, |ui| {
             if let Some(r) = &offer {
                 let label = format!("Download {}", update::short(&r.build.commit));
-                if button(ui, None, &label, true, idle)
-                    .on_hover_text(format!("{} from {}, checked by size and SHA-256", r.megabytes(), r.page))
-                    .clicked()
+                let tip = if idle {
+                    format!("{} from {}, checked by size and SHA-256", r.megabytes(), r.page)
+                } else {
+                    "Not while an update is installed or waits for a restart".to_owned()
+                };
+                if button(ui, None, &label, accent, idle).on_hover_text(tip).clicked()
                 {
                     get = Some(r.clone());
                 }
@@ -913,6 +919,32 @@ impl App {
         if let Some(r) = get {
             self.fetch_release(r);
         }
+        accent && offer.is_some()
+    }
+}
+
+/// Why Install update… can't be pressed for the zip found, if it can't:
+/// an install going, one waiting for a restart, or what holds updates.
+fn install_why_not(installing: bool, installed: bool, blocked: Option<&'static str>) -> Option<&'static str> {
+    if installing {
+        Some("An update is being installed")
+    } else if installed {
+        Some("An update is installed: start ViceLarp.exe again first")
+    } else {
+        blocked
+    }
+}
+
+#[cfg(test)]
+mod why_tests {
+    use super::install_why_not;
+
+    #[test]
+    fn a_disabled_install_says_why() {
+        assert_eq!(install_why_not(false, false, None), None);
+        assert_eq!(install_why_not(true, false, Some("x")), Some("An update is being installed"));
+        assert_eq!(install_why_not(false, true, None), Some("An update is installed: start ViceLarp.exe again first"));
+        assert_eq!(install_why_not(false, false, Some("Close the game first")), Some("Close the game first"));
     }
 }
 

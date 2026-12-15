@@ -1326,6 +1326,41 @@ pub fn installed(files: &[crate::modman::ModEntry]) -> Installed {
     }
 }
 
+/// How many of `states` are installed, and how many of those are on.
+pub fn tally(states: impl IntoIterator<Item = Installed>) -> (usize, usize) {
+    states.into_iter().fold((0, 0), |(n, on), s| match s {
+        Installed::No => (n, on),
+        Installed::On => (n + 1, on + 1),
+        Installed::Off => (n + 1, on),
+    })
+}
+
+/// Why a tested mod's Install can't be pressed now, if it can't, for its
+/// hover: a download waits for the game or the tool under way; one that
+/// comes in the zip needs its `missing` file in this copy of ViceLarp.
+/// Each reason comes with a word or two shown beside the button.
+pub fn install_blocked(download: bool, busy: bool, missing: Option<&str>) -> Option<(&'static str, String)> {
+    match (download, busy, missing) {
+        (true, true, _) => Some(("Busy", "Wait for the game or the download under way to finish".to_owned())),
+        (false, _, Some(file)) => Some((
+            "File missing",
+            format!("{file} is not in this copy of ViceLarp: unzip the whole release over the Larp folder, then install it here"),
+        )),
+        _ => None,
+    }
+}
+
+/// The Mods page's line under its title: what is checked, installed and on.
+pub fn head_words(checked: usize, installed: usize, on: usize) -> String {
+    let checked = format!("{checked} checked by ViceLarp");
+    match (installed, on) {
+        (0, _) => format!("{checked} · none installed yet"),
+        (n, on) if on == n => format!("{checked} · {n} installed, all on"),
+        (n, 0) => format!("{checked} · {n} installed, all off"),
+        (n, on) => format!("{checked} · {n} installed · {on} on"),
+    }
+}
+
 /// Where a zip-carried tested mod's files are: `extras\` or `extras\mods\`
 /// under the Larp folder. `None` for a download.
 pub fn extras_sources(v: &Vetted, root: &Path) -> Option<Vec<PathBuf>> {
@@ -1576,6 +1611,30 @@ pub fn fetch(to: &Path, mut on_line: impl FnMut(Line)) -> Outcome {
 mod tests {
     use super::*;
     use crate::modman::ModEntry;
+
+    #[test]
+    fn a_disabled_install_says_why() {
+        assert_eq!(install_blocked(true, false, None), None);
+        assert_eq!(install_blocked(false, true, None), None);
+        assert_eq!(
+            install_blocked(true, true, None),
+            Some(("Busy", "Wait for the game or the download under way to finish".to_owned()))
+        );
+        let (word, why) = install_blocked(false, false, Some("extras\\MissionSkipper.asi")).unwrap_or_default();
+        assert_eq!(word, "File missing");
+        assert!(why.starts_with("extras\\MissionSkipper.asi is not in this copy of ViceLarp"), "{why}");
+    }
+
+    #[test]
+    fn the_head_counts_what_is_installed_and_on() {
+        use Installed::{No, Off, On};
+        assert_eq!(tally([On, No, Off, On, No]), (3, 2));
+        assert_eq!(tally([]), (0, 0));
+        assert_eq!(head_words(5, 0, 0), "5 checked by ViceLarp · none installed yet");
+        assert_eq!(head_words(5, 3, 2), "5 checked by ViceLarp · 3 installed · 2 on");
+        assert_eq!(head_words(5, 2, 2), "5 checked by ViceLarp · 2 installed, all on");
+        assert_eq!(head_words(5, 2, 0), "5 checked by ViceLarp · 2 installed, all off");
+    }
 
     fn repo(name: &str, description: &str, topics: &[&str]) -> Repo {
         Repo {

@@ -66,7 +66,7 @@ impl App {
         header(
             ui,
             "Language",
-            "The game's own subtitles and menus in Arabic, and the language and font of ViceLarp's menus and panels. Changes here take effect at the next start; F10 changes them in game at once.",
+            "The game's text in Arabic, and the language and font of ViceLarp's menus. From the next start; F10 changes them at once.",
         );
         card(ui, Icon::Display, "Game text", |ui| self.game_text_card(ui));
         card(ui, Icon::Globe, "Language", |ui| self.language_choice(ui));

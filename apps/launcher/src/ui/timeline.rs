@@ -88,8 +88,7 @@ impl App {
         ui.add(
             egui::Label::new(
                 RichText::new(
-                    "A backup is made before every start and, while you play, each time the game writes a new \
-                     save. Put any of them back; the saves it replaces are backed up first, so nothing is lost.",
+                    "Put any backup back; the saves it replaces are backed up first, so nothing is lost.",
                 )
                 .size(12.5)
                 .color(WEAK),

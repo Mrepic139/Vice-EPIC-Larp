@@ -719,6 +719,57 @@ impl App {
         true
     }
 
+    /// Where the shaders stand, for the Play page's summary and figure.
+    pub(super) fn shader_state(&self) -> crate::readysum::Shaders {
+        use crate::readysum::Shaders;
+        let prep = &self.prepcard.prep;
+        if prep.is_running() {
+            return Shaders::Preparing;
+        }
+        match prep.check() {
+            Some(Check::Known { need: Need::Ready, .. }) => Shaders::Ready,
+            Some(Check::Known { need: Need::Never, .. }) => Shaders::Never,
+            Some(Check::Known { need: Need::Stale(why), .. }) => Shaders::Stale(crate::prep::protocol::reasons(&why)),
+            Some(Check::Checking) => Shaders::Checking,
+            Some(Check::Failed(e)) => Shaders::Failed(e),
+            None if self.ready() => Shaders::NotChecked,
+            Some(Check::Unknown) | None => Shaders::Unknown,
+        }
+    }
+
+    /// Why Prepare can't be pressed now, if it can't.
+    pub(super) fn prep_blocked(&self) -> Option<&'static str> {
+        if !self.ready() {
+            Some("Pick the game folder first")
+        } else if self.game.phase().busy() {
+            Some("Not while the game runs")
+        } else if self.moving_percent().is_some() {
+            Some("Not while your old cache is copied in")
+        } else if matches!(self.prepcard.prep.check(), Some(Check::Checking)) {
+            Some("Wait for the check of this PC's card and driver")
+        } else if self.tool.is_busy() {
+            Some("Wait for the download or tool under way")
+        } else {
+            None
+        }
+    }
+
+    /// Prepare now, as the player's own press.
+    pub(super) fn prep_now(&mut self, ctx: &egui::Context) {
+        // The player's own try: Play may prepare this one again too.
+        self.prepcard.engaged = true;
+        self.settings.prep_failed.clear();
+        self.settings.prep_failed_why.clear();
+        self.start_prep(ctx);
+    }
+
+    /// Check (again), as the player's own press.
+    pub(super) fn check_shaders_now(&mut self) {
+        self.prepcard.engaged = true;
+        self.prepcard.checked_for = None;
+        self.prepcard.pending = None;
+    }
+
     /// The Shaders card.
     pub(super) fn prep_card(&mut self, ui: &mut egui::Ui) {
         let prep = Arc::clone(&self.prepcard.prep);
@@ -899,20 +950,14 @@ impl App {
                             })
                             .clicked();
                         if clicked {
-                            // The player's own try: Play may prepare this one again too.
-                            self.prepcard.engaged = true;
-                            self.settings.prep_failed.clear();
-                            self.settings.prep_failed_why.clear();
-                            self.start_prep(&ctx);
+                            self.prep_now(&ctx);
                         }
                         let again = matches!(check, Some(Check::Known { .. } | Check::Failed(_)));
                         if button(ui, None, if again { "Check again" } else { "Check" }, false, ready && !game_busy && !checking)
                             .on_hover_text("Asks larp.exe what this PC's card and driver need; it makes the card's device for a moment")
                             .clicked()
                         {
-                            self.prepcard.engaged = true;
-                            self.prepcard.checked_for = None;
-                            self.prepcard.pending = None;
+                            self.check_shaders_now();
                         }
                     }
                 });

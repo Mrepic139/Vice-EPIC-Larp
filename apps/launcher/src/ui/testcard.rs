@@ -427,26 +427,34 @@ impl App {
         ui.add(
             Label::new(
                 RichText::new(
-                    "One button: the game starts with \"Where frame time goes\" on for this run alone, you run the \
-                     in-game benchmark, and when you close the game everything is put in one report to send, your \
-                     personal details taken out.",
+                    "Run the in-game benchmark once; closing the game writes one report to send, personal details taken out.",
                 )
                 .size(13.0)
                 .color(SOFT),
             )
             .wrap(),
         );
-        ui.add_space(2.0);
-        icon_line(ui, Icon::Bolt, PREPARED_FIRST, SOFT);
-        ui.add_space(6.0);
-        ui.label(widgets::caps_job("In the game", display_strong(11.0), TEXT));
-        if self.test_menu_on() {
-            let (key, chord) = self.test_key();
-            steps(ui, &testpc::steps(&key, chord));
-        } else {
+        let menu_on = self.test_menu_on();
+        if !menu_on {
             warn_line(ui, testpc::MENU_OFF);
         }
-        ui.add_space(8.0);
+        if widgets::disclosure(ui, egui::Id::unique("pc-test-how"), "How it works") {
+            ui.add_space(2.0);
+            icon_line(
+                ui,
+                Icon::Info,
+                "The game starts with \"Where frame time goes\" on for this run alone.",
+                SOFT,
+            );
+            icon_line(ui, Icon::Bolt, PREPARED_FIRST, SOFT);
+            if menu_on {
+                ui.add_space(4.0);
+                ui.label(widgets::caps_job("In the game", display_strong(11.0), TEXT));
+                let (key, chord) = self.test_key();
+                steps(ui, &testpc::steps(&key, chord));
+            }
+        }
+        ui.add_space(6.0);
         let ready = self.ready() && !self.game.phase().busy();
         let clicked = button(ui, Some(Icon::Play), "Test my PC", true, ready)
             .on_hover_text(if ready {
