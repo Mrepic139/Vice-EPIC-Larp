@@ -6986,12 +6986,12 @@ mod guard_and_glass_tests {
     use super::{glass_skipped, guard_for};
 
     /// The guard: on x86_64 only, as the variable says, else as the AMD
-    /// defaults say (off).
+    /// defaults say (on in this fork).
     #[test]
     fn the_guard_follows_the_variable_else_the_amd_defaults() {
         assert!(guard_for(Some(true), true));
         assert!(!guard_for(Some(false), true));
-        assert!(!guard_for(None, true));
+        assert_eq!(guard_for(None, true), larp_shader::emit::WINDOWS_AMD_DEFAULTS);
         assert!(!guard_for(Some(true), false));
     }
 
