@@ -24,6 +24,9 @@
 // falls, vehicle damage that affects driving), in realism.inl with its arithmetic in gg_feel_math.h. The view is turned
 // only through larp's look_assist (GG Engine version 4).
 //
+// 1.4.0: the aim assist's tuning sliders (slowdown and pull strength, cone, range), applied from the next frame, and an
+// aim test range to teleport to, with a read-out in the corner (aim_range.inl).
+//
 // Needs Kerosene 0.10.0 or later (addon API 1.1) and ViceHook. Build with build.bat; copy GG-Extras.asi next to
 // Kerosene.asi in the mods folder.
 #define NOMINMAX
@@ -253,8 +256,10 @@ Landing findGround(const Entity& e, float x, float y, float hint) {
 
 // ---- teleport requests ----------------------------------------------------------------------------------------
 enum class Mode { Ground, Exact, Raw };
+enum Purpose : int { kJustGo, kToRange };  // kToRange: the aim test range starts once you have landed (aim_range.inl)
 struct Request {
     Mode mode = Mode::Ground;
+    int purpose = kJustGo;
     float x = 0, y = 0, z = 0;
     bool hasHeading = false;
     float heading = 0;
@@ -272,6 +277,12 @@ struct Watch {
     int rescues = 0;
     char label[48] = "";
 };
+
+namespace range {
+void landed(const Entity& e, const Spot& home);  // aim_range.inl, on the teleport's fiber
+bool here();                                     // on the aim test range now
+void rows(const char* why);                      // its F9 rows, on the Weapons page
+}
 
 bool g_busy = false;
 bool g_benchOn = false;  // a benchmark run is under way (gg_shots.inc): no teleports meanwhile
@@ -355,6 +366,7 @@ void KEROSENE_CALL teleportJob(void*) {
     if (r.remember) pushBack(home);
     startWatch(e, at, L.water ? std::min(L.ground, L.z) - 10.f : L.ground - 4.f, home, r.label);
     notify(L.water ? "GG Extras: teleported to %s (in the water)" : "GG Extras: teleported to %s", r.label);
+    if (r.purpose == kToRange) range::landed(e, home);
 }
 
 bool go(const Request& r) {
@@ -657,13 +669,15 @@ enum Flag : int {
     kFlagCount
 };
 enum Pick : int { kRunRate, kWanted, kLoadout, kPower, kTimeScale, kGravity, kWeather, kTraffic, kPeds, kRegen, kPickCount };
-enum Slide : int { sAimStrength, sAimCone, sRecoil, kSlideCount };  // realism.inl
+enum Slide : int { sAimSlow, sAimPull, sAimCone, sAimRange, sRecoil, kSlideCount };  // realism.inl
 enum Cmd : int {
     cHeal, cClearWanted, cSetWanted, cLaunch, cGiveWeapons,
     cRepair, cFixTyres, cBoost, cStop, cFlip, cEngineOn, cNearestVehicle,
     cWaypoint, cBlink, cSky, cDrop, cDeathSpot, cLastVehicle, cSaveSpot, cSavedSpot, cGoBack,
     cHourUp, cHourDown, cMorning, cNoon, cEvening, cMidnight, cApplyWeather, cNormalWeather, cClearArea,
-    cSkipMission, cUnlockMissions, cForceSave, cResumeYes, cResumeNo, kCmdCount
+    cSkipMission, cUnlockMissions, cForceSave, cResumeYes, cResumeNo,
+    cRangeGo, cRangeLeave, cRangeSet,  // aim_range.inl
+    kCmdCount
 };
 static_assert(kCmdCount <= 64, "one bit per button");
 
@@ -686,7 +700,10 @@ const float kDensity[] = {0.f, 0.25f, 0.5f, 0.75f, 1.f, 1.5f, 2.f};
 const char* const kDensityNames[] = {"None", "x0.25", "x0.5", "x0.75", "Normal", "x1.5", "x2"};
 constexpr int kDensityNormal = 4;
 const char* const kRegenNames[] = {"Normal", "Half", "None"};
-const float kSlideDefault[kSlideCount] = {0.5f, 6.f, 1.f};  // aim assist strength, its cone in degrees, recoil amount
+// The aim assist's slowdown and pull strengths, its cone in degrees and its range in metres (ggfeel::aimTune holds
+// them to their sliders' ranges), and the recoil amount.
+const float kSlideDefault[kSlideCount] = {ggfeel::kTuneStrengthDefault, ggfeel::kTuneStrengthDefault, ggfeel::kTuneConeDefault,
+                                          ggfeel::kTuneReachDefault, 1.f};
 template <typename T, size_t N>
 constexpr int count(const T (&)[N]) { return int(N); }
 const int kPickSize[kPickCount] = {count(kRates), count(kWantedNames), count(kLoadouts), count(kPowers),
@@ -966,6 +983,11 @@ void everyHalfSecond(const Entity& p) {
 namespace resume {
 void answer(bool yes);
 }
+namespace range {
+void enter();
+void leave();
+void setHere();
+}
 
 void button(int c, const Entity& p) {
     const Entity car = vehicleOf(p);
@@ -1051,6 +1073,9 @@ void button(int c, const Entity& p) {
     case cForceSave: return onForceSave(nullptr);
     case cResumeYes: return resume::answer(true);
     case cResumeNo: return resume::answer(false);
+    case cRangeGo: return range::enter();
+    case cRangeLeave: return range::leave();
+    case cRangeSet: return range::setHere();
     default: return;
     }
 }
@@ -1139,7 +1164,7 @@ void ggRegister() {
     g_cmds.store(0);
     g_ggAuto = false;
     g_godCar = Entity{};
-    g_mod = g_gg->register_mod("GG Extras", "1.3.0", "LarpCity",
+    g_mod = g_gg->register_mod("GG Extras", "1.4.0", "LarpCity",
                                "Player, vehicle, weapon, teleport, world, fun and realism rows, photo mode and a benchmark "
                                "run, run through Kerosene.");
     if (g_mod < 0) return;
@@ -1232,8 +1257,15 @@ void ggRegister() {
     logf(KEROSENE_LOG_INFO, "GG Mod (F9) pages ready");
 }
 
-// "Turn Everything Off" in Kerosene: switch off what GG Extras keeps doing on its own.
+namespace range {
+void end(const char* why);  // off the range: its targets deleted, its corner line taken away
+void tick();
+void init();
+}
+
+// "Turn Everything Off" in Kerosene: switch off what GG Extras keeps doing on its own (the aim test range too).
 void KEROSENE_CALL onEffectsOff(void*, const KeroEventV1*) {
+    range::end(nullptr);
     g_autoWp = false;
     g_wpPending = false;
     if (g_autoItem) g_api->item_set_toggle(g_api->context, g_autoItem, 0);
@@ -1268,6 +1300,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
     autoWaypointTick();
     blinkTick();
     shotsTick();
+    range::tick();
 }
 
 void markExp(KeroItem item) {
@@ -1282,6 +1315,7 @@ void saved(KeroItem item) {
 
 #include "gg_shots.inc"
 #include "realism.inl"
+#include "aim_range.inl"
 }  // namespace
 
 extern "C" {
@@ -1290,7 +1324,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* o
     out->abi_minor = 1;
     snprintf(out->id, sizeof out->id, "io.github.larpcity.gg-extras");
     snprintf(out->name, sizeof out->name, "GG Extras");
-    snprintf(out->version, sizeof out->version, "1.3.0");
+    snprintf(out->version, sizeof out->version, "1.4.0");
     return KEROSENE_OK;
 }
 
@@ -1307,6 +1341,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     g_benchOn = false;
     g_gg = g_gg ? g_gg : findGg();
     shotsInit();  // after findGg: what larp offers decides which rows work
+    range::init();
     api->register_tick(c, onTick, nullptr);
     api->subscribe(c, KEROSENE_EVENT_EFFECTS_OFF, onEffectsOff, nullptr);
     api->subscribe(c, KEROSENE_EVENT_TELEPORTED, onTeleported, nullptr);
@@ -1375,6 +1410,7 @@ KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
     }
     g_live.store(false);
     shotsAllOff();
+    range::end(nullptr);  // its targets deleted (Kerosene calls this on its UI fiber, where natives run)
     phone::shutdown();
     shared::stop();
     ggUndoAll();

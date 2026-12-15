@@ -113,16 +113,17 @@ struct AimCandidate {
     V3 pos{0.f, 0.f, 0.f};
     bool valid = false;  // alive, hostile, and not ruled out (no line of sight)
 };
-// The target choice: the best-scoring valid candidate inside the cone, or -1. The current target (an index, or -1)
-// is kept unless another scores clearly better (kAimKeep), so the assist does not flip between two targets.
-inline int aimChoose(V3 cam, Angles look, const AimCandidate* c, int n, float cone, int current) {
+// The target choice: the best-scoring valid candidate inside the cone and within `reach` metres, or -1. The current
+// target (an index, or -1) is kept unless another scores clearly better (kAimKeep), so the assist does not flip
+// between two targets.
+inline int aimChoose(V3 cam, Angles look, const AimCandidate* c, int n, float cone, int current, float reach = kAimFar) {
     int best = -1;
     float bestScore = 0.f;
     float curScore = -1.f;
     for (int i = 0; c && i < n; ++i) {
         if (!c[i].valid) continue;
         const AimOffset o = aimOffset(cam, look, c[i].pos);
-        if (!inCone(o, cone)) continue;
+        if (!inCone(o, cone) || !(o.dist <= reach)) continue;
         const float s = aimScore(o);
         if (i == current) curScore = s;
         if (best < 0 || s < bestScore) {
@@ -164,6 +165,40 @@ inline Turn aimPull(const AimOffset& o, Angles look, float cone, float strength,
     t.pitch = step * (v / len);
     return t;
 }
+
+// ---- the tuning sliders (1.4.0) -----------------------------------------------------------------------------------
+// F9's aim assist sliders, as the assist takes them. Each value is held to the range its slider offers, and one that
+// is not a number is the slider's default, so no kept value can ask for more than the assist's own limits: the look
+// slows to 55 % at the most (kAimMaxSlow; larp's look_assist would allow 25 %), and the pull turns 14 degrees a second
+// at the most (kAimPullSpeed: 1.4 degrees in the longest frame counted, under look_assist's 0.03 radians a look).
+constexpr float kTuneStrengthMin = 0.1f, kTuneStrengthMax = 1.f, kTuneStrengthDefault = 0.5f;
+constexpr float kTuneConeMin = 2.f, kTuneConeMax = 12.f, kTuneConeDefault = 6.f;    // degrees
+constexpr float kTuneReachMin = 10.f, kTuneReachMax = kAimFar, kTuneReachDefault = kAimFar;  // metres
+constexpr float kLookAssistMinScale = 0.25f;  // larp's look_assist: the slowest look it takes
+constexpr float kLookAssistMaxTurn = 0.03f;   // and the largest turn, each way, per look (radians)
+
+struct AimTune {
+    float slow = kTuneStrengthDefault;     // the slowdown's strength, 0.1 to 1
+    float pull = kTuneStrengthDefault;     // the pull's strength, 0.1 to 1
+    float cone = kTuneConeDefault * kRad;  // the cone's half angle, radians
+    float reach = kTuneReachDefault;       // metres: nothing further away is assisted
+};
+inline float tuneValue(float v, float lo, float hi, float def) { return ok(v) ? clampf(v, lo, hi) : def; }
+// The sliders as they read (strengths, the cone in degrees, the range in metres) into what the assist uses.
+inline AimTune aimTune(float slow, float pull, float coneDeg, float reachM) {
+    AimTune t;
+    t.slow = tuneValue(slow, kTuneStrengthMin, kTuneStrengthMax, kTuneStrengthDefault);
+    t.pull = tuneValue(pull, kTuneStrengthMin, kTuneStrengthMax, kTuneStrengthDefault);
+    t.cone = tuneValue(coneDeg, kTuneConeMin, kTuneConeMax, kTuneConeDefault) * kRad;
+    t.reach = tuneValue(reachM, kTuneReachMin, kTuneReachMax, kTuneReachDefault);
+    return t;
+}
+// What a tune does at its strongest, for the read-out: the look speed with the crosshair on a target (1 is normal)
+// and the fastest the pull turns (radians a second).
+inline float aimTuneSlowest(const AimTune& t) { return aimLookScale(t.slow, 1.f); }
+inline float aimTunePullSpeed(const AimTune& t) { return kAimPullSpeed * unit(t.pull); }
+// Whether the assist works on a point at this offset with this tune: inside the cone and within the range.
+inline bool aimInReach(const AimOffset& o, const AimTune& t) { return inCone(o, t.cone) && o.dist <= t.reach; }
 
 // ---- recoil -------------------------------------------------------------------------------------------------------
 enum WeaponClass : int {

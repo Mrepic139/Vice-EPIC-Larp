@@ -37,6 +37,7 @@ struct FeelRt {
     int count = 0;
     Entity target;
     float ramp = 0.f;
+    float engaged = 0.f;  // seconds of play the read-out still shows the assist as acting (aim_range.inl counts down)
     // recoil and sway
     feel::RecoilState recoil;
     feel::SwayState sway;
@@ -167,8 +168,15 @@ bool clearLine(const Vec3& cam, const Vec3& at, const Entity& who, const Entity&
     return finite3(end.x, end.y, end.z) && dist3(end, at) < 0.8f;
 }
 
-// The peds near the crosshair that are fighting the player, and the one the assist works on.
-void aimScan(const Entity& p, const Entity& car, const Vec3& cam, feel::Angles look, float cone) {
+// The aim assist's sliders as they are now (larp's thread writes them): applied from the next frame on.
+feel::AimTune aimTuneNow() {
+    return feel::aimTune(g_slide[sAimSlow].load(), g_slide[sAimPull].load(), g_slide[sAimCone].load(), g_slide[sAimRange].load());
+}
+
+// The peds near the crosshair that are fighting the player (on the aim test range: anyone), and the one the assist
+// works on.
+void aimScan(const Entity& p, const Entity& car, const Vec3& cam, feel::Angles look, const feel::AimTune& tune) {
+    const bool anyone = range::here();
     const Entity held = g_feel.target;
     g_feel.count = 0;
     alignas(16) uint64_t buf[8] = {};
@@ -187,9 +195,10 @@ void aimScan(const Entity& p, const Entity& car, const Vec3& cam, feel::Angles l
                 if (!e.valid() || e == p || !n::DOES_ENTITY_EXIST(e)) continue;
                 Vec3 at = n::GET_ENTITY_COORDS(e);
                 at.z += kAimChest;
-                // Most peds are outside the cone: they cost the two natives above and no more.
-                if (!feel::inCone(feel::aimOffset(v3(cam), look, v3(at)), cone)) continue;
-                if (!n::IS_ENTITY_A_PED(e) || n::IS_ENTITY_DEAD(e) || n::IS_PED_A_PLAYER(e) || !n::IS_PED_IN_COMBAT(e, p)) continue;
+                // Most peds are outside the cone or the range: they cost the two natives above and no more.
+                if (!feel::aimInReach(feel::aimOffset(v3(cam), look, v3(at)), tune)) continue;
+                if (!n::IS_ENTITY_A_PED(e) || n::IS_ENTITY_DEAD(e) || n::IS_PED_A_PLAYER(e) || !(anyone || n::IS_PED_IN_COMBAT(e, p)))
+                    continue;
                 g_feel.cand[g_feel.count] = e;
                 g_feel.pos[g_feel.count].pos = v3(at);
                 g_feel.pos[g_feel.count].valid = true;
@@ -202,7 +211,7 @@ void aimScan(const Entity& p, const Entity& car, const Vec3& cam, feel::Angles l
         if (g_feel.cand[i] == held) current = i;
     Entity chosen;
     for (int tries = 0; tries < 3; ++tries) {  // a blocked target is ruled out and the next best tried
-        const int i = feel::aimChoose(v3(cam), look, g_feel.pos, g_feel.count, cone, current);
+        const int i = feel::aimChoose(v3(cam), look, g_feel.pos, g_feel.count, tune.cone, current, tune.reach);
         if (i < 0) break;
         const feel::V3& at = g_feel.pos[i].pos;
         if (clearLine(cam, vec(at.x, at.y, at.z), g_feel.cand[i], car.valid() ? car : p)) {
@@ -306,16 +315,17 @@ void feelTick(const Entity& p) {
     const bool aiming = (g_feel.hasAimCam && n::IS_AIM_CAM_ACTIVE()) || (g_feel.hasFreeAim && n::IS_PLAYER_FREE_AIMING(g_feel.player));
     float scale = 1.f;
     feel::Turn turn{0.f, 0.f};
+    bool assisting = false;  // the aim assist asks something of the look this frame
 
     if (aimOn && (onFoot || aiming)) {  // in a vehicle only while aiming
-        const float strength = g_slide[sAimStrength].load(), cone = g_slide[sAimCone].load() * feel::kRad;
+        const feel::AimTune tune = aimTuneNow();
         const Vec3 cam = n::GET_GAMEPLAY_CAM_COORD(), rot = n::GET_GAMEPLAY_CAM_ROT();
         const float k = rotIsDegrees() ? feel::kRad : 1.f;
         const feel::Angles look{rot.z * k, rot.x * k};
         g_feel.scanIn -= dt;
         if (g_feel.scanIn <= 0.f) {
             g_feel.scanIn = kAimScanSecs;
-            aimScan(p, car, cam, look, cone);
+            aimScan(p, car, cam, look, tune);
         }
         if (g_feel.target.valid()) {
             if (!n::DOES_ENTITY_EXIST(g_feel.target) || n::IS_ENTITY_DEAD(g_feel.target)) {
@@ -325,8 +335,11 @@ void feelTick(const Entity& p) {
                 at.z += kAimChest;
                 const feel::AimOffset o = feel::aimOffset(v3(cam), look, v3(at));
                 g_feel.ramp = feel::aimRamp(g_feel.ramp, dt);
-                if (feelCan(kAimSlow)) scale = feel::aimLookScale(strength, feel::aimCloseness(o, cone));
-                if (feelCan(kAimPull) && aiming) turn = feel::aimPull(o, look, cone, strength, g_feel.ramp, dt);
+                if (feel::aimInReach(o, tune)) {  // a held target that walked out of range is let go at the next scan
+                    if (feelCan(kAimSlow)) scale = feel::aimLookScale(tune.slow, feel::aimCloseness(o, tune.cone));
+                    if (feelCan(kAimPull) && aiming) turn = feel::aimPull(o, look, tune.cone, tune.pull, g_feel.ramp, dt);
+                }
+                assisting = scale < 1.f || turn.yaw != 0.f || turn.pitch != 0.f;
             }
         }
     } else if (g_feel.target.valid()) {
@@ -355,7 +368,9 @@ void feelTick(const Entity& p) {
             turn.pitch += s.pitch;
         }
     }
-    if (scale < 1.f || turn.yaw != 0.f || turn.pitch != 0.f) g_gg->look_assist(scale, turn.yaw, turn.pitch);
+    if (scale < 1.f || turn.yaw != 0.f || turn.pitch != 0.f) {
+        if (g_gg->look_assist(scale, turn.yaw, turn.pitch) && assisting) g_feel.engaged = 0.3f;
+    }
 }
 
 // Every half second of play while any switch of this file is on: what changes slowly, and what the game may set
@@ -430,8 +445,17 @@ void feelWeaponRows() {
     feelFlag(kAimPull, pull, "Aim assist: soft pull",
              "EXP, mouse only: while you hold aim, the crosshair drifts gently towards the nearest attacker inside the "
              "cone that you can see. It never snaps.");
-    slideRow(sAimStrength, aim, "Aim assist strength", "How much the look slows and how firmly the pull draws.", 0.1f, 1.f, 0.05f);
-    slideRow(sAimCone, aim, "Aim assist cone", "Degrees around the crosshair in which the assist works.", 2.f, 12.f, 0.5f);
+    slideRow(sAimSlow, aim, "Aim slowdown strength",
+             "How much the look slows on a target: 0.5 to 78 % of its speed, 1 to 55 %. Takes effect at once.",
+             feel::kTuneStrengthMin, feel::kTuneStrengthMax, 0.05f);
+    slideRow(sAimPull, pull, "Aim pull strength",
+             "How firmly the pull draws: 0.5 up to 7 degrees a second, 1 up to 14. Takes effect at once.",
+             feel::kTuneStrengthMin, feel::kTuneStrengthMax, 0.05f);
+    slideRow(sAimCone, aim, "Aim assist cone", "Degrees around the crosshair in which the assist works.", feel::kTuneConeMin,
+             feel::kTuneConeMax, 0.5f);
+    slideRow(sAimRange, aim, "Aim assist range", "Metres: nobody further away is assisted (80 at most).", feel::kTuneReachMin,
+             feel::kTuneReachMax, 5.f);
+    range::rows(aim);
 }
 
 // The Realism page.

@@ -1009,9 +1009,84 @@ pub fn sparkline(ui: &mut Ui, values: &[f32], size: egui::Vec2) -> Response {
     response
 }
 
+/// Where a small graph's points fall in `rect`: `values` oldest first,
+/// spread across it, the newest at its right edge, scaled to their own
+/// range but never less than `span` (a value that barely moves stays a
+/// calm line in the middle, not noise blown up).
+pub fn spark_points(values: &[f32], span: f32, rect: Rect) -> Vec<Pos2> {
+    let n = values.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let (lo, hi) = values.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    let range = (hi - lo).max(span.max(f32::EPSILON));
+    let floor = (lo + hi) / 2.0 - range / 2.0;
+    let (top, bottom) = (rect.top() + 2.0, rect.bottom() - 2.0);
+    values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let x = if n == 1 { rect.right() } else { rect.left() + rect.width() * i as f32 / (n - 1) as f32 };
+            let k = ((v - floor) / range).clamp(0.0, 1.0);
+            pos2(x, bottom - (bottom - top) * k)
+        })
+        .collect()
+}
+
+/// A tiny live graph of `values` (oldest first) in `tint`: a thin line, a
+/// faint light under it and a dot on the newest. Still: it is drawn as the
+/// readings are, with no motion of its own, so it costs a frame only when
+/// a reading comes.
+pub fn spark(ui: &mut Ui, values: &[f32], span: f32, size: egui::Vec2, tint: Color32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    if values.is_empty() || !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let line = spark_points(values, span, rect);
+    let p = ui.painter();
+    if line.len() > 1 {
+        let mut mesh = egui::Mesh::default();
+        for (i, q) in line.iter().enumerate() {
+            mesh.colored_vertex(*q, fade(tint, 0.18));
+            mesh.colored_vertex(pos2(q.x, rect.bottom()), Color32::TRANSPARENT);
+            if i > 0 {
+                let k = 2 * i as u32;
+                mesh.add_triangle(k - 2, k - 1, k);
+                mesh.add_triangle(k - 1, k + 1, k);
+            }
+        }
+        p.add(Shape::mesh(mesh));
+        p.add(Shape::line(line.clone(), Stroke::new(1.4, fade(tint, 0.9))));
+    }
+    if let Some(last) = line.last() {
+        p.circle_filled(*last, 2.5, tint);
+    }
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_graph_spans_its_box_and_keeps_a_calm_line_calm() {
+        let r = Rect::from_min_size(pos2(10.0, 20.0), vec2(100.0, 24.0));
+        assert!(spark_points(&[], 5.0, r).is_empty());
+        // One reading: a dot at the right, in the middle.
+        let one = spark_points(&[48.6], 5.0, r);
+        assert_eq!(one, vec![pos2(110.0, 32.0)]);
+        // Oldest at the left, newest at the right, all inside.
+        let pts = spark_points(&[0.0, 50.0, 100.0], 5.0, r);
+        assert_eq!((pts[0].x, pts[2].x), (10.0, 110.0));
+        assert!(pts.iter().all(|q| r.contains(*q)));
+        assert!(pts[0].y > pts[1].y && pts[1].y > pts[2].y, "higher values higher up");
+        // A value that moves by a tenth of a degree under a 5 degree span
+        // stays near the middle.
+        let calm = spark_points(&[48.6, 48.7, 48.6], 5.0, r);
+        assert!(calm.iter().all(|q| (q.y - 32.0).abs() < 1.0), "{calm:?}");
+        // Flat and spanless: still a line, not a division by nothing.
+        assert!(spark_points(&[3.0, 3.0], 0.0, r).iter().all(|q| q.y.is_finite()));
+    }
 
     #[test]
     fn every_status_has_its_word_and_colour() {
