@@ -1225,10 +1225,7 @@ thread_local! {
 /// lane-mask branch is taken ([`Atom::QuadLive`] not made): for a program whose form with
 /// them going on with their quad does not translate.
 pub fn without_live_quads<T>(f: impl FnOnce() -> T) -> T {
-    let was = LIVE_QUADS.replace(false);
-    let r = f();
-    LIVE_QUADS.set(was);
-    r
+    crate::scope::with_cell(&LIVE_QUADS, false, f)
 }
 
 /// Builds the per-lane form of `program`.
@@ -2544,6 +2541,30 @@ mod tests {
         assert_eq!(b.nodes, c.nodes);
     }
 
+    /// [`Meets::none`] adds a `Box<[u32]>` and looks up a `&[u32]` cut from a longer slice:
+    /// [`FxWords`] must hash the two alike, an odd count of `u32`s (half a last word) too, and
+    /// the zeros that fill that half word must not make `[x]` the same as `[x, 0]`.
+    #[test]
+    fn fx_words_hashes_a_boxed_condition_set_as_its_slice() {
+        use std::hash::BuildHasher;
+        let words = BuildHasherDefault::<FxWords>::default();
+        let work: Vec<u32> = (0..9).map(|n| 0x9E37_79B9u32.wrapping_mul(n + 1)).collect();
+        let mut seen = Meets::default();
+        for len in 0..=6 {
+            let cut = &work[3..3 + len];
+            let boxed: Box<[u32]> = cut.into();
+            assert_eq!(words.hash_one(&boxed), words.hash_one(cut), "length {len}");
+            assert!(!seen.none.contains(cut), "length {len}");
+            seen.none.insert(boxed);
+            assert!(seen.none.contains(cut), "length {len}");
+        }
+        assert_eq!(seen.none.len(), 7);
+        for len in 0..=6 {
+            let padded: Vec<u32> = work[3..3 + len].iter().copied().chain([0]).collect();
+            assert!(!seen.none.contains(&padded[..]), "length {len} and a zero");
+        }
+    }
+
     #[test]
     fn implies_and_disjoint_match_bdd_operations() {
         let mut b = Bools::new();
@@ -2673,27 +2694,12 @@ mod tests {
         }
     }
 
-    /// [`Meets::none`] adds a `Box<[u32]>` and looks up a `&[u32]` cut from a longer slice:
-    /// [`FxWords`] must hash the two alike, an odd count of `u32`s (half a last word) too, and
-    /// the zeros that fill that half word must not make `[x]` the same as `[x, 0]`.
     #[test]
-    fn fx_words_hashes_a_boxed_condition_set_as_its_slice() {
-        use std::hash::BuildHasher;
-        let words = BuildHasherDefault::<FxWords>::default();
-        let work: Vec<u32> = (0..9).map(|n| 0x9E37_79B9u32.wrapping_mul(n + 1)).collect();
-        let mut seen = Meets::default();
-        for len in 0..=6 {
-            let cut = &work[3..3 + len];
-            let boxed: Box<[u32]> = cut.into();
-            assert_eq!(words.hash_one(&boxed), words.hash_one(cut), "length {len}");
-            assert!(!seen.none.contains(cut), "length {len}");
-            seen.none.insert(boxed);
-            assert!(seen.none.contains(cut), "length {len}");
-        }
-        assert_eq!(seen.none.len(), 7);
-        for len in 0..=6 {
-            let padded: Vec<u32> = work[3..3 + len].iter().copied().chain([0]).collect();
-            assert!(!seen.none.contains(&padded[..]), "length {len} and a zero");
-        }
+    fn without_live_quads_restores_its_thread_local_flag_after_unwind() {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            without_live_quads(|| panic!("without live quads"));
+        }));
+        assert!(result.is_err());
+        assert!(LIVE_QUADS.get());
     }
 }

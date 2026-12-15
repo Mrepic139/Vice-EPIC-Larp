@@ -297,7 +297,8 @@ impl Hold {
                     // The layer's own default when the player left it.
                     Some(o.written().unwrap_or(super::RENDER_SCALE))
                 } else {
-                    ceiling(o)
+                    // With none of the player's, the title's at the draw scale.
+                    ceiling(o).map(|v| super::draw_scaled(&s.opts, o, v))
                 };
                 let from = from.filter(|&v| usable && o.def.title_only_choice(v).is_none())?;
                 Some(decide::ladder(o.def.choices.iter().map(|c| c.value), from, spec.floor, spec.most))

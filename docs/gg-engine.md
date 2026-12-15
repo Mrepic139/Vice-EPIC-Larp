@@ -53,6 +53,13 @@ held back from the game until they are released. The open key never reaches
 the game. F11 does nothing while the F10 menu is open (F10 may be waiting for
 a key to bind); F10 pressed in GG Engine closes it and opens F10.
 
+F11 is also the key of the analog trigger keys (for minigames that want a
+trigger held part of the way, such as the safe drill: see
+[controls-and-input.md](controls-and-input.md)). While GG Engine has F11, they
+are turned on and off with the **Analog trigger keys** row on the
+**Controller** tab instead; moving GG Engine to another key in GG settings
+gives F11 back to them. They are off at every start either way.
+
 ## Tabs
 
 | Tab | Rows |
@@ -61,7 +68,7 @@ a key to bind); F10 pressed in GG Engine closes it and opens F10.
 | **Visuals** | Gamma, exposure, sharpening, TAA, motion blur (and its limit and scale), texture detail, ray tracing (on/off, from the next start), graphics preset, HUD placement and scale, display mode, stretch. |
 | **Performance** | Frame-rate cap, sync interval, frame generation and its generator / backend / FSR FG version / MFG unlocker, upscaler and mode, scaling mode, resolution, Reflex, Anti-Lag 2, swap buffers, pipeline wait, stream and card budgets, heap, console profile, host wave, released slots. |
 | **Camera & driving** | First person, vehicle auto-centre, mouse sensitivity, invert Y, wheel invert, keyboard driving. |
-| **Controller** | Controls (auto / keyboard and mouse / pad), prompts, DualSense lightbar, adaptive triggers and strength, haptics and gain. |
+| **Controller** | Controls (auto / keyboard and mouse / pad), prompts, DualSense lightbar, adaptive triggers and strength, haptics and gain; the analog trigger keys for minigames, on or off (see above). |
 | **Overlay** | Performance panel size (F2), the panel at start, the corner panel (shown, corner, scale, opacity, colour, detail), the advisor, the F10 menu's style, text size, transparency and clock. |
 | **Favorites** | Rows pinned from any tab. |
 | **Mods** | Each registered mod with its controls, then every DLL larp loaded from the mods folders. |

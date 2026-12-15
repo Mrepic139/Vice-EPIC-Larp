@@ -543,6 +543,7 @@ fn queue(ops: impl IntoIterator<Item = Op>) {
 
 /// What waits for the submission about to start, in order.
 pub(crate) fn take() -> Vec<Op> {
+    let _zone = larp_tracy::zone_fine!("mips: take queued operations");
     std::mem::take(&mut *OPS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
@@ -1790,7 +1791,11 @@ impl Store {
         self.looked = Some(frame);
         let finished = crate::host::finished();
         self.going.retain(|&(started, at, _)| finished < started || frame < at + GOING_FRAMES);
-        let Some(f) = crate::cardmem::figures() else {
+        let figures = {
+            let _zone = larp_tracy::zone_fine!("mips: check card memory budget");
+            crate::cardmem::figures()
+        };
+        let Some(f) = figures else {
             premise(KEPT_NO_BUDGET, || {
                 "the system reports no budget for the card's memory: nothing is kept, or up to LARP_KEPT_MIPS_MB if set"
                     .into()
@@ -1806,7 +1811,11 @@ impl Store {
         if asked == 0 {
             return;
         }
-        let Some([heaps, taken]) = crate::texheap::bytes() else { return };
+        let heap_bytes = {
+            let _zone = larp_tracy::zone_fine!("mips: check texture heap usage");
+            crate::texheap::bytes()
+        };
+        let Some([heaps, taken]) = heap_bytes else { return };
         let mut free = heaps.saturating_sub(taken) + going;
         while free < asked {
             let Some(bytes) = self.drop_oldest(frame) else { break };
@@ -1932,11 +1941,16 @@ fn trim_store_for_submission(
     frame: impl FnOnce() -> u64,
     trim: impl FnOnce(&mut Store),
 ) {
-    let mut mips = mips.lock().unwrap_or_else(|e| e.into_inner());
+    let mut mips = {
+        let _wait = larp_tracy::zone_fine!("mips: acquire store for submission");
+        mips.lock().unwrap_or_else(|e| e.into_inner())
+    };
     // The frame may have advanced while we waited for the store.
     let checked = frame() + 1;
     if trimmed.load(Relaxed) < checked {
-        trim(&mut mips.get_or_insert_with(Mips::default).store);
+        let store = &mut mips.get_or_insert_with(Mips::default).store;
+        let _zone = larp_tracy::zone_fine!("mips: trim retained textures for submission");
+        trim(store);
         trimmed.store(checked, Relaxed);
     }
 }
@@ -1992,7 +2006,7 @@ fn kept_check() -> bool {
     #[cfg(feature = "diagnostics")]
     {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("LARP_KEPT_CHECK").is_some_and(|v| v == "1"))
+        *ON.get_or_init(|| std::env::var_os("LARP_KEPT_CHECK").is_some_and(|v| v.to_str().is_some_and(|s| s.trim() == "1")))
     }
     #[cfg(not(feature = "diagnostics"))]
     false
@@ -3840,20 +3854,48 @@ mod upload_row_tests {
         #[repr(align(32))]
         struct Mapped([u8; 512]);
         let mapped = Mapped(std::array::from_fn(|i| (i ^ (i >> 4)) as u8));
-        for (offset, pitch) in [(32, 64), (33, 64), (32, 65)] {
+        for (offset, pitch) in [(32, 96), (33, 96), (32, 97)] {
             let footprint = |at| D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
                 Offset: at as u64,
-                Footprint: D3D12_SUBRESOURCE_FOOTPRINT { RowPitch: pitch as u32, Depth: 2, ..Default::default() },
+                Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                    RowPitch: pitch as u32,
+                    Depth: 2,
+                    ..Default::default()
+                },
+                ..Default::default()
             };
             let parts = [(5, footprint(256 + offset)), (1, footprint(offset))];
-            for width in [31, 32, 49] {
+            for width in [31, 32, 49, 64, 81] {
                 // SAFETY: both footprints hold two rows wholly inside the mapping.
-                let got = unsafe { tight_upload(mapped.0.as_ptr(), &parts, 1, width as u32) };
-                let expected: Vec<_> = [256 + offset, 256 + offset + pitch, offset, offset + pitch]
-                    .into_iter()
-                    .flat_map(|at| mapped.0[at..at + width].iter().copied())
-                    .collect();
-                assert_eq!(got, expected, "offset={offset}, pitch={pitch}, width={width}");
+                let got = unsafe { tight_upload(mapped.0.as_ptr(), &parts, 1, width) };
+                let expected: Vec<_> = [
+                    256 + offset,
+                    256 + offset + pitch,
+                    offset,
+                    offset + pitch,
+                ]
+                .into_iter()
+                .flat_map(|at| {
+                    let at = at as usize;
+                    mapped.0[at..at + width as usize].iter().copied()
+                })
+                .collect();
+                assert_eq!(
+                    got,
+                    expected,
+                    "offset={offset}, pitch={pitch}, width={width}"
+                );
+
+                #[cfg(target_arch = "x86_64")]
+                if offset == 32
+                    && pitch == 96
+                    && width == 81
+                    && std::arch::is_x86_feature_detected!("avx2")
+                {
+                    // SAFETY: the CPU supports AVX2 and the mapped rows are 32-byte aligned.
+                    let avx2 = unsafe { tight_upload_avx2(mapped.0.as_ptr(), &parts, 1, width) };
+                    assert_eq!(avx2, expected);
+                }
             }
         }
     }

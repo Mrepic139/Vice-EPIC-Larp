@@ -80,7 +80,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -106,6 +106,9 @@ use crate::object::This;
 
 /// `NVSDK_NGX_Feature_FrameGeneration`.
 const NGX_FEATURE_FRAME_GENERATION: i32 = 11;
+
+/// `NVSDK_NGX_Result_FAIL_InvalidParameter`.
+const NGX_INVALID_PARAMETER: u32 = 0xBAD0_0005;
 
 fn color_buffers_hdr(format: i32, hdr_active: bool) -> bool {
     format == DXGI_FORMAT_R16G16B16A16_FLOAT.0
@@ -615,18 +618,192 @@ fn file_version(file: &[u8]) -> Option<[u16; 4]> {
     ])
 }
 
+/// Formats a 4-part DLL file version (`VS_FIXEDFILEINFO`) as
+/// `major.minor.build.revision`.
+fn format_version(version: [u16; 4]) -> String {
+    format!("{}.{}.{}.{}", version[0], version[1], version[2], version[3])
+}
+
+/// A DLL loaded in this process: its full path and its `VS_FIXEDFILEINFO` file
+/// version.
+#[cfg_attr(test, derive(Clone))]
+struct LoadedDll {
+    path: String,
+    version: [u16; 4],
+}
+
+/// Queries the loaded module `name` for its on-disk path and `VS_FIXEDFILEINFO`
+/// version, pinning the module handle with `GetModuleHandleExW` while reading
+/// its path. Returns `None` if the module is not loaded, its path is truncated,
+/// or its version resource cannot be read.
+fn loaded_dll_path_and_version(name: &str) -> Option<(std::ffi::OsString, [u16; 4])> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW};
+    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let mut module = std::ptr::null_mut();
+    // SAFETY: null-terminated module name and valid out-pointer; increments refcount on success.
+    if unsafe { GetModuleHandleExW(0, wide.as_ptr(), &mut module) } == 0 || module.is_null() {
+        return None;
+    }
+    let mut path = [0u16; 1024];
+    // SAFETY: pinned module handle and buffer of the length given.
+    let length =
+        unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) } as usize;
+    // SAFETY: releases the reference acquired by GetModuleHandleExW above.
+    unsafe { FreeLibrary(module) };
+    // The whole buffer: a path cut short.
+    let path = path
+        .get(..length)
+        .filter(|p| !p.is_empty() && p.len() < 1024)?;
+    let os_path = std::ffi::OsString::from_wide(path);
+    let version = file_version(&std::fs::read(&os_path).ok()?)?;
+    Some((os_path, version))
+}
+
+/// Queries the loaded module `name` for its display path and version (used only
+/// on `0xbad00005` failure diagnostics).
+fn loaded_dll_info(name: &str) -> Option<LoadedDll> {
+    let (os_path, version) = loaded_dll_path_and_version(name)?;
+    Some(LoadedDll {
+        path: os_path.to_string_lossy().into_owned(),
+        version,
+    })
+}
+
+/// Whether the loaded `nvngx_dlss.dll` and `nvngx_dlssg.dll` 4-part file
+/// versions differ.
+fn version_mismatch(sr_ver: [u16; 4], fg_ver: [u16; 4]) -> bool {
+    sr_ver != fg_ver
+}
+
+/// Warning text when loaded `nvngx_dlss.dll` and `nvngx_dlssg.dll` versions
+/// disagree after `0xbad00005` (`InvalidParameter`); `None` when all four
+/// version components match.
+fn version_mismatch_warning(
+    sr: &LoadedDll,
+    fg: &LoadedDll,
+    model_folder: Option<&str>,
+    on_wine: bool,
+) -> Option<String> {
+    if !version_mismatch(sr.version, fg.version) {
+        return None;
+    }
+    let place = match model_folder {
+        Some(folder) => format!("the DLSS model folder ({folder}) or larp.exe's folder"),
+        None => "larp.exe's folder (or a folder named by LARP_DLSS_PATH)".to_owned(),
+    };
+    let wine_note = if on_wine {
+        "; under Wine/Proton, the host NVIDIA driver's Wine copy of nvngx_dlssg.dll can shadow or mismatch a bundled nvngx_dlss.dll"
+    } else {
+        ""
+    };
+    Some(format!(
+        "DLSS frame generation: nvngx_dlss.dll ({sr_ver} at {sr_path}) and nvngx_dlssg.dll \
+         ({fg_ver} at {fg_path}) have mismatched versions; mismatched DLSS / DLSS-G DLLs can \
+         fail evaluation with 0xbad00005 (InvalidParameter); place a matching pair in {place} \
+         (NGX searches larp.exe's folder before the model folder; if 0xbad00005 recurs after \
+         restarting, re-check the loaded paths reported here{wine_note})",
+        sr_ver = format_version(sr.version),
+        sr_path = sr.path,
+        fg_ver = format_version(fg.version),
+        fg_path = fg.path,
+    ))
+}
+
+/// State for the one-shot `0xbad00005` DLL version mismatch check.
+///
+/// Retains already-read metadata for either DLL across retries so a loaded DLL
+/// is not re-read from disk on repeated `0xbad00005` failures while the
+/// companion DLL is absent, and stops all probing once both DLLs have been
+/// compared.
+struct VersionMismatchCheck {
+    done: bool,
+    sr: Option<LoadedDll>,
+    fg: Option<LoadedDll>,
+}
+
+impl VersionMismatchCheck {
+    const fn new() -> Self {
+        Self {
+            done: false,
+            sr: None,
+            fg: None,
+        }
+    }
+
+    fn evaluate<F, M>(
+        &mut self,
+        mut lookup: F,
+        model_folder: M,
+        on_wine: bool,
+    ) -> Option<([u16; 4], [u16; 4], String)>
+    where
+        F: FnMut(&str) -> Option<LoadedDll>,
+        M: FnOnce() -> Option<String>,
+    {
+        if self.done {
+            return None;
+        }
+        if self.sr.is_none() {
+            self.sr = lookup("nvngx_dlss.dll");
+        }
+        if self.fg.is_none() {
+            self.fg = lookup("nvngx_dlssg.dll");
+        }
+        let (Some(sr), Some(fg)) = (&self.sr, &self.fg) else {
+            return None;
+        };
+        self.done = true;
+        let sr_ver = sr.version;
+        let fg_ver = fg.version;
+        let folder = model_folder();
+        let message = version_mismatch_warning(sr, fg, folder.as_deref(), on_wine);
+        self.sr = None;
+        self.fg = None;
+        message.map(|msg| (sr_ver, fg_ver, msg))
+    }
+}
+
+/// Checks once (only after an `InvalidParameter` / `0xbad00005` evaluation
+/// failure) whether loaded `nvngx_dlss.dll` and `nvngx_dlssg.dll` have
+/// mismatched versions, emitting at most one warning per run. Caches
+/// already-read per-module metadata across retries if only one DLL is loaded,
+/// and does zero work on healthy runs.
+fn warn_if_dlss_version_mismatch() {
+    static CHECKED: AtomicBool = AtomicBool::new(false);
+    static STATE: Mutex<VersionMismatchCheck> = Mutex::new(VersionMismatchCheck::new());
+    if CHECKED.load(Acquire) {
+        return;
+    }
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let warning = state.evaluate(loaded_dll_info, crate::dlss::model_folder, crate::host::on_wine());
+    if state.done {
+        CHECKED.store(true, Release);
+    }
+    drop(state);
+    if let Some((sr_ver, fg_ver, message)) = warning {
+        tracing::warn!(
+            sr_version = %format_version(sr_ver),
+            fg_version = %format_version(fg_ver),
+            "{message}"
+        );
+    }
+}
+
 /// What a message says of the version of DLSS frame generation's model,
 /// `nvngx_dlssg.dll`: `loaded` is the version of the file the process has
 /// loaded by that name, `in_folder` that of the file in the model folder.
 /// NGX may load a model from elsewhere (one it downloaded, under a name of
 /// its own), so only a loaded file's version is said to be the one in use.
 fn dlssg_version_said(loaded: Option<[u16; 4]>, in_folder: Option<[u16; 4]>) -> String {
-    let dotted = |v: [u16; 4]| format!("{}.{}.{}.{}", v[0], v[1], v[2], v[3]);
     match (loaded, in_folder) {
-        (Some(version), _) => format!("the nvngx_dlssg.dll loaded is version {}", dotted(version)),
+        (Some(version), _) => {
+            format!("the nvngx_dlssg.dll loaded is version {}", format_version(version))
+        }
         (None, Some(version)) => format!(
             "the nvngx_dlssg.dll in the model folder is version {}; NGX may have loaded another",
-            dotted(version)
+            format_version(version)
         ),
         (None, None) => {
             "no nvngx_dlssg.dll is loaded by that name or in the model folder: its version is not known".to_owned()
@@ -637,38 +814,23 @@ fn dlssg_version_said(loaded: Option<[u16; 4]>, in_folder: Option<[u16; 4]>) -> 
 /// [`dlssg_version_said`] of this process and its model folder; the
 /// folder's file is read only where none is loaded.
 fn dlssg_version() -> String {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
     const FILE: &str = "nvngx_dlssg.dll";
-    let loaded = || {
-        let name: Vec<u16> = FILE.encode_utf16().chain(Some(0)).collect();
-        // SAFETY: a terminated name.
-        let module = unsafe { GetModuleHandleW(name.as_ptr()) };
-        if module.is_null() {
-            return None;
-        }
-        let mut path = [0u16; 1024];
-        // SAFETY: a module's handle and a buffer of the length given.
-        let length =
-            unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) } as usize;
-        // The whole buffer: a path cut short.
-        let path = path
-            .get(..length)
-            .filter(|p| !p.is_empty() && p.len() < 1024)?;
-        file_version(&std::fs::read(std::ffi::OsString::from_wide(path)).ok()?)
-    };
     let in_folder = || {
         let folder = crate::dlss::model_folder()?;
         file_version(&std::fs::read(std::path::Path::new(&folder).join(FILE)).ok()?)
     };
-    let loaded = loaded();
+    let loaded = loaded_dll_path_and_version(FILE).map(|(_, version)| version);
     let in_folder = if loaded.is_none() { in_folder() } else { None };
     dlssg_version_said(loaded, in_folder)
 }
 
 #[cfg(test)]
 mod dlssg_version_tests {
-    use super::{NO_UPSCALER, count_note, dlssg_version, dlssg_version_said, file_version, models_place, no_upscaler};
+    use super::{
+        LoadedDll, NO_UPSCALER, VersionMismatchCheck, count_note, dlssg_version,
+        dlssg_version_said, file_version, format_version, models_place, no_upscaler,
+        version_mismatch, version_mismatch_warning,
+    };
 
     /// A `VS_FIXEDFILEINFO` up to its file version.
     fn fixed(structure: u32, version: [u16; 4]) -> Vec<u8> {
@@ -812,6 +974,155 @@ mod dlssg_version_tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn format_version_joins_all_four_parts() {
+        assert_eq!(format_version([310, 9, 16, 0]), "310.9.16.0");
+        assert_eq!(format_version([310, 2, 1, 0]), "310.2.1.0");
+        assert_eq!(format_version([3, 7, 20, 4]), "3.7.20.4");
+    }
+
+    #[test]
+    fn matching_dlss_versions_are_not_mismatched() {
+        assert!(!version_mismatch([310, 9, 16, 0], [310, 9, 16, 0]));
+        assert!(!version_mismatch([3, 7, 20, 4], [3, 7, 20, 4]));
+    }
+
+    #[test]
+    fn differing_dlss_and_dlssg_versions_are_mismatched() {
+        assert!(version_mismatch([310, 9, 16, 0], [310, 2, 1, 0]));
+        assert!(version_mismatch([310, 9, 16, 0], [310, 9, 15, 0]));
+        assert!(version_mismatch([310, 9, 16, 0], [310, 9, 16, 1]));
+        assert!(version_mismatch([3, 7, 20, 0], [310, 2, 1, 0]));
+    }
+
+    #[test]
+    fn version_mismatch_warning_names_both_paths_versions_and_remediation() {
+        let sr = LoadedDll {
+            path: r"Z:\larp\dlss\nvngx_dlss.dll".to_owned(),
+            version: [310, 9, 16, 0],
+        };
+        let fg_old = LoadedDll {
+            path: r"C:\windows\system32\nvngx_dlssg.dll".to_owned(),
+            version: [310, 2, 1, 0],
+        };
+        let fg_same = LoadedDll {
+            path: r"Z:\larp\dlss\nvngx_dlssg.dll".to_owned(),
+            version: [310, 9, 16, 0],
+        };
+
+        assert_eq!(
+            version_mismatch_warning(&sr, &fg_same, Some(r"Z:\larp\dlss"), true),
+            None
+        );
+
+        let warned_wine = version_mismatch_warning(&sr, &fg_old, Some(r"Z:\larp\dlss"), true)
+            .expect("mismatch warning on Wine");
+        assert!(warned_wine.contains("310.9.16.0"), "{warned_wine}");
+        assert!(warned_wine.contains("310.2.1.0"), "{warned_wine}");
+        assert!(warned_wine.contains(&sr.path), "{warned_wine}");
+        assert!(warned_wine.contains(&fg_old.path), "{warned_wine}");
+        assert!(warned_wine.contains("0xbad00005"), "{warned_wine}");
+        assert!(warned_wine.contains(r"Z:\larp\dlss"), "{warned_wine}");
+        assert!(warned_wine.contains("Wine/Proton"), "{warned_wine}");
+
+        let warned_win = version_mismatch_warning(&sr, &fg_old, None, false)
+            .expect("mismatch warning on native Windows");
+        assert!(warned_win.contains("larp.exe's folder"), "{warned_win}");
+        assert!(warned_win.contains("LARP_DLSS_PATH"), "{warned_win}");
+        assert!(!warned_win.contains("Wine/Proton"), "{warned_win}");
+    }
+
+    #[test]
+    fn mismatch_check_caches_present_dll_across_retries_until_companion_loads() {
+        use std::cell::Cell;
+
+        let sr = LoadedDll {
+            path: r"Z:\larp\dlss\nvngx_dlss.dll".to_owned(),
+            version: [310, 9, 16, 0],
+        };
+        let fg = LoadedDll {
+            path: r"C:\windows\system32\nvngx_dlssg.dll".to_owned(),
+            version: [310, 2, 1, 0],
+        };
+
+        let mut check = VersionMismatchCheck::new();
+        let sr_lookups = Cell::new(0usize);
+        let fg_lookups = Cell::new(0usize);
+        let fg_loaded = Cell::new(false);
+
+        let lookup = |name: &str| match name {
+            "nvngx_dlss.dll" => {
+                sr_lookups.set(sr_lookups.get() + 1);
+                Some(sr.clone())
+            }
+            "nvngx_dlssg.dll" => {
+                fg_lookups.set(fg_lookups.get() + 1);
+                fg_loaded.get().then(|| fg.clone())
+            }
+            other => panic!("unexpected module query: {other}"),
+        };
+
+        // First two retries: only nvngx_dlss.dll is loaded. It must be read once and cached.
+        assert!(check.evaluate(lookup, || panic!("folder queried early"), true).is_none());
+        assert!(check.evaluate(lookup, || panic!("folder queried early"), true).is_none());
+        assert!(!check.done);
+        assert_eq!(sr_lookups.get(), 1);
+        assert_eq!(fg_lookups.get(), 2);
+
+        // Third retry: companion DLL loads; cached SR metadata is reused and warning fires once.
+        fg_loaded.set(true);
+        let (sr_ver, fg_ver, msg) = check
+            .evaluate(lookup, || Some(r"Z:\larp\dlss".to_owned()), true)
+            .expect("mismatch warning once both DLLs are loaded");
+        assert_eq!(sr_ver, [310, 9, 16, 0]);
+        assert_eq!(fg_ver, [310, 2, 1, 0]);
+        assert!(msg.contains("310.9.16.0") && msg.contains("310.2.1.0"), "{msg}");
+        assert!(check.done);
+        assert_eq!(sr_lookups.get(), 1);
+        assert_eq!(fg_lookups.get(), 3);
+
+        // Subsequent retries after completion must perform zero lookups.
+        assert!(check.evaluate(lookup, || panic!("folder queried after done"), true).is_none());
+        assert_eq!(sr_lookups.get(), 1);
+        assert_eq!(fg_lookups.get(), 3);
+    }
+
+    #[test]
+    fn mismatch_check_does_not_reread_fg_dll_when_sr_is_never_loaded() {
+        let fg = LoadedDll {
+            path: r"C:\windows\system32\nvngx_dlssg.dll".to_owned(),
+            version: [310, 2, 1, 0],
+        };
+
+        let mut check = VersionMismatchCheck::new();
+        let mut sr_lookups = 0usize;
+        let mut fg_lookups = 0usize;
+
+        for _ in 0..8 {
+            let res = check.evaluate(
+                |name| match name {
+                    "nvngx_dlss.dll" => {
+                        sr_lookups += 1;
+                        None
+                    }
+                    "nvngx_dlssg.dll" => {
+                        fg_lookups += 1;
+                        Some(fg.clone())
+                    }
+                    other => panic!("unexpected module query: {other}"),
+                },
+                || panic!("folder queried while SR absent"),
+                false,
+            );
+            assert!(res.is_none());
+        }
+
+        // Only nvngx_dlss.dll (not loaded) is probed on retries; loaded nvngx_dlssg.dll is read once.
+        assert_eq!(sr_lookups, 8);
+        assert_eq!(fg_lookups, 1);
+        assert!(!check.done);
     }
 }
 
@@ -1107,8 +1418,8 @@ pub(crate) fn discard_recording(list: This) {
 }
 
 /// The title submits `lists`, in this order, on the thread that presents:
-/// on the card's queue now, or held by their queue and run by the next
-/// present at the latest (`crate::queue::release_held`).
+/// on the card's queue now, or held by their queue until its waits are met
+/// or that queue presents.
 pub(crate) fn submitted(lists: &[This]) {
     if !PENDING_ANY.load(Relaxed) {
         return;
@@ -1251,6 +1562,9 @@ struct OwnList {
     list: ID3D12GraphicsCommandList,
     sent: u64,
     zones: crate::cardzones::OwnerLanded,
+    /// The picture its last run put into the window ([`Presenting::show`]);
+    /// none for its other work.
+    shown: Option<Shown>,
 }
 
 /// What the card's time goes under (`crate::cardzones`) in the list that
@@ -1754,6 +2068,15 @@ struct Presenting {
     waiting: VecDeque<(Instant, Shown)>,
     /// The title's last present, and the time between its presents.
     last: Option<Instant>,
+    /// When a generated picture was last successfully shown.
+    #[cfg(feature = "diagnostics")]
+    last_generated_shown: Option<Instant>,
+    /// Whether the current gap in shown generated pictures has been logged.
+    #[cfg(feature = "diagnostics")]
+    generated_gap_reported: bool,
+    /// Whether the current long-present interval has been logged.
+    #[cfg(feature = "diagnostics")]
+    long_interval_reported: bool,
     interval: Duration,
     /// The last frame's camera, if the frame before this one was generated to.
     earlier: Option<View>,
@@ -1788,6 +2111,8 @@ struct Presenting {
     compute_lists: Vec<ComputeList>,
     batch: Option<Batch>,
     after: Option<After>,
+    /// The picture the next [`Self::run`] puts into the window, set by [`Self::show`].
+    showing: Option<Shown>,
 }
 
 // SAFETY: host objects that are free-threaded (a swap chain, a fence, lists
@@ -1833,6 +2158,12 @@ impl Presenting {
             retiring: Vec::new(),
             waiting: VecDeque::new(),
             last: None,
+            #[cfg(feature = "diagnostics")]
+            last_generated_shown: None,
+            #[cfg(feature = "diagnostics")]
+            generated_gap_reported: false,
+            #[cfg(feature = "diagnostics")]
+            long_interval_reported: false,
             interval: Duration::from_micros(33_333),
             earlier: None,
             anew: true,
@@ -1847,6 +2178,7 @@ impl Presenting {
             compute_lists: Vec::new(),
             batch: None,
             after: None,
+            showing: None,
         })
     }
 
@@ -1860,7 +2192,11 @@ impl Presenting {
         // SAFETY: our fence.
         let finished = unsafe { self.fence.GetCompletedValue() };
         for place in ran_in_order(self.lists.iter().map(|l| l.sent), finished) {
-            self.lists[place].zones.landed();
+            let own = &mut self.lists[place];
+            let end = own.zones.landed();
+            if let (Some(end), Some(shown)) = (end, own.shown.take()) {
+                self.meter.on_card(shown, end);
+            }
         }
     }
 
@@ -1895,6 +2231,7 @@ impl Presenting {
                             list,
                             sent: 0,
                             zones: Default::default(),
+                            shown: None,
                         })
                     })()
                 };
@@ -1913,6 +2250,7 @@ impl Presenting {
         // What a generation on the compute queue left to do, first.
         let after = self.after.take();
         let own = &mut self.lists[index];
+        own.shown = self.showing.take();
         // SAFETY: the list's last run has finished; `record` records into
         // an open list; the list is closed before it runs.
         let ran = unsafe {
@@ -2110,6 +2448,7 @@ impl Presenting {
             && crate::planes::aspect_viewport(size).is_none();
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
+        self.showing = Some(shown);
         let ran = self.run(host, CARD_SHOWN, |list, _| {
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
@@ -2905,6 +3244,10 @@ fn queue_shown(
     let now = Instant::now();
     if let Some(last) = p.last.replace(now) {
         p.step = now.duration_since(last);
+        #[cfg(feature = "diagnostics")]
+        if p.step <= Duration::from_millis(100) {
+            p.long_interval_reported = false;
+        }
         // Half the last step and half the one before: one long frame does
         // not double the next frame's steps.
         let step = clamp_step(p.step);
@@ -3018,6 +3361,7 @@ fn queue_shown(
     let mut made = None;
     // Why the generation failed, if it did.
     let mut failure: Option<String> = None;
+    let mut eval_invalid_param = false;
     let swap_chain = p.swap_chain.as_raw();
     let frame_ms = p.step.as_secs_f32() * 1000.0;
     let proxy_hudless = pictures.proxy_hudless.get(p.proxy_turn % 2).filter(|_| hudless.is_some());
@@ -3130,6 +3474,7 @@ fn queue_shown(
                         for index in 1..=each {
                             let result = evaluate(list, &evaluation, index);
                             if !succeeded(result) {
+                                eval_invalid_param = result == NGX_INVALID_PARAMETER;
                                 failure = Some(evaluation_failure(result));
                                 break;
                             }
@@ -3279,6 +3624,9 @@ fn queue_shown(
     if feature.is_none() || failure.is_some() {
         failed.fetch_add(1, Relaxed);
         if let Some(why) = failure {
+            if eval_invalid_param {
+                warn_if_dlss_version_mismatch();
+            }
             static SAID: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
             if !SAID[generator.index()].swap(true, Relaxed) {
                 tracing::error!(
@@ -3415,11 +3763,29 @@ fn give_up_proxy(p: &mut Presenting, why: std::fmt::Arguments) {
 }
 
 /// Whether the steps between shown pictures start when the card has made
-/// the first generated one (`LARP_FG_PACE_MADE`, on unless `0`) or at the
-/// title's present, as before.
+/// the first generated one (`LARP_FG_PACE_MADE`, on unless an off word turns
+/// it off) or at the title's present, as before.
 fn pace_from_made() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_FG_PACE_MADE").map_or(true, |v| v.trim() != "0"))
+    *ON.get_or_init(|| pace_from_made_value(std::env::var_os("LARP_FG_PACE_MADE").as_deref()))
+}
+
+/// [`pace_from_made`] of a value already read.
+fn pace_from_made_value(value: Option<&std::ffi::OsStr>) -> bool {
+    larp_core::switch::asked_in("LARP_FG_PACE_MADE", value).unwrap_or(true)
+}
+
+#[cfg(test)]
+#[test]
+fn pacing_from_the_made_picture_is_on_until_an_off_word_turns_it_off() {
+    let on = |value: Option<&str>| pace_from_made_value(value.map(std::ffi::OsStr::new));
+    assert!(on(None), "unset");
+    assert!(on(Some("")), "empty keeps the default");
+    assert!(on(Some("sometimes")), "no switch word keeps the default");
+    assert!(on(Some("1")));
+    for off in ["0", "0 ", "off", "False", "no", "\"0\""] {
+        assert!(!on(Some(off)), "{off:?} turns it off");
+    }
 }
 
 /// How far [`pacer`] moves the pictures that wait once the first generated
@@ -3476,6 +3842,13 @@ struct ShownMeter {
     /// ([`made_shift`]).
     made_after: Vec<u32>,
     capped: u32,
+    /// With the card's time summed (`LARP_CARD_TIMES`): where each picture
+    /// put into the window ended on the card's clock, and whether it was a
+    /// generated one ([`Presenting::land`]). The steps between them are how
+    /// evenly the pictures reached the window on the card, which the times
+    /// on our side above guess at only (a wait at the cap counts its
+    /// picture as shown at the cap).
+    on_card: Vec<(u64, bool)>,
 }
 
 impl ShownMeter {
@@ -3490,7 +3863,46 @@ impl ShownMeter {
             skipped: 0,
             made_after: Vec::new(),
             capped: 0,
+            on_card: Vec::new(),
         }
+    }
+
+    /// The list that put `shown` into the window ended at `end` on the
+    /// card's clock (the graphics queue's).
+    fn on_card(&mut self, shown: Shown, end: u64) {
+        self.on_card.push((end, matches!(shown, Shown::Generated(_))));
+    }
+
+    /// The steps between the pictures put into the window, on the card's
+    /// clock at `hz`: their median, 95th percentile, median into a generated
+    /// one and into the title's, and how many were under a quarter of the
+    /// average step (two pictures reaching the window almost together; the
+    /// median would hide them when every other step is one). None with fewer
+    /// than two.
+    fn on_card_summary(&mut self, hz: u64) -> Option<String> {
+        if self.on_card.len() < 2 || hz == 0 {
+            return None;
+        }
+        let us = |ticks: u64| (u128::from(ticks) * 1_000_000 / u128::from(hz)).min(u128::from(u32::MAX)) as u32;
+        let (mut all, mut into_gen, mut into_kept) = (Vec::new(), Vec::new(), Vec::new());
+        for pair in self.on_card.windows(2) {
+            let ((before, _), (end, generated)) = (pair[0], pair[1]);
+            let step = us(end.saturating_sub(before));
+            all.push(step);
+            if generated { into_gen.push(step) } else { into_kept.push(step) }
+        }
+        let average = all.iter().map(|&u| f64::from(u)).sum::<f64>() / all.len() as f64;
+        let short = all.iter().filter(|&&u| f64::from(u) < average / 4.0).count();
+        let median = percentile(&mut all, 0.5);
+        Some(format!(
+            "; on the card's clock, {} pictures into the window: between them median {median:.1} ms, 95th percentile {:.1}, \
+             median into a generated one {:.1} ms, into the title's {:.1} ms, {short} of {} steps under a quarter of the average",
+            self.on_card.len(),
+            percentile(&mut all, 0.95),
+            percentile(&mut into_gen, 0.5),
+            percentile(&mut into_kept, 0.5),
+            all.len()
+        ))
     }
 
     /// [`pacer`]'s wait for the first generated picture, from the title's present at `since`,
@@ -3529,6 +3941,10 @@ impl ShownMeter {
             self.skipped = 0;
             self.made_after.clear();
             self.capped = 0;
+            // The last one is the first step's start in the next line.
+            let last = self.on_card.last().copied();
+            self.on_card.clear();
+            self.on_card.extend(last);
         }
     }
 
@@ -3547,18 +3963,32 @@ impl ShownMeter {
         let waits = self.made_after.len() as u32 + self.capped;
         let made = if waits == 0 {
             String::new()
+        } else if self.made_after.is_empty() {
+            // No wait completed within the cap, so there is no completion to
+            // median: reporting the empty percentile's 0 would read as the
+            // fastest window instead of the most capped one.
+            format!(
+                "; no first generated picture was made within the cap: {} of {waits} waits for it ended at the cap, \
+                 so there is no completion median",
+                self.capped
+            )
         } else {
             format!(
-                "; the first generated picture made {:.1} ms after the title's present (median), {} of {waits} waits for it \
+                "; the first generated picture made {:.1} ms after the title's present (median of {} completed waits), {} of {waits} waits for it \
                  ended at half a step, not made by then",
                 percentile(&mut self.made_after, 0.5),
+                self.made_after.len(),
                 self.capped
             )
         };
+        let hz = crate::host::host_if_initialized()
+            .and_then(|h| h.queue_clock(crate::queues::GRAPHICS))
+            .map_or(0, |(_, hz)| hz);
+        let card = self.on_card_summary(hz).unwrap_or_default();
         Some(format!(
             "frame generation shown: {shown:.1} pictures/s ({g} generated, {k} the title's, {} late and left out); \
              between shown pictures median {median:.1} ms, 95th percentile {p95:.1}, 99th {p99:.1}, longest {longest:.1}; \
-             median into a generated one {gen_median:.1} ms, into the title's {kept_median:.1} ms{made}",
+             median into a generated one {gen_median:.1} ms, into the title's {kept_median:.1} ms{made}{card}",
             self.skipped
         ))
     }
@@ -3614,7 +4044,31 @@ fn shown_meter_tells_uneven_pacing_from_even() {
     }
     let line = made.summary(ms(600)).unwrap();
     assert!(line.contains("median into a generated one 15.0 ms, into the title's 15.0 ms"), "{line}");
-    assert!(line.contains("made 14.0 ms after the title's present (median), 0 of 20 waits"), "{line}");
+    assert!(line.contains("made 14.0 ms after the title's present (median of 20 completed waits), 0 of 20 waits"), "{line}");
+    // Every wait ended at the cap: no completed wait behind a median, so the
+    // line says there is none instead of reporting 0.0 ms for it.
+    let mut all_capped = ShownMeter::new();
+    all_capped.since = t;
+    let mut at = t;
+    all_capped.shown(Shown::Kept, 0, at);
+    for _ in 0..2 {
+        all_capped.anchored(false, at, ms(24));
+        at += ms(50);
+        all_capped.shown(Shown::Kept, 0, at);
+    }
+    let line = all_capped.summary(ms(100)).unwrap();
+    assert!(line.contains("no completion median"), "{line}");
+    assert!(line.contains("2 of 2 waits for it ended at the cap"), "{line}");
+    assert!(!line.contains("made 0.0 ms"), "{line}");
+    // One completion behind the median, one wait at the cap: the line names both counts.
+    let mut mixed = ShownMeter::new();
+    mixed.since = t;
+    mixed.shown(Shown::Kept, 0, t);
+    mixed.anchored(true, t, ms(14));
+    mixed.anchored(false, t + ms(50), ms(24));
+    mixed.shown(Shown::Kept, 0, t + ms(100));
+    let line = mixed.summary(ms(100)).unwrap();
+    assert!(line.contains("made 14.0 ms after the title's present (median of 1 completed waits), 1 of 2 waits"), "{line}");
     // Nothing generated: no line.
     let mut off = ShownMeter::new();
     off.shown(Shown::Kept, 0, t + ms(16));
@@ -4089,6 +4543,86 @@ fn streamline_projection_rejects_invalid_inputs() {
     assert!(StreamlineProjection::new([1.0, 20.0], 1.0, [0, 720], true).is_none());
 }
 
+/// Why a submitted frame is not given to Streamline ([`for_streamline`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StreamlineRejected {
+    /// The render or motion-vector size is 0 or beyond our copy of the texture.
+    Size = 0,
+    /// A jitter or motion-vector scale that is not finite.
+    NotFinite = 1,
+    /// Planes or a field of view no projection is made of.
+    Projection = 2,
+}
+
+impl StreamlineRejected {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Size => "the render or motion-vector size is 0 or beyond the depth or motion-vector copy",
+            Self::NotFinite => "a jitter or motion-vector scale is not finite",
+            Self::Projection => "no projection from the dispatch's planes and field of view",
+        }
+    }
+}
+
+/// The checks of [`for_streamline`], in their original order.
+fn streamline_rejection(
+    render: [u32; 2],
+    vectors_size: [u32; 2],
+    made_for: [(u64, u32, i32); 2],
+    mut scales: impl Iterator<Item = f32>,
+    planes: [f32; 2],
+    fov: f32,
+    depth_inverted: bool,
+) -> Result<StreamlineProjection, StreamlineRejected> {
+    for (size, (width, height, _)) in [render, vectors_size].into_iter().zip(made_for) {
+        if size.contains(&0) || u64::from(size[0]) > width || size[1] > height {
+            return Err(StreamlineRejected::Size);
+        }
+    }
+    if !scales.all(f32::is_finite) {
+        return Err(StreamlineRejected::NotFinite);
+    }
+    StreamlineProjection::new(planes, fov, render, depth_inverted)
+        .ok_or(StreamlineRejected::Projection)
+}
+
+#[cfg(test)]
+#[test]
+fn streamline_rejections_are_named_in_check_order() {
+    let copies = [(1920, 1080, 0), (1920, 1080, 0)];
+    let ok = |s: [f32; 4]| s.into_iter();
+    let rejection = |render, vectors, scales: [f32; 4], planes| {
+        streamline_rejection(render, vectors, copies, ok(scales), planes, 1.0, true).err()
+    };
+    let fine = [0.25, -0.25, 1.0, 1.0];
+    assert_eq!(rejection([1920, 1080], [1920, 1080], fine, [0.1, 1000.0]), None);
+    assert_eq!(
+        rejection([0, 1080], [1920, 1080], fine, [0.1, 1000.0]),
+        Some(StreamlineRejected::Size)
+    );
+    assert_eq!(
+        rejection([1920, 1080], [1920, 1200], fine, [0.1, 1000.0]),
+        Some(StreamlineRejected::Size)
+    );
+    assert_eq!(
+        rejection([2560, 1440], [1920, 1080], fine, [0.1, 1000.0]),
+        Some(StreamlineRejected::Size)
+    );
+    assert_eq!(
+        rejection([1920, 1080], [1920, 1080], [f32::NAN, 0.0, 1.0, 1.0], [0.1, 1000.0]),
+        Some(StreamlineRejected::NotFinite)
+    );
+    assert_eq!(
+        rejection([1920, 1080], [1920, 1080], fine, [0.0, 1000.0]),
+        Some(StreamlineRejected::Projection)
+    );
+    // A size problem is named before a non-finite scale, as in the original checks.
+    assert_eq!(
+        rejection([0, 0], [1920, 1080], [f32::NAN; 4], [0.1, 1000.0]),
+        Some(StreamlineRejected::Size)
+    );
+}
+
 /// The inputs of the frame last submitted, taken (each frame's once), for
 /// Streamline's frame generation. Consume the frame even with generation off.
 pub(crate) fn for_streamline(enabled: bool) -> Option<ForStreamline> {
@@ -4105,17 +4639,41 @@ fn streamline_frame(enabled: bool) -> Option<ForStreamline> {
     if !enabled {
         return None;
     }
-    for (size, (width, height, _)) in [inputs.render, inputs.vectors_size].into_iter().zip(inputs.copies.made_for) {
-        if size.contains(&0) || u64::from(size[0]) > width || size[1] > height {
+    let projection = match streamline_rejection(
+        inputs.render,
+        inputs.vectors_size,
+        inputs.copies.made_for,
+        inputs.jitter.iter().chain(&inputs.vectors_scale).copied(),
+        inputs.planes,
+        inputs.fov,
+        inputs.depth_inverted,
+    ) {
+        Ok(projection) => projection,
+        Err(why) => {
+            // A frame not given to Streamline leaves frame generation off, and nothing
+            // else in play.log says why (#3280).
+            // Each reason is counted; log the first and every 1000th occurrence.
+            static REJECTED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+            let count = REJECTED[why as usize].fetch_add(1, Relaxed) + 1;
+            if count % 1000 == 1 {
+                tracing::warn!(
+                    count,
+                    render = ?inputs.render,
+                    motion_vectors = ?inputs.vectors_size,
+                    copies = ?inputs.copies.made_for.map(|(w, h, _)| [w, u64::from(h)]),
+                    jitter = ?inputs.jitter,
+                    vectors_scale = ?inputs.vectors_scale,
+                    planes = ?inputs.planes,
+                    fov = inputs.fov,
+                    "Streamline: a frame not given to frame generation: {}",
+                    why.name()
+                );
+            }
+            if why == StreamlineRejected::Projection {
+                NO_CAMERA.fetch_add(1, Relaxed);
+            }
             return None;
         }
-    }
-    if !inputs.jitter.iter().chain(&inputs.vectors_scale).all(|v| v.is_finite()) {
-        return None;
-    }
-    let Some(projection) = StreamlineProjection::new(inputs.planes, inputs.fov, inputs.render, inputs.depth_inverted) else {
-        NO_CAMERA.fetch_add(1, Relaxed);
-        return None;
     };
     let view = if streamline_without_camera() { None } else { inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) };
     let (camera, anew) = streamline_camera(held(&SL_EARLIER).replace(view), view);

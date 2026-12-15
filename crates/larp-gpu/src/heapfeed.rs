@@ -82,7 +82,7 @@ pub enum Event {
     RecordPool,
     /// The instance lists a view's finish job fills (frame heap 5).
     InstanceLists,
-    /// A write of the layer's own into title memory ([`layer_wrote`]).
+    /// A write of the layer's own, or a file/storage read, into title memory ([`layer_wrote`]).
     Layer,
 }
 
@@ -548,7 +548,7 @@ pub fn transient_pool(range: (usize, usize)) {
 #[cfg(feature = "diagnostics")]
 pub(crate) fn check_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LARP_HEAP_CHECK").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("LARP_HEAP_CHECK").is_some_and(|v| v.to_str().is_some_and(|s| s.trim() == "1")))
 }
 
 fn feed() -> std::sync::MutexGuard<'static, Feed> {
@@ -588,6 +588,12 @@ pub(crate) const EARLY_BYTES: u64 = 512 << 10;
 /// Whether the queued copies are [`EARLY_BYTES`] or more.
 fn early_due(queued: u64) -> bool {
     queued >= EARLY_BYTES
+}
+
+pub(crate) fn try_early(bytes: u64, send: impl FnOnce()) {
+    if early_due(bytes) {
+        send();
+    }
 }
 
 /// Since the last frame line: per [`Event`], copies queued and their bytes;
@@ -1167,9 +1173,7 @@ pub fn written(address: usize, len: usize, event: Event) {
         // Made for a range that came out otherwise: dropped unlocked.
         drop(made.take());
         let Some((want, a)) = wanted else {
-            if early_due(QUEUED_BYTES.load(Ordering::Relaxed)) {
-                crate::host::heap_early();
-            }
+            try_early(QUEUED_BYTES.load(Ordering::Relaxed), crate::host::heap_early);
             return;
         };
         match want.make() {
@@ -1185,10 +1189,11 @@ pub fn written(address: usize, len: usize, event: Event) {
 
 /// The layer itself wrote title memory `[at, at + len)` on the CPU (a value
 /// a title list writes when it has run, what a card wrote put back, a title
-/// copy carried out in memory: `crate::watch::our_write`,
-/// `crate::queue::Written`): what of it lies in the fed heap goes up to the
-/// card buffer as an announcement does, since title memory is the truth of
-/// every byte the CPU writes there.
+/// copy carried out in memory, a file or storage read into it:
+/// `crate::watch::our_write`, `crate::watch::writing`,
+/// `crate::watch::kernel_wrote`, `crate::queue::Written`): what of it lies
+/// in the fed heap goes up to the card buffer as an announcement does, since
+/// title memory is the truth of every byte the CPU writes there.
 pub(crate) fn layer_wrote(at: usize, len: usize) {
     let (start, end) = (RANGE[0].load(Ordering::Acquire) as usize, RANGE[1].load(Ordering::Acquire) as usize);
     if end != 0 && at < end && at.saturating_add(len) > start {
@@ -2280,8 +2285,8 @@ fn drain_for_send(number: u64) -> Option<(Vec<Queued>, ID3D12Resource)> {
         }
         break (guard, held);
     };
-    QUEUED.store(!guard.pending_small.is_empty(), Ordering::Release);
     QUEUED_BYTES.store(0, Ordering::Relaxed);
+    QUEUED.store(!guard.pending_small.is_empty(), Ordering::Release);
     let out = if guard.queued.is_empty() {
         None
     } else {

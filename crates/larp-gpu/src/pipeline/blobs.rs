@@ -48,13 +48,22 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+    DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+};
+use windows::core::{Error, HRESULT};
+
+/// The saturating decimal parser shared with the other numeric env
+/// readers.
+use larp_core::config::parse_saturating_u128;
 
 #[cfg(test)]
 #[path = "blobs/hardware_test.rs"]
 mod hardware_test;
 #[cfg(test)]
 #[path = "blobs/tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 /// The cache's folder for pipelines: driver blob directories under it, the
 /// lists of the title's creations (`super::created`) beside them.
@@ -123,12 +132,21 @@ const RETAINED_MB_DEFAULT: u64 = 1024;
 /// (`LARP_PIPELINE_BLOBS_MEMORY_MB`, [`RETAINED_MB_DEFAULT`] if unset or
 /// not a number; 0 retains none). Unbounded, a run of 94,000 pipelines
 /// kept 4.9 GB of blobs it would mostly never read again.
+///
+/// No upper bound is documented for an explicit value, and the
+/// `saturating_mul` this already had makes an enormous one saturate to
+/// `u64::MAX` bytes -- effectively unbounded, which the explicit value
+/// asked for. Parsed as `u128` and capped there, so such a value past
+/// `u64` megabytes saturates the same way instead of reading as the
+/// default.
 fn retained_cap(value: Option<&str>) -> u64 {
-    value
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(RETAINED_MB_DEFAULT)
-        .saturating_mul(1 << 20)
+    let mb = value
+        .and_then(parse_saturating_u128)
+        .unwrap_or(u128::from(RETAINED_MB_DEFAULT));
+    mb.saturating_mul(1 << 20).min(u128::from(u64::MAX)) as u64
 }
+
+
 
 fn retained_cap_now() -> u64 {
     static CAP: OnceLock<u64> = OnceLock::new();
@@ -236,6 +254,32 @@ fn blobs_switch(value: Option<&str>) -> bool {
     !value.map(str::trim).is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("off"))
 }
 
+/// Builds a byte slice from a raw blob pointer and length: empty when `ptr` is null, `len` is
+/// 0, or `len` is over `isize::MAX` (more than a slice may hold).
+///
+/// # Safety
+/// When `ptr` is non-null and `0 < len <= isize::MAX as usize`, `ptr` must point to `len`
+/// readable, initialized bytes valid for `'a`.
+unsafe fn raw_blob_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+    if ptr.is_null() || len == 0 || len > isize::MAX as usize {
+        &[]
+    } else {
+        // SAFETY: caller guarantees `ptr` is valid for `len` initialized bytes.
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    }
+}
+
+/// `blob`'s bytes, for as long as `blob` is borrowed: empty when its pointer is null or its
+/// size is 0 or over `isize::MAX`. Callers treat empty as no blob.
+///
+/// # Safety
+/// The blob's pointer and size, where they pass those checks, describe bytes the blob keeps
+/// readable and unmoved while it is alive (the `ID3DBlob` contract).
+unsafe fn blob_bytes(blob: &windows::Win32::Graphics::Direct3D::ID3DBlob) -> &[u8] {
+    // SAFETY: caller ensures `blob` is live; null/zero/oversize pointers yield an empty slice.
+    unsafe { raw_blob_bytes(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) }
+}
+
 /// Under vkd3d-proton, what it takes a cached blob by, as 16 hex digits:
 /// a hash of the blob header's version, vendor and device, its build, its
 /// shader interface key and the driver's cache UUID
@@ -266,8 +310,7 @@ fn vkd3d_host() -> Option<&'static str> {
         // SAFETY: a live pipeline; the header is copied out before the blob is let go.
         let header = unsafe { pso.GetCachedBlob() }.ok().and_then(|blob| {
             // SAFETY: the blob's own bytes, alive until it is released.
-            let bytes =
-                unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) };
+            let bytes = unsafe { blob_bytes(&blob) };
             // Version, vendor, device (12 bytes), a checksum of the
             // contents (4), then build, interface key and UUID (32).
             (bytes.len() >= 48).then(|| [&bytes[..12], &bytes[16..48]].concat())
@@ -451,13 +494,29 @@ pub(crate) fn removal_note() -> String {
 }
 
 /// A pipeline's name on disk: the hash of what its host
-/// description holds.
-pub(crate) fn name(kind: &str, root: &[u8], code: &[&[u8]], state: &str) -> String {
+/// description holds. The serialized root signature `root` and its static
+/// samplers' places (`super::samplers::places`) are one part.
+pub(crate) fn name(
+    kind: &str,
+    root: &[u8],
+    places: &super::samplers::Places,
+    code: &[&[u8]],
+    state: &str,
+) -> String {
     let mut h = blake3::Hasher::new();
-    for part in [kind.as_bytes(), root].into_iter().chain(code.iter().copied()).chain([state.as_bytes()]) {
-        h.update(&(part.len() as u64).to_le_bytes());
-        h.update(part);
+    let mut part = |bytes: &[&[u8]]| {
+        let len: usize = bytes.iter().map(|b| b.len()).sum();
+        h.update(&(len as u64).to_le_bytes());
+        for b in bytes {
+            h.update(b);
+        }
+    };
+    part(&[kind.as_bytes()]);
+    part(&[root, places.bytes()]);
+    for c in code {
+        part(&[c]);
     }
+    part(&[state.as_bytes()]);
     h.finalize().to_hex()[..32].to_owned()
 }
 
@@ -514,7 +573,7 @@ pub(crate) fn on_disk(name: &str) -> bool {
 }
 
 /// `make`'s result and whether it was passed over: with `warming`, a
-/// pipeline [`pipeline`] is asked for on this thread
+/// graphics or mesh pipeline [`pipeline`] is asked for on this thread
 /// meanwhile is not created if its entry is on disk or queued for the
 /// writer ([`Store::on_disk`]); `make` then sees the creation fail, and says
 /// nothing of it ([`passed_over`]). For a pipeline made at the menu for
@@ -706,15 +765,55 @@ static REFUSED: Mutex<BTreeMap<i32, u64>> = Mutex::new(BTreeMap::new());
 /// a draw asked for meanwhile, and that is made after all, is not counted.
 pub(crate) static PASSED_OVER: AtomicU64 = AtomicU64::new(0);
 
+/// Errors that make further creation attempts on the same device futile.
+pub(super) fn device_lost(code: HRESULT) -> bool {
+    matches!(
+        code,
+        DXGI_ERROR_DEVICE_HUNG
+            | DXGI_ERROR_DEVICE_REMOVED
+            | DXGI_ERROR_DEVICE_RESET
+            | DXGI_ERROR_DRIVER_INTERNAL_ERROR
+    )
+}
+
+/// D3D12 can return a generic error from creation after removing its device.
+fn creation_failure(error: Error, removed_reason: impl FnOnce() -> windows::core::Result<()>) -> Error {
+    if device_lost(error.code()) {
+        return error;
+    }
+    match removed_reason() {
+        Ok(()) => error,
+        Err(reason) if device_lost(reason.code()) => reason,
+        Err(reason) => {
+            tracing::debug!(
+                creation_error = %error,
+                removal_reason = %reason,
+                "pipeline creation: unrecognized GetDeviceRemovedReason result, keeping creation error"
+            );
+            error
+        }
+    }
+}
+
 /// The pipeline named `name`, of `kind`: by `create` with its cached blob
-/// if there is one, else (or if the host refuses it) by `create(None)`,
+/// if there is one, else (or if the host refuses the blob) by `create(None)`,
 /// its blob then queued for the writer. Returned at once in every case.
 pub(crate) fn pipeline(
+    device: &ID3D12Device,
     name: &str,
     kind: &str,
     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
-    pipeline_in(store(), name, kind, create, cached_blob)
+    pipeline_in(
+        store(),
+        name,
+        kind,
+        |blob| {
+            // SAFETY: this reads the status of the device that just rejected creation.
+            create(blob).map_err(|error| creation_failure(error, || unsafe { device.GetDeviceRemovedReason() }))
+        },
+        cached_blob,
+    )
 }
 
 fn pipeline_in<T>(
@@ -754,6 +853,7 @@ fn pipeline_in<T>(
                     });
                     return Ok(pso);
                 }
+                Err(e) if device_lost(e.code()) => return Err(e),
                 Err(e) => {
                     let first = {
                         let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
@@ -821,13 +921,8 @@ fn pipeline_in<T>(
 fn cached_blob(pso: &ID3D12PipelineState) -> windows::core::Result<Arc<[u8]>> {
     // SAFETY: a live pipeline; the blob is copied out before it is released.
     let blob = unsafe { pso.GetCachedBlob()? };
-    let size = unsafe { blob.GetBufferSize() };
-    if size == 0 {
-        return Ok(Arc::from([]));
-    }
-    // SAFETY: the nonempty blob owns these bytes until it is released.
-    let bytes = unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), size) };
-    Ok(Arc::from(bytes))
+    // SAFETY: the blob's own bytes, alive until it is released.
+    Ok(Arc::from(unsafe { blob_bytes(&blob) }))
 }
 
 /// What the writer is given.

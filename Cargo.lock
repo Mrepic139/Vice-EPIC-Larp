@@ -1107,6 +1107,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast-bcpack"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36114b8e8d6cb7ce2321b4374279e3d2f4160b83ddd597f693a46bfa581bd75f"
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1758,6 +1764,9 @@ dependencies = [
 [[package]]
 name = "larp-formats"
 version = "0.1.0"
+dependencies = [
+ "fast-bcpack",
+]
 
 [[package]]
 name = "larp-game"
@@ -1782,9 +1791,11 @@ dependencies = [
  "cc",
  "larp-core",
  "larp-formats",
+ "larp-gpu",
  "larp-pipeline",
  "larp-shader",
  "larp-tracy",
+ "loom",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -1825,7 +1836,6 @@ dependencies = [
  "iced-x86",
  "larp-core",
  "larp-pe",
- "larp-tracy",
  "thiserror 2.0.21",
  "tracing",
  "windows-sys 0.61.2",
@@ -1855,6 +1865,7 @@ name = "larp-shader"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "larp-core",
  "larp-tracy",
  "proc-macro2",
  "quote",
