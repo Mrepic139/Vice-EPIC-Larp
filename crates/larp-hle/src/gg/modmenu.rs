@@ -174,7 +174,7 @@ impl Pref {
             Pref::Stats => "The live frame rate and GPU load in GG Mod's header.",
             Pref::Hints => "The keys (or buttons) along the bottom of GG Mod.",
             Pref::Toasts => "A short notice in GG Mod for each change and its new value.",
-            Pref::Remember => "Open on the page GG Mod was closed on, else on Quick.",
+            Pref::Remember => "Open on the page and row GG Mod was closed on, after the next start too; else on Quick.",
             Pref::StartHint => "A notice at the top of the screen when the game starts, naming GG Mod's key.",
         }
     }
@@ -548,7 +548,14 @@ struct Gm {
     hover: Option<Hit>,
     /// A fine wheel's turn short of a notch.
     wheel_rest: i32,
+    /// The page and row the menu's file has as the last (`super::last_value`),
+    /// and a new one for the painting thread to write there.
+    saved_last: String,
+    save_last: Option<String>,
 }
+
+/// The key of the menu's file that keeps the page and row it was closed on.
+const LAST_KEY: &str = "ggmod_last";
 
 impl Gm {
     fn new(now: Instant) -> Gm {
@@ -584,6 +591,8 @@ impl Gm {
             version: 0,
             hover: None,
             wheel_rest: 0,
+            saved_last: String::new(),
+            save_last: None,
         }
     }
 
@@ -669,6 +678,9 @@ impl Gm {
         }
         KEY_VK.store(KEYS[self.pref(Pref::Key).min(KEYS.len() - 1)].1, Ordering::Relaxed);
         CHORD_ON.store(self.pref(Pref::Chord) == 0, Ordering::Relaxed);
+        if let Some(v) = gg_bridge::value(LAST_KEY) {
+            self.restore_last(&v);
+        }
         self.favorites = gg_bridge::value("ggmod_favorites")
             .map(|v| {
                 v.split(',')
@@ -686,6 +698,31 @@ impl Gm {
             };
             format!("GG Mod ready: press {key}{pad}")
         })
+    }
+
+    /// The page and row the menu was last closed on, from its file's `text`,
+    /// with "Reopen on the last page" on.
+    fn restore_last(&mut self, text: &str) {
+        self.saved_last = text.trim().to_owned();
+        if self.pref(Pref::Remember) == 0
+            && let Some((tab, row)) = super::parse_last(text, TABS.iter().map(|t| t.label))
+        {
+            self.tab = tab;
+            self.sel[tab] = row;
+        }
+    }
+
+    /// Closing: the page and row to keep for the next start, if they changed
+    /// (written by the painting thread, never by the game's input).
+    fn note_last(&mut self) {
+        if self.pref(Pref::Remember) != 0 {
+            return;
+        }
+        let v = super::last_value(TABS[self.tab].label, self.sel[self.tab]);
+        if v != self.saved_last {
+            self.saved_last.clone_from(&v);
+            self.save_last = Some(v);
+        }
     }
 
     fn set_pref(&mut self, p: Pref, to: usize) {
@@ -779,6 +816,7 @@ impl Gm {
             vks: self.vks.clone(),
             until: now + SWALLOW_MAX,
         });
+        self.note_last();
         OPEN.store(false, Ordering::Relaxed);
     }
 
@@ -1049,6 +1087,7 @@ impl Gm {
             mods: self.mods.clone(),
             version: self.version,
             hover: self.hover,
+            save_last: self.save_last.take(),
         }
     }
 }
@@ -1170,6 +1209,8 @@ struct Snap {
     mods: Arc<Listing>,
     version: u64,
     hover: Option<Hit>,
+    /// The page and row closed on, to keep in the menu's file.
+    save_last: Option<String>,
 }
 
 impl Snap {
@@ -1294,6 +1335,10 @@ fn worker() {
             std::thread::park_timeout(Duration::from_millis(500));
             continue;
         };
+        if let Some(v) = &snap.save_last {
+            // Here, not on the game's input thread: the file is written.
+            gg_bridge::set_value(LAST_KEY, Some(v));
+        }
         if !snap.open && snap.opening <= 0.0 {
             anim.last = None;
             if last.take().is_some() {
@@ -1814,6 +1859,29 @@ mod tests {
         let engine = SETTINGS.iter().position(|e| *e == Entry::Act(Act::OpenEngine)).unwrap();
         assert!(g.click(Hit::Row(engine), now));
         assert!(g.want_engine && !g.open);
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn it_reopens_at_the_next_start_on_the_page_and_row_it_was_closed_on() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.open_menu(now);
+        let teleport = TABS.iter().position(|t| t.label == "Teleport").unwrap();
+        g.turn_to(teleport, now);
+        g.sel[teleport] = 2;
+        g.close(now, true);
+        assert_eq!(g.snapshot(now).save_last.as_deref(), Some("Teleport/2"));
+        assert_eq!(g.snapshot(now).save_last, None);
+        let mut next = Gm::new(now);
+        next.restore_last("Teleport/2");
+        next.open_menu(now);
+        assert_eq!((next.tab, next.sel[teleport]), (teleport, 2));
+        // Kept apart from the GG Engine's: its own key, its own page names.
+        assert_ne!(LAST_KEY, super::super::LAST_KEY);
+        let mut other = Gm::new(now);
+        other.restore_last("Performance/3");
+        assert_eq!(other.tab, 0, "an F11 page is no page here");
         OPEN.store(false, Ordering::Relaxed);
     }
 

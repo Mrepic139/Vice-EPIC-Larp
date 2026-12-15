@@ -256,6 +256,30 @@ struct Gg {
     hover: Option<Hit>,
     /// A fine wheel's turn short of a notch.
     wheel_rest: i32,
+    /// The page and row the menu's file has as the last ([`last_value`]),
+    /// and a new one for the painting thread to write there.
+    saved_last: String,
+    save_last: Option<String>,
+}
+
+/// The key of the menu's file that keeps the page and row it was closed on.
+const LAST_KEY: &str = "gg_last";
+
+/// The page and row a menu was closed on, as its file keeps them: the
+/// page's name, a slash, the row.
+fn last_value(page: &str, row: usize) -> String {
+    format!("{page}/{row}")
+}
+
+/// The page (by its name among `labels`) and the row `text` names, if that
+/// page is still there; a row past the page's end is taken back to its last
+/// when the rows are read.
+fn parse_last<'a>(text: &str, labels: impl Iterator<Item = &'a str>) -> Option<(usize, usize)> {
+    let (page, row) = text.trim().rsplit_once('/')?;
+    let row: usize = row.trim().parse().ok()?;
+    let mut labels = labels;
+    let tab = labels.position(|l| l.eq_ignore_ascii_case(page.trim()))?;
+    Some((tab, row.min(999)))
 }
 
 /// A notice added to `toasts`: the same notice again soon after replaces the
@@ -336,6 +360,8 @@ impl Gg {
             version: 0,
             hover: None,
             wheel_rest: 0,
+            saved_last: String::new(),
+            save_last: None,
         }
     }
 
@@ -421,6 +447,9 @@ impl Gg {
             KEYS[self.pref(Pref::Key).min(KEYS.len() - 1)].1,
             Ordering::Relaxed,
         );
+        if let Some(v) = gg_bridge::value(LAST_KEY) {
+            self.restore_last(&v);
+        }
         self.favorites = gg_bridge::value("gg_favorites")
             .map(|v| {
                 v.split(',')
@@ -443,6 +472,31 @@ impl Gg {
                 now,
                 Duration::from_millis(4200),
             );
+        }
+    }
+
+    /// The page and row the menu was last closed on, from its file's `text`,
+    /// with "Reopen on the last tab" on.
+    fn restore_last(&mut self, text: &str) {
+        self.saved_last = text.trim().to_owned();
+        if self.pref(Pref::Remember) == 0
+            && let Some((tab, row)) = parse_last(text, TABS.iter().map(|t| t.label))
+        {
+            self.tab = tab;
+            self.sel[tab] = row;
+        }
+    }
+
+    /// Closing: the page and row to keep for the next start, if they changed
+    /// (written by the painting thread, never by the game's input).
+    fn note_last(&mut self) {
+        if self.pref(Pref::Remember) != 0 {
+            return;
+        }
+        let v = last_value(TABS[self.tab].label, self.sel[self.tab]);
+        if v != self.saved_last {
+            self.saved_last.clone_from(&v);
+            self.save_last = Some(v);
         }
     }
 
@@ -517,6 +571,7 @@ impl Gg {
             vks: self.vks.clone(),
             until: now + SWALLOW_MAX,
         });
+        self.note_last();
         OPEN.store(false, Ordering::Relaxed);
     }
 
@@ -909,6 +964,7 @@ impl Gg {
             armed: self.armed.map(|(a, _)| a),
             version: self.version,
             hover: self.hover,
+            save_last: self.save_last.take(),
         }
     }
 }
@@ -1163,6 +1219,8 @@ struct Snap {
     armed: Option<Act>,
     version: u64,
     hover: Option<Hit>,
+    /// The page and row closed on, to keep in the menu's file.
+    save_last: Option<String>,
 }
 
 impl Snap {
@@ -1672,6 +1730,10 @@ fn worker() {
             std::thread::park_timeout(Duration::from_millis(500));
             continue;
         };
+        if let Some(v) = &snap.save_last {
+            // Here, not on the game's input thread: the file is written.
+            gg_bridge::set_value(LAST_KEY, Some(v));
+        }
         if glyphs.is_none() && !glyphs_failed {
             match gdi::Gdi::new(larp_core::i18n::language().starts_with("zh")) {
                 Some(g) => glyphs = Some(paint::Cached::new(g)),
@@ -2144,6 +2206,53 @@ mod tests {
         let tab = g.tab;
         g.poll(settings::NEXT_PAGE, 0, &[0x45], now);
         assert_eq!(g.tab, (tab + 1) % TABS.len());
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_last_page_and_row_are_kept_by_name_and_read_back() {
+        let labels = || TABS.iter().map(|t| t.label);
+        assert_eq!(parse_last(&last_value("Performance", 3), labels()), Some((2, 3)));
+        assert_eq!(parse_last(" camera & driving / 1 ", labels()), Some((3, 1)));
+        assert_eq!(parse_last("Gone/1", labels()), None, "a page no longer there");
+        for bad in ["", "Home", "Home/", "Home/x", "/3", "Home/-1"] {
+            assert_eq!(parse_last(bad, labels()), None, "{bad:?}");
+        }
+        assert_eq!(parse_last("Home/99999999", labels()), Some((0, 999)));
+    }
+
+    #[test]
+    fn closing_notes_the_page_and_row_once_and_the_next_start_opens_there() {
+        let now = Instant::now();
+        let mut g = Gg::new(now);
+        g.open_menu(now);
+        g.turn_to(2, now);
+        g.sel[2] = 4;
+        g.close(now, false);
+        assert_eq!(g.snapshot(now).save_last.as_deref(), Some("Performance/4"));
+        assert_eq!(g.snapshot(now).save_last, None, "written once");
+        // Closed again where it was: nothing to write.
+        g.open_menu(now);
+        g.close(now, false);
+        assert_eq!(g.snapshot(now).save_last, None);
+        // The next start: on that page and row.
+        let mut next = Gg::new(now);
+        next.restore_last("Performance/4");
+        assert_eq!((next.tab, next.sel[2]), (2, 4));
+        next.open_menu(now);
+        assert_eq!(next.tab, 2);
+        // With "Reopen on the last tab" off, nothing is kept or restored.
+        let mut off = Gg::new(now);
+        off.prefs[Pref::Remember as usize] = 1;
+        off.restore_last("Performance/4");
+        assert_eq!(off.tab, 0);
+        off.open_menu(now);
+        off.turn_to(3, now);
+        off.close(now, false);
+        assert_eq!(off.snapshot(now).save_last, None);
+        // A row past a page's end is the last row once the rows are read.
+        let list = [(Entry::Perf, None), (Entry::Act(Act::OpenF10), None)];
+        assert_eq!(skip_headers(&list, 999), 1);
         OPEN.store(false, Ordering::Relaxed);
     }
 

@@ -65,7 +65,7 @@ a key to bind); F10 pressed in GG Engine closes it and opens F10.
 | **Overlay** | Performance panel size (F2), the panel at start, the corner panel (shown, corner, scale, opacity, colour, detail), the advisor, the F10 menu's style, text size and transparency. |
 | **Favorites** | Rows pinned from any tab. |
 | **Mods** | Each registered mod with its controls, then every DLL larp loaded from the mods folders. |
-| **GG settings** | Accent colour (Sunset, the launcher's amber and the default; Violet, Ocean, Lime, Gold, Crimson, Ice), animation (Smooth, Normal, Fast, Off), dock side (right, left, middle), size, glass opacity, FPS / GPU chips, key hints, change notices, the open key, the controller chord (RB + D-pad Up, L3 + R3 or off), reopening on the last tab, the start hint; clear favorites, reset these preferences. |
+| **GG settings** | Accent colour (Sunset, the launcher's amber and the default; Violet, Ocean, Lime, Gold, Crimson, Ice), animation (Smooth, Normal, Fast, Off), dock side (right, left, middle), size, glass opacity, FPS / GPU chips, key hints, change notices, the open key, the controller chord (RB + D-pad Up, L3 + R3 or off), reopening on the last tab and row, the start hint; clear favorites, reset these preferences. |
 
 A row shows its state the way F10 does: greyed when the setting is not used
 as things stand (or fixed by an environment variable), a **RESTART** badge
@@ -76,7 +76,10 @@ left out.
 
 Changes are written to the same files F10 writes (`settings.ini`,
 `menu_style.ini`, `controls.ini`), at once. The menu's own preferences and
-favorites are kept as `gg_*` keys in `menu_style.ini`.
+favorites are kept as `gg_*` keys in `menu_style.ini`; with *Reopen on the
+last tab* on, `gg_last` keeps the tab and row it was closed on (GG Mod's:
+`ggmod_last`), written by the menu's painting thread when it closes there
+for the first time, so the next start opens there too.
 
 ## How it is drawn
 
@@ -116,7 +119,7 @@ look as GG Engine, docked on the right by default. Its pages:
 | **Player**, **Vehicle**, **Weapons**, **Teleport**, **World**, **Fun**, **Missions**, **Photo**, **Benchmark** | The rows mods put there with `set_page`. With two or more mods on a page, each mod's rows sit under its name. Benchmark also has V2's own row: *Run benchmark (60 s, you drive)*, which needs no mod (a 3-2-1, then 60 seconds of your driving measured; the row again or Esc stops it, and a stopped run writes nothing). |
 | **Addons** | Pages a mod named itself (any other name given to `set_page`), each under the mod's name. |
 | **Mods** | The mod files in your mods folders, each with a switch (a warning sign and the trial's count for a mod the launcher has on record), and the mod files of the release's `extras\` that could be added. A loaded mod cannot leave a running game, so a press only notes the change in `mod-queue.ini` beside `launcher.ini`; the launcher makes it when the game has closed (at its start and when a run ends) and says what it did. A second press takes the change back. The folders are read when the page comes into view and after a press, on a thread of their own, never on a timer. |
-| **Settings** | Open with, the controller chord, dock side (right, left, middle), size, glass opacity, animation, FPS / GPU chips, key hints, change notices, reopening on the last page, the start hint; open GG Engine, clear Quick, reset these preferences. |
+| **Settings** | Open with, the controller chord, dock side (right, left, middle), size, glass opacity, animation, FPS / GPU chips, key hints, change notices, reopening on the last page and row, the start hint; open GG Engine, clear Quick, reset these preferences. |
 
 A page no mod fills says how to fill it: GG Extras (the Kerosene addon in the
 release zip's `extras\`, see [`mods/gg-extras`](../mods/gg-extras/README.md))

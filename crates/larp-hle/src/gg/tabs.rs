@@ -248,7 +248,7 @@ impl Pref {
             Pref::Chord => {
                 "The buttons that open and close the menu on a controller: the right bumper held with d-pad up, or both sticks clicked (also the game's Focus, which the menu then takes)."
             }
-            Pref::Remember => "Open on the tab the menu was closed on, else on Home.",
+            Pref::Remember => "Open on the tab and row the menu was closed on, after the next start too; else on Home.",
             Pref::StartHint => {
                 "A notice at the top of the screen when the game starts, naming the key that opens the menu."
             }
