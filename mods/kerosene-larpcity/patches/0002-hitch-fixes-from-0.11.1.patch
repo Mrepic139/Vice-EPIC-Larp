@@ -1,0 +1,360 @@
+diff --git a/src/metaped.cpp b/src/metaped.cpp
+index 4dbfb2d..5305eb7 100644
+--- a/src/metaped.cpp
++++ b/src/metaped.cpp
+@@ -247,6 +247,36 @@ bool readable(uint64_t p, size_t n) {
+             return false;
+     return true;
+ }
++// The regions one read has already found readable (LarpCity, from Kerosene 0.11.1). readable() is a VirtualQuery system
++// call per page, and a read of a ped's pieces asked it four times a piece: several hundred calls, up to 280 ms on the
++// game's script thread. VirtualQuery answers for a whole region of pages with the same state, so one answer covers every
++// later address in it. A plain struct, so the guarded routines below can hold one.
++//
++// Kept from one read to the next: the game's pieces live in the same few heap regions read after read, so they're asked
++// about once. Memory that changes after that is still safe: the reads are guarded, a fault (or a page found unreadable)
++// forgets every region known, and the next read asks again. What VirtualQuery is there to keep away (a guard page, as on
++// a thread's stack) isn't in a heap.
++struct Regions {
++    uint64_t lo[48], hi[48];
++    int n;
++};
++bool readableIn(Regions& r, uint64_t p, size_t n) {
++    if (p < 0x10000 || p + n < p) return false;
++    for (uint64_t q = p & ~0xFFFull; q < p + n; q += 0x1000) {
++        bool known = false;
++        for (int i = 0; i < r.n && !known; ++i) known = q >= r.lo[i] && q < r.hi[i];
++        if (known) continue;
++        MEMORY_BASIC_INFORMATION mi;
++        if (!VirtualQuery(reinterpret_cast<void*>(q), &mi, sizeof(mi)) || mi.State != MEM_COMMIT ||
++            (mi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) || !(mi.Protect & 0xEE))
++            return false;
++        const uint64_t lo = reinterpret_cast<uint64_t>(mi.BaseAddress), hi = lo + mi.RegionSize;
++        const int slot = r.n < 48 ? r.n++ : int((q >> 12) % 48);  // full: one of them makes room
++        r.lo[slot] = lo;
++        r.hi[slot] = hi;
++    }
++    return true;
++}
+ bool same(uint64_t rva, const uint8_t* sig, size_t n) { return readable(g_base + rva, n) && memcmp(reinterpret_cast<const void*>(g_base + rva), sig, n) == 0; }
+ 
+ bool check() {
+@@ -333,50 +363,57 @@ bool guardedRemove(uint64_t ped, const Slice* s) {
+         return false;
+     }
+ }
++Regions g_known{};  // the regions the reads below found readable, until one fails
++int forget() {
++    g_known.n = 0;
++    return -1;
++}
+ // The component categories, into out (at most kMaxComponents), and each component's definition into defs when given
+ // (a different piece in the same category has a different definition). -1 on a fault.
+ int guardedList(uint64_t meta, uint32_t* out, uint64_t* defs) {
++    Regions& seen = g_known;
+     __try {
+-        if (!readable(meta + kCountOff, 8)) return -1;
++        if (!readableIn(seen, meta + kCountOff, 8)) return forget();
+         const uint32_t count = *reinterpret_cast<const uint32_t*>(meta + kCountOff);
+-        if (count > kMaxComponents) return -1;
++        if (count > kMaxComponents) return forget();
+         for (uint32_t i = 0; i < count; ++i) {
+             const uint64_t blockAt = meta + kBlocksOff + uint64_t(i / 3) * 8;
+-            if (!readable(blockAt, 8)) return -1;
++            if (!readableIn(seen, blockAt, 8)) return forget();
+             const uint64_t block = *reinterpret_cast<const uint64_t*>(blockAt);
+             const uint64_t entry = block + uint64_t(i % 3) * kEntrySize;
+-            if (!readable(entry, 8)) return -1;
++            if (!readableIn(seen, entry, 8)) return forget();
+             const uint64_t def = *reinterpret_cast<const uint64_t*>(entry);
+-            if (!readable(def + kCatOff, 4)) return -1;
++            if (!readableIn(seen, def + kCatOff, 4)) return forget();
+             out[i] = *reinterpret_cast<const uint32_t*>(def + kCatOff);
+             if (defs) defs[i] = def;
+         }
+         return int(count);
+     } __except (EXCEPTION_EXECUTE_HANDLER) {
+-        return -1;
++        return forget();
+     }
+ }
+ 
+ // Every component: category, item, definition, and the piece's key when its record holds a valid one. -1 on a fault.
+ int guardedWorn(uint64_t meta, Worn* out, uint32_t max) {
++    Regions& seen = g_known;
+     __try {
+-        if (!readable(meta + kCountOff, 8)) return -1;
++        if (!readableIn(seen, meta + kCountOff, 8)) return forget();
+         const uint32_t count = *reinterpret_cast<const uint32_t*>(meta + kCountOff);
+-        if (count > kMaxComponents || count > max) return -1;
++        if (count > kMaxComponents || count > max) return forget();
+         for (uint32_t i = 0; i < count; ++i) {
+             const uint64_t blockAt = meta + kBlocksOff + uint64_t(i / 3) * 8;
+-            if (!readable(blockAt, 8)) return -1;
++            if (!readableIn(seen, blockAt, 8)) return forget();
+             const uint64_t entry = *reinterpret_cast<const uint64_t*>(blockAt) + uint64_t(i % 3) * kEntrySize;
+-            if (!readable(entry, 16)) return -1;
++            if (!readableIn(seen, entry, 16)) return forget();
+             const uint64_t def = *reinterpret_cast<const uint64_t*>(entry);
+-            if (!readable(def + kItemOff, 8)) return -1;
++            if (!readableIn(seen, def + kItemOff, 8)) return forget();
+             Worn& w = out[i];
+             w = Worn{};
+             w.def = def;
+             w.item = *reinterpret_cast<const uint32_t*>(def + kItemOff);
+             w.cat = *reinterpret_cast<const uint32_t*>(def + kCatOff);
+             const uint64_t rec = *reinterpret_cast<const uint64_t*>(entry + kRecordOff);
+-            if (!w.item || !readable(rec, kRecordScan + 12)) continue;
++            if (!w.item || !readableIn(seen, rec, kRecordScan + 12)) continue;
+             for (uint32_t o = 0; o <= kRecordScan; o += 4) {  // the key, checked: its item, and the 0xFF that ends every key
+                 const uint8_t* k = reinterpret_cast<const uint8_t*>(rec + o);
+                 uint32_t item = 0;
+@@ -391,7 +428,7 @@ int guardedWorn(uint64_t meta, Worn* out, uint32_t max) {
+         }
+         return int(count);
+     } __except (EXCEPTION_EXECUTE_HANDLER) {
+-        return -1;
++        return forget();
+     }
+ }
+ bool guardedRemoveItem(uint32_t ecs, uint32_t item) {
+diff --git a/src/npc.cpp b/src/npc.cpp
+index cd531ad..cca8f0b 100644
+--- a/src/npc.cpp
++++ b/src/npc.cpp
+@@ -267,7 +267,9 @@ void tick(double now) {
+ void drawHud() {
+     if (!g_marker || !game::exists(g_sel) || ui::hidden()) return;
+     Vector3 head = game::coords(g_sel);
+-    head.z += 1.25f + 0.06f * std::sin(float(util::now()) * 4.f);  // gentle bob
++    // gentle bob, stepped 10 times a second (LarpCity, from Kerosene 0.11.1: moving every frame, it repainted the overlay
++    // every frame)
++    head.z += 1.25f + 0.06f * std::sin(float(std::floor(util::now() * 10.0) / 10.0) * 4.f);
+     float sx, sy;
+     if (!game::worldToScreen(head, &sx, &sy)) return;
+     const uint32_t a = ui::accent(), b = ui::accent2();
+diff --git a/src/speedometer.cpp b/src/speedometer.cpp
+index f6f51b8..47b884c 100644
+--- a/src/speedometer.cpp
++++ b/src/speedometer.cpp
+@@ -221,12 +221,22 @@ void draw() {
+     ui::rect(x, y, w, ui::PY(2), ui::accent());
+ 
+     const float big = 0.044f, cy = y + 0.033f, xr = x + w * 0.60f;
+-    const std::string num = util::fmt("%d", int(g_shown * kPerMps[g_units] + 0.5f));
++    // The number and the PEAK line change 10 times a second (LarpCity, from Kerosene 0.11.1): the overlay repaints
++    // whenever what's drawn changes, and a speed that changed every frame repainted it every frame while you drove.
++    // Ten a second still reads as live.
++    static double s_at = -1;
++    static std::string num, peak;
++    const double now = util::now();
++    if (now - s_at >= 0.1 || now < s_at) {
++        s_at = now;
++        num = util::fmt("%d", int(g_shown * kPerMps[g_units] + 0.5f));
++        peak = "PEAK " + inUnits(g_peak);
++    }
+     ui::text(num, xr + ui::PX(1), cy + ui::PY(1), big, 0x000000B0, 2);
+     ui::text(num, xr, cy, big, 0xFFFFFFFF, 2);
+     // Unit label sits on the number's baseline.
+     ui::text(kUnitLabels[g_units], xr + W(0.008f), y + 0.0437f, 0.0135f, ui::accent2(), 0);
+-    ui::text("PEAK " + inUnits(g_peak), x + W(0.012f), y + 0.062f, 0.0125f, 0xA59CBDFF, 0);
++    ui::text(peak, x + W(0.012f), y + 0.062f, 0.0125f, 0xA59CBDFF, 0);
+ }
+ 
+ }  // namespace speedometer
+diff --git a/src/ui.cpp b/src/ui.cpp
+index 2fceffe..f594648 100644
+--- a/src/ui.cpp
++++ b/src/ui.cpp
+@@ -712,6 +712,30 @@ static void pollPad() {
+     s_last = now;
+ }
+ 
++// ViceHook's overlay window ("ViceHookOverlay", this process), kept once found and checked with IsWindow; while there is
++// none, looked for at most once a second (LarpCity, from Kerosene 0.11.1: both callers listed every window on the
++// desktop, one of them every frame).
++static HWND overlayWindow(double now) {
++    static HWND s_found = nullptr;
++    static double s_lookedAt = -1e9;
++    if (s_found && IsWindow(s_found)) return s_found;
++    s_found = nullptr;
++    if (now - s_lookedAt < 1.0) return nullptr;
++    s_lookedAt = now;
++    struct Find { HWND hwnd; } f{nullptr};
++    EnumWindows([](HWND h, LPARAM p) -> BOOL {
++        DWORD wp = 0;
++        GetWindowThreadProcessId(h, &wp);
++        wchar_t cls[32] = {};
++        if (wp == GetCurrentProcessId() && GetClassNameW(h, cls, 32) && wcscmp(cls, L"ViceHookOverlay") == 0) {
++            reinterpret_cast<Find*>(p)->hwnd = h;
++            return FALSE;
++        }
++        return TRUE;
++    }, reinterpret_cast<LPARAM>(&f));
++    return s_found = f.hwnd;
++}
++
+ // Full-screen check (0.9.2). ViceHook draws the menu in its own see-through window ("ViceHookOverlay") laid over the
+ // game window. Before the ViceHook build shipped with 0.10.0 it picked that window once at start and showed the menu
+ // only while it was in front, so under larp's full screen (a borderless window) the menu could stay hidden; the new
+@@ -726,17 +750,9 @@ static void overlayWatch(double now, bool open) {
+     DWORD pid = 0;
+     if (fg) GetWindowThreadProcessId(fg, &pid);
+     if (!fg || pid != GetCurrentProcessId()) { s_hiddenSince = 0; return; }
+-    struct Find { HWND hwnd; } f{nullptr};
+-    EnumWindows([](HWND h, LPARAM p) -> BOOL {
+-        DWORD wp = 0;
+-        GetWindowThreadProcessId(h, &wp);
+-        wchar_t cls[32] = {};
+-        if (wp == GetCurrentProcessId() && GetClassNameW(h, cls, 32) && wcscmp(cls, L"ViceHookOverlay") == 0) {
+-            reinterpret_cast<Find*>(p)->hwnd = h;
+-            return FALSE;
+-        }
+-        return TRUE;
+-    }, reinterpret_cast<LPARAM>(&f));
++    // The overlay's window, kept once found (LarpCity, from Kerosene 0.11.1: every window on the desktop was listed every
++    // frame the menu was open, on the game's script thread): looked for again at most once a second while it isn't there.
++    struct Find { HWND hwnd; } f{overlayWindow(now)};
+     if (f.hwnd && IsWindowVisible(f.hwnd)) { s_hiddenSince = 0; return; }
+     if (!s_hiddenSince) s_hiddenSince = now;
+     if (s_logged || now - s_hiddenSince < 2.0) return;
+@@ -1656,28 +1672,16 @@ namespace {
+ bool g_capWant = false;
+ int g_capState = 0;
+ double g_capNext = 0;
+-#ifdef _WIN32
+-HWND findOverlay() {
+-    HWND found = nullptr;
+-    EnumWindows([](HWND h, LPARAM p) -> BOOL {
+-        DWORD pid = 0;
+-        GetWindowThreadProcessId(h, &pid);
+-        if (pid != GetCurrentProcessId()) return TRUE;
+-        wchar_t cls[64] = {};
+-        GetClassNameW(h, cls, 64);
+-        if (wcscmp(cls, L"ViceHookOverlay") != 0) return TRUE;
+-        *reinterpret_cast<HWND*>(p) = h;
+-        return FALSE;
+-    }, reinterpret_cast<LPARAM>(&found));
+-    return found;
+-}
+-#endif
+ void displayCaptureTick(double now) {
+     if (now < g_capNext) return;
+     g_capNext = now + 2.0;
++    // LarpCity, from Kerosene 0.11.1: nothing to do while Hide From Capture is off and the overlay isn't hidden from
++    // capture by Kerosene (this listed every window on the desktop every 2 s on the game's script thread for everyone).
++    // Switching it off still makes the overlay visible to capture again (g_capState stays 1 until that is done).
++    if (!g_capWant && g_capState == 0) return;
+ #ifdef _WIN32
+     const DWORD kExclude = 0x00000011;  // WDA_EXCLUDEFROMCAPTURE (Windows 10 2004+)
+-    HWND w = findOverlay();
++    HWND w = overlayWindow(now);
+     if (!w) { g_capState = 0; return; }
+     DWORD cur = 0;
+     GetWindowDisplayAffinity(w, &cur);
+diff --git a/src/visuals.cpp b/src/visuals.cpp
+index 05dd2b0..8047c6e 100644
+--- a/src/visuals.cpp
++++ b/src/visuals.cpp
+@@ -297,6 +297,10 @@ double g_readySince = -1;
+ Handle g_lastPlayer;
+ constexpr size_t kKnownCap = 400;
+ 
++// The fade by distance in 16 steps (LarpCity, from Kerosene 0.11.1): a ped walking a few centimetres changed its alpha,
++// so the overlay repainted for a change nobody could see.
++float fadeStep(float a) { return std::round(a * 16.f) / 16.f; }
++
+ void addUnique(std::vector<Handle>& v, const Handle& h) {
+     if (!h.valid() || v.size() >= kKnownCap) return;
+     for (const Handle& o : v)
+@@ -524,7 +528,7 @@ void drawPeds(Vec3 me) {
+         if (d > float(S.pedDist)) continue;
+         ++drawn;
+         const uint32_t c = e.hostile ? colour(S.colHostile) : colour(S.colPed[e.cat]);
+-        const float a = baseAlpha() * (S.fade ? 1.f - 0.55f * d / float(S.pedDist) : 1.f);
++        const float a = baseAlpha() * (S.fade ? fadeStep(1.f - 0.55f * d / float(S.pedDist)) : 1.f);
+         float hx, hy, fx, fy;
+         const bool headOk = engine::screen::project({p.x, p.y, p.z + 0.85f}, &hx, &hy);
+         const bool footOk = engine::screen::project({p.x, p.y, p.z - 1.0f}, &fx, &fy);
+@@ -564,7 +568,7 @@ void drawVehicles(Vec3 me) {
+         const float d = engine::dist(p, me);
+         if (d > float(S.vehDist)) continue;
+         ++drawn;
+-        const float a = baseAlpha() * (S.fade ? 1.f - 0.55f * d / float(S.vehDist) : 1.f);
++        const float a = baseAlpha() * (S.fade ? fadeStep(1.f - 0.55f * d / float(S.vehDist)) : 1.f);
+         // The 8 corners of a box the size of this kind of vehicle, turned with it; the 2D box encloses them.
+         const float* dim = kVehDims[e.cat];
+         const float hd = ent::heading(e.h);
+@@ -991,29 +995,37 @@ const char* compass(float deg) {  // GTA heading: 0 north, counter-clockwise
+ }
+ 
+ void drawInfo(Vec3 me, const Handle& player) {
+-    std::vector<std::string> lines;
+-    if (S.infoCoords) lines.push_back(util::fmt("X %.1f  Y %.1f  Z %.1f", me.x, me.y, me.z));
+-    if (S.infoHeading) {
+-        const float deg = std::fmod(ent::heading(player) * 57.29578f + 360.f, 360.f);
+-        lines.push_back(util::fmt("%s %.0f° %s", i18n::tr("Heading").c_str(), deg, compass(deg)));
+-    }
+-    if (S.infoSpeed) {
+-        const Handle v = engine::world::playerVehicle();
+-        const float mps = ent::speed(v.valid() ? v : player);
+-        lines.push_back(util::fmt("%s %.0f %s", i18n::tr("Speed").c_str(), mps * (S.infoUnits == 0 ? 2.2369363f : 3.6f), kUnitNames[S.infoUnits]));
+-    }
+-    if (S.infoTime) {
+-        int hh = 0, mm = 0;
+-        engine::world::clock(&hh, &mm);
+-        lines.push_back(util::fmt("%s %02d:%02d", i18n::tr("Time").c_str(), hh, mm));
+-    }
+-    if (S.infoFps) lines.push_back(util::fmt("%s %.0f", i18n::tr("FPS").c_str(), g_fps));
+-    if (S.infoWanted) lines.push_back(util::fmt("%s %d", i18n::tr("Wanted").c_str(), engine::world::wantedLevel()));
+-    if (S.infoCounts) {
+-        int p = 0, v = 0;
+-        for (const PedEntry& e : g_peds) p += e.d <= float(S.pedDist);
+-        for (const VehEntry& e : g_vehs) v += e.d <= float(S.vehDist);
+-        lines.push_back(util::fmt("Peds %d  Vehicles %d", p, v));
++    // The lines are worked out 10 times a second (LarpCity, from Kerosene 0.11.1): coordinates and speed changed every
++    // frame, so the overlay repainted every frame while the panel was on. Ten a second still reads as live.
++    static std::vector<std::string> lines;
++    static double s_at = -1;
++    const double now = util::now();
++    if (now - s_at >= 0.1 || now < s_at) {
++        s_at = now;
++        lines.clear();
++        if (S.infoCoords) lines.push_back(util::fmt("X %.1f  Y %.1f  Z %.1f", me.x, me.y, me.z));
++        if (S.infoHeading) {
++            const float deg = std::fmod(ent::heading(player) * 57.29578f + 360.f, 360.f);
++            lines.push_back(util::fmt("%s %.0f° %s", i18n::tr("Heading").c_str(), deg, compass(deg)));
++        }
++        if (S.infoSpeed) {
++            const Handle v = engine::world::playerVehicle();
++            const float mps = ent::speed(v.valid() ? v : player);
++            lines.push_back(util::fmt("%s %.0f %s", i18n::tr("Speed").c_str(), mps * (S.infoUnits == 0 ? 2.2369363f : 3.6f), kUnitNames[S.infoUnits]));
++        }
++        if (S.infoTime) {
++            int hh = 0, mm = 0;
++            engine::world::clock(&hh, &mm);
++            lines.push_back(util::fmt("%s %02d:%02d", i18n::tr("Time").c_str(), hh, mm));
++        }
++        if (S.infoFps) lines.push_back(util::fmt("%s %.0f", i18n::tr("FPS").c_str(), g_fps));
++        if (S.infoWanted) lines.push_back(util::fmt("%s %d", i18n::tr("Wanted").c_str(), engine::world::wantedLevel()));
++        if (S.infoCounts) {
++            int p = 0, v = 0;
++            for (const PedEntry& e : g_peds) p += e.d <= float(S.pedDist);
++            for (const VehEntry& e : g_vehs) v += e.d <= float(S.vehDist);
++            lines.push_back(util::fmt("Peds %d  Vehicles %d", p, v));
++        }
+     }
+     if (lines.empty()) return;
+     const float size = textSize(), line = size * 1.35f, pad = ui::PY(8);
+diff --git a/tests/sim/shim/windows.h b/tests/sim/shim/windows.h
+index b522609..cec6aed 100644
+--- a/tests/sim/shim/windows.h
++++ b/tests/sim/shim/windows.h
+@@ -66,6 +66,7 @@ typedef BOOL (*WNDENUMPROC)(HWND, LPARAM);
+ inline BOOL EnumWindows(WNDENUMPROC, LPARAM){ return 1; }
+ inline int GetClassNameW(HWND, wchar_t* b, int n){ if(n>0) b[0]=0; return 0; }
+ inline BOOL IsWindowVisible(HWND){ return 1; }
++inline BOOL IsWindow(HWND h){ return h != nullptr; }
+ inline BOOL GetWindowRect(HWND h, RECT* r){ return GetClientRect(h, r); }
+ typedef struct { DWORD cbSize; RECT rcMonitor, rcWork; DWORD dwFlags; } MONITORINFO;
+ #define MONITOR_DEFAULTTONEAREST 2
