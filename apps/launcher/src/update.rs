@@ -240,7 +240,7 @@ fn is_file(path: &Path) -> bool {
 fn players(rel: &str) -> bool {
     let lower = rel.to_ascii_lowercase();
     let top = lower.split('/').next().unwrap_or_default();
-    let folders = ["cache", "data", "logs", "saves", "save-backups", STAGING];
+    let folders = ["cache", "data", "logs", "saves", "save-backups", crate::setbackup::DIR, STAGING];
     let files = [
         "game-dir.txt",
         JOURNAL,

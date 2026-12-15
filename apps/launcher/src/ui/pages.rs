@@ -889,6 +889,8 @@ impl App {
                 let (value, caption) = readysum::cache_stat(cache.map(|c| (c.bytes, c.files)));
                 stat(ui, w, Icon::Disk, GOOD, &value, &caption);
             });
+            // Glass: today's play and the days in a row, from the kept runs.
+            self.played_today_line(ui);
         });
         ui.add_space(if super::glass::on() { super::glass::widgets::SECTION_GAP } else { 40.0 });
     }
@@ -1119,10 +1121,25 @@ impl App {
             "Graphics",
             "What the game starts with; F10 changes it while you play, and that shows here after. \"Needs a restart\" rows apply at the next start.",
         );
+        // Glass: the last change can be undone, a section reset (`undo`).
+        self.undo_begin(ui);
+        // Glass's search box: the rows below narrow as it is typed in.
+        if self.graphics_search(ui) {
+            self.undo_end(ui);
+            return;
+        }
 
-        super::guideui::filter(ui);
-        self.profile_bar(ui);
-        self.potato_card(ui);
+        // While Glass's search narrows the page, what is not a row it found
+        // steps aside.
+        if !super::cmdpal::filtering(ui.ctx()) {
+            super::guideui::filter(ui);
+        }
+        if super::cmdpal::row_shown(ui.ctx(), "Performance profile") {
+            self.profile_bar(ui);
+        }
+        if super::cmdpal::row_shown(ui.ctx(), "Potato mode") {
+            self.potato_card(ui);
+        }
 
         card(ui, Icon::Display, "Display", |ui| {
             setting(
@@ -1385,6 +1402,8 @@ impl App {
                 },
             );
         });
+        self.undo_end(ui);
+        super::cmdpal::clear_filter(ui.ctx());
     }
 
     pub(super) fn controls_page(&mut self, ui: &mut egui::Ui) {
@@ -1792,6 +1811,7 @@ impl App {
                         out + "\nReview the zip for personal information before you share it."
                     });
                 }
+                self.copy_setup_button(ui);
                 start_safe = button(ui, Some(Icon::Shield), "Start in safe mode", false, can_play)
                     .on_hover_text(
                         "Start once with every mod off and plain graphics (no frame generation, no upscaler, 60 fps, no HDR). Nothing is saved: the next Play is a normal one.",
@@ -1821,6 +1841,8 @@ impl App {
                         run::open(&dir);
                     }
                 }
+                // Glass: the game's folder and the screenshots' too.
+                self.more_folder_buttons(ui);
             });
             ui.add_space(10.0);
             let size = match cache {
@@ -1923,6 +1945,7 @@ impl App {
             divider(ui);
             self.find_saves_row(ui);
         });
+        self.settings_backups_card(ui);
 
         let nvidia = self.card.as_ref().is_some_and(|c| c.vendor == gpu::NVIDIA);
         card(ui, Icon::Shield, "Fixes (need Administrator)", |ui| {
@@ -2186,6 +2209,7 @@ impl App {
                 });
             }
         });
+        self.all_updates_card(ui);
         card(ui, Icon::Info, "Credits and license", |ui| {
             for (i, (who, what, url)) in [
                 (
@@ -2312,6 +2336,7 @@ impl App {
                 }
             },
         );
+        self.look_extras(ui);
     }
 }
 

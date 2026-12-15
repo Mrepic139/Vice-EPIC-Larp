@@ -242,9 +242,18 @@ jobs:
           });
           JS
       - name: Test PR guardrail and issue triage scripts
-        run: node --test .github/tests/pr-guardrails-cache.test.cjs .github/tests/issue-triage.test.cjs
+        # The fork carries neither upstream's PR guardrail test nor its
+        # issue-triage workflow; run each test only where what it tests exists.
+        run: |
+          tests=()
+          [ -f .github/tests/pr-guardrails-cache.test.cjs ] && tests+=(.github/tests/pr-guardrails-cache.test.cjs)
+          [ -f .github/workflows/issue-triage.yml ] && tests+=(.github/tests/issue-triage.test.cjs)
+          if [ ${#tests[@]} -eq 0 ]; then echo "Nothing to test here."; exit 0; fi
+          node --test "${tests[@]}"
 
       - name: Test Radicle clone deadline and retries
+        # The fork does not carry upstream's Radicle mirror workflow.
+        if: hashFiles('.github/workflows/radicle-mirror.yml') != ''
         run: bash .github/tests/radicle-clone-deadline.test.sh
 
   # Shellcheck and the test suites of the Linux scripts. The tests run the

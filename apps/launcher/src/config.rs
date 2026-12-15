@@ -340,6 +340,9 @@ pub struct Settings {
     /// was asked for. None: not asked yet, or a kept one that cannot be
     /// trusted (asked again).
     pub fsr_probe: Option<crate::fsrprobe::Cached>,
+    /// The window's maximized state, the start page and Glass's accent,
+    /// text size and density (`crate::prefs`).
+    pub prefs: crate::prefs::Prefs,
     /// `key=value` lines this build does not know (a newer launcher's),
     /// written back as they were so going back a version loses nothing.
     pub unknown: Vec<String>,
@@ -422,6 +425,7 @@ impl Default for Settings {
             autopilot_fixes: Vec::new(),
             autopilot_unread: Vec::new(),
             fsr_probe: None,
+            prefs: crate::prefs::Prefs::default(),
             unknown: Vec::new(),
         }
     }
@@ -600,6 +604,7 @@ impl Settings {
         let mut extra = Vec::new();
         let mut text_kept: Vec<(String, String)> = Vec::new();
         let mut fsr_kept: Vec<(String, String)> = Vec::new();
+        let mut prefs_kept: Vec<(String, String)> = Vec::new();
         // The time of the last history line read, for a line after it that
         // has none of its own.
         let mut history_at = 0;
@@ -667,6 +672,7 @@ impl Settings {
                 "welcome_seen" => s.welcome_seen = value.to_owned(),
                 k if larp_core::uifont::KEYS.contains(&k) => text_kept.push((k.to_owned(), value.to_owned())),
                 k if crate::fsrprobe::INI_KEYS.contains(&k) => fsr_kept.push((k.to_owned(), value.to_owned())),
+                k if crate::prefs::KEYS.contains(&k) => prefs_kept.push((k.to_owned(), value.to_owned())),
                 "potato" => toggle(&mut s.potato),
                 "potato_backup" => s.potato_backup = value.to_owned(),
                 "perf_profile" => {
@@ -737,6 +743,9 @@ impl Settings {
         });
         s.fsr_probe = crate::fsrprobe::Cached::from_ini(|key| {
             fsr_kept.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+        });
+        s.prefs = crate::prefs::Prefs::from_ini(|key| {
+            prefs_kept.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
         });
         let extra = s.runs.len().saturating_sub(crate::runs::KEPT);
         s.runs.drain(..extra);
@@ -866,6 +875,7 @@ impl Settings {
         if !self.window.is_empty() {
             put("window", &self.window);
         }
+        self.prefs.write(&mut put);
         if !self.pc_test.is_empty() {
             put("pc_test", &one_line(&self.pc_test));
         }

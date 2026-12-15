@@ -50,6 +50,8 @@ mod pccheck;
 mod perfprofile;
 mod phonemap;
 mod potato;
+mod played;
+mod prefs;
 mod presence;
 mod prep;
 mod quickresume;
@@ -63,6 +65,7 @@ mod savefind;
 mod timeline;
 mod trial;
 mod saves;
+mod setbackup;
 mod share;
 mod skyline_scene;
 mod telemetry;
@@ -128,11 +131,13 @@ fn main() -> eframe::Result {
     };
     let paths = config::Layout::find(&exe_dir, std::path::Path::is_file);
     // The window opens where it was left, if that place is still on a screen.
-    let kept = match config::read_ini(&paths.settings_file()) {
-        config::IniRead::Text(t) => config::Settings::parse(&t).window_rect(),
+    let kept_settings = match config::read_ini(&paths.settings_file()) {
+        config::IniRead::Text(t) => Some(config::Settings::parse(&t)),
         _ => None,
-    }
-    .filter(|&r| on_screen(r));
+    };
+    let kept = kept_settings.as_ref().and_then(config::Settings::window_rect).filter(|&r| on_screen(r));
+    // Maximized when it was closed maximized (on the screen it was on).
+    let maximized = kept_settings.as_ref().is_some_and(|s| s.prefs.maximized);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ViceLarp")
         .with_inner_size([1180.0, 780.0])
@@ -140,6 +145,9 @@ fn main() -> eframe::Result {
         .with_icon(std::sync::Arc::new(ui::icon()));
     if let Some([x, y, w, h]) = kept {
         viewport = viewport.with_position([x, y]).with_inner_size([w, h]);
+    }
+    if maximized {
+        viewport = viewport.with_maximized(true);
     }
     let options = eframe::NativeOptions {
         viewport,
