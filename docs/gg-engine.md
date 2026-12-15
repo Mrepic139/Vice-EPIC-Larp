@@ -108,7 +108,7 @@ is cut with an ellipsis or wrapped.
 |---|---|---|
 | Open / close | **F9** (or Delete, F1: *Settings → Open with*) | **RB + D-pad Down** (*Settings* can turn it off) |
 | Move, change, pages, back to default, pin to Quick, close | as in GG Engine | as in GG Engine |
-| Search every page | **/** or **F3**, then type; Backspace, Esc ends it | — |
+| Search every page | **/**, then type; Backspace, Esc ends it | — |
 | Hand over to F10 | F10 | View + Menu |
 
 A search lists the rows of every page (Quick aside, each row once) whose

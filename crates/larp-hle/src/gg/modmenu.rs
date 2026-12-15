@@ -504,8 +504,9 @@ fn skip_headers(list: &[Entry], at: usize) -> usize {
         .unwrap_or(at)
 }
 
-/// The keys that start a search: `/` and F3.
-const SEARCH_KEYS: [u8; 2] = [0xBF, 0x72];
+/// The key that starts a search: `/`. Not F3, which opens Kerosene's own
+/// menu, so pressing it here would open both.
+const SEARCH_KEYS: [u8; 1] = [0xBF];
 /// The longest search, in letters.
 const SEARCH_MAX: usize = 24;
 /// At most this many rows found.
@@ -632,7 +633,7 @@ struct Gm {
     /// and a new one for the painting thread to write there.
     saved_last: String,
     save_last: Option<String>,
-    /// What is searched for, while a search is on (`/` or F3 starts one),
+    /// What is searched for, while a search is on (`/` starts one),
     /// and the row chosen among what it found.
     search: Option<String>,
     search_sel: usize,
@@ -2164,10 +2165,12 @@ mod tests {
         assert_eq!(g.tab, tab);
         press_keys(&mut g, &[(0x1B, settings::BACK)], now);
         assert!(!g.open);
-        // Closing ends a search too, and F3 starts one.
+        // Closing ends a search too. F3 starts none: it is Kerosene's menu key.
         g.poll(0, 0, &[F9], now);
         g.poll(0, 0, &[], now);
         press_keys(&mut g, &[(0x72, 0), (0x5A, 0)], now);
+        assert!(g.search.is_none());
+        press_keys(&mut g, &[(0xBF, 0), (0x5A, 0)], now);
         assert_eq!(g.search.as_deref(), Some("z"));
         g.close(now, false);
         assert!(g.search.is_none());
