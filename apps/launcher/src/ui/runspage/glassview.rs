@@ -481,3 +481,47 @@ mod tests {
         assert_eq!(verdict_tone(Verdict::Neutral), Tone::Plain);
     }
 }
+
+/// What each setting costs: a row each, largest change first, the faster
+/// value's gain as its chip; an empty state until a pair of runs teaches one.
+pub(super) fn cost_rows(ui: &mut egui::Ui, rows: &[crate::costs::Shown]) {
+    if rows.is_empty() {
+        rows::empty_state(
+            ui,
+            Icon::Bars,
+            "Nothing learned yet",
+            "Change one setting between two runs of a few minutes each: what it did to your frame rate shows here, \
+             and gets surer as more runs come in.",
+            None,
+        );
+        return;
+    }
+    let pct = |share: f64| format!("{:+.0} %", share * 100.0);
+    for (i, row) in rows.iter().take(8).enumerate() {
+        if i > 0 {
+            gw::divider(ui);
+        }
+        let pairs = if row.pairs == 1 { "1 pair of your runs: a hint".to_owned() } else { format!("{} pairs of your runs", row.pairs) };
+        let frames = if row.on_screen { "frames on screen" } else { "frames" };
+        let (detail, chip, tone) = if row.same {
+            (format!("{} and {} run about the same here. {pairs}.", row.faster, row.slower), "About the same".to_owned(), Tone::Plain)
+        } else {
+            (
+                format!(
+                    "{} over {}: {} {frames}, 1% low {}. {pairs}.",
+                    row.faster,
+                    row.slower,
+                    pct(row.fps),
+                    pct(row.low)
+                ),
+                pct(row.fps),
+                Tone::Good,
+            )
+        };
+        let mut chars = detail.chars();
+        let detail: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+        rows::list_row(ui, ("cost", i), Icon::Gauge, tint(tone), row.label, &detail, false, |ui| {
+            rows::icon_chip(ui, None, &chip, tone);
+        });
+    }
+}

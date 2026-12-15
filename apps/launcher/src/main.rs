@@ -14,6 +14,7 @@ mod bench;
 mod cachefind;
 mod cardtimes;
 mod config;
+mod costs;
 mod crc32;
 mod detect;
 mod f10rows;

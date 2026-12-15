@@ -23,6 +23,10 @@
   stick that drifts) and a curve for aiming and for steering (Fine:
   small moves slower, full tilt as fast as before). Saved into
   controls.ini with Undo; the game uses them from its next start.
+- Runs: what each setting costs on your PC. Every two runs that differ
+  in one setting only (a few minutes each, not compiling, not held at
+  the cap) teach what that setting did to your frame rate, and it is
+  kept after the runs themselves drop off the page.
 [Better]
 - F9, Weapons: the aim test range is gone (its teleport, its targets
   and its corner line), as asked. The aim assist and its four sliders

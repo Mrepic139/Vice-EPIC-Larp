@@ -220,6 +220,9 @@ impl App {
         }
         self.advice_card(ui, &kept, found.as_ref());
         self.compare_card(ui, &kept, found.as_ref(), now);
+        if super::glass::on() {
+            self.costs_card(ui);
+        }
         self.card_times_card(ui, found.as_ref(), now);
         self.bench_card(ui);
         self.kept_card(ui, &kept, now);
@@ -524,6 +527,24 @@ impl App {
             let ctx = ui.ctx().clone();
             self.toast(&ctx, Icon::Check, GOOD, apply.done());
         }
+    }
+
+    /// Glass: what each setting did to the frame rate on this PC, from the
+    /// pairs of runs that differ in it alone (`crate::costs`).
+    fn costs_card(&mut self, ui: &mut egui::Ui) {
+        let rows = crate::costs::shown(&self.settings.costs);
+        card_with(
+            ui,
+            Icon::Bars,
+            "What each setting costs here",
+            |ui| {
+                ui.label(RichText::new("From your own runs").size(12.5).color(WEAK)).on_hover_text(
+                    "Each pair of runs that differ in one setting only, both played a few minutes, not compiling \
+                     and not held at the frame-rate cap. Kept after the runs themselves drop off.",
+                );
+            },
+            |ui| glassview::cost_rows(ui, &rows),
+        );
     }
 
     fn compare_card(&mut self, ui: &mut egui::Ui, kept: &[Run], found: Option<&Found>, now: u64) {

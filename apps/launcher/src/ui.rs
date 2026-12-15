@@ -334,6 +334,12 @@ impl App {
         // (`crate::playstats`).
         if ini_unreadable.is_none() {
             settings.tally.seed(&settings.runs, settings.sessions, fmt::now(), crate::played::utc_offset());
+            // What the kept runs already teach about the settings, for a
+            // launcher that has learned nothing yet (an empty ledger again
+            // learns only from the same runs: nothing is counted twice).
+            if settings.costs.is_empty() {
+                settings.costs = crate::costs::from_runs(&settings.runs);
+            }
         }
         if settings.game_dir.is_empty()
             && let Ok(text) = std::fs::read_to_string(paths.game_dir_file())
@@ -1220,16 +1226,16 @@ impl App {
             let switches = self.run_switches.take().unwrap_or_default();
             let autopilot_switches = switches.clone();
             if let Some(report) = figures {
-                runs::keep(
-                    &mut self.settings.runs,
-                    runs::Run {
-                        number: self.settings.sessions,
-                        ended: fmt::now(),
-                        seconds: played,
-                        report,
-                        switches,
-                    },
-                );
+                let run = runs::Run {
+                    number: self.settings.sessions,
+                    ended: fmt::now(),
+                    seconds: played,
+                    report,
+                    switches,
+                };
+                // What it teaches about the settings, against each run kept before it.
+                crate::costs::learn(&mut self.settings.costs, &self.settings.runs, &run, run.ended);
+                runs::keep(&mut self.settings.runs, run);
                 self.compare_with = None;
             }
             let report = figures.map(|r| r.short());

@@ -322,6 +322,9 @@ pub struct Settings {
     /// The last runs' figures and switches, the newest last
     /// ([`crate::runs::KEPT`] at most).
     pub runs: Vec<crate::runs::Run>,
+    /// What each setting costs on this PC, learned from the runs
+    /// (`crate::costs`).
+    pub costs: Vec<crate::costs::Learned>,
     /// The mods each normal run started with and whether it crashed, the
     /// newest last ([`crate::modwatch::KEPT`] at most): Autopilot for mods.
     pub mod_runs: Vec<crate::modwatch::ModRun>,
@@ -431,6 +434,7 @@ impl Default for Settings {
             tally: crate::playstats::Tally::default(),
             last_report: String::new(),
             runs: Vec::new(),
+            costs: Vec::new(),
             mod_runs: Vec::new(),
             window: String::new(),
             pc_test: String::new(),
@@ -540,6 +544,7 @@ const KNOWN_KEYS: &[&str] = &[
     "compile_threads",
     "console",
     "controls",
+    "cost",
     "counted_runs",
     "direct_mouse",
     "discord_app_id",
@@ -747,6 +752,11 @@ impl Settings {
                 }
                 "last_report" => s.last_report = value.to_owned(),
                 "run" => s.runs.extend(crate::runs::Run::parse_line(value)),
+                "cost" => {
+                    if s.costs.len() < crate::costs::KEPT {
+                        s.costs.extend(crate::costs::Learned::parse_line(value));
+                    }
+                }
                 "mod_run" => {
                     if let Some(r) = crate::modwatch::ModRun::parse_line(value) {
                         crate::modwatch::keep(&mut s.mod_runs, r);
@@ -944,10 +954,13 @@ impl Settings {
         if !recent.is_empty() {
             put("welcome_recent", &recent);
         }
-        if !self.runs.is_empty() || !self.mod_runs.is_empty() {
+        if !self.runs.is_empty() || !self.mod_runs.is_empty() || !self.costs.is_empty() {
             out.push_str("\n[runs]\n");
             for run in &self.runs {
                 let _ = writeln!(out, "run={}", run.to_line());
+            }
+            for cost in &self.costs {
+                let _ = writeln!(out, "cost={}", cost.to_line());
             }
             for run in &self.mod_runs {
                 let _ = writeln!(out, "mod_run={}", run.to_line());
