@@ -20,6 +20,14 @@ use crate::quickresume;
 const QUIET: usize = 4;
 
 impl App {
+    /// Whether GG Extras loads at the next start (the mod menu on, Kerosene
+    /// and GG Extras switched on): it sends the position and keeps the spot.
+    pub(super) fn gg_extras_on(&self) -> bool {
+        self.settings.mod_menu
+            && modman::find(&self.mods, modman::KEROSENE).is_some_and(|m| m.enabled)
+            && modman::find(&self.mods, modman::GG_EXTRAS).is_some_and(|m| m.enabled)
+    }
+
     pub(super) fn phone_map_card(&mut self, ui: &mut egui::Ui) {
         #[cfg(feature = "preview")]
         let status = if preview::begin(ui, &mut self.settings) {
@@ -30,9 +38,7 @@ impl App {
         #[cfg(not(feature = "preview"))]
         let status = phonemap::status();
         // GG Extras is what sends the position and keeps the spot.
-        let extras = self.settings.mod_menu
-            && modman::find(&self.mods, modman::KEROSENE).is_some_and(|m| m.enabled)
-            && modman::find(&self.mods, modman::GG_EXTRAS).is_some_and(|m| m.enabled);
+        let extras = self.gg_extras_on();
 
         card(ui, Icon::Globe, "Phone map and resume", |ui| {
             let was = self.settings.phone_map;

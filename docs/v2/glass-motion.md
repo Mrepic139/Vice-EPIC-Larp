@@ -132,9 +132,9 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 115 | Play hero panels: float up to 8 pt against the pointer, in front of the city's nearest layer | pointer moves over the window | follows the pull |
 | 116 | Play hero panels: their soft shadows move the other way | pointer moves over the window | follows the pull |
 | 117 | Play hero panel: a holographic glint (Tide to Neon to Sodium) follows the pointer across the glass | hover | 2 × HOVER in and out |
-| 118 | Play hero button: lifts a level and its glow comes up | hover | HOVER |
-| 119 | Play hero button: sinks | press | PRESS |
-| 120 | Play hero button: a ripple spreads from where it was pressed | press | 0.55 s |
+| 118 | Play hero button (Play, Resume, Prepare shaders, Runs, Test my PC, Safe mode): lit as Glass's other controls (spotlight, sheen, ripple, spring back, lift: rows 91 to 95), with the sun's light on its edge | hover, press | as rows 91 to 95 |
+| 119 | Play hero button that starts something (Play, Resume, Prepare shaders): a flash blooms under it and sparks fly out (rows 97 and 108) | press | 450 ms, 600 ms |
+| 120 | Play hero: the big figure's sides and the week's bars (standing in depth on a glass shelf) turn with the pointer, their sides seen from its side | pointer moves over the window | follows the pull |
 | 121 | Play hero scene: the towers' window grids glimmer, a few rooms go dark and light again | the scene's slow life (pointer on the hero) | 14 s cycle (ambient, 30 fps at most) |
 | 122 | Play hero scene: neon signs breathe; now and then a tube flickers | slow life | 7 s breath, 11 s cycle |
 | 123 | Play hero scene: high clouds drift across | slow life | continuous (ambient) |
@@ -142,11 +142,12 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 125 | Play hero scene: a plane crosses high up, its strobe flashing | slow life | 46 s crossing, 1.4 s strobe |
 | 126 | Play hero scene: a helicopter circles over the bay, its searchlight on the water | slow life | 57 s loop |
 | 127 | Play hero scene: the towers' and signs' light shimmers on the water | slow life | continuous (ambient) |
+| 128 | Play hero highlights (today, the last 7 days, the longest session, the first day): each rises 4 pt and fades in, cell after cell; their times count up after the big figure | page shows | 0.4 s each, 70 ms apart; count 1.25 s after 0.27 s |
 
-**Count: 127** distinct animations drawn by Glass.
+**Count: 128** distinct animations drawn by Glass.
 
 Rows 91 to 109 are the light and motion over the controls (`glass/fx.rs`);
-rows 110 to 127 are the Play hero's dashboard and scene.
+rows 110 to 128 are the Play hero's dashboard and scene.
 With Reduce motion there is no ripple, sparks, flash, sheen, squash, lift
 or spring back and every change lands at once; the light (the top light,
 the rim, the spotlight under the pointer, the glow round what is on)
@@ -159,7 +160,7 @@ living skyline, merged from its own branch: its pull, drift and the slow
 life it came with (stars, beacons, rooms, shore traffic, ripples), and
 the Glass welcome flying onto it, are its own and not counted here; the
 dashboard over it and the detail and tilt added to it are rows 110 to
-127. The slow life only moves while the pointer rests on the hero in a
+128. The slow life only moves while the pointer rests on the hero in a
 focused window, at 30 frames a second at most, never while the game
 runs; with Reduce motion the hero is a still frame with no tilt. Its sky follows the PC's clock (night, sunrise, day, dusk; a phase
 comes in with one frame at its start) and, on some days chosen by the

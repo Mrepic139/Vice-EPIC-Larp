@@ -12,20 +12,22 @@
 //! scene and on the panels keep 4.5:1 against the brightest the scene can
 //! be under them (the tests below).
 
-use eframe::egui::{self, Align2, Color32, Id, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, pos2, vec2};
+use std::sync::Arc;
 
+use eframe::egui::{self, Align2, Color32, Galley, Id, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
+
+use super::super::skyline::{self, SunLight};
 use super::super::widgets::{self as classic, Icon, Launch};
-use super::super::{App, anim};
-use super::depth;
+use super::super::{App, Page, anim};
 use super::tokens::*;
-use super::touch;
+use super::{depth, fx, touch};
 use crate::motion;
 use crate::playstats::{self, Fact, Kind, ShaderState};
 use crate::run::Phase;
 
 /// The hero's height on the Play page, its panels side by side; and
 /// stacked, where the page is narrow (a small window, or large text).
-pub const HEIGHT: f32 = 476.0;
+pub const HEIGHT: f32 = 500.0;
 pub const STACKED_HEIGHT: f32 = 790.0;
 /// Under this width (the hero's, in points) the panels stack.
 pub const STACK_UNDER: f32 = 640.0;
@@ -110,8 +112,36 @@ pub fn grow(age: f32, bar: usize) -> f32 {
     motion::spring(motion::progress(age - 0.4 - bar as f32 * 0.06, 0.55))
 }
 
-/// How long the page's arrival moves: after it nothing is asked for.
-pub const INTRO_SECS: f32 = 1.5;
+/// How long after the big figure the highlights' times count up.
+pub const TILE_DELAY: f32 = 0.15;
+
+/// How long the page's arrival moves: after it nothing is asked for. Every
+/// count, bar and rise has landed by then (the tests).
+pub const INTRO_SECS: f32 = 1.7;
+
+/// How deep the big figure stands out of the glass at rest, and how far
+/// the pointer turns it (points).
+pub const FIGURE_DEPTH: Vec2 = vec2(2.0, 3.0);
+pub const FIGURE_TURN: Vec2 = vec2(3.5, 2.0);
+
+/// The big figure's depth for a pull: its sides seen from the pointer's
+/// side, as the scene behind turns toward it.
+pub fn figure_depth(pull: [f32; 2]) -> Vec2 {
+    let c = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+    FIGURE_DEPTH + vec2(c(pull[0]) * FIGURE_TURN.x, c(pull[1]) * FIGURE_TURN.y)
+}
+
+/// A week bar's depth for a pull: its top always seen, its side on the
+/// pointer's side (none straight ahead of it).
+pub fn bar_depth(pull: [f32; 2]) -> Vec2 {
+    let c = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+    vec2(1.5 + 4.0 * c(pull[0]), -(3.5 - 1.5 * c(pull[1])))
+}
+
+/// How far a panel's shadow falls away from the sun (points, at full
+/// light), and how bright the sun catches its edge.
+pub const SUN_SHADOW: f32 = 7.0;
+pub const SUN_RIM: f32 = 0.55;
 
 // --------------------------------------------------------------- glass ---
 
@@ -191,24 +221,96 @@ pub fn glint_colour(p: Pos2, rect: Rect, at: f32, k: f32) -> Color32 {
     add(hue, 0.15 * k * fall)
 }
 
+/// Away from the sun, from `at` (none at the sun itself).
+fn away_from(at: Pos2, sun: &SunLight) -> Vec2 {
+    let d = at - sun.at;
+    if d.length() > 0.5 { d.normalized() } else { Vec2::ZERO }
+}
+
+/// Points round a rounded rect, clockwise from its top, each with its
+/// outward normal: the corners' arcs and the straight edges between them
+/// split, so a light can change along them.
+pub fn outline(rect: Rect, radius: f32) -> Vec<(Pos2, Vec2)> {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5).max(0.0);
+    let corners = [
+        (pos2(rect.right() - r, rect.top() + r), -FRAC_PI_2),
+        (pos2(rect.right() - r, rect.bottom() - r), 0.0),
+        (pos2(rect.left() + r, rect.bottom() - r), FRAC_PI_2),
+        (pos2(rect.left() + r, rect.top() + r), PI),
+    ];
+    const ARC: usize = 6;
+    const EDGE: usize = 10;
+    let mut out = Vec::with_capacity(4 * (ARC + 1 + EDGE));
+    for (i, &(c, start)) in corners.iter().enumerate() {
+        for k in 0..=ARC {
+            let a = start + FRAC_PI_2 * k as f32 / ARC as f32;
+            let n = vec2(a.cos(), a.sin());
+            out.push((c + n * r, n));
+        }
+        // The straight edge to the next corner.
+        let (next, next_start) = corners[(i + 1) % 4];
+        let n = vec2((start + FRAC_PI_2).cos(), (start + FRAC_PI_2).sin());
+        let (a, b) = (c + n * r, next + vec2(next_start.cos(), next_start.sin()) * r);
+        for k in 1..EDGE {
+            out.push((a.lerp(b, k as f32 / EDGE as f32), n));
+        }
+    }
+    out
+}
+
+/// The sun's light caught along a rounded rect's edge: bright where the
+/// edge faces the sun, gone on the side away from it, a thin line and a
+/// soft band in from it, `k` strong. Light added (no alpha).
+pub fn sun_rim(rect: Rect, radius: f32, sun: &SunLight, k: f32) -> Mesh {
+    let mut m = Mesh::default();
+    let pts = outline(rect, radius);
+    if pts.len() < 3 || k <= 0.0 {
+        return m;
+    }
+    for &(p, n) in &pts {
+        let to = sun.at - p;
+        let facing = if to.length() > 0.5 { n.dot(to.normalized()).max(0.0) } else { 1.0 };
+        let a = (k * sun.strength * facing.powf(1.5)).clamp(0.0, 1.0);
+        m.colored_vertex(p, add(sun.tint, a));
+        m.colored_vertex(p - n * 1.5, add(sun.tint, a * 0.7));
+        m.colored_vertex(p - n * 10.0, Color32::TRANSPARENT);
+    }
+    let len = pts.len() as u32;
+    for i in 0..len {
+        let (a, b) = (3 * i, 3 * ((i + 1) % len));
+        m.add_triangle(a, a + 1, b + 1);
+        m.add_triangle(a, b + 1, b);
+        m.add_triangle(a + 1, a + 2, b + 2);
+        m.add_triangle(a + 1, b + 2, b + 1);
+    }
+    m
+}
+
 /// A frosted panel floating in front of the scene: its tinted shadows
-/// (shifted away from the pointer), the glass (a little lighter at its
-/// top), its light rim, and the glint while the pointer is on it.
-fn panel(p: &egui::Painter, rect: Rect, shadow: egui::Vec2, glint: Option<(f32, f32)>) {
-    let mut out = Vec::with_capacity(6);
-    depth::shadow(&mut out, rect, PANEL_R, &elevation(2.6), shadow);
+/// (shifted away from the pointer and from the sun), the glass (a little
+/// lighter at its top), a sheen along its top in the sun's colour, its
+/// light rim, the sun caught on the edge toward it, and the glint while
+/// the pointer is on it.
+fn panel(p: &egui::Painter, rect: Rect, shadow: egui::Vec2, glint: Option<(f32, f32)>, sun: &SunLight) {
+    let mut out = Vec::with_capacity(8);
+    let cast = away_from(rect.center(), sun) * SUN_SHADOW * sun.strength;
+    depth::shadow(&mut out, rect, PANEL_R, &elevation(2.6), shadow + cast);
     let top = panel_fill(PANEL_ALPHA - 0.04);
     let foot = panel_fill(PANEL_ALPHA + 0.04);
     let h = rect.height().max(1.0);
     let fill = rounded_grid(rect, PANEL_R, 1, &|q| mix(top, foot, (q.y - rect.top()) / h));
     out.push(Shape::mesh(fill));
-    // A sheen along the top: light caught by the glass's upper edge.
-    let sheen = rounded_grid(rect, PANEL_R, 1, &|q| add(Color32::WHITE, 0.07 * (1.0 - ((q.y - rect.top()) / 42.0).clamp(0.0, 1.0))));
+    // A sheen along the top: the sun's light caught by the glass's upper
+    // edge.
+    let tone = mix(Color32::WHITE, sun.tint, 0.4);
+    let sheen = rounded_grid(rect, PANEL_R, 1, &|q| add(tone, 0.07 * (1.0 - ((q.y - rect.top()) / 42.0).clamp(0.0, 1.0))));
     out.push(Shape::mesh(sheen));
     if let Some((at, k)) = glint.filter(|g| g.1 > 0.002) {
         out.push(Shape::mesh(rounded_grid(rect, PANEL_R, 28, &|q| glint_colour(q, rect, at, k))));
     }
     depth::rim(&mut out, rect, PANEL_R, 0.2, 0.06, 0.18);
+    out.push(Shape::mesh(sun_rim(rect, PANEL_R, sun, SUN_RIM)));
     p.add(Shape::Vec(out));
 }
 
@@ -254,91 +356,113 @@ pub fn shade_at(y: f32) -> f32 {
 
 // -------------------------------------------------------------- figures ---
 
-/// The hours and minutes, large, with their units smaller beside them, the
-/// left of their baseline at `at`. Gives the right edge.
-fn big_time(p: &egui::Painter, at: Pos2, secs: u64, alpha: f32) -> f32 {
+/// The extruded sides' colour `t` of the way back (0 at the face, 1 at
+/// the back): the nearest lit by the sun, darkening to the night.
+pub fn side_colour(sun: &SunLight, t: f32) -> Color32 {
+    let near = mix(BAY_NIGHT, sun.tint, 0.18 + 0.2 * sun.strength);
+    mix(near, Color32::from_rgb(0x08, 0x06, 0x12), t.clamp(0.0, 1.0))
+}
+
+/// The lower half of the big figure's face: warmed by the sun, as chrome
+/// catches a sunset.
+pub fn face_low(sun: &SunLight) -> Color32 {
+    mix(TEXT, sun.tint, 0.3)
+}
+
+/// The hours and minutes, large and standing out of the glass in depth,
+/// the left of their baseline at `at`: a soft glow of the sun's colour
+/// behind, the sides going back along `depth` (seen from the pointer's
+/// side), the face over them in two tones, the units smaller beside.
+/// Gives the figure's rect.
+fn big_time(p: &egui::Painter, at: Pos2, secs: u64, depth: Vec2, sun: &SunLight) -> Rect {
     let (h, m) = playstats::hours_minutes(secs);
+    let mut parts: Vec<(Pos2, Arc<Galley>, bool)> = Vec::with_capacity(4);
     let mut x = at.x;
-    let mut part = |text: String, size: f32, colour: Color32, gap: f32| {
-        let g = p.layout_no_wrap(text, display(size), fade(colour, alpha));
+    let mut part = |text: String, size: f32, unit: bool, gap: f32| {
+        let g = p.layout_no_wrap(text, display(size), TEXT);
         // Baselines together: a galley's baseline is about 0.8 of its row.
-        let y = at.y - g.size().y * 0.8;
-        let w = g.size().x;
-        p.galley(pos2(x, y), g, colour);
-        x += w + gap;
+        let pos = pos2(x, at.y - g.size().y * 0.8);
+        x += g.size().x + gap;
+        parts.push((pos, g, unit));
     };
     if h > 0 {
-        part(h.to_string(), 58.0, TEXT, 4.0);
-        part("h".into(), 24.0, SOFT, 14.0);
+        part(h.to_string(), 58.0, false, 4.0);
+        part("h".into(), 24.0, true, 14.0);
     }
-    part(m.to_string(), 58.0, TEXT, 4.0);
-    part("m".into(), 24.0, SOFT, 0.0);
-    x
+    part(m.to_string(), 58.0, false, 4.0);
+    part("m".into(), 24.0, true, 0.0);
+    let bounds = parts.iter().fold(Rect::NOTHING, |r, (pos, g, _)| r.union(Rect::from_min_size(*pos, g.size())));
+    // The glow behind, where the digits stand.
+    let glow = Rect::from_min_max(pos2(bounds.left(), bounds.top() + bounds.height() * 0.2), pos2(bounds.right(), bounds.bottom() - bounds.height() * 0.1));
+    p.add(egui::epaint::RectShape::filled(glow.expand2(vec2(10.0, 4.0)), corner(28.0), fade(sun.tint, 0.08 + 0.06 * sun.strength)).with_blur_width(46.0));
+    // The sides, from the back to the face.
+    const STEPS: usize = 6;
+    for i in (1..=STEPS).rev() {
+        let t = i as f32 / STEPS as f32;
+        let colour = side_colour(sun, t);
+        for (pos, g, unit) in &parts {
+            let d = if *unit { depth * 0.45 } else { depth };
+            p.galley_with_override_text_color(*pos + d * t, g.clone(), colour);
+        }
+    }
+    // The face: the digits' lower half warmed by the sun.
+    for (pos, g, unit) in &parts {
+        p.galley_with_override_text_color(*pos, g.clone(), if *unit { SOFT } else { TEXT });
+        if !*unit {
+            let r = Rect::from_min_size(*pos, g.size());
+            let split = r.top() + r.height() * 0.55;
+            let low = p.with_clip_rect(Rect::from_min_max(pos2(r.left() - 2.0, split), pos2(r.right() + 2.0, r.bottom())).intersect(p.clip_rect()));
+            low.galley_with_override_text_color(*pos, g.clone(), face_low(sun));
+        }
+    }
+    bounds
 }
 
 // --------------------------------------------------------------- buttons ---
 
-#[derive(Clone, Copy)]
-struct Ripple {
-    at: Pos2,
-    since: f64,
-}
-
-/// How a ripple has spread `age` seconds after the click: its reach (0
-/// to 1) and its light; none once it is over.
-pub fn ripple_at(age: f32) -> Option<(f32, f32)> {
-    let t = motion::progress(age, 0.55);
-    (t < 1.0 && age >= 0.0).then(|| (motion::ease_out(t), 1.0 - t))
-}
-
-/// A button of the hero: glass (or Sodium for the primary) that lifts and
-/// glows under the pointer, sinks when pressed and sends a ripple out from
-/// where it was clicked. Every button of the hero is drawn here.
+/// A button of the hero, lit as every Glass control is (`fx`): glass (or
+/// Sodium for the primary) that lifts under the pointer with a spotlight
+/// following it and a sheen crossing once, sinks when pressed with a
+/// ripple from the point pressed, springs back past rest, and the sun's
+/// light on its edge. One that starts something (`sparks`) flashes and
+/// throws sparks as it is pressed. Every button of the hero is drawn here.
 #[allow(clippy::too_many_arguments)]
-fn hero_button(ui: &mut Ui, id: Id, rect: Rect, icon: Option<Icon>, text: &str, keys: Option<&str>, primary: bool, enabled: bool) -> Response {
+fn hero_button(ui: &mut Ui, id: Id, rect: Rect, icon: Option<Icon>, text: &str, keys: Option<&str>, primary: bool, enabled: bool, sparks: bool, sun: &SunLight) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let response = ui.interact(rect, id, sense);
     let t = touch::touch(ui, &response, enabled, 1.0);
     let ctx = ui.ctx().clone();
-    let now = anim::now(&ctx);
-    if response.clicked()
-        && let Some(at) = response.interact_pointer_pos()
-        && !anim::reduced(&ctx)
-    {
-        ctx.data_mut(|d| d.insert_temp(id.with("ripple"), Ripple { at, since: now }));
+    let tint = if primary { accent() } else { TIDE };
+    if sparks && enabled && response.clicked() {
+        let at = response.interact_pointer_pos().unwrap_or(rect.center());
+        fx::burst(&ctx, id, rect, at, 10.0, tint);
     }
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let r = super::super::theme::scaled(rect, t.scale);
+    let r = super::super::theme::scaled(rect, t.scale).translate(t.lift);
     let p = ui.painter();
     let light = t.light();
-    let tint = if primary { accent() } else { TIDE };
-    if enabled && light > 0.0 {
-        // The glow under it.
-        p.add(egui::epaint::RectShape::filled(r.translate(vec2(0.0, 5.0)).shrink(6.0), corner(12.0), fade(tint, 0.22 * light)).with_blur_width(22.0));
-    }
     let (fill, ink) = match (enabled, primary) {
         (false, _) => (panel_fill(BUTTON_ALPHA), TEXT_3),
         (true, true) => (mix(accent(), accent_hi(), light), SODIUM_INK),
-        (true, false) => (panel_fill(BUTTON_ALPHA), TEXT),
+        (true, false) => (mix(panel_fill(BUTTON_ALPHA), white(16), 0.4 + 0.4 * light), TEXT),
     };
-    depth::surface(p, r, 12.0, t.level + 0.5, fill, depth::Tilt::NONE);
+    let flash = fx::flash(&ctx, id);
+    p.add(fx::bloom(r, 12.0, tint, flash));
+    let glow = match (enabled, primary) {
+        (false, _) => 0.0,
+        (true, true) => 0.3 + 0.7 * light,
+        (true, false) => 0.35 * light,
+    };
+    let lit_tint = if primary { fill } else { Color32::WHITE };
+    fx::surface(p, r, fx::Lit { radius: 12.0, level: t.level + 0.5, fill, tint: lit_tint, glow, hover: light }, &t.fx);
     if enabled && !primary {
-        p.rect_filled(r, corner(12.0), white((8.0 + 8.0 * light) as u8));
         p.rect_stroke(r, corner(12.0), Stroke::new(1.0, white((8.0 + 14.0 * light) as u8)), egui::StrokeKind::Inside);
     }
+    p.add(Shape::mesh(sun_rim(r, 12.0, sun, 0.35)));
+    p.add(fx::flare(r, 12.0, tint, flash));
     let clip = p.with_clip_rect(r.intersect(ui.clip_rect()));
-    if let Some(rp) = ctx.data(|d| d.get_temp::<Ripple>(id.with("ripple"))) {
-        match ripple_at((now - rp.since) as f32) {
-            Some((reach, k)) => {
-                let far = [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()].iter().map(|c| c.distance(rp.at)).fold(0.0, f32::max);
-                clip.circle_filled(rp.at, 4.0 + far * reach, fade(if primary { Color32::WHITE } else { TIDE }, 0.28 * k));
-                ctx.request_repaint();
-            }
-            None => ctx.data_mut(|d| d.remove::<Ripple>(id.with("ripple"))),
-        }
-    }
     let font = strong(14.5);
     let g = clip.layout_no_wrap(text.to_owned(), font, ink);
     let keys_g = keys.map(|k| clip.layout_no_wrap(k.to_owned(), strong(CAPTION), fade(ink, 0.6)));
@@ -352,6 +476,8 @@ fn hero_button(ui: &mut Ui, id: Id, rect: Rect, icon: Option<Icon>, text: &str, 
     if let Some(k) = keys_g {
         clip.galley(pos2(left + words_w + 10.0, r.center().y - k.size().y / 2.0), k, ink);
     }
+    // The sparks fly past the button, over the hero.
+    fx::sparks(p, &ctx, id, rect);
     super::widgets::focus_ring(ui, &response, rect, 12.0);
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
@@ -367,18 +493,29 @@ fn button_w(ui: &Ui, text: &str, icon: bool, keys: bool, primary: bool) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Play,
-    TestPc,
+    Resume,
     Prepare,
+    Runs,
+    TestPc,
     Safe,
 }
 
-/// The buttons the hero shows: Play always; the PC test and safe mode
-/// when a start can be made; Prepare only when the shaders need it.
-pub fn actions(launch: Launch, shaders: Option<ShaderState>) -> Vec<Action> {
+/// The buttons the hero shows, most wanted first (the row keeps those
+/// that fit): Play always; Resume when a start can be made and GG Extras
+/// has kept a spot (`resume`); Prepare only when the shaders need it; the
+/// runs when some are kept (`runs`); the PC test and safe mode when a
+/// start can be made.
+pub fn actions(launch: Launch, shaders: Option<ShaderState>, resume: bool, runs: bool) -> Vec<Action> {
     let mut out = vec![Action::Play];
     let can_start = matches!(launch, Launch::Ready | Launch::Stopped);
+    if resume && can_start {
+        out.push(Action::Resume);
+    }
     if shaders.is_some_and(ShaderState::wants_prep) && can_start {
         out.push(Action::Prepare);
+    }
+    if runs {
+        out.push(Action::Runs);
     }
     if can_start {
         out.push(Action::TestPc);
@@ -394,6 +531,8 @@ pub fn actions(launch: Launch, shaders: Option<ShaderState>) -> Vec<Action> {
 struct Seen {
     since: f64,
     save: Option<playstats::Save>,
+    /// When GG Extras last kept a spot (Quick Resume).
+    kept: Option<u64>,
 }
 
 impl App {
@@ -423,12 +562,13 @@ impl App {
         // The newest save: read once as the page appears, never while the
         // game runs.
         let seen: Option<Seen> = ctx.data(|d| d.get_temp(id.with("seen")));
-        let save = match seen {
-            Some(s) if s.since == since || running => s.save,
+        let (save, kept) = match seen {
+            Some(s) if s.since == since || running => (s.save, s.kept),
             _ => {
                 let save = playstats::newest_save(&self.saves_data_dir());
-                ctx.data_mut(|d| d.insert_temp(id.with("seen"), Seen { since, save: save.clone() }));
-                save
+                let kept = crate::quickresume::last_saved();
+                ctx.data_mut(|d| d.insert_temp(id.with("seen"), Seen { since, save: save.clone(), kept }));
+                (save, kept)
             }
         };
         let now = crate::fmt::now();
@@ -453,7 +593,6 @@ impl App {
             now,
             sessions,
             last_played: last,
-            longest: tally.longest,
             last_run: self.settings.runs.last(),
             setup,
             save,
@@ -471,9 +610,15 @@ impl App {
         let p = ui.painter().clone();
         let (title, detail) = self.hero_words();
         let bar = self.moving_percent().is_some() || (self.detect_busy() && !self.game_ok());
-        top_shade(&p, rect, self.welcome.skyline.warp(), words_right(ui, rect, &title, &detail, bar));
+        let warp = self.welcome.skyline.warp();
+        top_shade(&p, rect, warp, words_right(ui, rect, &title, &detail, bar));
         let s = slots(rect);
-        let lift = float(self.welcome.skyline.pull());
+        let pull = self.welcome.skyline.pull();
+        // The scene's sun lights what floats in front of it, wherever the
+        // hour has it.
+        let mut sun = skyline::sun_light(self.welcome.skyline.sky(), rect, pull);
+        sun.at = warp.at(sun.at);
+        let lift = float(pull);
         let shadow = -lift / PANEL_SHIFT[0] * SHADOW_SHIFT;
         let pointer = ctx.pointer_hover_pos();
         let intro = |i: usize| if anim::reduced(&ctx) { 1.0 } else { motion::ease_out(motion::progress(age - i as f32 * 0.08, 0.45)) };
@@ -489,11 +634,14 @@ impl App {
         };
         let mut tp = p.with_clip_rect(rect);
         tp.multiply_opacity(intro(0));
-        panel(&tp, time, shadow, glint(time, "time"));
-        // "Played today" and the days in a row (`crate::played`), from the
+        panel(&tp, time, shadow, glint(time, "time"), &sun);
+        // Today's play and the days in a row (`crate::played`), from the
         // tally and the runs kept before it.
-        let today = crate::played::words(crate::played::played(&tally.as_runs(&self.settings.runs, offset), now, offset));
-        time_panel(&tp, time, (total, sessions, &tally, now, offset), today.as_deref(), age);
+        let played = crate::played::played(&tally.as_runs(&self.settings.runs, offset), now, offset);
+        let notes = time_panel(&tp, time, (total, sessions, &tally, now, offset), &played, age, (pull, &sun));
+        for (i, (r, note)) in notes.into_iter().enumerate() {
+            ui.interact(r, id.with(("note", i)), Sense::hover()).on_hover_text(note);
+        }
         if total > 0 {
             // Over the figure, its note shows above it: never on a button.
             let figure = Rect::from_min_max(pos2(time.left() + 16.0, time.top() + 44.0), pos2(time.right() - 16.0, time.top() + 150.0));
@@ -507,13 +655,16 @@ impl App {
         let facts_rect = s.facts.translate(lift + vec2(0.0, 10.0 * (1.0 - intro(1))));
         let mut fp = p.with_clip_rect(rect);
         fp.multiply_opacity(intro(1));
-        panel(&fp, facts_rect, shadow, glint(facts_rect, "facts"));
+        panel(&fp, facts_rect, shadow, glint(facts_rect, "facts"), &sun);
         facts_panel(&fp, facts_rect, &facts, age);
 
         // The buttons.
         let mut x = s.actions.left();
         let mut act = None;
-        for (i, a) in actions(launch, shaders).into_iter().enumerate() {
+        let resume = kept.filter(|_| self.gg_extras_on());
+        let runs_kept = !self.settings.runs.is_empty();
+        for (i, a) in actions(launch, shaders, resume.is_some(), runs_kept).into_iter().enumerate() {
+            let resume_tip;
             let (icon, text, keys, primary, enabled, tip) = match a {
                 Action::Play => {
                     let (words, live) = match launch {
@@ -526,6 +677,14 @@ impl App {
                     let tip = if live { "Start the game  (F5 or Ctrl+Enter)" } else if launch == Launch::NotReady { "Pick the game folder first" } else { "Stop it from the bar at the foot" };
                     (Some(Icon::Play), words, live.then_some("F5"), true, live, tip)
                 }
+                Action::Resume => {
+                    resume_tip = format!(
+                        "Start the game and offer the spot GG Extras kept {}: once you are in free roam it asks first (F9, Teleport). The switch on this page is left as it is.",
+                        crate::fmt::ago(resume.unwrap_or(now), now)
+                    );
+                    (Some(Icon::Clock), "Resume", None, false, true, resume_tip.as_str())
+                }
+                Action::Runs => (Some(Icon::Bars), "Runs", None, false, true, "Your kept runs and their figures side by side  (Ctrl+3)"),
                 Action::TestPc => (Some(Icon::Gauge), "Test my PC", None, false, !running, "One benchmark run and a report to send: prepares the shaders first if they need it"),
                 Action::Prepare => (Some(Icon::Bolt), "Prepare shaders", None, false, self.prep_blocked().is_none(), "Prepare the shaders for this build and driver now, so the first minutes of play do not stutter"),
                 Action::Safe => (Some(Icon::Shield), "Safe mode", None, false, true, "Start once with every mod off and plain graphics (no frame generation, no upscaler, 60 fps, no HDR). Nothing is saved: the next Play is a normal one."),
@@ -537,7 +696,8 @@ impl App {
             let r = Rect::from_min_size(pos2(x, s.actions.top()), vec2(bw, ACTIONS_H)).translate(vec2(0.0, 8.0 * (1.0 - intro(2 + i))));
             let response = ui.scope(|ui| {
                 ui.multiply_opacity(intro(2 + i));
-                hero_button(ui, id.with(("button", i)), r, icon, text, keys, primary, enabled)
+                let sparks = matches!(a, Action::Play | Action::Resume | Action::Prepare);
+                hero_button(ui, id.with(("button", a as usize)), r, icon, text, keys, primary, enabled, sparks, &sun)
             });
             if response.inner.on_hover_text(tip).clicked() {
                 act = Some(a);
@@ -546,6 +706,8 @@ impl App {
         }
         match act {
             Some(Action::Play) => self.start_game(&ctx),
+            Some(Action::Resume) => self.launch_resume(&ctx),
+            Some(Action::Runs) => self.go(Page::Runs, &ctx),
             Some(Action::TestPc) => self.start_test(&ctx),
             Some(Action::Prepare) => self.prep_now(&ctx),
             Some(Action::Safe) => self.launch_safe(&ctx),
@@ -561,44 +723,115 @@ impl App {
     }
 }
 
-/// The time panel: the hours and minutes played, large, counting up; what
-/// they cover; the last seven days as bars.
-fn time_panel(p: &egui::Painter, r: Rect, (total, sessions, tally, now, offset): (u64, u32, &playstats::Tally, u64, i64), today_words: Option<&str>, age: f32) {
+/// Text in `font` cut to `width` with an ellipsis.
+fn fitted(p: &egui::Painter, text: &str, font: egui::FontId, colour: Color32, width: f32) -> Arc<Galley> {
+    let mut job = super::widgets::label_job(text, font, colour);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(24.0));
+    p.layout_job(job)
+}
+
+/// The time panel: the hours and minutes played, large, in depth and
+/// counting up; what they cover; today, the last seven days, the longest
+/// session and the first day played; the last seven days as bars standing
+/// in depth on a glass shelf. Gives the places that have a note on hover.
+fn time_panel(
+    p: &egui::Painter,
+    r: Rect,
+    (total, sessions, tally, now, offset): (u64, u32, &playstats::Tally, u64, i64),
+    played: &crate::played::Played,
+    age: f32,
+    (pull, sun): ([f32; 2], &SunLight),
+) -> Vec<(Rect, String)> {
+    let mut notes = Vec::new();
     let pad = 20.0;
     let left = r.left() + pad;
+    let inner_w = r.width() - 2.0 * pad;
     p.text(pos2(left, r.top() + 18.0), Align2::LEFT_TOP, "Time played", strong(FOOTNOTE), SOFT);
     let today = crate::played::day(now, offset);
     let empty = sessions == 0 && total == 0;
+    let highlights = if empty { Vec::new() } else { playstats::highlights(tally, played.today_secs, today, offset) };
     if empty {
         // Nothing played yet: what will show, and the week's empty marks.
         p.text(pos2(left, r.top() + 44.0), Align2::LEFT_TOP, "No play yet", display(34.0), TEXT);
-        let g = p.layout(playstats::total_caption(0, 0, offset), body(FOOTNOTE), SOFT, r.width() - 2.0 * pad);
+        let g = p.layout(playstats::total_caption(0, 0, offset), body(FOOTNOTE), SOFT, inner_w);
         p.galley(pos2(left, r.top() + 92.0), g, SOFT);
+        let g = p.layout("Each day you play fills its bar here.".to_owned(), body(CAPTION), SOFT, inner_w);
+        p.galley(pos2(left, r.top() + 140.0), g, SOFT);
     } else {
         let shown = (total as f64 * f64::from(count(age))).round() as u64;
-        big_time(p, pos2(left - 2.0, r.top() + 102.0), shown, 1.0);
-        p.text(pos2(left, r.top() + 112.0), Align2::LEFT_TOP, playstats::total_caption(sessions, tally.first_played, offset), body(FOOTNOTE), SOFT);
-        if let Some(words) = today_words {
-            classic::paint_icon(p, Icon::Clock, pos2(left + 6.0, r.top() + 140.0), 12.0, SOFT);
-            p.text(pos2(left + 18.0, r.top() + 140.0), Align2::LEFT_CENTER, words, body(CAPTION), SOFT);
+        big_time(p, pos2(left - 2.0, r.top() + 98.0), shown, figure_depth(pull), sun);
+        let mut caption = playstats::total_caption(sessions, tally.first_played, offset);
+        if played.streak >= 2 && played.streak_today {
+            caption.push_str(&format!(" · {} days in a row", played.streak));
+        }
+        let g = fitted(p, &caption, body(FOOTNOTE), SOFT, inner_w);
+        p.galley(pos2(left, r.top() + 108.0), g, SOFT);
+    }
+
+    // Today, the week, the longest, the first day: a glass strip of two
+    // rows of two, each its label at the left and its figure at the right.
+    if !highlights.is_empty() {
+        let strip = Rect::from_min_size(pos2(left, r.top() + 130.0), vec2(inner_w, 56.0));
+        p.rect_filled(strip, corner(12.0), white(4));
+        p.rect_stroke(strip, corner(12.0), Stroke::new(1.0, white(8)), egui::StrokeKind::Inside);
+        let (cw, ch) = (strip.width() / 2.0, strip.height() / 2.0);
+        p.line_segment([pos2(strip.center().x, strip.top() + 8.0), pos2(strip.center().x, strip.bottom() - 8.0)], Stroke::new(1.0, white(9)));
+        p.line_segment([pos2(strip.left() + 12.0, strip.center().y), pos2(strip.right() - 12.0, strip.center().y)], Stroke::new(1.0, white(7)));
+        for (i, h) in highlights.iter().enumerate().take(4) {
+            let cell = Rect::from_min_size(pos2(strip.left() + cw * (i % 2) as f32, strip.top() + ch * (i / 2) as f32), vec2(cw, ch));
+            let t = if age >= INTRO_SECS { 1.0 } else { motion::ease_out(motion::progress(age - 0.35 - i as f32 * 0.07, 0.4)) };
+            let rise = 4.0 * (1.0 - t);
+            let mid = cell.center().y + rise;
+            let value = match h.secs {
+                Some(secs) => playstats::hm((secs as f64 * f64::from(count(age - TILE_DELAY))).round() as u64),
+                None => h.value.clone(),
+            };
+            let tint = if i == 0 && h.secs.is_some() { accent() } else { TEXT };
+            let g = fitted(p, &value, strong(14.0), TEXT, cw * 0.55);
+            let vx = cell.right() - 12.0 - g.size().x;
+            let label = fitted(p, h.label, body(CAPTION), SOFT, vx - cell.left() - 20.0);
+            p.galley_with_override_text_color(pos2(cell.left() + 12.0, mid - label.size().y / 2.0), label, fade(SOFT, t));
+            p.galley_with_override_text_color(pos2(vx, mid - g.size().y / 2.0), g, fade(tint, t));
+            let note = match (h.label, h.secs) {
+                ("Today", Some(secs)) => format!("Played today: {}", crate::fmt::play_time(secs)),
+                ("Today", None) => "Not played yet today".to_owned(),
+                ("Last 7 days", Some(secs)) => format!("Played in the last seven days, today with them: {}", crate::fmt::play_time(secs)),
+                ("Longest", Some(secs)) => format!("Your longest session: {}", crate::fmt::play_time(secs)),
+                ("First played", _) => format!("Your first run through ViceLarp: {}", h.value),
+                _ => format!("Days are counted since {}", h.value),
+            };
+            notes.push((cell, note));
         }
     }
 
-    // The last seven days.
+    // The last seven days: bars standing in depth on a glass shelf.
     let strip = if empty { [None; playstats::STRIP_DAYS] } else { tally.strip(today, offset) };
-    let area = Rect::from_min_max(pos2(left, r.bottom() - pad - 84.0), pos2(r.right() - pad, r.bottom() - pad));
-    p.line_segment([pos2(area.left(), area.top() - 12.0), pos2(area.right(), area.top() - 12.0)], Stroke::new(1.0, white(9)));
-    let week_w = 120.0;
-    let bars = Rect::from_min_max(area.min, pos2(area.right() - week_w, area.bottom()));
-    let gap = 8.0;
-    let bw = ((bars.width() - gap * 6.0) / 7.0).clamp(6.0, 26.0);
-    let chart = Rect::from_min_max(pos2(bars.left(), bars.top() + 4.0), pos2(bars.right(), bars.bottom() - 20.0));
+    let area = Rect::from_min_max(pos2(left, r.bottom() - pad - 76.0), pos2(r.right() - pad, r.bottom() - pad));
+    let gap = 12.0;
+    let bw = ((area.width() - 12.0 - gap * 6.0) / 7.0).clamp(8.0, 40.0);
+    let span = bw * 7.0 + gap * 6.0;
+    let x0 = area.left() + (area.width() - 8.0 - span) / 2.0;
+    let chart = Rect::from_min_max(pos2(x0, area.top() + 8.0), pos2(x0 + span, area.bottom() - 20.0));
+    let d = bar_depth(pull);
+    // The shelf: a thin glass floor the bars stand on.
+    let (fl, fr) = (chart.left() - 8.0, chart.right() + 8.0);
+    let foot = chart.bottom() + 2.0;
+    let mut shelf = Mesh::default();
+    let back = d * 1.6;
+    for (q, c) in [(pos2(fl, foot), white(7)), (pos2(fr, foot), white(7)), (pos2(fr, foot) + back, white(2)), (pos2(fl, foot) + back, white(2))] {
+        shelf.colored_vertex(q, c);
+    }
+    shelf.add_triangle(0, 1, 2);
+    shelf.add_triangle(0, 2, 3);
+    p.add(Shape::mesh(shelf));
+    p.line_segment([pos2(fl, foot), pos2(fr, foot)], Stroke::new(1.0, white(14)));
     let most = strip.iter().flatten().copied().max().unwrap_or(0).max(3600) as f32;
     for (i, day) in strip.iter().enumerate() {
         let x = chart.left() + i as f32 * (bw + gap);
-        let d = today - (playstats::STRIP_DAYS - 1 - i) as i64;
+        let dd = today - (playstats::STRIP_DAYS - 1 - i) as i64;
         let col = Rect::from_min_max(pos2(x, chart.top()), pos2(x + bw, chart.bottom()));
-        p.text(pos2(col.center().x, bars.bottom()), Align2::CENTER_BOTTOM, playstats::weekday_initial(d), strong(CAPTION), if d == today { TEXT } else { SOFT });
+        p.text(pos2(col.center().x, area.bottom()), Align2::CENTER_BOTTOM, playstats::weekday_initial(dd), strong(CAPTION), if dd == today { TEXT } else { SOFT });
+        notes.push((col.expand2(vec2(gap * 0.5, 4.0)), playstats::day_note(dd, today, *day)));
         match day {
             None => {
                 // Not counted yet: a hollow mark, not a zero.
@@ -606,40 +839,48 @@ fn time_panel(p: &egui::Painter, r: Rect, (total, sessions, tally, now, offset):
                 p.rect_stroke(mark, corner(3.0), Stroke::new(1.0, white(14)), egui::StrokeKind::Inside);
             }
             Some(secs) => {
-                p.rect_filled(col, corner(4.0), white(5));
                 let h = (col.height() * (*secs as f32 / most)).max(if *secs > 0 { 4.0 } else { 2.0 }) * grow(age, i);
                 let bar = Rect::from_min_max(pos2(col.left(), col.bottom() - h), col.right_bottom());
-                let tint = if d == today { accent() } else { TIDE };
-                if *secs > 0 {
-                    let mut m = Mesh::default();
-                    let (top_c, foot_c) = (tint, fade(tint, 0.55));
-                    m.colored_vertex(bar.left_top(), top_c);
-                    m.colored_vertex(bar.right_top(), top_c);
-                    m.colored_vertex(bar.right_bottom(), foot_c);
-                    m.colored_vertex(bar.left_bottom(), foot_c);
-                    m.add_triangle(0, 1, 2);
-                    m.add_triangle(0, 2, 3);
-                    p.add(egui::epaint::RectShape::filled(bar.expand(3.0), corner(5.0), fade(tint, 0.18)).with_blur_width(8.0));
-                    p.add(Shape::mesh(m));
+                let tint = if dd == today { accent() } else { TIDE };
+                if *secs > 0 && h > 0.5 {
+                    p.add(egui::epaint::RectShape::filled(bar.expand(3.0), corner(5.0), fade(tint, 0.16)).with_blur_width(10.0));
+                    prism(p, bar, d, tint, sun);
                 } else {
                     p.rect_filled(bar, corner(1.0), white(16));
                 }
             }
         }
     }
-    let wx = area.right();
-    if empty {
-        let g = p.layout("Each day you play fills its bar here.".to_owned(), body(CAPTION), SOFT, week_w - 8.0);
-        p.galley(pos2(wx - g.size().x, area.top() + 4.0), g, SOFT);
-        return;
+    notes
+}
+
+/// A bar standing in depth: its top and the side toward the pointer
+/// going back along `d`, the top lit, the side in shade, the face a
+/// gradient of `tint`, and the sun's light on its upper edge.
+fn prism(p: &egui::Painter, bar: Rect, d: Vec2, tint: Color32, sun: &SunLight) {
+    let mut m = Mesh::default();
+    let quad = |m: &mut Mesh, q: [Pos2; 4], c: [Color32; 4]| {
+        let base = m.vertices.len() as u32;
+        for (v, c) in q.into_iter().zip(c) {
+            m.colored_vertex(v, c);
+        }
+        m.add_triangle(base, base + 1, base + 2);
+        m.add_triangle(base, base + 2, base + 3);
+    };
+    let dark = |c: Color32, k: f32| mix(c, Color32::from_rgb(0x06, 0x05, 0x10), k);
+    let top = mix(tint, mix(Color32::WHITE, sun.tint, 0.4), 0.35 + 0.2 * sun.strength);
+    // The side: on the right when the pointer is right of it, else left.
+    let (edge_t, edge_b) = if d.x >= 0.0 { (bar.right_top(), bar.right_bottom()) } else { (bar.left_top(), bar.left_bottom()) };
+    if d.x.abs() > 0.3 {
+        let s = dark(tint, 0.5);
+        quad(&mut m, [edge_t, edge_t + d, edge_b + d, edge_b], [s, dark(tint, 0.62), dark(tint, 0.75), dark(tint, 0.6)]);
     }
-    let week = tally.week(today);
-    p.text(pos2(wx, area.top() + 4.0), Align2::RIGHT_TOP, "Last 7 days", strong(CAPTION), SOFT);
-    let shown = (week as f64 * f64::from(count(age - 0.2))).round() as u64;
-    p.text(pos2(wx, area.top() + 22.0), Align2::RIGHT_TOP, playstats::hm(shown), display(24.0), TEXT);
-    if tally.young(today, offset) {
-        p.text(pos2(wx, area.top() + 56.0), Align2::RIGHT_TOP, format!("Counted since {}", playstats::short_date(tally.since, offset)), body(CAPTION), SOFT);
-    }
+    quad(&mut m, [bar.left_top(), bar.right_top(), bar.right_top() + d, bar.left_top() + d], [top, top, dark(top, 0.2), dark(top, 0.2)]);
+    let foot = fade(tint, 0.55);
+    quad(&mut m, [bar.left_top(), bar.right_top(), bar.right_bottom(), bar.left_bottom()], [tint, tint, foot, foot]);
+    p.add(Shape::mesh(m));
+    // The face's upper edge catches the light.
+    p.line_segment([bar.left_top(), bar.right_top()], Stroke::new(1.0, add(mix(Color32::WHITE, sun.tint, 0.3), 0.5)));
 }
 
 /// The facts panel: each fact a row, its label at the left, its value and
@@ -669,7 +910,6 @@ fn facts_panel(p: &egui::Painter, r: Rect, facts: &[Fact], age: f32) {
         }
         let icon = match f.kind {
             Kind::LastPlayed => Icon::Clock,
-            Kind::Longest => Icon::Spark,
             Kind::LastRun => Icon::Gauge,
             Kind::Setup => Icon::Display,
             Kind::Save => Icon::Disk,
@@ -747,6 +987,15 @@ mod tests {
         // The buttons' words on their glass, lit by hover (16% white).
         let button = over(white, rgb(BAY_NIGHT), BUTTON_ALPHA).map(|v| v * 0.84 + 255.0 * 0.16);
         assert!(contrast(rgb(TEXT), button) >= 4.5, "{:.2}", contrast(rgb(TEXT), button));
+        // The figure's warmed lower half, in every sky's light, on the
+        // panel's glass at its lightest with the sun's sheen.
+        for phase in [crate::skyline_scene::Phase::Night, crate::skyline_scene::Phase::Dawn, crate::skyline_scene::Phase::Day, crate::skyline_scene::Phase::Dusk] {
+            for rain in [false, true] {
+                let sun = skyline::sun_light(crate::skyline_scene::Sky { phase, rain }, Rect::from_min_size(Pos2::ZERO, vec2(984.0, HEIGHT)), [0.0, 0.0]);
+                let k = contrast(rgb(face_low(&sun)), sheen);
+                assert!(k >= 4.5, "{phase:?}: {k:.2}");
+            }
+        }
         // The primary button: its ink on Sodium, at rest and lit.
         assert!(contrast(rgb(SODIUM_INK), rgb(SODIUM)) >= 4.5);
         assert!(contrast(rgb(SODIUM_INK), rgb(SODIUM_HI)) >= 4.5);
@@ -802,6 +1051,8 @@ mod tests {
     fn the_count_and_the_bars_arrive_once_and_then_rest() {
         assert_eq!(count(0.0), 0.0);
         assert_eq!(count(INTRO_SECS), 1.0);
+        // The highlights' times have landed too when the frames stop.
+        assert_eq!(count(INTRO_SECS - TILE_DELAY), 1.0);
         let mut last = 0.0;
         for i in 0..=150 {
             let c = count(i as f32 * 0.01);
@@ -813,10 +1064,6 @@ mod tests {
             assert_eq!(grow(INTRO_SECS, bar), 1.0, "{bar}");
             assert!(grow(0.7, bar) >= grow(0.7, bar + 1));
         }
-        assert_eq!(ripple_at(0.6), None);
-        assert_eq!(ripple_at(-0.1), None);
-        let (reach, light) = ripple_at(0.2).expect("spreading");
-        assert!(reach > 0.0 && reach < 1.0 && light > 0.0 && light < 1.0);
         // The shade covers the words whole and is gone under the panels.
         assert_eq!(shade_at(PANEL_TOP - 16.0), 1.0);
         assert_eq!(shade_at(PANEL_TOP + 30.0), 0.0);
@@ -824,13 +1071,54 @@ mod tests {
 
     #[test]
     fn the_buttons_offer_only_what_can_be_done() {
-        let all = actions(Launch::Ready, Some(ShaderState::OutOfDate));
-        assert_eq!(all, [Action::Play, Action::Prepare, Action::TestPc, Action::Safe]);
-        assert_eq!(actions(Launch::Ready, Some(ShaderState::Ready)), [Action::Play, Action::TestPc, Action::Safe]);
-        assert_eq!(actions(Launch::Ready, None), [Action::Play, Action::TestPc, Action::Safe]);
-        assert_eq!(actions(Launch::Running, Some(ShaderState::Never)), [Action::Play]);
-        assert_eq!(actions(Launch::NotReady, None), [Action::Play]);
-        assert_eq!(actions(Launch::Stopped, Some(ShaderState::Never))[1], Action::Prepare);
+        let all = actions(Launch::Ready, Some(ShaderState::OutOfDate), true, true);
+        assert_eq!(all, [Action::Play, Action::Resume, Action::Prepare, Action::Runs, Action::TestPc, Action::Safe]);
+        assert_eq!(actions(Launch::Ready, Some(ShaderState::Ready), false, false), [Action::Play, Action::TestPc, Action::Safe]);
+        assert_eq!(actions(Launch::Ready, None, false, true), [Action::Play, Action::Runs, Action::TestPc, Action::Safe]);
+        // While the game runs: Play (as its state) and the runs only; no
+        // second start, no Resume.
+        assert_eq!(actions(Launch::Running, Some(ShaderState::Never), true, true), [Action::Play, Action::Runs]);
+        assert_eq!(actions(Launch::Launching, None, true, false), [Action::Play]);
+        assert_eq!(actions(Launch::NotReady, None, true, false), [Action::Play]);
+        assert_eq!(actions(Launch::Stopped, Some(ShaderState::Never), false, false)[1], Action::Prepare);
+        assert_eq!(actions(Launch::Stopped, None, true, false)[1], Action::Resume);
+    }
+
+    #[test]
+    fn the_light_comes_from_the_sun_and_the_figure_turns_with_the_pointer() {
+        use crate::skyline_scene::{Phase, Sky};
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(984.0, HEIGHT));
+        let at = |phase, rain| skyline::sun_light(Sky { phase, rain }, rect, [0.0, 0.0]);
+        // High by day, low at the water line otherwise; inside the hero.
+        for phase in [Phase::Night, Phase::Dawn, Phase::Day, Phase::Dusk] {
+            let s = at(phase, false);
+            assert!(rect.contains(s.at), "{phase:?}: {:?}", s.at);
+            assert!(s.strength > 0.8, "{phase:?}");
+            assert!(at(phase, true).strength < 0.5, "{phase:?} in the rain");
+        }
+        assert!(at(Phase::Day, false).at.y < at(Phase::Dusk, false).at.y - 100.0);
+        // Its colour changes with the hour.
+        assert_ne!(at(Phase::Day, false).tint, at(Phase::Night, false).tint);
+        // The rim: lit on the edge toward the sun, dark on the far side.
+        let sun = SunLight { at: pos2(600.0, 100.0), tint: Color32::WHITE, strength: 1.0 };
+        let panel = Rect::from_min_size(pos2(100.0, 150.0), vec2(300.0, 200.0));
+        let m = sun_rim(panel, PANEL_R, &sun, 1.0);
+        assert!(m.is_valid());
+        let lit = |p: Pos2| m.vertices.iter().filter(|v| v.pos.distance(p) < 1.0).map(|v| v.color.r()).max().unwrap_or(0);
+        assert!(lit(pos2(400.0, 250.0)) > 100, "the side toward the sun");
+        assert_eq!(lit(pos2(100.0, 250.0)), 0, "the side away from it");
+        assert!(outline(panel, PANEL_R).iter().all(|(p, n)| panel.expand(0.01).contains(*p) && (n.length() - 1.0).abs() < 1e-3));
+        // The figure and the bars: depth at rest, turned toward the pointer,
+        // never far.
+        assert_eq!(figure_depth([0.0, 0.0]), FIGURE_DEPTH);
+        assert!(figure_depth([1.0, 0.0]).x > FIGURE_DEPTH.x && figure_depth([-1.0, 0.0]).x < FIGURE_DEPTH.x);
+        assert_eq!(figure_depth([f32::NAN, 9.0]), FIGURE_DEPTH + vec2(0.0, FIGURE_TURN.y));
+        for pull in [[-1.0, -1.0], [1.0, 1.0], [0.0, 0.0]] {
+            assert!(figure_depth(pull).length() <= 8.0);
+            let d = bar_depth(pull);
+            assert!(d.y < 0.0 && d.length() <= 7.0, "{pull:?}: {d:?}");
+        }
+        assert!(bar_depth([1.0, 0.0]).x > 0.0 && bar_depth([-1.0, 0.0]).x < 0.0);
     }
 
     #[test]

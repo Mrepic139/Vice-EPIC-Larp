@@ -216,6 +216,25 @@ pub fn weekday_initial(day: i64) -> &'static str {
     ["T", "F", "S", "S", "M", "T", "W"][day.rem_euclid(7) as usize]
 }
 
+/// The weekday's name, for a bar's note.
+pub fn weekday_name(day: i64) -> &'static str {
+    ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"][day.rem_euclid(7) as usize]
+}
+
+/// A bar's note in the hero's week: its day and what was played then.
+pub fn day_note(day: i64, today: i64, secs: Option<u64>) -> String {
+    let name = match today - day {
+        0 => "Today",
+        1 => "Yesterday",
+        _ => weekday_name(day),
+    };
+    match secs {
+        None => format!("{name}: before the counting began"),
+        Some(s) if s < 60 => format!("{name}: not played"),
+        Some(s) => format!("{name}: {} played", crate::fmt::play_time(s)),
+    }
+}
+
 // ------------------------------------------------------------ the facts ---
 
 /// The newest save file under a data folder: its name and when it changed.
@@ -316,7 +335,6 @@ pub struct Facts<'a> {
     pub now: u64,
     pub sessions: u32,
     pub last_played: u64,
-    pub longest: u64,
     pub last_run: Option<&'a Run>,
     /// The next run's profile, upscaler and frame generation, in words.
     pub setup: Vec<String>,
@@ -330,7 +348,6 @@ pub struct Facts<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     LastPlayed,
-    Longest,
     LastRun,
     Setup,
     Save,
@@ -348,16 +365,14 @@ pub struct Fact {
     pub warn: bool,
 }
 
-/// The hero's facts, each only where its data is there.
+/// The hero's facts, each only where its data is there (the longest
+/// session is one of the time panel's [`highlights`]).
 pub fn facts(f: &Facts) -> Vec<Fact> {
     let mut out = Vec::new();
     let mut push = |kind, label, value: String, detail: String, warn| out.push(Fact { kind, label, value, detail, warn });
     if f.last_played > 0 && f.sessions > 0 {
         let runs = if f.sessions == 1 { "1 session".to_owned() } else { format!("{} sessions", crate::fmt::count(u64::from(f.sessions))) };
         push(Kind::LastPlayed, "Last played", crate::fmt::ago(f.last_played, f.now), runs, false);
-    }
-    if f.longest > 0 {
-        push(Kind::Longest, "Longest session", crate::fmt::play_time(f.longest), String::new(), false);
     }
     if let Some(run) = f.last_run.filter(|r| r.report.average_fps > 0.0) {
         let r = &run.report;
@@ -390,6 +405,40 @@ pub fn facts(f: &Facts) -> Vec<Fact> {
         }
         (None, Some(_)) => push(Kind::Shaders, "Shader cache", "None yet".to_owned(), "Made as you play".to_owned(), false),
         (None, None) => {}
+    }
+    out
+}
+
+/// One of the figures under the hero's big one: what, and its value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Highlight {
+    pub label: &'static str,
+    pub value: String,
+    /// The seconds behind a value that is a time (it counts up with the
+    /// big figure); none for a date.
+    pub secs: Option<u64>,
+}
+
+/// The figures under the big one, left to right: today's play, the last
+/// seven days', the longest session and the first day played (or, when
+/// the first run came before the tally, since when it counts). Empty
+/// before the first run: the panel then says what will show.
+pub fn highlights(tally: &Tally, today_secs: u64, today: i64, offset: i64) -> Vec<Highlight> {
+    if tally.counted == 0 && tally.days.is_empty() && tally.longest == 0 {
+        return Vec::new();
+    }
+    let time = |label, secs: u64| Highlight { label, value: hm(secs), secs: Some(secs) };
+    let mut out = vec![
+        if today_secs >= 60 { time("Today", today_secs) } else { Highlight { label: "Today", value: "Not yet".to_owned(), secs: None } },
+        time("Last 7 days", tally.week(today)),
+    ];
+    if tally.longest > 0 {
+        out.push(time("Longest", tally.longest));
+    }
+    match (tally.first_played, tally.since) {
+        (0, 0) => {}
+        (0, since) => out.push(Highlight { label: "Counted since", value: short_date(since, offset), secs: None }),
+        (first, _) => out.push(Highlight { label: "First played", value: short_date(first, offset), secs: None }),
     }
     out
 }
@@ -590,7 +639,6 @@ mod tests {
             now: NOW,
             sessions: 23,
             last_played: NOW - 3600,
-            longest: 3 * 3600 + 12 * 60,
             last_run: Some(&last),
             setup: vec!["Console by card".into(), "AMD FSR".into(), "2x · FSR".into()],
             save: Some(Save { name: "slot3.sav".into(), at: NOW - 7200 }),
@@ -599,25 +647,23 @@ mod tests {
         };
         let rows = facts(&all);
         let kinds: Vec<Kind> = rows.iter().map(|r| r.kind).collect();
-        assert_eq!(kinds, [Kind::LastPlayed, Kind::Longest, Kind::LastRun, Kind::Setup, Kind::Save, Kind::Shaders]);
+        assert_eq!(kinds, [Kind::LastPlayed, Kind::LastRun, Kind::Setup, Kind::Save, Kind::Shaders]);
         assert_eq!(rows[0].value, "1 h ago");
         assert_eq!(rows[0].detail, "23 sessions");
-        assert_eq!(rows[1].value, "3 h 12 min");
-        assert_eq!(rows[2].value, "104 fps average");
-        assert_eq!(rows[2].detail, "1% low 71 fps · 30 min played");
-        assert_eq!((rows[3].value.as_str(), rows[3].detail.as_str()), ("Console by card", "AMD FSR · 2x · FSR"));
-        assert_eq!((rows[4].value.as_str(), rows[4].detail.as_str()), ("slot3", "2 h ago"));
-        assert!(rows[5].warn);
+        assert_eq!(rows[1].value, "104 fps average");
+        assert_eq!(rows[1].detail, "1% low 71 fps · 30 min played");
+        assert_eq!((rows[2].value.as_str(), rows[2].detail.as_str()), ("Console by card", "AMD FSR · 2x · FSR"));
+        assert_eq!((rows[3].value.as_str(), rows[3].detail.as_str()), ("slot3", "2 h ago"));
+        assert!(rows[4].warn);
         // Each missing piece takes only its own row away.
         let without = |f: Facts| facts(&f).iter().map(|r| r.kind).collect::<Vec<_>>();
         assert!(!without(Facts { last_played: 0, ..all.clone() }).contains(&Kind::LastPlayed));
         assert!(!without(Facts { sessions: 0, ..all.clone() }).contains(&Kind::LastPlayed));
-        assert!(!without(Facts { longest: 0, ..all.clone() }).contains(&Kind::Longest));
         assert!(!without(Facts { last_run: None, ..all.clone() }).contains(&Kind::LastRun));
         assert!(!without(Facts { setup: vec![String::new()], ..all.clone() }).contains(&Kind::Setup));
         assert!(!without(Facts { save: None, ..all.clone() }).contains(&Kind::Save));
         assert!(!without(Facts { shaders: None, cache: None, ..all.clone() }).contains(&Kind::Shaders));
-        assert_eq!(without(Facts { save: None, ..all.clone() }).len(), 5);
+        assert_eq!(without(Facts { save: None, ..all.clone() }).len(), 4);
         // The shader cache on disk (Classic's fourth figure) keeps a place:
         // in the shaders' line, or a row of its own while their state is not
         // known, with direction when there is none yet.
@@ -628,7 +674,7 @@ mod tests {
         assert_eq!(shaders(Facts { shaders: Some(ShaderState::Preparing), ..all.clone() }).unwrap().2, "Preparing…");
         assert_eq!(shaders(Facts { shaders: None, ..all.clone() }), Some(("Shader cache", mb3, "41 files on disk".into())));
         assert_eq!(shaders(Facts { shaders: None, cache: Some((0, 0)), ..all.clone() }), Some(("Shader cache", "None yet".into(), "Made as you play".into())));
-        assert_eq!(without(Facts { shaders: None, cache: Some((0, 0)), ..all.clone() }).len(), 6);
+        assert_eq!(without(Facts { shaders: None, cache: Some((0, 0)), ..all.clone() }).len(), 5);
         // A run with no figures says nothing.
         let mut blank = run(1, NOW, 60);
         blank.report.average_fps = 0.0;
@@ -637,6 +683,46 @@ mod tests {
         assert!(ShaderState::Never.wants_prep() && !ShaderState::Ready.wants_prep() && !ShaderState::Preparing.wants_prep());
         assert_eq!(ShaderState::of(&crate::readysum::Shaders::NotChecked), None);
         assert_eq!(ShaderState::of(&crate::readysum::Shaders::Stale("new driver".into())), Some(ShaderState::OutOfDate));
+    }
+
+    #[test]
+    fn the_highlights_under_the_figure_show_only_what_is_known() {
+        let today = day(NOW, 0);
+        // Nothing counted yet: no highlights (the panel gives direction).
+        assert!(highlights(&Tally::default(), 0, today, 0).is_empty());
+        assert!(highlights(&Tally { since: NOW, ..Tally::default() }, 0, today, 0).is_empty());
+        let t = Tally {
+            since: NOW - 12 * 86_400,
+            first_played: 1_797_206_400 + 3600,
+            longest: 3 * 3600 + 41 * 60,
+            counted: 23,
+            days: vec![(today - 3, 3600), (today, 2 * 3600 + 27 * 60)],
+        };
+        let h = highlights(&t, 2 * 3600 + 27 * 60, today, 0);
+        let rows: Vec<(&str, &str, Option<u64>)> = h.iter().map(|h| (h.label, h.value.as_str(), h.secs)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("Today", "2 h 27 m", Some(8820)),
+                ("Last 7 days", "3 h 27 m", Some(12_420)),
+                ("Longest", "3 h 41 m", Some(13_260)),
+                ("First played", "14 Dec", None),
+            ]
+        );
+        // Not played today; no longest yet; the first run before the tally:
+        // since when it counts.
+        let later = Tally { first_played: 0, longest: 0, ..t.clone() };
+        let h = highlights(&later, 30, today, 0);
+        assert_eq!(h[0].value, "Not yet");
+        assert_eq!(h[0].secs, None);
+        assert_eq!(h.iter().map(|h| h.label).collect::<Vec<_>>(), ["Today", "Last 7 days", "Counted since"]);
+        assert_eq!(h[2].value, short_date(NOW - 12 * 86_400, 0));
+        // A bar's note names its day.
+        assert_eq!(day_note(today, today, Some(8820)), "Today: 2 h 27 min played");
+        assert_eq!(day_note(today - 1, today, Some(0)), "Yesterday: not played");
+        assert_eq!(day_note(4, 10, None), "Monday: before the counting began");
+        assert_eq!(weekday_name(0), "Thursday");
+        assert_eq!(weekday_name(-1), "Wednesday");
     }
 
     #[test]
