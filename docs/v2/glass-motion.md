@@ -15,10 +15,10 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 
 | # | Animation | Trigger | Duration |
 |---|-----------|---------|----------|
-| 1 | Sidebar: selected pill slides to the picked page | page change | STATE |
+| 1 | Sidebar: selected pill slides to the picked page (on its own springs, see 113) | page change | about 0.6 s |
 | 2 | Sidebar row: tint comes up | hover | HOVER |
 | 3 | Sidebar row: icon nudges 2 px right | hover | HOVER |
-| 4 | Sidebar row: label follows the icon by 1 px | hover | HOVER |
+| 4 | Sidebar row: label slides 4 px right | hover | HOVER |
 | 5 | Sidebar row: sinks to 0.97 | press | PRESS |
 | 6 | Sidebar row: label and icon brighten | hover | HOVER |
 | 7 | Page comes in from above or below (the side of the sidebar it was picked on) | page change | 240 ms (`motion::PAGE`) |
@@ -105,8 +105,45 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 88 | Compare change tag: its figures count up from zero | a compare comes on show | STATE |
 | 89 | Compare: the switches that differ fade in after the tags | a compare comes on show | STATE |
 | 90 | Key chip (Controls' key bindings sheet): fill and rim brighten, sinks to 0.97 | hover, press | HOVER, PRESS |
+| 110 | Dock: turns up to 1.5 degrees toward the pointer (its corners move; rows, mark and card follow, text is not skewed) | pointer over the dock | 220 ms (spring) |
+| 111 | Dock: a light follows the pointer over the glass (keeps off the name at the top) | pointer moves over the dock | 120 ms (spring) |
+| 112 | Dock: its shadow under it and on the page shifts away from the pointer | pointer over the dock | 220 ms (spring) |
+| 113 | Dock pill: front edge leads and back edge follows (it stretches like liquid), lands a little past the row and settles | page change (click, Ctrl and a number, arrows) | about 0.6 s (spring) |
+| 114 | Dock pill: narrows a little as it stretches | page change | with 113 |
+| 115 | Dock pill: a short light trail behind it (4 ghosts) | page change | while it moves |
+| 116 | Dock pill: its glow breathes twice once it lands, then is still | pill lands | 2 x 1.7 s (30 frames a second) |
+| 117 | Dock row: grows to 1.08, its neighbours to 1.03 | hover | 200 ms (spring) |
+| 118 | Dock rows: part round the grown row | hover | 200 ms (spring) |
+| 119 | Dock row: a band of light sweeps across it | pointer enters the row | 550 ms |
+| 120 | Dock row: its key chip (Ctrl and its number) fades and slides in at its right | hover, keyboard focus | HOVER |
+| 121 | Dock row: a ring ripples out from the click (from the icon for a key) | click, page change by key | 500 ms |
+| 122 | Dock row: a burst of 10 sparks round the icon | page change | 0.38 to 0.58 s |
+| 123 | Play icon: a light crosses the triangle and a ring pulses out | hover; stronger on pick | 560 ms |
+| 124 | Mods icon: the plus turns a quarter, past it a little and back | hover; stronger on pick | 420 ms |
+| 125 | Runs icon: the needle sweeps back, forward past rest, and settles | hover; stronger on pick | 520 ms |
+| 126 | Graphics icon: the screen flickers on and a scanline runs down it | hover; stronger on pick | 480 ms |
+| 127 | Controls icon: the pad wiggles and a button blinks twice | hover; stronger on pick | 460 ms |
+| 128 | Language icon: the globe turns half round (a second meridian shows as it turns) | hover; stronger on pick | 600 ms |
+| 129 | Tools icon: the sliders slide out and back | hover; stronger on pick | 500 ms |
+| 130 | About icon: the i bounces twice, lower the second time | hover; stronger on pick | 520 ms |
+| 131 | Mark: leans toward the pointer and its sides shift the other way | hover on the mark or the name | 200 ms (spring) |
+| 132 | Mark: a glint sweeps across it | the window gains focus (once each time) | 900 ms |
+| 133 | Dock captions: the divider draws in from the left, caption after caption | the window opens (once) | 500 ms, 120 ms apart |
+| 134 | Dock captions: the caption fades in and slides 8 px into place | the window opens (once) | 380 ms, 120 ms apart |
+| 135 | Card at the dock's foot: turns over to the driver and the refresh rate | hover | 420 ms |
+| 136 | Look switch: the thumb slides, stretching and squashing; the look changes once it is there | click | spring; the look changes at 300 ms |
+| 137 | Look switch: the thumb reaches 6 px toward the other side | hover | HOVER |
+| 138 | Look switch: the thumb slides over from Classic | back in Glass from Classic | spring |
+| 139 | Mods count in the dock: pops in from small, a little past its size | the count comes or changes | 380 ms |
+| 140 | Dot on Runs (a run not seen yet): pops in | a run ends | 380 ms |
 
-**Count: 90** distinct animations drawn by Glass.
+**Count: 140** distinct animations drawn by Glass.
+
+The dock (rows 110 to 140, `glass/dock.rs`): with Reduce motion nothing
+tilts, grows, sparks, ripples, trails, glints or plays; the pill, the
+card and the look switch change at once. Each asks for frames only while
+it moves: once the pointer rests (or leaves) and they end, the dock draws
+nothing.
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab

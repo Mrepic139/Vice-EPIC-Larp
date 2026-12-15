@@ -9,8 +9,9 @@
 //! group captions (a divider draws in and the caption slides in once, as the
 //! window opens), a glass pill on the page on show that slides on a spring,
 //! stretching like liquid and leaving a short light trail, the card at the
-//! foot (its vendor's colour along its edge, turning over to its driver and
-//! refresh rate under the pointer) and the look's switch (a liquid thumb).
+//! foot (neutral glass, only its icon tinted by its maker's colour, turning
+//! over to its driver and refresh rate under the pointer) and the look's
+//! switch (a liquid thumb).
 //!
 //! Each page's icon has its own short movement, played under the pointer
 //! and again, stronger, when its page is picked; the row under the pointer
@@ -922,7 +923,9 @@ impl Sparks {
 
 // ---------------------------------------------------------------- vendor ---
 
-/// The edge colour of the card at the foot: its vendor's.
+/// The card's vendor's own colour. Only a small tint of it shows, on the
+/// card's icon ([`card_icon_ink`]): never on a border, where red reads as
+/// an error.
 pub fn vendor_colour(vendor: u32) -> Color32 {
     match vendor {
         crate::gpu::AMD => Color32::from_rgb(0xED, 0x1C, 0x24),
@@ -930,6 +933,59 @@ pub fn vendor_colour(vendor: u32) -> Color32 {
         crate::gpu::INTEL => Color32::from_rgb(0x00, 0x71, 0xC5),
         _ => TIDE,
     }
+}
+
+/// The card's icon: secondary ink with a small tint of its vendor's colour.
+pub fn card_icon_ink(vendor: u32) -> Color32 {
+    mix(TEXT_2, vendor_colour(vendor), 0.3)
+}
+
+/// The card's name without its maker (the back of the card names it).
+pub fn card_name(name: &str) -> String {
+    let name = name.trim();
+    for maker in ["AMD ", "NVIDIA ", "Intel(R) ", "Intel "] {
+        if let Some(rest) = name.strip_prefix(maker) {
+            return rest.trim_start().to_owned();
+        }
+    }
+    name.to_owned()
+}
+
+/// The card's words start this far in from its left edge (past its icon)
+/// and keep this far from its right one.
+pub const CARD_TEXT_LEFT: f32 = 34.0;
+pub const CARD_TEXT_RIGHT: f32 = 10.0;
+
+/// The room the card's words have on a card `width` wide.
+pub fn card_text_room(width: f32) -> f32 {
+    (width - CARD_TEXT_LEFT - CARD_TEXT_RIGHT).max(10.0)
+}
+
+/// `text` in one line no wider than `width`, cut with "…" if longer.
+pub fn one_line(ctx: &egui::Context, text: String, font: egui::FontId, ink: Color32, width: f32) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(text, egui::TextFormat::simple(font, ink));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));
+    ctx.fonts_mut(|f| f.layout_job(job))
+}
+
+/// A tip for something in the dock, out to the right of the dock (level
+/// with it), so that it never covers another of the dock's items.
+fn side_tip(response: &Response, right: f32, text: String) {
+    let r = response.rect;
+    let anchor = Rect::from_min_max(r.min, pos2(right.max(r.right()), r.bottom()));
+    let mut tip = egui::containers::Tooltip::for_enabled(response);
+    tip.popup = tip
+        .popup
+        .anchor(egui::PopupAnchor::ParentRect(anchor))
+        .align(egui::RectAlign::RIGHT_START)
+        .align_alternatives(&[])
+        .gap(10.0);
+    let words = text.clone();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &words));
+    tip.show(|ui| {
+        ui.set_max_width(ui.spacing().tooltip_width);
+        ui.label(text);
+    });
 }
 
 // ------------------------------------------------------------ the state ---
@@ -1131,7 +1187,7 @@ impl App {
         let name_at = pos2(mark.right() + 11.0, mark.center().y) + moved(mark.center()) + vec2(mx, my) * mark_amount;
         let vice = p.text(name_at, Align2::LEFT_CENTER, "Vice", word_font.clone(), fade(TEXT, shown));
         p.text(pos2(vice.right(), name_at.y), Align2::LEFT_CENTER, "Larp", word_font, fade(NEON, shown));
-        brand_hover.on_hover_text(match self.welcome.summary() {
+        side_tip(&brand_hover, slab.right(), match self.welcome.summary() {
             Some(lines) => format!("ViceLarp, launcher {}\n\n{lines}", crate::VERSION),
             None => format!("ViceLarp, launcher {}", crate::VERSION),
         });
@@ -1152,7 +1208,8 @@ impl App {
             let delay = 0.12 * c as f32;
             let line_t = reveal(since_open, 0.08 + delay, 0.5, reduced);
             let word_t = reveal(since_open, 0.16 + delay, 0.38, reduced);
-            busy |= d.opened.is_none() || word_t < 1.0 || line_t < 1.0;
+            // Under the welcome they wait unseen, asking for no frames.
+            busy |= d.opened.is_some() && (word_t < 1.0 || line_t < 1.0);
             let at = pos2(row_left + 12.0 - 8.0 * (1.0 - word_t), foot);
             let at = at + moved(at);
             let g = p.layout_no_wrap((*caption).to_owned(), strong(CAPTION), CAPTION_INK);
@@ -1344,7 +1401,7 @@ impl App {
                         n => format!("{n} mods named by Autopilot for mods"),
                     });
                 }
-                ui.interact(badge, Id::unique("g-mods-badge"), Sense::hover()).on_hover_text(words);
+                side_tip(&ui.interact(badge, Id::unique("g-mods-badge"), Sense::hover()), slab.right(), words);
                 dot_x = badge.left() - 8.0;
             }
             if *page == Page::Runs && run_unread {
@@ -1353,8 +1410,8 @@ impl App {
                 let c = pos2(right - 6.0, plate.center().y);
                 p.circle_filled(c, 7.0 * pop, fade(TIDE, 0.18));
                 p.circle_filled(c, 3.5 * pop, TIDE);
-                ui.interact(Rect::from_center_size(c, vec2(16.0, 16.0)), Id::unique("g-runs-dot"), Sense::hover())
-                    .on_hover_text("A new run: its report is on the Runs page");
+                let dot = ui.interact(Rect::from_center_size(c, vec2(16.0, 16.0)), Id::unique("g-runs-dot"), Sense::hover());
+                side_tip(&dot, slab.right(), "A new run: its report is on the Runs page".to_owned());
                 dot_x = c.x - 14.0;
             }
             tabdots::paint(&p, &ctx, response.id, pos2(dot_x, plate.center().y), dots.of(*page));
@@ -1389,7 +1446,7 @@ impl App {
         p.text(label + moved(label), Align2::LEFT_BOTTOM, "Look", strong(CAPTION), CAPTION_INK);
         if self.card.is_some() {
             let card_rect = Rect::from_min_max(pos2(row_left, switch_rect.top() - 30.0 - 54.0), pos2(row_left + row_w, switch_rect.top() - 30.0));
-            busy |= self.gpu_card(ui, card_rect, moved(card_rect.center()), reduced);
+            busy |= self.gpu_card(ui, card_rect, moved(card_rect.center()), slab.right(), reduced);
         }
 
         if let Some(page) = go {
@@ -1581,10 +1638,11 @@ impl App {
         moving || d.look_to.is_some() || reach > 0.0 && reach < 1.0
     }
 
-    /// The card at the foot: glass, its vendor's colour along its edge;
-    /// under the pointer it turns over to the driver and the refresh rate.
-    /// Whether it moves.
-    fn gpu_card(&self, ui: &mut Ui, rect: Rect, shift: Vec2, reduced: bool) -> bool {
+    /// The card at the foot: neutral glass with a lit rim, its name without
+    /// its maker (cut with "…" if it is too long; the tip beside the dock
+    /// has it whole); under the pointer it turns over to the driver and the
+    /// refresh rate. Whether it moves.
+    fn gpu_card(&self, ui: &mut Ui, rect: Rect, shift: Vec2, dock_right: f32, reduced: bool) -> bool {
         let Some(card) = &self.card else { return false };
         let ctx = ui.ctx().clone();
         let p = ui.painter().clone();
@@ -1595,41 +1653,52 @@ impl App {
         let squash = angle.cos().abs().max(0.04);
         let narrow = 1.0 - 0.06 * angle.sin();
         let r = Rect::from_center_size(rect.center() + shift, vec2(rect.width() * narrow, rect.height() * squash));
-        let vendor = vendor_colour(card.vendor);
+        // Neutral glass with a lit rim (brighter, a touch of the accent,
+        // under the pointer); the vendor shows only as a tint on the icon.
         let mut out = Vec::with_capacity(6);
-        out.push(Shape::Rect(
-            RectShape::filled(Rect::from_min_size(r.left_top(), vec2(r.width() * 0.45, r.height())), corner(12.0), fade(vendor, 0.16)).with_blur_width(14.0),
-        ));
         let level = if resp.hovered() { 1.5 } else { 1.0 };
         depth::surface_shapes(&mut out, r, 12.0, level, shadow(0.22), depth::Tilt::NONE);
+        let lit = if resp.hovered() { 1.0 } else { 0.0 };
         let edge = r;
-        out.push(Shape::mesh(edge_band(r, 12.0, 1.6, |q| {
-            let u = ((q.x - edge.left()) / edge.width().max(1.0)).clamp(0.0, 1.0);
-            fade(vendor, 0.95 - 0.8 * u)
+        out.push(Shape::mesh(edge_band(r, 12.0, 1.2, |q| {
+            let u = ((q.y - edge.top()) / edge.height().max(1.0)).clamp(0.0, 1.0);
+            mix(white((34.0 - 24.0 * u) as u8), fade(TIDE, 0.35 - 0.25 * u), 0.5 * lit)
         })));
         p.extend(out);
-        // The words: the face on show, fading as it turns edge on.
+        // The words: the face on show, fading as it turns edge on, each
+        // line cut with "…" at the card's inner width.
         let words = smooth((squash - 0.25) / 0.6);
         let back = flip > 0.5;
         let clip = p.with_clip_rect(r.intersect(p.clip_rect()));
-        let x = r.left() + 34.0;
-        if !back {
-            classic::paint_icon(&clip, classic::Icon::Chip, pos2(r.left() + 18.0, r.center().y), 15.0, fade(vendor, words));
-            let name = super::super::short_card(&card.name);
+        let x = r.left() + CARD_TEXT_LEFT;
+        let room = card_text_room(r.width());
+        let (top, foot) = if !back {
             let mut detail = vec![format!("{} GB", (card.vram_mb + 512) / 1024)];
             if let Some(hz) = self.refresh_hz {
                 detail.push(format!("{hz} Hz"));
             }
-            clip.text(pos2(x, r.center().y - 9.0), Align2::LEFT_CENTER, name, strong(FOOTNOTE), fade(TEXT, words));
-            clip.text(pos2(x, r.center().y + 9.0), Align2::LEFT_CENTER, detail.join(" · "), body(CAPTION), fade(TEXT_2, words));
+            (card_name(&card.name), detail.join(" · "))
         } else {
             let driver = card.driver_text().map_or_else(|| "Driver not reported".to_owned(), |v| format!("Driver {v}"));
             let hz = self.refresh_hz.map_or_else(|| "Refresh rate not reported".to_owned(), |hz| format!("{hz} Hz display · {}", card.vendor_name()));
-            classic::paint_icon(&clip, classic::Icon::Display, pos2(r.left() + 18.0, r.center().y), 15.0, fade(vendor, words));
-            clip.text(pos2(x, r.center().y - 9.0), Align2::LEFT_CENTER, driver, strong(FOOTNOTE), fade(TEXT, words));
-            clip.text(pos2(x, r.center().y + 9.0), Align2::LEFT_CENTER, hz, body(CAPTION), fade(TEXT_2, words));
+            (driver, hz)
+        };
+        let icon = if back { classic::Icon::Display } else { classic::Icon::Chip };
+        classic::paint_icon(&clip, icon, pos2(r.left() + 18.0, r.center().y), 15.0, fade(card_icon_ink(card.vendor), words));
+        let a = one_line(&ctx, top, strong(FOOTNOTE), fade(TEXT, words), room);
+        let b = one_line(&ctx, foot, body(CAPTION), fade(TEXT_2, words), room);
+        let gap = 2.0;
+        let y = r.center().y - (a.size().y + gap + b.size().y) / 2.0;
+        let b_at = pos2(x, y + a.size().y + gap);
+        clip.galley(pos2(x, y), a, TEXT);
+        clip.galley(b_at, b, TEXT_2);
+        // Its full name (and memory) in a tip out to the dock's right.
+        let mut tip = card.name.clone();
+        tip.push_str(&format!("\n{:.1} GB of its own memory", card.vram_mb as f64 / 1024.0));
+        if let Some(g) = card.amd_generation() {
+            tip.push_str(&format!(" · {g}"));
         }
-        resp.on_hover_text(card.summary());
+        side_tip(&resp, dock_right, tip);
         flip > 0.0 && flip < 1.0
     }
 }
@@ -1940,6 +2009,48 @@ mod tests {
         assert!(nv.g() > nv.r() && nv.g() > nv.b());
         let intel = vendor_colour(crate::gpu::INTEL);
         assert!(intel.b() > intel.r() && intel.b() > intel.g());
+        // It shows only as a tint on the icon: AMD's red is not the card's
+        // colour (red reads as an error), the icon stays mostly grey ink.
+        let icon = card_icon_ink(crate::gpu::AMD);
+        assert!(i32::from(icon.r()) - i32::from(icon.g()) < 100, "{icon:?}");
+        assert_ne!(icon, card_icon_ink(crate::gpu::NVIDIA));
+        assert_ne!(icon, ALERT);
+    }
+
+    #[test]
+    fn the_cards_name_drops_its_maker_and_is_cut_to_the_card() {
+        assert_eq!(card_name("AMD Radeon RX 9070 XT"), "Radeon RX 9070 XT");
+        assert_eq!(card_name("NVIDIA GeForce RTX 5090 D Laptop GPU"), "GeForce RTX 5090 D Laptop GPU");
+        assert_eq!(card_name("Intel(R) Arc(TM) A770 Graphics"), "Arc(TM) A770 Graphics");
+        assert_eq!(card_name("  Some Card  "), "Some Card");
+        assert_eq!(card_name("AMD"), "AMD");
+        // The words have the card less its icon and margins.
+        assert_eq!(card_text_room(200.0), 200.0 - CARD_TEXT_LEFT - CARD_TEXT_RIGHT);
+        assert!(card_text_room(0.0) > 0.0);
+        // A long name at every text size and display scale: one line, no
+        // wider than the room, cut with "…"; a short one whole.
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::super::theme::classic_fonts());
+        for ppp in [1.0, 1.25, 1.3, 1.5] {
+            ctx.set_pixels_per_point(ppp);
+            let mut out = Vec::new();
+            let mut pass = ctx.run_pass(egui::RawInput::default(), |ctx| {
+                let room = card_text_room(200.0);
+                for name in ["NVIDIA GeForce RTX 5090 D Laptop GPU", "AMD Radeon RX 9070 XT"] {
+                    let g = one_line(ctx, card_name(name), strong(FOOTNOTE), TEXT, room);
+                    let shown: String = g.rows.iter().map(|r| r.text()).collect();
+                    out.push((name, g.rows.len(), g.size().x, shown, room));
+                }
+            });
+            pass.textures_delta.clear();
+            let (_, rows, w, text, room) = &out[0];
+            assert_eq!(*rows, 1, "{ppp}: {text}");
+            assert!(*w <= room + 0.5, "{ppp}: {w} > {room}: {text}");
+            assert!(text.ends_with('…') && text.starts_with("GeForce"), "{ppp}: {text}");
+            let (_, rows, w, text, room) = &out[1];
+            assert_eq!((*rows, text.as_str()), (1, "Radeon RX 9070 XT"), "{ppp}");
+            assert!(*w <= *room);
+        }
     }
 
     #[test]
