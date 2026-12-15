@@ -730,6 +730,18 @@ fn newer_older_same_and_unknown() {
     );
     assert_eq!(newest_newer(&list, None), None);
     assert_eq!(newest_newer(&list[2..], running.as_ref()), None);
+
+    // Going back: the newest of the older zips; none for a local build, and
+    // none when every zip is this build or newer.
+    let older = vec![
+        found(&"c".repeat(40), TIME - 90),
+        found(&"d".repeat(40), TIME - 10),
+        found(COMMIT, TIME),
+        found(&"b".repeat(40), TIME + 90),
+    ];
+    assert_eq!(newest_older(&older, running.as_ref()).map(|c| c.time), Some(TIME - 10));
+    assert_eq!(newest_older(&older, None), None);
+    assert_eq!(newest_older(&older[2..], running.as_ref()), None);
 }
 
 #[test]

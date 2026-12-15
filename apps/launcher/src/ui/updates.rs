@@ -599,6 +599,16 @@ impl App {
         update::newest_newer(&look.found, update::running().as_ref())
     }
 
+    /// The build before this one, when its zip was found (none for a local
+    /// build, before the first look has ended, or while a zip is chosen).
+    fn previous_build(&self, running: Option<&Stamp>) -> Option<Candidate> {
+        if self.updates.chosen.is_some() {
+            return None;
+        }
+        let look = self.updates.look.as_ref()?;
+        update::newest_older(&look.found, running).cloned()
+    }
+
     /// [`Self::newer_update`] is there (for the Tools tab's dot), without
     /// copying it.
     pub(super) fn update_waiting(&self) -> bool {
@@ -1085,6 +1095,40 @@ impl App {
                     }
                 });
                 divider(ui);
+
+                // Going back: the build before this one, when its zip is on
+                // this PC (updates\ keeps one), installed the same way.
+                if let Some(back) = self.previous_build(running.as_ref()) {
+                    let line = format!(
+                        "{}  ·  {}  ·  the build before this one, {}",
+                        back.short(),
+                        fmt::date(back.time),
+                        self.waiting_place(&back)
+                    );
+                    let armed = armed_path.as_ref().is_some_and(|(path, at)| *path == back.path && now - at < ARM_SECS);
+                    rows::list_row(ui, "upd-back", Icon::Clock, g::TIDE, "Go back", &line, false, |ui| {
+                        let label = if armed {
+                            format!("Go back to {} now? This closes ViceLarp and restarts it", back.short())
+                        } else {
+                            format!("Go back to {}…", back.short())
+                        };
+                        let why_not = install_why_not(job.is_some(), installed_now.is_some(), blocked);
+                        let clicked = button(ui, None, &label, armed, why_not.is_none())
+                            .on_hover_text(match (why_not, armed) {
+                                (Some(why), _) => why,
+                                (None, true) => "Click again to go back now",
+                                (None, false) => "Puts back the files of the build before this one, checked like an \
+                                                  update. Your cache, saves and settings stay as they are.",
+                            })
+                            .clicked();
+                        if clicked && armed {
+                            act = Some(UpdateAct::Install(back.clone()));
+                        } else if clicked {
+                            act = Some(UpdateAct::Arm(back.path.clone()));
+                        }
+                    });
+                    divider(ui);
+                }
 
                 // GitHub: its newest build, Check GitHub, and Download when
                 // there is a newer one not here yet.

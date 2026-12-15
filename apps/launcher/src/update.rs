@@ -1233,6 +1233,16 @@ pub fn newest_newer<'a>(found: &'a [Candidate], running: Option<&Stamp>) -> Opti
         .max_by_key(|c| c.time)
 }
 
+/// The build to go back to: the newest zip found that is older than the
+/// running build (the updater keeps one in `updates\` for this:
+/// `github::old_downloads`). None for a local build.
+pub fn newest_older<'a>(found: &'a [Candidate], running: Option<&Stamp>) -> Option<&'a Candidate> {
+    found
+        .iter()
+        .filter(|c| c.relation(running) == Relation::Older)
+        .max_by_key(|c| c.time)
+}
+
 /// The player's Downloads folder.
 #[cfg(windows)]
 pub fn downloads() -> Option<PathBuf> {
