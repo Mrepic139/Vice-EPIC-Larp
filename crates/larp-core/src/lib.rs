@@ -33,6 +33,8 @@ pub mod pacing;
 pub mod out;
 pub mod pad;
 pub mod png;
+#[cfg(test)]
+mod placeholders;
 pub mod policy;
 pub mod prep;
 pub mod runinfo;

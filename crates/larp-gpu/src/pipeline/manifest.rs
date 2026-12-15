@@ -121,6 +121,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_FSR_FG_PROXY",
     "LARP_FG_ASYNC",
     "LARP_WEATHER_FIX",
+    "LARP_SMOOTH_STEERING",
     // The view-age switch (`texevents`): whether a streamed texture's view
     // is made ahead and its slot held, or the young ones only counted. It
     // is read at record time and reaches no pipeline's description, so an
