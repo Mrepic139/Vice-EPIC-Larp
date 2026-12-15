@@ -204,7 +204,6 @@ impl Layout {
     }
 
     /// The row of `count` under the point `(x, y)` with the list scrolled to `scroll`.
-    #[cfg_attr(not(test), allow(dead_code))] // for a pointer, when the menus take one
     pub fn row_at(&self, x: f32, y: f32, scroll: f32, count: usize) -> Option<usize> {
         let l = self.list();
         let shown = Rect { y1: l.y0 + self.visible_rows() as f32 * ROW_STEP, ..l };
@@ -248,7 +247,6 @@ impl Layout {
     }
 
     /// The page name of `rects` under the point `(x, y)`.
-    #[cfg_attr(not(test), allow(dead_code))] // for a pointer, when the menus take one
     pub fn tab_at(rects: &[Rect], x: f32, y: f32) -> Option<usize> {
         rects.iter().position(|r| r.contains(x, y))
     }
@@ -268,7 +266,7 @@ pub(super) fn layout_for<'a, G: Glyphs>(
 }
 
 /// The page names' boxes: how many there are and the lines they take.
-fn tab_rects<'a, G: Glyphs>(
+pub(super) fn tab_rects<'a, G: Glyphs>(
     lay: &Layout,
     labels: impl Iterator<Item = &'a str>,
     g: &mut Cached<G>,
@@ -1041,6 +1039,9 @@ pub(super) struct Model {
     pub count: String,
     pub rows: Vec<RowView>,
     pub sel: usize,
+    /// The row and the page name under the mouse pointer (lit softly).
+    pub hover_row: Option<usize>,
+    pub hover_tab: Option<usize>,
     /// The highlight's place, in rows (animated).
     pub sel_at: f32,
     /// The first row shown, in rows (animated).
@@ -1330,6 +1331,7 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, ox: f32, oy: 
             continue;
         }
         let near = (1.0 - (i as f32 - m.tab_at).abs()).clamp(0.0, 1.0);
+        let near = if m.hover_tab == Some(i) { near.max(0.7) } else { near };
         let label = caps_fitted(g, &t.label, tab_font, (r.x1 - r.x0) * k + 0.5);
         px.caps(
             g,
@@ -1457,6 +1459,11 @@ fn draw_live<G: Glyphs>(m: &Model, px: &mut Px, g: &mut Cached<G>, ox: f32, oy: 
         let a = content_a * if r.dim { 0.45 } else { 1.0 };
         let lx = lx0 + shift;
         let right = lx1 + shift;
+        // Under the mouse pointer (not the chosen row, nor a heading): lit softly.
+        if m.hover_row == Some(i) && !chosen && r.control != Control::Header {
+            let (el, er) = (if m.side != 0 { hl } else { 0.0 }, if m.side != 1 { hl } else { 0.0 });
+            bar(px, x(list.x0) + el, ry, x(list.x1) - er, rb - hl, RAISED, 0.55 * content_a);
+        }
         // The hairline that closes the row.
         bar(px, lx0, rb - hl, lx1, rb, HAIRLINE, content_a);
         if r.control == Control::Header {
@@ -2144,6 +2151,8 @@ mod tests {
                 row("Open F10", Control::Button),
             ],
             sel: 1,
+            hover_row: None,
+            hover_tab: None,
             sel_at: 1.0,
             scroll: 0.0,
             chips: Some(Chips {
@@ -2841,6 +2850,33 @@ mod tests {
         m.motion = true;
         let (_, _, on) = paint(&m, &mut g, &mut base);
         assert!(on != off);
+    }
+
+    #[test]
+    fn the_row_and_page_name_under_the_pointer_are_lit_and_the_chosen_row_is_left_as_it_is() {
+        let mut m = model();
+        let mut g = Cached::new(Boxes);
+        let mut base = None;
+        let lay = m.lay;
+        let (w, _, plain) = paint(&m, &mut g, &mut base);
+        // A pixel in row 0's ground, left of its text, and in row 2's.
+        let at = |row: usize| {
+            let r = lay.row(row as f32, 0.0);
+            let (x, y) = ((r.x0 + 8.0) * lay.k, (r.y0 + 4.0) * lay.k);
+            y as usize * w as usize + x as usize
+        };
+        m.hover_row = Some(0);
+        let (_, _, lit) = paint(&m, &mut g, &mut base);
+        assert!(lit[at(0)] != plain[at(0)], "the row under the pointer is lit");
+        assert_eq!(lit[at(2)], plain[at(2)], "the others are not");
+        // The chosen row keeps its own highlight; past the end, nothing.
+        m.hover_row = Some(m.sel);
+        assert!(paint(&m, &mut g, &mut base).2 == plain);
+        m.hover_row = Some(99);
+        assert!(paint(&m, &mut g, &mut base).2 == plain);
+        m.hover_row = None;
+        m.hover_tab = Some(1);
+        assert!(paint(&m, &mut g, &mut base).2 != plain, "the page name under it brightens");
     }
 
     #[test]

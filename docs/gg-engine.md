@@ -36,6 +36,14 @@ row, and the key hints.
 | Close | Esc or the open key | B / Circle |
 | Hand over to F10 | F10 | View + Menu |
 
+The mouse works in both GG menus while one is open (the cursor is let go
+then): the pointer lights the row or page name under it, a left click on a
+page name opens that page, a left click on a row chooses it and presses it as
+Enter does (a switch flips, a choice steps on, an action that asks asks
+first), and the wheel moves the highlight a row a notch, stopping at either
+end. A click beside the panel, or on a heading, does nothing. The keys and
+the controller work as before.
+
 Clicking both sticks (L3 + R3) is the game's Focus, so it no longer opens
 the menu unless chosen in GG settings; a kept "on" from before reads as RB +
 D-pad Up.

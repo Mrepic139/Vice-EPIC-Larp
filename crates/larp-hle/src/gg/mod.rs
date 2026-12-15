@@ -22,6 +22,7 @@ mod gdi;
 mod modmenu;
 mod modpage;
 mod paint;
+mod pointer;
 mod shots;
 mod tabs;
 
@@ -41,6 +42,7 @@ use crate::settings::{self, gg_bridge};
 use paint::{
     Cap, Card, Chips, Control, FaceButton, Hint, Model, RowView, TabView, ToastKind, ToastView,
 };
+use pointer::{Hit, Pointer};
 use tabs::{ACCENTS, Act, CHORDS, Entry, KEYS, PREFS, Pref, SPEEDS, TABS, TabKind};
 
 /// Pad buttons (`modules::gameinput`'s bits): d-pad up, the right bumper,
@@ -250,6 +252,10 @@ struct Gg {
     armed: Option<(Act, Instant)>,
     /// One more at every press the menu took (the painting thread reads the rows again).
     version: u64,
+    /// The row or page name under the mouse pointer.
+    hover: Option<Hit>,
+    /// A fine wheel's turn short of a notch.
+    wheel_rest: i32,
 }
 
 /// A notice added to `toasts`: the same notice again soon after replaces the
@@ -328,11 +334,79 @@ impl Gg {
             flash: HashMap::new(),
             armed: None,
             version: 0,
+            hover: None,
+            wheel_rest: 0,
         }
     }
 
     fn pref(&self, p: Pref) -> usize {
         self.prefs[p as usize]
+    }
+
+    /// Turns to page `to` (a click on its name): whether it turned.
+    fn turn_to(&mut self, to: usize, now: Instant) -> bool {
+        if to == self.tab || to >= TABS.len() {
+            return false;
+        }
+        self.tab_dir = if to > self.tab { 1.0 } else { -1.0 };
+        self.tab = to;
+        self.tab_moved = now;
+        self.armed = None;
+        true
+    }
+
+    /// The mouse pointer moved onto `hit`: whether what it lights changed.
+    fn point(&mut self, hit: Hit) -> bool {
+        let to = matches!(hit, Hit::Row(_) | Hit::Tab(_)).then_some(hit);
+        std::mem::replace(&mut self.hover, to) != to
+    }
+
+    /// A click on `hit`: a page's name turns to that page, a row is chosen and
+    /// pressed as Enter presses it, anything else (a heading, the panel's
+    /// other parts, the game beside it) is left alone. Whether it took the click.
+    fn click(&mut self, hit: Hit, now: Instant) -> bool {
+        self.from_pad = false;
+        match hit {
+            Hit::Tab(t) => self.turn_to(t, now),
+            Hit::Row(i) => {
+                let list = listed(self.tab, &self.favorites);
+                if list.get(i).is_none_or(|(e, _)| matches!(e, Entry::ModHeader(_))) {
+                    return false;
+                }
+                if self.sel[self.tab] != i {
+                    self.sel[self.tab] = i;
+                    self.armed = None;
+                }
+                self.act(settings::CONFIRM, now);
+                true
+            }
+            Hit::Panel | Hit::Outside => false,
+        }
+    }
+
+    /// The wheel turned `delta`: the highlight moves a row a notch (the list
+    /// scrolls with it), and stops at either end. Whether it moved.
+    fn wheel(&mut self, delta: i32) -> bool {
+        self.from_pad = false;
+        let n = pointer::notches(&mut self.wheel_rest, delta);
+        if n == 0 {
+            return false;
+        }
+        let list = listed(self.tab, &self.favorites);
+        if list.is_empty() {
+            return false;
+        }
+        let heading: Vec<bool> = list.iter().map(|(e, _)| matches!(e, Entry::ModHeader(_))).collect();
+        let was = skip_headers(&list, self.sel[self.tab]);
+        let mut at = was;
+        for _ in 0..n.unsigned_abs().min(8) {
+            at = pointer::wheel_step(&heading, at, n > 0);
+        }
+        self.sel[self.tab] = at;
+        if at != was {
+            self.armed = None;
+        }
+        at != was
     }
 
     /// Reads the preferences and favorites from the menu's file.
@@ -413,6 +487,7 @@ impl Gg {
         self.repeat = None;
         self.armed = None;
         self.rb_page = None;
+        self.hover = None;
         if self.pref(Pref::Remember) != 0 {
             self.tab = 0;
         }
@@ -435,6 +510,7 @@ impl Gg {
         self.repeat = None;
         self.armed = None;
         self.rb_page = None;
+        self.hover = None;
         self.swallow = swallow.then(|| Swallow {
             actions: self.held,
             pads: self.pads,
@@ -832,6 +908,7 @@ impl Gg {
             from_pad: self.from_pad,
             armed: self.armed.map(|(a, _)| a),
             version: self.version,
+            hover: self.hover,
         }
     }
 }
@@ -939,6 +1016,81 @@ fn open_from_other() {
     wake();
 }
 
+/// A mouse message of the game's window while a menu is open (only then does
+/// `gameinput::mouse` pass them on, with the cursor let go): a move lights
+/// what is under the pointer, a left click takes it, the wheel moves the
+/// highlight. Nothing for a closed menu.
+#[cfg(windows)]
+pub fn window_message(hwnd: windows_sys::Win32::Foundation::HWND, message: u32, wparam: usize, lparam: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    let menu = if is_open() {
+        0
+    } else if modmenu::is_open() {
+        1
+    } else {
+        return;
+    };
+    let at = || {
+        let (x, y) = ((lparam & 0xffff) as i16 as i32, ((lparam >> 16) & 0xffff) as i16 as i32);
+        let mut rect = windows_sys::Win32::Foundation::RECT::default();
+        // SAFETY: a plain query on the window whose message this is.
+        if unsafe { wm::GetClientRect(hwnd, &mut rect) } == 0 {
+            return None;
+        }
+        let client = ((rect.right - rect.left).max(0) as u32, (rect.bottom - rect.top).max(0) as u32);
+        Some((x, y, client))
+    };
+    let ev = match message {
+        wm::WM_MOUSEMOVE => match at() {
+            Some((x, y, client)) => Pointer::Move { x, y, client },
+            None => return,
+        },
+        wm::WM_LBUTTONDOWN => match at() {
+            Some((x, y, client)) => Pointer::Press { x, y, client },
+            None => return,
+        },
+        wm::WM_MOUSEWHEEL => Pointer::Wheel(i32::from((wparam >> 16) as u16 as i16)),
+        _ => return,
+    };
+    if menu == 0 {
+        pointer_on(ev);
+    } else {
+        modmenu::pointer_on(ev);
+    }
+}
+
+/// The pointer on this menu, while it is open.
+fn pointer_on(ev: Pointer) {
+    let Some(hits) = pointer::hits(0) else { return };
+    let now = Instant::now();
+    let changed = {
+        let mut guard = lock();
+        let Some(g) = guard.as_mut().filter(|g| g.open) else {
+            return;
+        };
+        let hit = ev.hit(&hits).unwrap_or(Hit::Outside);
+        let (changed, pressed) = match ev {
+            Pointer::Move { .. } => (g.point(hit), false),
+            Pointer::Press { .. } => {
+                let lit = g.point(hit);
+                let took = g.click(hit, now);
+                (lit || took, took)
+            }
+            Pointer::Wheel(delta) => {
+                let moved = g.wheel(delta);
+                (moved, moved)
+            }
+        };
+        if pressed {
+            g.version += 1;
+        }
+        changed
+    };
+    if changed {
+        wake();
+    }
+}
+
 /// The settings menu's input, then the GG menu's share of a poll: `held`,
 /// the menu actions held (`settings::UP` and the rest), `pads` the digital
 /// pad buttons held, `vks` the keys held. Whether the title gets nothing
@@ -1010,6 +1162,7 @@ struct Snap {
     from_pad: bool,
     armed: Option<Act>,
     version: u64,
+    hover: Option<Hit>,
 }
 
 impl Snap {
@@ -1537,7 +1690,10 @@ fn worker() {
         let speed = snap.speed();
         if !snap.open && snap.opening <= 0.0 {
             anim.last = None;
-            last = None;
+            if last.take().is_some() {
+                // Closed: nothing left to point at.
+                pointer::publish(0, None);
+            }
             if !snap.toasts.is_empty() {
                 let now_toasts = (snap.toasts.clone(), k);
                 if last_toasts.as_ref() != Some(&now_toasts) || showing != Showing::Toasts {
@@ -1728,6 +1884,14 @@ fn worker() {
             count,
             rows,
             sel,
+            hover_row: match snap.hover {
+                Some(Hit::Row(i)) => Some(i),
+                _ => None,
+            },
+            hover_tab: match snap.hover {
+                Some(Hit::Tab(t)) => Some(t),
+                _ => None,
+            },
             sel_at: anim.sel_at,
             scroll: anim.scroll,
             chips: (snap.pref(Pref::Stats) == 0).then(|| Chips {
@@ -1750,10 +1914,34 @@ fn worker() {
                 _ => GgSide::Middle,
             };
             overlay::show_gg(painter(w, h, px), side);
+            pointer::publish(0, Some(hits_of(&model, (w, h), out, side, g)));
             last = Some(model);
             showing = Showing::Menu;
         }
         pause(began, moving, Duration::from_millis(250));
+    }
+}
+
+/// Where the panel `m` (a picture `size` big, docked to `side` on the output
+/// `out`) puts its page names and rows, for the mouse pointer.
+fn hits_of<G: paint::Glyphs>(
+    m: &Model,
+    size: (u32, u32),
+    out: u64,
+    side: GgSide,
+    g: &mut paint::Cached<G>,
+) -> pointer::Hits {
+    let out = ((out >> 32) as u32, out as u32);
+    let mut tabs = [paint::Rect::default(); paint::MAX_TABS];
+    let (tab_count, _) = paint::tab_rects(&m.lay, m.tabs.iter().map(|t| t.label.as_str()), g, &mut tabs);
+    pointer::Hits {
+        at: overlay::gg_origin(size, out, side),
+        out,
+        lay: m.lay,
+        tabs,
+        tab_count,
+        scroll: m.scroll,
+        rows: m.rows.len(),
     }
 }
 
@@ -1865,6 +2053,97 @@ mod tests {
         assert!(!g.open);
         assert_eq!(g.tab, tab);
         assert_eq!(g.rb_page, None);
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    fn settings_tab() -> usize {
+        TABS.iter().position(|t| t.label == "GG settings").unwrap()
+    }
+
+    #[test]
+    fn a_click_turns_to_a_page_or_presses_a_row_and_anywhere_else_does_nothing() {
+        // Its changes go to the menu's file: none is installed meanwhile.
+        let _globals = crate::settings::test_globals();
+        let now = Instant::now();
+        let mut g = Gg::new(now);
+        g.open_menu(now);
+        let t = settings_tab();
+        assert!(g.click(Hit::Tab(t), now));
+        assert_eq!((g.tab, g.tab_dir), (t, 1.0));
+        assert!(!g.click(Hit::Tab(t), now), "its own page: nothing");
+        assert!(!g.click(Hit::Tab(TABS.len() + 3), now), "no such page: nothing");
+        let (tab, sel, prefs, favorites) = (g.tab, g.sel, g.prefs, g.favorites.clone());
+        for hit in [Hit::Outside, Hit::Panel, Hit::Row(999)] {
+            assert!(!g.click(hit, now), "{hit:?}");
+        }
+        assert_eq!((g.tab, g.sel, g.prefs, g.favorites.clone()), (tab, sel, prefs, favorites));
+        assert!(g.open, "a click beside the panel leaves it open");
+        // A row: chosen and pressed as Enter presses it (the accent steps on).
+        let accent = TABS[t].kind;
+        assert!(matches!(accent, TabKind::Fixed(l) if l[0] == Entry::Pref(Pref::Accent)));
+        assert!(g.click(Hit::Row(0), now));
+        assert_eq!(g.pref(Pref::Accent), 1);
+        // A switch flips; a click on the chosen row presses it again.
+        let stats = 5;
+        assert!(matches!(TABS[t].kind, TabKind::Fixed(l) if l[stats] == Entry::Pref(Pref::Stats)));
+        assert!(g.click(Hit::Row(stats), now));
+        assert_eq!((g.sel[t], g.pref(Pref::Stats)), (stats, 1));
+        assert!(g.click(Hit::Row(stats), now));
+        assert_eq!(g.pref(Pref::Stats), 0);
+        // An action that asks: the first click asks, the second does it.
+        g.favorites.push("p:gg_accent".into());
+        let clear = 12;
+        assert!(matches!(TABS[t].kind, TabKind::Fixed(l) if l[clear] == Entry::Act(Act::ClearFavorites)));
+        g.click(Hit::Row(clear), now);
+        assert_eq!(g.armed.map(|a| a.0), Some(Act::ClearFavorites));
+        assert_eq!(g.favorites.len(), 1);
+        g.click(Hit::Row(clear), now);
+        assert!(g.favorites.is_empty());
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_wheel_moves_the_highlight_a_row_a_notch_and_stops_at_the_ends() {
+        let now = Instant::now();
+        let mut g = Gg::new(now);
+        g.open_menu(now);
+        let t = settings_tab();
+        g.turn_to(t, now);
+        assert!(g.wheel(-120));
+        assert_eq!(g.sel[t], 1);
+        assert!(!g.wheel(-60), "half a notch: not yet");
+        assert!(g.wheel(-60));
+        assert_eq!(g.sel[t], 2);
+        assert!(g.wheel(360));
+        assert_eq!(g.sel[t], 0);
+        assert!(!g.wheel(120), "the top: it stays");
+        assert_eq!(g.sel[t], 0);
+        g.wheel(-120 * 100);
+        assert_eq!(g.sel[t], 8, "at most eight rows for one message");
+        assert!(!g.from_pad);
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_pointer_lights_rows_and_page_names_only_and_a_closed_menu_forgets_it() {
+        let now = Instant::now();
+        let mut g = Gg::new(now);
+        g.open_menu(now);
+        assert!(g.point(Hit::Row(2)));
+        assert!(!g.point(Hit::Row(2)), "the same row: nothing to paint");
+        assert!(g.point(Hit::Tab(1)));
+        assert!(g.point(Hit::Panel));
+        assert_eq!(g.hover, None);
+        assert!(!g.point(Hit::Outside));
+        g.point(Hit::Row(1));
+        assert_eq!(g.snapshot(now).hover, Some(Hit::Row(1)));
+        g.close(now, false);
+        assert_eq!(g.hover, None);
+        // The keys work as before after the mouse.
+        g.open_menu(now);
+        let tab = g.tab;
+        g.poll(settings::NEXT_PAGE, 0, &[0x45], now);
+        assert_eq!(g.tab, (tab + 1) % TABS.len());
         OPEN.store(false, Ordering::Relaxed);
     }
 

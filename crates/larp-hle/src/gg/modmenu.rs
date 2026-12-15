@@ -20,6 +20,7 @@ use larp_gpu::overlay::{self, GgSide};
 
 use super::modpage::{self, Job, Listing};
 use super::paint::{self, Chips, Control, Model, RowView, TabView, Theme, ToastKind, ToastView};
+use super::pointer::{self, Hit, Pointer};
 use super::tabs::{self, SPEEDS};
 use super::{
     ARMED_FOR, Anim, REPEAT_AFTER, REPEAT_EVERY, SWALLOW_MAX, Swallow, Toast, api, gdi, push_toast,
@@ -543,6 +544,10 @@ struct Gm {
     jobs: Vec<Job>,
     /// One more at every press the menu took (the painting thread reads the rows again).
     version: u64,
+    /// The row or page name under the mouse pointer.
+    hover: Option<Hit>,
+    /// A fine wheel's turn short of a notch.
+    wheel_rest: i32,
 }
 
 impl Gm {
@@ -577,7 +582,76 @@ impl Gm {
             mods: Arc::new(Listing::default()),
             jobs: Vec::new(),
             version: 0,
+            hover: None,
+            wheel_rest: 0,
         }
+    }
+
+    /// Turns to page `to` (a click on its name): whether it turned.
+    fn turn_to(&mut self, to: usize, now: Instant) -> bool {
+        if to == self.tab || to >= TABS.len() {
+            return false;
+        }
+        self.tab_dir = if to > self.tab { 1.0 } else { -1.0 };
+        self.tab = to;
+        self.tab_moved = now;
+        self.armed = None;
+        self.mods_shown();
+        true
+    }
+
+    /// The mouse pointer moved onto `hit`: whether what it lights changed.
+    fn point(&mut self, hit: Hit) -> bool {
+        let to = matches!(hit, Hit::Row(_) | Hit::Tab(_)).then_some(hit);
+        std::mem::replace(&mut self.hover, to) != to
+    }
+
+    /// A click on `hit`: a page's name turns to that page, a row is chosen and
+    /// pressed as Enter presses it, anything else (a heading, the panel's
+    /// other parts, the game beside it) is left alone. Whether it took the click.
+    fn click(&mut self, hit: Hit, now: Instant) -> bool {
+        self.from_pad = false;
+        match hit {
+            Hit::Tab(t) => self.turn_to(t, now),
+            Hit::Row(i) => {
+                let list = listed(self.tab, &self.favorites, &self.mods);
+                if list.get(i).is_none_or(|e| e.heading()) {
+                    return false;
+                }
+                if self.sel[self.tab] != i {
+                    self.sel[self.tab] = i;
+                    self.armed = None;
+                }
+                self.act(settings::CONFIRM, now);
+                true
+            }
+            Hit::Panel | Hit::Outside => false,
+        }
+    }
+
+    /// The wheel turned `delta`: the highlight moves a row a notch (the list
+    /// scrolls with it), and stops at either end. Whether it moved.
+    fn wheel(&mut self, delta: i32) -> bool {
+        self.from_pad = false;
+        let n = pointer::notches(&mut self.wheel_rest, delta);
+        if n == 0 {
+            return false;
+        }
+        let list = listed(self.tab, &self.favorites, &self.mods);
+        if list.is_empty() {
+            return false;
+        }
+        let heading: Vec<bool> = list.iter().map(|e| e.heading()).collect();
+        let was = skip_headers(&list, self.sel[self.tab]);
+        let mut at = was;
+        for _ in 0..n.unsigned_abs().min(8) {
+            at = pointer::wheel_step(&heading, at, n > 0);
+        }
+        self.sel[self.tab] = at;
+        if at != was {
+            self.armed = None;
+        }
+        at != was
     }
 
     fn pref(&self, p: Pref) -> usize {
@@ -655,6 +729,7 @@ impl Gm {
         self.repeat = None;
         self.armed = None;
         self.rb_page = None;
+        self.hover = None;
         if self.pref(Pref::Remember) != 0 {
             self.tab = 0;
         }
@@ -697,6 +772,7 @@ impl Gm {
         self.repeat = None;
         self.armed = None;
         self.rb_page = None;
+        self.hover = None;
         self.swallow = swallow.then(|| Swallow {
             actions: self.held,
             pads: self.pads,
@@ -972,6 +1048,7 @@ impl Gm {
             armed: self.armed.map(|(a, _)| a),
             mods: self.mods.clone(),
             version: self.version,
+            hover: self.hover,
         }
     }
 }
@@ -1010,14 +1087,9 @@ pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
         let jobs = std::mem::take(&mut g.jobs);
         (block, changed || g.open, g.open && !was_open, hint, engine, jobs)
     };
-    if !jobs.is_empty() {
-        modpage::send(jobs, files_done);
-    }
+    hand_over(jobs, engine);
     if opened {
         super::close_for_other();
-    }
-    if engine {
-        super::open_from_other();
     }
     if let Some(hint) = hint {
         super::toast_for(&hint, ToastKind::Info, Duration::from_millis(4200));
@@ -1026,6 +1098,50 @@ pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
         wake();
     }
     block
+}
+
+/// What a press left to do outside the menu's lock: the file thread's jobs,
+/// and the GG Engine menu opened (its row was pressed).
+fn hand_over(jobs: Vec<Job>, engine: bool) {
+    if !jobs.is_empty() {
+        modpage::send(jobs, files_done);
+    }
+    if engine {
+        super::open_from_other();
+    }
+}
+
+/// The pointer on this menu, while it is open (`super::window_message`).
+pub(super) fn pointer_on(ev: Pointer) {
+    let Some(hits) = pointer::hits(1) else { return };
+    let now = Instant::now();
+    let (changed, jobs, engine) = {
+        let mut guard = lock();
+        let Some(g) = guard.as_mut().filter(|g| g.open) else {
+            return;
+        };
+        let hit = ev.hit(&hits).unwrap_or(Hit::Outside);
+        let (changed, pressed) = match ev {
+            Pointer::Move { .. } => (g.point(hit), false),
+            Pointer::Press { .. } => {
+                let lit = g.point(hit);
+                let took = g.click(hit, now);
+                (lit || took, took)
+            }
+            Pointer::Wheel(delta) => {
+                let moved = g.wheel(delta);
+                (moved, moved)
+            }
+        };
+        if pressed {
+            g.version += 1;
+        }
+        (changed, std::mem::take(&mut g.jobs), std::mem::take(&mut g.want_engine))
+    };
+    hand_over(jobs, engine);
+    if changed {
+        wake();
+    }
 }
 
 /// From the file thread, a job done: the Mods page as it is on the disk now
@@ -1053,6 +1169,7 @@ struct Snap {
     armed: Option<Act>,
     mods: Arc<Listing>,
     version: u64,
+    hover: Option<Hit>,
 }
 
 impl Snap {
@@ -1179,7 +1296,10 @@ fn worker() {
         };
         if !snap.open && snap.opening <= 0.0 {
             anim.last = None;
-            last = None;
+            if last.take().is_some() {
+                // Closed: nothing left to point at.
+                pointer::publish(1, None);
+            }
             if showing {
                 overlay::hide_gg_mod();
                 showing = false;
@@ -1343,6 +1463,14 @@ fn worker() {
             count,
             rows,
             sel,
+            hover_row: match snap.hover {
+                Some(Hit::Row(i)) => Some(i),
+                _ => None,
+            },
+            hover_tab: match snap.hover {
+                Some(Hit::Tab(t)) => Some(t),
+                _ => None,
+            },
             sel_at: anim.sel_at,
             scroll: anim.scroll,
             chips: (snap.pref(Pref::Stats) == 0).then(|| Chips {
@@ -1365,6 +1493,7 @@ fn worker() {
                 _ => GgSide::Middle,
             };
             overlay::show_gg_mod(painter(w, h, px), side);
+            pointer::publish(1, Some(super::hits_of(&model, (w, h), out, side, g)));
             last = Some(model);
             showing = true;
         }
@@ -1643,6 +1772,49 @@ mod tests {
         assert_eq!(skip_headers(&list, 3), 4);
         assert!(list.iter().all(|e| e.id().is_none()), "a file's row is not pinned");
         assert!(listed(mods_tab(), &[], &Listing::default()).is_empty());
+    }
+
+    #[test]
+    fn a_click_on_the_mods_page_turns_to_it_reads_the_disk_and_a_heading_takes_no_click() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.open_menu(now);
+        assert!(g.click(Hit::Tab(mods_tab()), now));
+        assert_eq!(g.jobs, vec![Job::Scan], "the page came into view");
+        g.jobs.clear();
+        g.mods = two_mods();
+        assert!(!g.click(Hit::Row(0), now), "a heading");
+        assert!(g.jobs.is_empty());
+        assert!(g.click(Hit::Row(2), now));
+        assert_eq!(g.jobs, vec![Job::Flip { file: "B.asi".into(), on_now: false }]);
+        assert!(!g.click(Hit::Outside, now));
+        assert!(g.open);
+        // The wheel passes the heading between the files and the extras.
+        g.sel[mods_tab()] = 2;
+        assert!(g.wheel(-120));
+        assert_eq!(g.sel[mods_tab()], 4);
+        assert!(!g.wheel(-120), "the end");
+        assert!(g.wheel(120 * 5));
+        assert_eq!(g.sel[mods_tab()], 1, "the top row under its heading");
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_settings_rows_take_a_click_and_the_gg_engine_row_hands_over() {
+        // Its changes go to the menu's file: none is installed meanwhile.
+        let _globals = crate::settings::test_globals();
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.open_menu(now);
+        let t = TABS.iter().position(|t| t.kind == TabKind::Settings).unwrap();
+        assert!(g.click(Hit::Tab(t), now));
+        let side = SETTINGS.iter().position(|e| *e == Entry::Pref(Pref::Side)).unwrap();
+        assert!(g.click(Hit::Row(side), now));
+        assert_eq!(g.pref(Pref::Side), 1);
+        let engine = SETTINGS.iter().position(|e| *e == Entry::Act(Act::OpenEngine)).unwrap();
+        assert!(g.click(Hit::Row(engine), now));
+        assert!(g.want_engine && !g.open);
+        OPEN.store(false, Ordering::Relaxed);
     }
 
     #[test]

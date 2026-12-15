@@ -3188,6 +3188,12 @@ pub fn handle_window_message(
         }
     }
 
+    // A GG menu open (the cursor is let go): it takes the pointer, the wheel
+    // and the left button. Closed, nothing more than the test above.
+    if menu_open && matches!(message, wm::WM_MOUSEMOVE | wm::WM_LBUTTONDOWN | wm::WM_MOUSEWHEEL) {
+        crate::gg::window_message(hwnd, message, wparam, lparam);
+    }
+
     if message == pad_cursor::SETTINGS_OPENED {
         if menu_open && controls_mode() == ControlsMode::Auto {
             pad_cursor::restore_for_settings(hwnd);
