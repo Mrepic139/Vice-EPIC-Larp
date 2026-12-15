@@ -1390,3 +1390,82 @@ fn a_translation_panic_is_cached_as_a_failed_shader_once() {
     assert!(second.is_none());
     assert_eq!(attempts.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
+
+#[cfg(test)]
+mod bound_tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering::Relaxed;
+
+    /// A title pipeline with no shaders (never made, nothing queued).
+    fn bare() -> Box<Pipeline> {
+        Box::new(Pipeline {
+            object: Object::new(&FUNCTIONS),
+            packet: [0; 8],
+            shaders: Vec::new(),
+            bound: AtomicBool::new(false),
+            host: Arc::new(make::Pending::new(Vec::new(), None)),
+            quad: OnceLock::new(),
+            builder: false,
+        })
+    }
+
+    #[test]
+    fn a_pipeline_is_marked_bound_at_its_first_bind_and_stays_bound() {
+        let p = bare();
+        let this: This = std::ptr::from_ref(&p.object);
+        bound(std::ptr::null());
+        assert!(!p.bound.load(Relaxed));
+        bound(this);
+        assert!(p.bound.load(Relaxed));
+        bound(this);
+        assert!(p.bound.load(Relaxed));
+    }
+
+    /// The cost of [`bound`] for a pipeline already bound (every title
+    /// `SetPipelineState` after a pipeline's first), from 1 and from 4
+    /// threads binding the same pipeline, as recording threads do with the
+    /// pipelines they share. Prints the median ns a call of 7 rounds.
+    ///
+    /// `cargo test --release --target x86_64-pc-windows-gnu -p larp-gpu --lib
+    /// pipeline::bound_tests::bound_again_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "benchmark: run with --release --ignored --nocapture"]
+    fn bound_again_cost() {
+        const CALLS: u32 = 4_000_000;
+        let p = bare();
+        let this: This = std::ptr::from_ref(&p.object);
+        bound(this);
+        let at = this as usize;
+        for threads in [1usize, 4] {
+            let mut rounds: Vec<f64> = (0..7)
+                .map(|_| {
+                    let start = std::sync::Barrier::new(threads);
+                    let ns: Vec<f64> = std::thread::scope(|s| {
+                        let workers: Vec<_> = (0..threads)
+                            .map(|_| {
+                                let start = &start;
+                                s.spawn(move || {
+                                    start.wait();
+                                    let t = std::time::Instant::now();
+                                    for _ in 0..CALLS {
+                                        bound(std::hint::black_box(at as This));
+                                    }
+                                    t.elapsed().as_nanos() as f64 / f64::from(CALLS)
+                                })
+                            })
+                            .collect();
+                        workers.into_iter().map(|w| w.join().unwrap()).collect()
+                    });
+                    ns.iter().sum::<f64>() / ns.len() as f64
+                })
+                .collect();
+            rounds.sort_by(f64::total_cmp);
+            println!(
+                "bound again, {threads} thread(s): median {:.2} ns/call (min {:.2}, max {:.2})",
+                rounds[3], rounds[0], rounds[6]
+            );
+        }
+        assert!(p.bound.load(Relaxed));
+    }
+}
