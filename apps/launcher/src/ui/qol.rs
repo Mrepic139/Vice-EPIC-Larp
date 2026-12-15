@@ -12,12 +12,17 @@ pub struct Qol {
     pub graphics_query: String,
     /// Whether the window is maximized, as last seen (None: not told yet).
     pub maximized: Option<bool>,
-    /// The preview's one drop (`LARPCITY_PREVIEW_DROP`) is made.
+    /// The preview's one drop (`LARPCITY_PREVIEW_DROP`), or its one close
+    /// (`LARPCITY_PREVIEW_CLOSEASK`), is made.
     pub preview_dropped: bool,
     /// The settings backups as last read (None: read at the next look).
     pub backups: Option<Vec<crate::setbackup::Kept>>,
     /// The text size last handed to egui as its zoom (0: none yet).
     pub zoom: f32,
+    /// The window was asked to close while this job ran: the question is up.
+    pub close_ask: Option<String>,
+    /// "Quit anyway" was picked: the next close goes through.
+    pub quit_anyway: bool,
 }
 
 use eframe::egui::{self, vec2};
@@ -540,5 +545,133 @@ impl App {
         if let Some(k) = put_back {
             self.restore_settings(&ctx, &k);
         }
+    }
+}
+
+/// The job a close would stop, named: the updater's first, then the
+/// shader prep, then a task (by its title).
+pub fn job_words(update: Option<&str>, prep: bool, tool: Option<&str>) -> Option<String> {
+    if let Some(words) = update {
+        return Some(words.to_owned());
+    }
+    if prep {
+        return Some("The shader prep is running".to_owned());
+    }
+    let title = tool?.trim();
+    Some(if title.is_empty() { "A task is running".to_owned() } else { format!("\"{title}\" is running") })
+}
+
+/// The question asked when the window is closed while a job runs, in
+/// words: the job's name and what quitting does to it.
+pub fn close_words(job: &str) -> (String, &'static str) {
+    (
+        format!("{job}. Quit anyway?"),
+        "Quitting now stops it part way; it can be started again next time. Your saves and settings are not touched.",
+    )
+}
+
+impl App {
+    /// A job of the launcher's own going now, named for the close question:
+    /// an update, a download, a check of the files, the shader prep or a
+    /// task such as a save backup. The game itself, and files half swapped,
+    /// already keep the window open by themselves (`ui.rs`).
+    pub(super) fn running_job(&self) -> Option<String> {
+        // The preview, for screenshots: `LARPCITY_PREVIEW_CLOSEASK` is a job
+        // that runs, with the question up from the start.
+        #[cfg(feature = "preview")]
+        if let Ok(job) = std::env::var("LARPCITY_PREVIEW_CLOSEASK") {
+            return Some(job);
+        }
+        let tool = self.tool.is_busy().then(|| self.tool.title());
+        job_words(self.update_job_words(), self.prepcard.running(), tool.as_deref())
+    }
+
+    /// Closing the window: at once, unless a job runs; then a question
+    /// naming it, "Keep ViceLarp open" or "Quit anyway". Asked once per
+    /// close; it goes away by itself (and the window closes) if the job
+    /// ends first.
+    pub(super) fn close_frame(&mut self, ctx: &egui::Context) {
+        let mut asked = ctx.input(|i| i.viewport().close_requested());
+        #[cfg(feature = "preview")]
+        if !self.qol.preview_dropped && std::env::var_os("LARPCITY_PREVIEW_CLOSEASK").is_some() {
+            self.qol.preview_dropped = true;
+            asked = true;
+        }
+        if asked && !self.qol.quit_anyway && !self.game.phase().busy() && !self.update_holds_close()
+            && let Some(job) = self.running_job()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.qol.close_ask = Some(job);
+        }
+        if self.qol.close_ask.is_none() {
+            return;
+        }
+        match self.running_job() {
+            Some(job) => self.qol.close_ask = Some(job),
+            None => {
+                // What held the close is done: the close goes on.
+                self.qol.close_ask = None;
+                self.qol.quit_anyway = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
+        let job = self.qol.close_ask.clone().unwrap_or_default();
+        let (title, line) = close_words(&job);
+        let g = glass::on();
+        let w = 460.0f32.min(ctx.content_rect().width() - 64.0);
+        let mut keep = false;
+        let mut quit = false;
+        let modal = egui::Modal::new(egui::Id::unique("qol-close-ask"))
+            .frame(cmdpal::sheet_frame(g))
+            .backdrop_color(cmdpal::backdrop(g))
+            .show(ctx, |ui| {
+                ui.set_width(w);
+                ui.add(egui::Label::new(egui::RichText::new(&title).font(cmdpal::font_strong(g, 18.0)).color(cmdpal::ink(g, 1))).wrap());
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(egui::RichText::new(line).font(cmdpal::font_body(g, 14.0)).color(cmdpal::ink(g, 2))).wrap());
+                ui.add_space(14.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let k = super::widgets::button(ui, None, "Keep ViceLarp open", true, true);
+                    if !k.has_focus() && ui.memory(|m| m.focused().is_none()) {
+                        k.request_focus();
+                    }
+                    keep |= k.clicked();
+                    quit |= super::widgets::button(ui, None, "Quit anyway", false, true).clicked();
+                });
+            });
+        if modal.should_close() || keep {
+            self.qol.close_ask = None;
+        } else if quit {
+            self.qol.close_ask = None;
+            self.qol.quit_anyway = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+#[cfg(test)]
+mod close_tests {
+    use super::*;
+
+    #[test]
+    fn the_close_question_names_the_job_and_what_quitting_does() {
+        let (title, line) = close_words("An update is being installed");
+        assert_eq!(title, "An update is being installed. Quit anyway?");
+        assert!(line.contains("stops it") && line.contains("not touched"));
+    }
+
+    #[test]
+    fn nothing_running_closes_at_once_and_a_job_is_named() {
+        assert_eq!(job_words(None, false, None), None);
+        assert_eq!(job_words(None, false, Some("Back up saves")).as_deref(), Some("\"Back up saves\" is running"));
+        assert_eq!(job_words(None, false, Some(" ")).as_deref(), Some("A task is running"));
+        assert_eq!(job_words(None, true, Some("Back up saves")).as_deref(), Some("The shader prep is running"));
+        assert_eq!(
+            job_words(Some("A new build is downloading"), true, None).as_deref(),
+            Some("A new build is downloading")
+        );
     }
 }

@@ -823,7 +823,7 @@ fn palette_line(ui: &mut egui::Ui, e: &Entry, picked: bool, g: bool) -> egui::Re
 
 /// The sheet's frame in either look: Glass's raised night glass, or
 /// Classic's panel with its edge.
-fn sheet_frame(g: bool) -> egui::Frame {
+pub(super) fn sheet_frame(g: bool) -> egui::Frame {
     if g {
         egui::Frame::new()
             .fill(Color32::from_rgb(0x1A, 0x16, 0x2C))
@@ -841,12 +841,12 @@ fn sheet_frame(g: bool) -> egui::Frame {
     }
 }
 
-fn backdrop(g: bool) -> Color32 {
+pub(super) fn backdrop(g: bool) -> Color32 {
     if g { glass::tokens::DIM } else { Color32::from_black_alpha(150) }
 }
 
 /// Text in either look: 1 primary, 2 secondary, 3 tertiary.
-fn ink(g: bool, level: u8) -> Color32 {
+pub(super) fn ink(g: bool, level: u8) -> Color32 {
     match (g, level) {
         (true, 1) => glass::tokens::TEXT,
         (true, 2) => glass::tokens::TEXT_2,
@@ -857,15 +857,15 @@ fn ink(g: bool, level: u8) -> Color32 {
     }
 }
 
-fn accent(g: bool) -> Color32 {
+pub(super) fn accent(g: bool) -> Color32 {
     if g { glass::tokens::TIDE } else { ACCENT }
 }
 
-fn font_body(g: bool, size: f32) -> egui::FontId {
+pub(super) fn font_body(g: bool, size: f32) -> egui::FontId {
     if g { glass::tokens::body(size) } else { regular(size) }
 }
 
-fn font_strong(g: bool, size: f32) -> egui::FontId {
+pub(super) fn font_strong(g: bool, size: f32) -> egui::FontId {
     if g { glass::tokens::strong(size) } else { semibold(size) }
 }
 

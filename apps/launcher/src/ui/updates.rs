@@ -221,6 +221,20 @@ impl App {
         }
     }
 
+    /// The updater's job going now, in words for the close question (None:
+    /// none, or one past the point where the window waits by itself).
+    pub(super) fn update_job_words(&self) -> Option<&'static str> {
+        if self.updates.job.is_some() {
+            Some("An update is being installed")
+        } else if self.updates.fetching.is_some() {
+            Some("A new build is downloading")
+        } else if self.repairing() {
+            Some("ViceLarp's files are being checked")
+        } else {
+            None
+        }
+    }
+
     /// Check GitHub from the command palette, as the Tools page's button.
     pub(super) fn palette_check_github(&mut self) {
         self.updates.fetch_failed = None;
