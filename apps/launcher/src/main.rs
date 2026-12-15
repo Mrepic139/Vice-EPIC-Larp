@@ -54,6 +54,9 @@ mod played;
 mod prefs;
 mod presence;
 mod prep;
+// Wired to the window in the slice after this one.
+#[allow(dead_code)]
+mod problems;
 mod quickresume;
 mod keybind;
 mod keyref;
