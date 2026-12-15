@@ -81,7 +81,7 @@ static SAVES: Mutex<()> = Mutex::new(());
 /// before are written first (in its order), as when a submission wrote
 /// before it returned.
 fn saves_lock() -> std::sync::MutexGuard<'static, ()> {
-    write_submitted(None);
+    write_submitted_waiting(None);
     SAVES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -103,15 +103,34 @@ static WRITING: Mutex<()> = Mutex::new(());
 /// Writes the submitted updates in order, until `until` is written (all of
 /// them for `None`). Whichever thread comes first writes the ones queued
 /// before its own, so a later update never lands before an earlier one.
-fn write_submitted(until: Option<&Submitted>) {
+/// How many it wrote.
+fn write_submitted(until: Option<&Submitted>) -> usize {
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut written = 0;
     loop {
         if until.is_some_and(|u| u.hr.get().is_some()) {
-            return;
+            return written;
         }
         let next = SUBMITTED.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
-        let Some(next) = next else { return };
+        let Some(next) = next else { return written };
         let _ = next.hr.set(next.update.submit());
+        written += 1;
+    }
+}
+
+/// [`write_submitted`] on a thread of the title's (a later save operation,
+/// the provider closed): the time it waited, for writes or for the lock,
+/// goes into the run's record of long frames, as the writes did when they
+/// ran on the title's thread. The writes on `xasync`'s thread do not: no
+/// frame waits for them, and a long frame is not theirs.
+fn write_submitted_waiting(until: Option<&Submitted>) {
+    use larp_core::hitches::{Counter, add};
+    let began = std::time::Instant::now();
+    let written = write_submitted(until);
+    let waited = began.elapsed();
+    if written > 0 || waited >= std::time::Duration::from_millis(1) {
+        add(Counter::SaveWrites, written.max(1) as u64);
+        add(Counter::SaveWriteUs, waited.as_micros() as u64);
     }
 }
 
@@ -140,7 +159,7 @@ fn submit_later(update: Update, block: *mut AsyncBlock) -> HRESULT {
     });
     if hr < 0 {
         // A call that did not begin (a bad block): written here, as before.
-        write_submitted(Some(&queued));
+        write_submitted_waiting(Some(&queued));
     }
     hr
 }
@@ -645,13 +664,11 @@ fn io_error(dir: &Path, e: &std::io::Error) -> HRESULT {
 }
 
 impl Update {
-    /// Applies the update as one new version of the container.
+    /// Applies the update as one new version of the container. (A title's
+    /// thread that waits for it is counted for the run's record of long
+    /// frames by `write_submitted_waiting`.)
     fn submit(&self) -> HRESULT {
-        // For the run's record of long frames, with the wait for the lock.
-        let began = std::time::Instant::now();
-        let hr = self.submit_locked();
-        larp_core::hitches::add_since(larp_core::hitches::Counter::SaveWrites, larp_core::hitches::Counter::SaveWriteUs, began);
-        hr
+        self.submit_locked()
     }
 
     fn submit_locked(&self) -> HRESULT {
@@ -1147,7 +1164,7 @@ extern "system" fn initialize_result(
 extern "system" fn close_provider(_: This, provider: *mut Provider) {
     // Updates still being written are on disk before the provider goes
     // (a title that quits after closing it keeps them).
-    write_submitted(None);
+    write_submitted_waiting(None);
     take(provider);
 }
 
