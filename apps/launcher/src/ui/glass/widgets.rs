@@ -275,7 +275,7 @@ pub fn disclosure(ui: &mut Ui, id: Id, text: &str) -> bool {
 pub fn hover_row<R>(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui) -> R) -> R {
     let wash = ui.painter().add(Shape::Noop);
     let inner = ui.scope(add);
-    let rect = inner.response.rect.expand2(vec2(GROUP_PAD - 6.0, 6.0));
+    let rect = inner.response.rect.expand2(vec2(GROUP_PAD - 6.0, dense(6.0, 3.0)));
     let over = ui.rect_contains_pointer(rect) && ui.is_enabled();
     let t = spring_to(ui.ctx(), ui.make_persistent_id(("g-row", salt)), if over { 1.0 } else { 0.0 }, HOVER);
     if t > 0.01 {
@@ -303,7 +303,7 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             let top = ui.cursor().min;
             let words = ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.set_min_height(ROW_MIN_H - 12.0);
+                ui.set_min_height(dense(ROW_MIN_H, 36.0) - 12.0);
                 ui.add_space(lead);
                 ui.allocate_ui_with_layout(vec2(width - lead - control_w - 24.0, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
@@ -325,7 +325,7 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
                     }
                 });
             });
-            let h = words.response.rect.height().max(ROW_MIN_H - 12.0);
+            let h = words.response.rect.height().max(dense(ROW_MIN_H, 36.0) - 12.0);
             let (icon, tint) = super::rows::setting_icon(title);
             let tile = Rect::from_center_size(pos2(top.x + 14.0, top.y + (h.min(64.0)) / 2.0), vec2(28.0, 28.0));
             icon_tile(ui.painter(), tile, icon, tint);
@@ -341,12 +341,12 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
 /// A hairline between rows, inset from the left and running to the
 /// group's right edge.
 pub fn divider(ui: &mut Ui) {
-    ui.add_space(5.0);
+    ui.add_space(dense(5.0, 1.0));
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     let t = anim::enter(ui.ctx());
     let inset = super::rows::inset(ui.ctx());
     theme::rule(ui.painter(), rect.left() + inset, rect.right() + GROUP_PAD, rect.top(), t, SEPARATOR);
-    ui.add_space(5.0);
+    ui.add_space(dense(5.0, 1.0));
 }
 
 /// A section: its name in sentence case in secondary text, what
@@ -446,10 +446,10 @@ pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     super::rows::set_inset(ui.ctx(), 0.0);
     let bg = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new()
-        .inner_margin(Margin::symmetric(GROUP_PAD as i8, 12))
+        .inner_margin(Margin::symmetric(GROUP_PAD as i8, dense(12.0, 6.0) as i8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            ui.spacing_mut().item_spacing = vec2(8.0, dense(8.0, 4.0));
             add(ui)
         });
     let rect = inner.response.rect;
@@ -910,7 +910,7 @@ pub fn icon_row(
     // keeps its own.
     let sense = if more { Sense::click() } else { Sense::hover() };
     let inner = ui.scope_builder(egui::UiBuilder::new().id_salt(id).sense(sense), |ui| {
-        let h = if detail.is_empty() { ROW_MIN_H } else { 52.0 };
+        let h = if detail.is_empty() { dense(ROW_MIN_H, 36.0) } else { dense(52.0, 44.0) };
         ui.allocate_ui_with_layout(vec2(width, h), Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_height(h);
             ui.spacing_mut().item_spacing.x = 12.0;

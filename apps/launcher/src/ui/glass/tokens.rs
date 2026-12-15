@@ -253,6 +253,18 @@ pub const COLUMN: f32 = 1040.0;
 pub const GROUP_PAD: f32 = 16.0;
 pub const ROW_MIN_H: f32 = 44.0;
 
+static COMPACT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The player's density: compact draws the grouped lists' rows closer.
+pub fn set_compact(on: bool) {
+    COMPACT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `normal` in the usual density, `tight` in compact.
+pub fn dense(normal: f32, tight: f32) -> f32 {
+    if COMPACT.load(std::sync::atomic::Ordering::Relaxed) { tight } else { normal }
+}
+
 // ---------------------------------------------------------------- motion ---
 
 /// Hover answers in 120 to 180 ms, state changes in 220 to 320, sheets and
@@ -327,6 +339,12 @@ mod tests {
         assert_eq!(ACCENTS[0], (SODIUM, SODIUM_HI));
         assert_eq!(crate::prefs::ACCENTS.len(), ACCENTS.len());
         assert_eq!(accent(), SODIUM);
+    }
+
+    #[test]
+    fn the_usual_density_is_the_default() {
+        // Read only: `set_compact` is the player's, at every frame.
+        assert_eq!(dense(ROW_MIN_H, 36.0), ROW_MIN_H);
     }
 
     #[test]

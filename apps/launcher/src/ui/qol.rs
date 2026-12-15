@@ -111,6 +111,7 @@ impl App {
         }
         // Glass's accent, as picked (read by its widgets as they paint).
         glass::tokens::set_accent(self.settings.prefs.accent_index());
+        glass::tokens::set_compact(self.settings.prefs.compact);
         // The text size, as egui's zoom, as far as the window has room:
         // handed over when it changes only, so Ctrl+Plus and Ctrl+Minus
         // (egui's own) still work until the window is resized.
@@ -131,7 +132,7 @@ impl App {
     }
 
     /// Under the look's switch, in Glass only (Classic stays as it was):
-    /// the accent, the text size and the start page.
+    /// the accent, the text size, the density and the start page.
     pub(super) fn look_extras(&mut self, ui: &mut egui::Ui) {
         if !glass::on() {
             return;
@@ -163,6 +164,14 @@ impl App {
                 && crate::prefs::TEXT_SIZES.contains(&v)
             {
                 self.settings.prefs.text_size = v;
+            }
+        });
+        super::widgets::divider(ui);
+        super::widgets::setting(ui, "Density", "Compact draws the rows of every list closer together.", |ui| {
+            const OPTIONS: [(&str, &str, Option<Icon>); 2] = [("comfortable", "Comfortable", None), ("compact", "Compact", None)];
+            let mut density = if self.settings.prefs.compact { "compact" } else { "comfortable" }.to_owned();
+            if super::widgets::segmented(ui, "qol-density", &mut density, &OPTIONS).changed() {
+                self.settings.prefs.compact = density == "compact";
             }
         });
         super::widgets::divider(ui);
