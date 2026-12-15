@@ -221,6 +221,12 @@ impl App {
         }
     }
 
+    /// Check GitHub from the command palette, as the Tools page's button.
+    pub(super) fn palette_check_github(&mut self) {
+        self.updates.fetch_failed = None;
+        self.check_github(true);
+    }
+
     /// Reads GitHub's newest build on a thread; `asked`: a click, whose
     /// answer is said.
     fn check_github(&mut self, asked: bool) {

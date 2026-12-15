@@ -1119,10 +1119,22 @@ impl App {
             "Graphics",
             "What the game starts with; F10 changes it while you play, and that shows here after. \"Needs a restart\" rows apply at the next start.",
         );
+        // Glass's search box: the rows below narrow as it is typed in.
+        if self.graphics_search(ui) {
+            return;
+        }
 
-        super::guideui::filter(ui);
-        self.profile_bar(ui);
-        self.potato_card(ui);
+        // While Glass's search narrows the page, what is not a row it found
+        // steps aside.
+        if !super::cmdpal::filtering(ui.ctx()) {
+            super::guideui::filter(ui);
+        }
+        if super::cmdpal::row_shown(ui.ctx(), "Performance profile") {
+            self.profile_bar(ui);
+        }
+        if super::cmdpal::row_shown(ui.ctx(), "Potato mode") {
+            self.potato_card(ui);
+        }
 
         card(ui, Icon::Display, "Display", |ui| {
             setting(
@@ -1385,6 +1397,7 @@ impl App {
                 },
             );
         });
+        super::cmdpal::clear_filter(ui.ctx());
     }
 
     pub(super) fn controls_page(&mut self, ui: &mut egui::Ui) {

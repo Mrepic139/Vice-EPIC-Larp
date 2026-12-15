@@ -6,6 +6,7 @@
 
 mod anim;
 mod autopilot;
+mod cmdpal;
 mod fgrow;
 mod firstrun;
 mod language;
@@ -24,6 +25,7 @@ mod phonemap;
 mod potato;
 mod profiles;
 mod prepcard;
+mod qol;
 mod runspage;
 mod savebanner;
 mod sharecard;
@@ -61,7 +63,7 @@ use crate::runs;
 use theme::*;
 use widgets::{Icon, Launch, PlayState};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Play,
     Mods,
@@ -242,6 +244,8 @@ pub struct App {
     tune: perfprofile::TuneView,
     /// The Tools page's "This PC" readings (`thispc`).
     this_pc: thispc::ThisPcView,
+    /// The palette, the shortcut sheet and the other conveniences (`qol`).
+    qol: qol::Qol,
 }
 
 /// What the bar at the foot says and offers (`App::bar_state`).
@@ -419,6 +423,7 @@ impl App {
             welcome: welcome::WelcomeView::default(),
             tune: perfprofile::TuneView::default(),
             this_pc: thispc::ThisPcView::default(),
+            qol: qol::Qol::default(),
         };
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),
@@ -1493,6 +1498,7 @@ impl eframe::App for App {
         {
             self.whatsnew_act(&ctx, act);
         }
+        self.cmdpal_frame(&ctx);
         self.paint_toasts(&ctx);
         self.save_if_changed(&ctx);
         if self.look_shown == config::Look::Glass {
