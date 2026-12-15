@@ -1845,7 +1845,7 @@ mod tests {
             let started = std::time::Instant::now();
             let mut drew = 0.0;
             let mut out = ctx.run_ui(input, |ui| {
-                let rect = Rect::from_min_size(pos2(110.0, 90.0), vec2(1060.0, 360.0));
+                let rect = Rect::from_min_size(pos2(110.0, 90.0), vec2(1060.0, 476.0));
                 let t = std::time::Instant::now();
                 hero(ui, rect, &mut state, false);
                 drew = t.elapsed().as_secs_f64() * 1000.0;
