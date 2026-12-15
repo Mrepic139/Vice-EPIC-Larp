@@ -712,6 +712,12 @@ impl Package {
         progress: &Progress,
     ) -> Result<Staged, Error> {
         let Package { zip, files, build } = self;
+        let need = files
+            .iter()
+            .filter(|f| only.is_none_or(|only| only.contains(&f.path.to_ascii_lowercase())))
+            .map(|f| f.entry.size)
+            .sum::<u64>();
+        room_for(need, crate::ready::disk_free(root)).map_err(Error::Disk)?;
         progress.begin(Stage::Unpacking, files.len());
         let mut steps = Vec::new();
         for f in files.iter() {
@@ -734,6 +740,24 @@ impl Package {
             build: build.clone(),
             steps,
         })
+    }
+}
+
+/// Room left on the drive past the files an update unpacks.
+pub const ROOM_PAST: u64 = 256 << 20;
+
+/// Whether `free` bytes on the Larp folder's drive hold `need` bytes of
+/// files to unpack and [`ROOM_PAST`] more, said before a file is written
+/// (an unknown amount is let through: the writes still fail cleanly).
+pub fn room_for(need: u64, free: Option<u64>) -> Result<(), String> {
+    let want = need.saturating_add(ROOM_PAST);
+    match free {
+        Some(free) if free < want => Err(format!(
+            "Unpacking needs {} free on the Larp folder's drive and {} is free: make room, then try again",
+            crate::fmt::bytes(want),
+            crate::fmt::bytes(free)
+        )),
+        _ => Ok(()),
     }
 }
 

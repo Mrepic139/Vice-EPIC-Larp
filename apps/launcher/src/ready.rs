@@ -572,7 +572,7 @@ fn commit() -> Option<(u64, u64)> {
 }
 
 #[cfg(windows)]
-fn disk_free(dir: &Path) -> Option<u64> {
+pub(crate) fn disk_free(dir: &Path) -> Option<u64> {
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     use windows::core::HSTRING;
     let mut free = 0u64;
@@ -583,7 +583,7 @@ fn disk_free(dir: &Path) -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn disk_free(_: &Path) -> Option<u64> {
+pub(crate) fn disk_free(_: &Path) -> Option<u64> {
     None
 }
 

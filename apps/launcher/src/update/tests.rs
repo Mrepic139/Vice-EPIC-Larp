@@ -1213,3 +1213,18 @@ fn problem_reports_are_the_players_and_a_package_may_not_write_them() {
         assert!(players(&rel), "{rel}");
     }
 }
+
+#[test]
+fn an_update_without_room_on_the_drive_is_refused_before_a_file_is_written() {
+    use super::{ROOM_PAST, room_for};
+    const MB: u64 = 1 << 20;
+    assert_eq!(room_for(300 * MB, Some(300 * MB + ROOM_PAST)), Ok(()));
+    assert_eq!(room_for(300 * MB, None), Ok(()), "not known: let through");
+    let refused = room_for(300 * MB, Some(100 * MB)).unwrap_err();
+    assert!(refused.starts_with("Unpacking needs 556 MB free"), "{refused}");
+    assert!(refused.contains("and 100 MB is free"), "{refused}");
+    assert!(room_for(300 * MB, Some(300 * MB + ROOM_PAST - 1)).is_err());
+    assert_eq!(room_for(u64::MAX, Some(u64::MAX)), Ok(()), "no overflow");
+    // As the install reports it.
+    assert!(super::Error::Disk(refused).to_string().ends_with("make room, then try again. Nothing was changed."));
+}

@@ -16,6 +16,9 @@
 - Tools, Windows check: hardware-accelerated GPU scheduling (AMD asks
   for it on with FSR frame generation) and how old the graphics driver
   is, with a link to the card maker's driver page. Read only.
+[Better]
+- An update or repair that would not fit on the drive says so before
+  it writes a file, with how much room it needs.
 [Fixed]
 - Sound decoding moved off the game's own audio thread, which held it
   up and is heard as crackling while driving. Decoding now runs on its
