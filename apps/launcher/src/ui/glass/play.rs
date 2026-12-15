@@ -420,8 +420,7 @@ fn status_line(ui: &mut Ui, status: Status, words: &str) {
         ui.spacing_mut().item_spacing.x = 10.0;
         ui.add_space(40.0);
         glass::status_chip(ui, status);
-        ui.add(egui::Label::new(RichText::new(words).font(body(FOOTNOTE)).color(TEXT_2)).truncate())
-            .on_hover_text(words);
+        ui.add(egui::Label::new(RichText::new(words).font(body(FOOTNOTE)).color(TEXT_2)).truncate());
     });
 }
 

@@ -910,8 +910,8 @@ pub fn icon_row(
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).truncate());
                 if !detail.is_empty() {
-                    ui.add(Label::new(RichText::new(detail).font(body(FOOTNOTE)).color(TEXT_2)).truncate())
-                        .on_hover_text(detail);
+                    // Cut short, it shows whole on hover (egui's own).
+                    ui.add(Label::new(RichText::new(detail).font(body(FOOTNOTE)).color(TEXT_2)).truncate());
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

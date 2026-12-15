@@ -363,8 +363,7 @@ impl App {
                     ctx.request_repaint();
                     p.circle_stroke(dot, 4.0 + 10.0 * motion::ease_out(ring), Stroke::new(1.5, fade(lamp, 0.8 * (1.0 - ring))));
                 }
-                ui.add(egui::Label::new(RichText::new(line.as_str()).font(body(FOOTNOTE + 0.5)).color(TEXT_2)).truncate())
-                    .on_hover_text(line.as_str());
+                ui.add(egui::Label::new(RichText::new(line.as_str()).font(body(FOOTNOTE + 0.5)).color(TEXT_2)).truncate());
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let clicked = match launch {

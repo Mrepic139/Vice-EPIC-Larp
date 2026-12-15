@@ -26,9 +26,9 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 9 | Top bar: hairline fades in | scroll | scroll-linked |
 | 10 | Top bar: the page title grows from 24 to 17 pt and rises into the bar | scroll | scroll-linked |
 | 11 | "Saved": dot grows and turns Signal, word brightens, then settles | a save | 1.6 s |
-| 12 | Foot bar lamp: a ring goes out once | state change | 600 ms |
-| 13 | Foot bar: the new state's words fade in | state change | STATE |
-| 14 | Foot bar lamp: blinks with its halo | game starting | 0.9 s loop (ambient) |
+| 12 | Foot bar status chip: a ring goes out from its dot once | state change | 600 ms |
+| 13 | Foot bar: the new state's chip fades in | state change | STATE |
+| 14 | Foot bar status chip: its dot blinks with its halo | game starting | 0.9 s loop (ambient) |
 | 15 | Play button: lifts one level (shadow grows) | hover | HOVER |
 | 16 | Play button: Sodium warms | hover | HOVER |
 | 17 | Play button: sinks to 0.97 below rest | press | PRESS |
@@ -82,11 +82,18 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 65 | Sheet: rises from the bottom | sheet opens | SHEET |
 | 66 | Sheet: page behind dims | sheet opens | SHEET |
 | 67 | Sheet: page behind steps back to 0.98 | sheet opens | SHEET |
+| 68 | Icon row (Play's Ready and Your setup lists): wash comes up to the group's edges | hover | HOVER |
+| 69 | Icon row: chevron nudges 2 px right and brightens | hover | HOVER |
+| 70 | Last run: the runs' averages line rises from its baseline | first shown | `motion::SLOW` |
+| 71 | Ready list row: the page scrolls to the section it names | click | egui's scroll (none with Reduce motion) |
 
-**Count: 67** distinct animations drawn by Glass.
+**Count: 71** distinct animations drawn by Glass.
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab
-dots, callouts revealing, What's new sinking as it closes, toasts, the scan line, spinners, the welcome.
+dots, callouts revealing, What's new sinking as it closes, toasts, the scan line, spinners, the welcome. The Play hero is the
+living skyline, merged from its own branch: its pull, drift and slow
+life, and the Glass welcome flying onto it, are its own and not counted
+here.
 
 Sliders: the launcher has none, so Glass has no slider animation.
