@@ -102,10 +102,12 @@ impl Ring {
         self.len = (self.len + 1).min(HISTORY);
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn len(&self) -> usize {
         self.len
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -131,7 +133,7 @@ pub struct History {
 
 impl History {
     pub fn add(&mut self, live: &Live) {
-        let mut put = |ring: &mut Ring, v: Option<u64>| {
+        let put = |ring: &mut Ring, v: Option<u64>| {
             if let Some(v) = v {
                 ring.push(u32::try_from(v).unwrap_or(u32::MAX));
             }
