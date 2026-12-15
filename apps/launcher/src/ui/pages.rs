@@ -11,6 +11,8 @@ use super::widgets::{
     keycap, ok_line, segmented, setting, stat, toggle,
 };
 use super::{App, anim, elevated, pick_folder, vendor_name};
+// MERGE (skyline-dec15): becomes `use super::skyline;` when the skyline lands.
+use super::glass::skyline_stub as skyline;
 use crate::config;
 use crate::fmt;
 use crate::gpu;
@@ -762,8 +764,32 @@ impl App {
         ];
         let blocked = self.fix_blocked();
         let mut fix = None;
+        let glass = super::glass::on();
+        let mut play = false;
+        let can_play = glass && self.ready() && !self.game.phase().busy() && moving.is_none();
 
         anim::entering(ui, |ui, _| {
+            // Glass: the hero is a panel (the skyline's, once it lands) with
+            // all this inside it; its height is the last frame's content's.
+            let hero = glass.then(|| {
+                let id = egui::Id::unique("g-hero-height");
+                let h: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(236.0);
+                let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), h));
+                skyline::hero(ui, rect, self.ready());
+                (id, rect)
+            });
+            let mut held = hero.map(|(_, rect)| {
+                ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect.shrink2(vec2(28.0, 24.0)))
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                )
+            });
+            {
+            let ui = match held.as_mut() {
+                Some(child) => child,
+                None => &mut *ui,
+            };
             let width = ui.available_width();
             let wide = width >= 760.0;
             let left_w = if wide { width * 0.6 } else { width };
@@ -775,12 +801,12 @@ impl App {
                     |ui| {
                         ui.set_width(left_w);
                         ui.spacing_mut().item_spacing.y = 6.0;
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(title).font(display_light(46.0)).color(TEXT),
-                            )
-                            .wrap(),
-                        );
+                        let title_font = if glass {
+                            super::glass::tokens::display(30.0)
+                        } else {
+                            display_light(46.0)
+                        };
+                        ui.add(egui::Label::new(RichText::new(title).font(title_font).color(TEXT)).wrap());
                         ui.add(egui::Label::new(RichText::new(sub).size(14.5).color(SOFT)).wrap());
                         if let Some(pct) = moving {
                             ui.add_space(6.0);
@@ -802,6 +828,12 @@ impl App {
                             ui.add_space(12.0);
                             fix = summary_rows(ui, summary.as_ref(), blocked);
                         }
+                        if can_play {
+                            ui.add_space(10.0);
+                            play = button(ui, Some(Icon::Play), "Play", true, true)
+                                .on_hover_text("Start the game  (F5 or Ctrl+Enter)")
+                                .clicked();
+                        }
                     },
                 );
                 if wide {
@@ -819,10 +851,22 @@ impl App {
                     );
                 }
             });
+            }
+            if let (Some((id, rect)), Some(child)) = (hero, held) {
+                let h = (child.min_rect().bottom() + 24.0 - rect.top()).max(200.0);
+                if (h - rect.height()).abs() > 0.5 {
+                    ui.ctx().data_mut(|d| d.insert_temp(id, h));
+                    ui.ctx().request_repaint();
+                }
+                ui.allocate_rect(rect, Sense::hover());
+            }
         });
-        ui.add_space(40.0);
+        ui.add_space(if glass { 28.0 } else { 40.0 });
         if let Some(f) = fix {
             self.apply_fix(ui.ctx(), f);
+        }
+        if play {
+            self.start_game(ui.ctx());
         }
     }
 

@@ -272,6 +272,7 @@ impl App {
             ui.allocate_ui_with_layout(vec2(text_w, 44.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_min_size(vec2(text_w, 44.0));
                 ui.spacing_mut().item_spacing.y = 3.0;
+                ui.spacing_mut().interact_size.y = 18.0;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     let (r, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
