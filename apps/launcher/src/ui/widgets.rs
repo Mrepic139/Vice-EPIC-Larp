@@ -851,6 +851,8 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
     setting_row(ui, title, about, control);
     // The row the command palette asked for (`cmdpal`).
     super::cmdpal::found_row(ui, title, top);
+    // The row acted on, for Glass's Undo note (`undo`).
+    super::undo::touched_row(ui, title, top);
 }
 
 fn setting_row(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut Ui)) {
@@ -948,6 +950,11 @@ pub fn card_with(
         return;
     }
     if glass::on() {
+        // Graphics: "Reset" by a section's name (`undo`).
+        let trailing = |ui: &mut Ui| {
+            trailing(ui);
+            super::undo::reset_button(ui, title);
+        };
         return glass::widgets::card_with(ui, title, trailing, add);
     }
     anim::entering(ui, |ui, t| {

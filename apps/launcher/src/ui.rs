@@ -27,6 +27,7 @@ mod profiles;
 mod prepcard;
 mod qol;
 mod history;
+mod undo;
 mod runspage;
 mod savebanner;
 mod sharecard;
@@ -1506,6 +1507,7 @@ impl eframe::App for App {
         self.cmdpal_frame(&ctx);
         self.drop_frame(&ctx);
         self.close_frame(&ctx);
+        self.undo_frame(&ctx);
         self.paint_toasts(&ctx);
         self.save_if_changed(&ctx);
         if self.look_shown == config::Look::Glass {

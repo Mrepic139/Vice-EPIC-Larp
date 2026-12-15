@@ -23,6 +23,8 @@ pub struct Qol {
     pub close_ask: Option<String>,
     /// "Quit anyway" was picked: the next close goes through.
     pub quit_anyway: bool,
+    /// The last Graphics change, to undo while its note shows (`undo`).
+    pub undo: Option<super::undo::Last>,
 }
 
 use eframe::egui::{self, vec2};

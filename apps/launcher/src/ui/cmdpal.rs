@@ -507,7 +507,7 @@ fn expire_goto(ctx: &egui::Context) {
 // ---------------------------------------------------------- shortcuts ---
 
 /// Every key the launcher answers, as the shortcut sheet lists them.
-pub const SHORTCUTS: [(&str, &str); 11] = [
+pub const SHORTCUTS: [(&str, &str); 12] = [
     ("F5", "Play (or Ctrl+Enter)"),
     ("Ctrl+K", "Search pages, settings and actions"),
     ("F1  or  Shift+/", "This list of shortcuts"),
@@ -518,6 +518,7 @@ pub const SHORTCUTS: [(&str, &str); 11] = [
     ("Tab  /  Shift+Tab", "Move between controls"),
     ("Space  or  Enter", "Press the control that has the focus"),
     ("Esc", "Close a sheet, a list or a question"),
+    ("Ctrl+Z", "Undo the last Graphics change, while its note shows"),
     ("Drop a ViceLarp zip", "Offer to install it, as Tools > Choose a zip… does"),
 ];
 

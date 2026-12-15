@@ -1119,8 +1119,11 @@ impl App {
             "Graphics",
             "What the game starts with; F10 changes it while you play, and that shows here after. \"Needs a restart\" rows apply at the next start.",
         );
+        // Glass: the last change can be undone, a section reset (`undo`).
+        self.undo_begin(ui);
         // Glass's search box: the rows below narrow as it is typed in.
         if self.graphics_search(ui) {
+            self.undo_end(ui);
             return;
         }
 
@@ -1397,6 +1400,7 @@ impl App {
                 },
             );
         });
+        self.undo_end(ui);
         super::cmdpal::clear_filter(ui.ctx());
     }
 
