@@ -1454,7 +1454,7 @@ impl eframe::App for App {
             });
 
         self.trial_sheet(&ctx);
-        self.welcome_frame(&ctx);
+        self.welcome_frame(&ctx, skyline::glass_preview());
         // The "What's new" card waits for the welcome to end.
         if !self.welcome.covering()
             && let Some(act) = self.whatsnew_card(&ctx)

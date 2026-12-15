@@ -589,6 +589,50 @@ pub fn paint(p: &Painter, rect: Rect, parts: &Parts, opacity: f32) {
     }
 }
 
+/// A band of light passing over the mark, `at` of the way across (from
+/// its top left to its bottom right; nothing outside 0 to 1): the
+/// welcome's shine as the mark is finished. Kept inside the tile.
+pub fn shine_mesh(rect: Rect, at: f32, opacity: f32, pixels_per_point: f32) -> Mesh {
+    let mut cv = Canvas {
+        mesh: Mesh::default(),
+        rect,
+        feather: 1.0 / pixels_per_point.max(0.1),
+        opacity,
+    };
+    if !(0.0..1.0).contains(&at) || opacity <= 0.0 || rect.width() < 2.0 {
+        return cv.mesh;
+    }
+    let tile: Vec<Pos2> = outline(0.0).iter().map(|&(x, y)| cv.at(x, y)).collect();
+    // The band runs at 45 degrees: along x + y = c, its middle sweeping
+    // from before the tile to past it, fading from its middle to its edges.
+    let half = 0.16 * rect.width();
+    let middle = rect.left() + rect.top() + (-0.25 + 2.5 * at) * rect.width();
+    let strength = (std::f32::consts::PI * at).sin();
+    let light = rgb(art::WHITE);
+    for side in [-1.0f32, 1.0] {
+        // From the middle line (c = middle) to one edge (c = middle ± half):
+        // a·x + b·y + k >= 0 for each side of the strip.
+        let near = clip(&tile, side, side, -side * middle);
+        let part = clip(&near, -side, -side, side * (middle + side * half));
+        if part.len() >= 3 {
+            let shade = move |p: Pos2| {
+                let d = ((p.x + p.y) - middle).abs() / half;
+                faded(light, 0.42 * strength * (1.0 - d).clamp(0.0, 1.0))
+            };
+            cv.poly(&part, &shade);
+        }
+    }
+    cv.mesh
+}
+
+/// Paints the light passing over the mark in `rect` (see [`shine_mesh`]).
+pub fn paint_shine(p: &Painter, rect: Rect, at: f32, opacity: f32) {
+    let m = shine_mesh(rect, at, opacity * p.opacity(), p.ctx().pixels_per_point());
+    if !m.is_empty() {
+        p.add(egui::Shape::mesh(m));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -689,5 +733,23 @@ mod tests {
         assert!((end.x - 0.5).abs() < 1e-3 && end.y < 0.1, "{end:?}");
         assert!((half_width(0.5, 0.0) - (0.5 - art::INSET)).abs() < 1e-6);
         assert!(half_width(art::INSET + 0.001, 0.0) < 0.5 - art::INSET - 0.1);
+    }
+
+    #[test]
+    fn the_shine_passes_over_the_tile_and_stays_inside_it() {
+        let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(96.0, 96.0));
+        assert!(shine_mesh(rect, -1.0, 1.0, 1.0).is_empty());
+        assert!(shine_mesh(rect, 1.0, 1.0, 1.0).is_empty());
+        assert!(shine_mesh(rect, 0.5, 0.0, 1.0).is_empty());
+        let mut lefts = Vec::new();
+        for at in [0.25f32, 0.5, 0.75] {
+            let m = shine_mesh(rect, at, 1.0, 1.0);
+            assert!(m.is_valid() && !m.is_empty(), "{at}");
+            let b = m.calc_bounds();
+            assert!(rect.expand(1.01).contains_rect(b), "{at}: {b:?}");
+            lefts.push(b.left() + b.top());
+        }
+        // It moves from the top left toward the bottom right.
+        assert!(lefts[0] < lefts[1] && lefts[1] < lefts[2], "{lefts:?}");
     }
 }

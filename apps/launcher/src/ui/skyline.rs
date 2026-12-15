@@ -888,8 +888,6 @@ pub struct SkylineState {
     last_pass: Option<u64>,
     /// The hero's place, and the pass it was drawn in.
     rect: Option<(Rect, u64)>,
-    /// The welcome plays the page's entrance: no drift after it.
-    pub(super) no_drift: bool,
 }
 
 /// What the last few draws took, for the preview's frame lines.
@@ -922,6 +920,11 @@ impl SkylineState {
 
     pub(super) fn clock(&self) -> f32 {
         self.clock
+    }
+
+    /// The welcome brought the page in: the hero does not drift as well.
+    pub(super) fn arrived(&mut self) {
+        self.appeared = f64::NEG_INFINITY;
     }
 
     pub(super) fn draw(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
@@ -976,7 +979,7 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     let before = state.pull;
     state.pull = scene::follow(state.pull, state.target, dt);
     let since = (now - state.appeared) as f32;
-    let drift = if reduce_motion || state.no_drift { 0.0 } else { scene::drift(since) };
+    let drift = if reduce_motion { 0.0 } else { scene::drift(since) };
     let moving = state.pull != before || state.pull != state.target || drift > 0.0;
     // The slow life: only under a resting pointer, in a focused window,
     // and when loops may run at all (not while the game runs).
@@ -1037,13 +1040,12 @@ pub fn caption(p: &Painter, rect: Rect, title: &str, detail: &str, alpha: f32) {
     p.text(pos2(left, detail_rect.top() - 4.0), egui::Align2::LEFT_BOTTOM, title, super::theme::semibold(22.0), text);
 }
 
-/// The welcome's view of the scene filling `area`: as wide as it, the
-/// water line a little under the middle.
+/// The welcome's view of the scene filling `area`: a little wider than it,
+/// its foot on the area's foot, so the night sky takes the rest.
 pub fn cover(area: Rect, g_size: Vec2) -> Rect {
-    let s = area.width() / g_size.x.max(1.0) * 1.06;
+    let s = area.width() / g_size.x.max(1.0) * 1.1;
     let size = g_size * s;
-    let horizon = area.top() + area.height() * 0.66;
-    Rect::from_min_size(pos2(area.center().x - size.x * 0.5, horizon - scene::HORIZON * size.y), size)
+    Rect::from_min_size(pos2(area.center().x - size.x * 0.5, area.bottom() - size.y), size)
 }
 
 /// Between two rects, `t` of the way.

@@ -363,6 +363,152 @@ impl Timeline {
     }
 }
 
+// -------------------------------------------------------------- cinema ---
+//
+// The Glass look's welcome: the camera starts high in the night sky, comes
+// down onto the city as its lights come on in a ripple from the middle, the
+// mark draws itself with a light passing over it and the name's letters
+// rise one by one, the greeting fades up, and then the whole scene shrinks
+// into the Play page's hero, where it stays (the mark goes to its place).
+
+/// The letters of the name, in the order they rise.
+pub const NAME_LETTERS: usize = 8;
+
+/// When the camera, the lights, the mark, the name and the greeting arrive,
+/// and when the scene settles into the hero (seconds).
+const FLY: (f32, f32) = (0.0, 0.8);
+const DOLLY: (f32, f32) = (0.1, 0.85);
+const LIGHTS: (f32, f32) = (0.3, 0.85);
+const SHINE: (f32, f32) = (0.6, 0.92);
+const LETTERS_AT: f32 = 0.42;
+const LETTER_GAP: f32 = 0.035;
+const LETTER_SECS: f32 = 0.3;
+const GREET: (f32, f32) = (0.62, 0.92);
+const GREET_LINE: (f32, f32) = (0.7, 1.0);
+const SETTLE: (f32, f32) = (1.1, 1.6);
+/// With motion reduced: the still, then a cross-fade to the page.
+const STILL_FOR: f32 = 1.0;
+const CROSS_FADE: f32 = 0.35;
+
+/// The Glass welcome's clock (see [`Shot`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cinema {
+    pub reduced: bool,
+}
+
+/// Every part of the Glass welcome at one moment, 0 (not yet) to 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shot {
+    /// The camera coming down from the sky onto the city, and moving in.
+    pub fly: f32,
+    pub dolly: f32,
+    /// The city's lights coming on, from the middle out.
+    pub lights: f32,
+    /// The mark's parts, as `Frame` has them.
+    pub tile: f32,
+    pub ring: f32,
+    pub sun: f32,
+    pub skyline: f32,
+    pub grid: f32,
+    pub palms: f32,
+    pub white: f32,
+    pub neon: f32,
+    /// The light passing over the mark: where it is across, none outside
+    /// 0 to 1.
+    pub shine: f32,
+    /// Each letter of the name risen.
+    pub letters: [f32; NAME_LETTERS],
+    pub title: f32,
+    pub line: f32,
+    /// The words' opacity (they go first as the scene settles).
+    pub text: f32,
+    /// The scene from filling the window (0) to the hero (1), and the mark
+    /// from big to its place (1).
+    pub settle: f32,
+    pub travel: f32,
+    /// The hero's own words, fading in as it lands.
+    pub caption: f32,
+    /// The whole welcome's opacity (only the reduced one fades).
+    pub opacity: f32,
+}
+
+impl Cinema {
+    /// When the page under it comes in.
+    pub fn resolve_at(&self) -> f32 {
+        if self.reduced { STILL_FOR } else { SETTLE.0 }
+    }
+
+    /// When it is over.
+    pub fn total(&self) -> f32 {
+        if self.reduced { STILL_FOR + CROSS_FADE } else { SETTLE.1 }
+    }
+
+    /// The end, as a skip jumps to it: the scene is the hero.
+    pub fn end(&self) -> Shot {
+        let mut end = self.at(self.total());
+        // Skipped, nothing fades: the hero is simply there.
+        end.opacity = if self.reduced { 0.0 } else { end.opacity };
+        end
+    }
+
+    pub fn at(&self, t: f32) -> Shot {
+        let within = |(from, to): (f32, f32), ease: fn(f32) -> f32| span(t, from, to, ease);
+        if self.reduced {
+            // Nothing moves: the still, then it fades as the page shows.
+            return Shot {
+                fly: 1.0,
+                dolly: 1.0,
+                lights: 1.0,
+                tile: 1.0,
+                ring: 1.0,
+                sun: 1.0,
+                skyline: 1.0,
+                grid: 1.0,
+                palms: 1.0,
+                white: 1.0,
+                neon: 1.0,
+                shine: -1.0,
+                letters: [1.0; NAME_LETTERS],
+                title: 1.0,
+                line: 1.0,
+                text: 1.0,
+                settle: 0.0,
+                travel: 0.0,
+                caption: 0.0,
+                opacity: 1.0 - within((STILL_FOR, STILL_FOR + CROSS_FADE), motion::ease_in_out),
+            };
+        }
+        let mut letters = [0.0; NAME_LETTERS];
+        for (i, l) in letters.iter_mut().enumerate() {
+            let at = LETTERS_AT + i as f32 * LETTER_GAP;
+            *l = span(t, at, at + LETTER_SECS, motion::spring);
+        }
+        let shine = (t - SHINE.0) / (SHINE.1 - SHINE.0);
+        Shot {
+            fly: within(FLY, motion::ease_in_out),
+            dolly: within(DOLLY, motion::ease_out),
+            lights: motion::progress(t - LIGHTS.0, LIGHTS.1 - LIGHTS.0),
+            tile: span(t, 0.2, 0.45, motion::spring),
+            ring: span(t, 0.2, 0.55, motion::ease_in_out),
+            sun: span(t, 0.25, 0.55, motion::ease_out),
+            skyline: span(t, 0.3, 0.58, motion::ease_out),
+            grid: span(t, 0.34, 0.62, motion::ease_out),
+            palms: span(t, 0.38, 0.64, motion::ease_out),
+            white: span(t, 0.24, 0.5, motion::ease_in_out),
+            neon: span(t, 0.36, 0.62, motion::ease_in_out),
+            shine: if (0.0..1.0).contains(&shine) { shine } else { -1.0 },
+            letters,
+            title: within(GREET, motion::spring),
+            line: within(GREET_LINE, motion::spring),
+            text: 1.0 - span(t, SETTLE.0, SETTLE.0 + 0.12, motion::ease_out),
+            settle: within(SETTLE, motion::ease_in_out),
+            travel: within(SETTLE, motion::ease_in_out),
+            caption: span(t, SETTLE.1 - 0.2, SETTLE.1, motion::ease_out),
+            opacity: 1.0,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -625,5 +771,87 @@ mod tests {
         }
         assert_eq!(tl.at(tl.total()).veil, 0.0);
         assert!(tl.total() <= 1.8);
+    }
+
+    #[test]
+    fn the_cinema_comes_down_lights_the_city_then_draws_the_mark_and_greets() {
+        let c = Cinema { reduced: false };
+        assert!((1.4..=2.0).contains(&c.total()));
+        let first = c.at(0.0);
+        assert_eq!((first.fly, first.lights, first.tile, first.title, first.settle), (0.0, 0.0, 0.0, 0.0, 0.0));
+        assert_eq!(first.letters, [0.0; NAME_LETTERS]);
+        assert_eq!(first.shine, -1.0);
+        // Beat one: the camera is down and the lights are on before the
+        // greeting is whole.
+        let down = c.at(0.86);
+        assert_eq!((down.fly, down.lights), (1.0, 1.0));
+        // Beat two: the mark is whole, the light passes over it, the
+        // letters rise one after another.
+        let mark = c.at(0.7);
+        assert_eq!((mark.ring, mark.white, mark.neon, mark.tile), (1.0, 1.0, 1.0, 1.0));
+        assert!((0.0..1.0).contains(&mark.shine));
+        let rising = c.at(0.55);
+        for w in rising.letters.windows(2) {
+            assert!(w[0] >= w[1], "{:?}", rising.letters);
+        }
+        assert!(rising.letters[0] > rising.letters[NAME_LETTERS - 1]);
+        // Beat three: the greeting, all of it, before the scene settles.
+        let greet = c.at(c.resolve_at());
+        assert_eq!((greet.title, greet.line, greet.text, greet.settle, greet.travel), (1.0, 1.0, 1.0, 0.0, 0.0));
+        assert_eq!(greet.letters, [1.0; NAME_LETTERS]);
+        // Beat four: the words go first, then the scene lands in the hero.
+        let going = c.at(c.resolve_at() + 0.15);
+        assert_eq!(going.text, 0.0);
+        assert!(going.settle > 0.0 && going.settle < 1.0);
+    }
+
+    #[test]
+    fn the_cinema_never_goes_back_and_ends_as_the_hero() {
+        let c = Cinema { reduced: false };
+        let mut last = c.at(0.0);
+        for i in 1..=400 {
+            let t = c.total() * i as f32 / 400.0;
+            let s = c.at(t);
+            for (now, before) in [
+                (s.fly, last.fly),
+                (s.dolly, last.dolly),
+                (s.lights, last.lights),
+                (s.tile, last.tile),
+                (s.ring, last.ring),
+                (s.title, last.title),
+                (s.line, last.line),
+                (s.settle, last.settle),
+                (s.travel, last.travel),
+                (s.caption, last.caption),
+            ] {
+                assert!(now >= before - 0.01, "{t}: {s:?}");
+            }
+            assert!(s.text <= last.text + 1e-6);
+            assert_eq!(s.opacity, 1.0);
+            last = s;
+        }
+        let end = c.at(c.total());
+        assert_eq!((end.settle, end.travel, end.lights, end.dolly, end.fly, end.caption), (1.0, 1.0, 1.0, 1.0, 1.0, 1.0));
+        assert_eq!(end.text, 0.0);
+        // A skip lands on exactly that.
+        assert_eq!(c.end(), end);
+    }
+
+    #[test]
+    fn with_motion_reduced_the_cinema_is_a_still_that_cross_fades() {
+        let c = Cinema { reduced: true };
+        for i in 0..=60 {
+            let s = c.at(c.total() * 1.1 * i as f32 / 60.0);
+            // Nothing moves, nothing draws itself.
+            assert_eq!((s.fly, s.dolly, s.lights, s.settle, s.travel), (1.0, 1.0, 1.0, 0.0, 0.0));
+            assert_eq!(s.letters, [1.0; NAME_LETTERS]);
+            assert_eq!(s.shine, -1.0);
+            assert!((0.0..=1.0).contains(&s.opacity));
+        }
+        assert_eq!(c.at(0.0).opacity, 1.0);
+        assert_eq!(c.at(c.resolve_at()).opacity, 1.0);
+        assert_eq!(c.at(c.total()).opacity, 0.0);
+        assert_eq!(c.end().opacity, 0.0);
+        assert!(c.total() <= 1.6);
     }
 }
