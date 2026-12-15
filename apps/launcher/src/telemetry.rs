@@ -39,8 +39,9 @@ pub struct Facts {
     pub windows: Option<String>,
     /// Wine's version when the launcher runs under Wine or Proton.
     pub wine: Option<String>,
-    /// The active power plan's name.
+    /// The active power plan's name, as this PC names it, and its GUID.
     pub power_plan: Option<String>,
+    pub power_plan_guid: Option<String>,
 }
 
 /// The card's sensors, as the graphics kernel reports them; each none where
@@ -180,10 +181,24 @@ pub fn report_rows(f: &Facts) -> Vec<(String, String)> {
     if let Some(w) = &f.wine {
         out.push(("runs under".into(), format!("Wine/Proton {w}")));
     }
-    if let Some(p) = &f.power_plan {
-        out.push(("power plan".into(), p.clone()));
+    // By Windows' own plans' names only: a plan the player made and named
+    // could carry a name of theirs.
+    if let Some(guid) = &f.power_plan_guid {
+        out.push(("power plan".into(), plan_name(guid).into()));
     }
     out
+}
+
+/// Windows' own plans by their GUID, the same in every copy of Windows.
+pub fn plan_name(guid: &str) -> &'static str {
+    use crate::pccheck::{BALANCED, HIGH_PERFORMANCE, POWER_SAVER, ULTIMATE};
+    match guid.trim().to_ascii_lowercase().as_str() {
+        BALANCED => "Balanced",
+        HIGH_PERFORMANCE => "High performance",
+        POWER_SAVER => "Power saver",
+        ULTIMATE => "Ultimate Performance",
+        _ => "a plan of its own",
+    }
 }
 
 /// Whether the sampler takes another reading: the panel was drawn since
@@ -229,6 +244,11 @@ impl Sampler {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// The latest reading, without marking the panel drawn.
+    pub fn latest(&self) -> Option<Reading> {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// The panel closed: the next opening reads the facts again.
     pub fn closed(&self) {
         *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -259,6 +279,20 @@ fn sample(slot: &Mutex<Option<Reading>>, drawn: &AtomicU64, game: &AtomicBool, w
 /// The lasting facts: Windows' own records and calls; the power plan as
 /// `powercfg` names it.
 pub fn read_facts() -> Facts {
+    // The preview off Windows: a stand-in PC, as the Windows check's.
+    #[cfg(all(feature = "preview", not(windows)))]
+    if !cfg!(test) {
+        let r = crate::pccheck::Readings::now();
+        return Facts {
+            cpu: r.cpu,
+            cores: Some(r.logical / 2),
+            threads: r.logical,
+            ram_total_mb: sys::ram_mb().map(|(total, _)| total),
+            windows: crate::pccheck::windows_version(),
+            wine: crate::autotune::wine_version(),
+            ..facts_plan(r.plan)
+        };
+    }
     Facts {
         cpu: crate::pccheck::cpu_name(),
         cores: sys::cores(),
@@ -266,8 +300,13 @@ pub fn read_facts() -> Facts {
         ram_total_mb: sys::ram_mb().map(|(total, _)| total),
         windows: crate::pccheck::windows_version(),
         wine: crate::autotune::wine_version(),
-        power_plan: crate::pccheck::active_plan().map(|(_, name)| name),
+        ..facts_plan(crate::pccheck::active_plan())
     }
+}
+
+fn facts_plan(plan: Option<(String, String)>) -> Facts {
+    let (guid, name) = plan.unzip();
+    Facts { power_plan: name, power_plan_guid: guid, ..Facts::default() }
 }
 
 #[cfg(windows)]
@@ -439,6 +478,7 @@ mod tests {
                 windows: Some("Windows 11 24H2, build 26100.2605".into()),
                 wine: None,
                 power_plan: Some("Balanced".into()),
+                power_plan_guid: Some(crate::pccheck::BALANCED.into()),
             },
             live: Live {
                 vram_budget_mb: Some(14_900),
@@ -537,12 +577,16 @@ mod tests {
         );
         f.wine = Some("9.0".into());
         f.cores = None;
-        f.power_plan = None;
+        f.power_plan_guid = None;
         assert_eq!(
             report_rows(&f),
             vec![("processor threads".to_owned(), "16".to_owned()), ("runs under".to_owned(), "Wine/Proton 9.0".to_owned())]
         );
         assert!(report_rows(&Facts::default()).is_empty());
+        // A plan of the player's own is not named by its name.
+        let own = Facts { power_plan: Some("Alex's plan".into()), power_plan_guid: Some("0a1b2c3d-0000-4000-8000-000000000001".into()), ..Facts::default() };
+        assert_eq!(report_rows(&own), vec![("power plan".to_owned(), "a plan of its own".to_owned())]);
+        assert_eq!(plan_name("8C5E7FDA-E8BF-4A96-9A85-A6E23A8C635C"), "High performance");
     }
 
     #[test]

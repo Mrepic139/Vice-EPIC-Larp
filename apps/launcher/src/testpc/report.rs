@@ -24,6 +24,9 @@ pub struct Pc {
     pub windows: Option<String>,
     /// The launcher's version, and its commit when the build has one.
     pub launcher: String,
+    /// What the Tools page's "This PC" reads besides (`crate::telemetry::
+    /// report_rows`): cores and threads, Wine, the power plan.
+    pub more: Vec<(String, String)>,
 }
 
 /// Everything the report says.
@@ -298,6 +301,9 @@ pub fn text(f: &Facts, private: &Private) -> String {
     if let Some(hz) = f.pc.refresh_hz {
         out.row("display", &format!("{hz} Hz"));
     }
+    for (name, value) in &f.pc.more {
+        out.row(name, value);
+    }
     out.row("larp", f.lines.larp.as_deref().unwrap_or("not in the log"));
     out.row("launcher", &f.pc.launcher);
     out.text
@@ -451,6 +457,7 @@ mod tests {
             cpu: Some("AMD Ryzen 7 9700X 8-Core Processor".into()),
             windows: Some("Windows 11 24H2, build 26100.2605".into()),
             launcher: "1.4.2, commit abcdef123456".into(),
+            more: Vec::new(),
         }
     }
 
@@ -609,5 +616,24 @@ mod tests {
         assert_eq!(bar(1.0), "#".repeat(20));
         assert_eq!(bar(7.0), "#".repeat(20));
         assert_eq!(bar(0.5).len(), 20);
+    }
+
+    #[test]
+    fn the_this_pc_facts_follow_the_display() {
+        let run = running();
+        let mut with_more = pc();
+        with_more.more = vec![
+            ("processor cores".into(), "8 cores, 16 threads".into()),
+            ("power plan".into(), "Balanced".into()),
+        ];
+        let f = Facts { written: WRITTEN, run: &run, log: None, lines: lines(), benches: Vec::new(), pc: with_more };
+        let out = text(&f, &private());
+        assert_eq!(row(&out, "processor cores"), Some("8 cores, 16 threads"));
+        assert_eq!(row(&out, "power plan"), Some("Balanced"));
+        let display = out.find("display:").unwrap();
+        assert!(out.find("processor cores:").unwrap() > display);
+        // None known: no rows.
+        let f = Facts { written: WRITTEN, run: &run, log: None, lines: lines(), benches: Vec::new(), pc: pc() };
+        assert_eq!(row(&text(&f, &private()), "power plan"), None);
     }
 }

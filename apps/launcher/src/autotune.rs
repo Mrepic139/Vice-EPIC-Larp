@@ -21,7 +21,8 @@
 //! keeps both off by default under Wine).
 //!
 //! When it acts ([`offer`]): on a first start whose graphics were never
-//! picked, the profile is applied by itself (with Undo); otherwise it is only
+//! picked, the profile is applied by itself (with Undo), except Potato mode,
+//! which always asks first; otherwise it is only
 //! suggested, Apply or Not now, once for each PC it has seen
 //! ([`fingerprint`]); "Detect again" asks again.
 
@@ -111,8 +112,12 @@ pub fn offer(
     if !card_known {
         return Offer::Quiet;
     }
-    if new_player {
+    // Potato mode always asks first (its own two clicks): suggested only.
+    if new_player && recommended != Profile::Potato {
         return Offer::Apply(recommended);
+    }
+    if new_player {
+        return Offer::Suggest(recommended);
     }
     if asked || (seen != print && current != recommended) {
         return Offer::Suggest(recommended);
@@ -299,6 +304,8 @@ mod tests {
         assert_eq!(offer(false, true, false, "", print, Custom, HighFps), Offer::Quiet);
         // A first start with graphics never picked: applied.
         assert_eq!(offer(true, true, false, "", print, Custom, HighFps), Offer::Apply(HighFps));
+        // Potato mode asks first, even on a first start.
+        assert_eq!(offer(true, true, false, "", print, Custom, Potato), Offer::Suggest(Potato));
         // An installed player: suggested, never applied.
         assert_eq!(offer(true, false, false, "", print, Custom, HighFps), Offer::Suggest(HighFps));
         // Answered for this PC: quiet, until the PC changes or Detect again.

@@ -172,6 +172,7 @@ pub fn this_pc(card: Option<crate::gpu::Card>, refresh_hz: Option<u32>) -> Pc {
         cpu: crate::pccheck::cpu_name(),
         windows: crate::pccheck::windows_version(),
         launcher,
+        more: crate::telemetry::report_rows(&crate::telemetry::read_facts()),
     }
 }
 
