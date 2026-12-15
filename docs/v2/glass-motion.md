@@ -106,6 +106,9 @@ dividers drawing in, figures counting up, the range meter sweeping, tab
 dots, callouts revealing, What's new sinking as it closes, toasts, the scan line, spinners, the welcome. The Play hero is the
 living skyline, merged from its own branch: its pull, drift and slow
 life, and the Glass welcome flying onto it, are its own and not counted
-here.
+here. Its sky follows the PC's clock (night, sunrise, day, dusk; a phase
+comes in with one frame at its start) and, on some days chosen by the
+date, rain: thin streaks and rings in the puddles and on the bay, which
+move only as its slow life does and are a still frame otherwise.
 
 Sliders: the launcher has none, so Glass has no slider animation.
