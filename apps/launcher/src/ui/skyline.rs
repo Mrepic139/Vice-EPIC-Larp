@@ -15,6 +15,9 @@ use std::sync::Arc;
 use eframe::egui::{self, Color32, Mesh, Painter, Pos2, Rect, Vec2, pos2, vec2};
 use crate::skyline_scene::{self as scene, FAR, FRONT, Hue, LAYERS, MID, NEAR, Phase, Roof, SKY, Scene, Sky};
 
+mod detail;
+pub(super) mod tilt;
+
 /// The hero's corner radius, and its height on the Play page.
 pub const RADIUS: f32 = 22.0;
 pub const HEIGHT: f32 = 320.0;
@@ -130,19 +133,21 @@ pub struct Palette {
 }
 
 const NIGHT: Palette = Palette {
+    // Deep navy overhead, through indigo and violet to magenta at the
+    // water line.
     sky: [
-        (-0.9, [0x08, 0x06, 0x14]),
-        (0.0, [0x0D, 0x0A, 0x1C]),
-        (0.28, [0x17, 0x0F, 0x33]),
-        (0.47, [0x2A, 0x14, 0x4C]),
-        (0.58, [0x4C, 0x1C, 0x60]),
-        (scene::HORIZON, [0x8E, 0x34, 0x6C]),
+        (-0.9, [0x04, 0x05, 0x14]),
+        (0.0, [0x07, 0x0A, 0x24]),
+        (0.28, [0x10, 0x12, 0x3E]),
+        (0.47, [0x2A, 0x16, 0x5A]),
+        (0.58, [0x56, 0x1E, 0x70]),
+        (scene::HORIZON, [0x9E, 0x36, 0x7A]),
     ],
     sea: [
-        (scene::HORIZON, [0x3A, 0x16, 0x4E]),
-        (scene::HORIZON + 0.06, [0x1F, 0x0F, 0x37]),
-        (0.86, [0x10, 0x0A, 0x22]),
-        (0.93, [0x08, 0x06, 0x10]),
+        (scene::HORIZON, [0x42, 0x18, 0x5A]),
+        (scene::HORIZON + 0.06, [0x22, 0x10, 0x40]),
+        (0.86, [0x0F, 0x0B, 0x26]),
+        (0.93, [0x07, 0x06, 0x12]),
     ],
     tower: [
         ([0; 3], [0; 3]),
@@ -557,6 +562,10 @@ enum Wave {
     Blink(f32),
     /// A room going dark now and then.
     Toggle(f32),
+    /// A window of a grid lit by night, slowly glimmering.
+    Glimmer(f32),
+    /// A neon sign breathing, and flickering now and then.
+    Neon(f32),
 }
 
 impl Wave {
@@ -567,6 +576,8 @@ impl Wave {
             Wave::Twinkle(p) => scene::twinkle(p, t),
             Wave::Blink(p) => scene::blink(p, t),
             Wave::Toggle(p) => scene::toggle(p, t),
+            Wave::Glimmer(p) => detail::glimmer(p, t),
+            Wave::Neon(p) => detail::neon(p, t),
         }
     }
 }
@@ -607,7 +618,7 @@ pub struct Geometry {
     splashes: Vec<scene::Splash>,
 }
 
-fn build(scene: &Scene, ppp: f32, pal: &Palette) -> [Layer; LAYERS] {
+fn build(scene: &Scene, extras: &detail::Extras, ppp: f32, pal: &Palette) -> [Layer; LAYERS] {
     let feather = 1.0 / ppp.max(0.1);
     let mut layers: [Layer; LAYERS] = std::array::from_fn(|_| Layer { base: Mesh::default(), groups: Vec::new() });
     let (w, h, horizon) = (scene.w, scene.h, scene.horizon);
@@ -625,6 +636,7 @@ fn build(scene: &Scene, ppp: f32, pal: &Palette) -> [Layer; LAYERS] {
             let count = pen.mesh.vertices.len() as u32 - first;
             layer.groups.push(Group { first, count, order: None, wave: Wave::Twinkle(s.phase) });
         }
+        detail::stars(&mut pen, &mut layer.groups, extras, pal);
         let (sx, sy, sr) = scene.sun;
         // The sun as the hour has it: higher by day, on the water line at
         // dawn and dusk.
@@ -762,6 +774,7 @@ fn build(scene: &Scene, ppp: f32, pal: &Palette) -> [Layer; LAYERS] {
                 },
             });
         }
+        detail::windows(&mut pen, &mut layer.groups, extras, l, pal);
         // Haze where the towers meet the water: the far city sinks into it.
         let haze = gradient(&pal.sky, scene::HORIZON);
         let strength = pal.haze
@@ -787,6 +800,7 @@ fn build(scene: &Scene, ppp: f32, pal: &Palette) -> [Layer; LAYERS] {
                 );
             }
         }
+        detail::water(&mut pen, &mut layer.groups, extras, l, pal);
         if l == MID {
             // The shore road: a dark embankment along the water, its
             // lamps, and (drawn with the clock) its traffic.
@@ -812,6 +826,7 @@ fn build(scene: &Scene, ppp: f32, pal: &Palette) -> [Layer; LAYERS] {
     {
         let layer = &mut layers[FRONT];
         let mut pen = Pen { mesh: &mut layer.base, feather };
+        detail::palms(&mut pen, scene, pal);
         for p in &scene.palms {
             palm(&mut pen, p, h, rgb(pal.palm));
         }
@@ -935,7 +950,7 @@ impl Geometry {
             promenade: s.promenade,
             road: s.road,
             cars: s.cars.clone(),
-            layers: build(&s, ppp, &pal),
+            layers: build(&s, &detail::extras(&s), ppp, &pal),
             pal,
             drops,
             splashes,
@@ -998,14 +1013,18 @@ pub struct Live {
     lights: f32,
     clock: f32,
     backdrop: Arc<Mesh>,
-    backdrop_for: Option<(Rect, f32, Place)>,
+    backdrop_for: Option<(Rect, f32, Place, tilt::Warp)>,
     /// The ripples on the water and the cars on the shore road, made again
     /// only when the clock or their layer moves.
     ripples: Arc<Mesh>,
     cars: Arc<Mesh>,
     /// The rain's streaks and the rings in the puddles, in front of all.
     rain: Arc<Mesh>,
-    traffic_for: Option<(f32, Place, Place, Place)>,
+    traffic_for: Option<(f32, Place, Place, Place, tilt::Warp)>,
+    /// The tilt to draw with (the hero's; none for the welcome), and the one
+    /// the layers were last moved with.
+    warp: tilt::Warp,
+    warp_for: tilt::Warp,
 }
 
 impl Live {
@@ -1017,6 +1036,7 @@ impl Live {
         self.clock = 0.0;
         self.backdrop_for = None;
         self.traffic_for = None;
+        self.warp_for = tilt::Warp::NONE;
     }
 }
 
@@ -1117,6 +1137,7 @@ fn moving_parts(
         let c = additive(rgb(g.pal.ripple.0), g.pal.ripple.1 * k);
         pen.streak(a.y, a.x, b.x, (1.5 + 7.0 * r) * sky.s, c, &|t| 0.4 + 0.6 * (std::f32::consts::PI * t).sin());
     }
+    detail::sky_moving(&mut pen, g, clock, sky);
     let mut pen = Pen { mesh: &mut *cars, feather };
     let span = g.w + 2.0 * reach;
     for car in &g.cars {
@@ -1132,6 +1153,7 @@ fn moving_parts(
         let lead = car.lane == 0;
         pen.streak(a.y, a.x, b.x, 2.4 * mid.s, c, &move |t| if lead { t } else { 1.0 - t });
     }
+    detail::city_moving(&mut pen, g, clock, mid);
     if g.drops.is_empty() {
         return;
     }
@@ -1186,9 +1208,12 @@ fn paint(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
     }
     let feather = 1.0 / p.ctx().pixels_per_point().max(0.1);
     let sky = cam.place(g, SKY);
-    let wanted = (cam.frame, cam.radius, sky);
+    let warp = live.warp;
+    let wanted = (cam.frame, cam.radius, sky, warp);
     if live.backdrop_for != Some(wanted) {
-        backdrop(Arc::make_mut(&mut live.backdrop), g, cam.frame, cam.radius, sky, feather);
+        let mesh = Arc::make_mut(&mut live.backdrop);
+        backdrop(mesh, g, cam.frame, cam.radius, sky, feather);
+        warp.mesh(mesh);
         live.backdrop_for = Some(wanted);
     }
     let p = if cam.opacity < 1.0 {
@@ -1201,26 +1226,27 @@ fn paint(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
     p.add(egui::Shape::Mesh(Arc::clone(&live.backdrop)));
     // Nothing that moves in the corners' rows.
     let r = cam.radius.min(cam.frame.height() * 0.5);
-    let inner = p.with_clip_rect(Rect::from_min_max(
-        pos2(cam.frame.left(), cam.frame.top() + r),
-        pos2(cam.frame.right(), cam.frame.bottom() - r),
-    ));
+    let (top, foot) = warp.inner_rows(cam.frame, r);
+    let inner = p.with_clip_rect(Rect::from_min_max(pos2(cam.frame.left(), top), pos2(cam.frame.right(), foot)));
     let (lights_changed, clock_changed) = (live.lights != cam.lights, live.clock != cam.clock);
-    let traffic = (cam.clock, sky, cam.place(g, MID), cam.place(g, FRONT));
+    let traffic = (cam.clock, sky, cam.place(g, MID), cam.place(g, FRONT), warp);
     if live.traffic_for != Some(traffic) {
         let meshes = (Arc::make_mut(&mut live.ripples), Arc::make_mut(&mut live.cars), Arc::make_mut(&mut live.rain));
-        moving_parts(meshes, g, traffic, feather);
+        moving_parts(meshes, g, (traffic.0, traffic.1, traffic.2, traffic.3), feather);
+        for mesh in [&mut live.ripples, &mut live.cars, &mut live.rain] {
+            warp.mesh(Arc::make_mut(mesh));
+        }
         live.traffic_for = Some(traffic);
     }
     for (i, layer) in g.layers.iter().enumerate() {
         let place = cam.place(g, i);
-        let moved = live.places[i] != Some(place);
+        let moved = live.places[i] != Some(place) || live.warp_for != warp;
         let recolour = |gr: &Group| (lights_changed && gr.order.is_some()) || (clock_changed && gr.wave != Wave::Steady);
         if moved || layer.groups.iter().any(recolour) {
             let mesh = Arc::make_mut(&mut live.meshes[i]);
             if moved {
                 for (v, b) in mesh.vertices.iter_mut().zip(&layer.base.vertices) {
-                    v.pos = pos2(b.pos.x * place.s + place.d.x, b.pos.y * place.s + place.d.y);
+                    v.pos = warp.at(pos2(b.pos.x * place.s + place.d.x, b.pos.y * place.s + place.d.y));
                 }
                 live.places[i] = Some(place);
             }
@@ -1245,6 +1271,7 @@ fn paint(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
     }
     live.lights = cam.lights;
     live.clock = cam.clock;
+    live.warp_for = warp;
 }
 
 // ---------------------------------------------------------------- state ---
@@ -1268,6 +1295,10 @@ pub struct SkylineState {
     last_pass: Option<u64>,
     /// The hero's place, and the pass it was drawn in.
     rect: Option<(Rect, u64)>,
+    /// The last pass the hero was seen in, and when it came into view:
+    /// its tilt comes in from there (none under the welcome).
+    seen_pass: Option<u64>,
+    seen_at: f64,
     /// The sky as the PC's clock last had it.
     sky: Sky,
     /// The tests' own sky, in place of the clock's.
@@ -1349,6 +1380,11 @@ impl SkylineState {
         self.appeared = f64::NEG_INFINITY;
     }
 
+    /// The hero's tilt as it was last drawn (for what is drawn over it).
+    pub(super) fn warp(&self) -> tilt::Warp {
+        self.hero.warp
+    }
+
     pub(super) fn draw(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
         paint(p, g, live, cam);
     }
@@ -1362,6 +1398,25 @@ impl SkylineState {
 /// How often the scene's own slow life (stars, beacons, cars, ripples) is
 /// drawn while the pointer rests on it: 30 frames a second at most.
 const AMBIENT_FRAME: f32 = 1.0 / 30.0;
+
+/// How long the tilt takes to come in once the hero is in view.
+const TILT_IN: f32 = 0.6;
+
+/// How much of the tilt there is `since` seconds after the hero came into
+/// view: none with motion reduced.
+fn tilt_in(since: f32, reduce_motion: bool) -> f32 {
+    if reduce_motion {
+        return 0.0;
+    }
+    crate::motion::ease_out(crate::motion::progress(since, TILT_IN))
+}
+
+/// When the scene's slow life draws its next frame: only with motion on,
+/// in a focused window, while loops may run (never while the game does)
+/// and the pointer is on the hero; then at 30 frames a second at most.
+fn ambient_frame(reduce_motion: bool, focused: bool, loops: bool, pointer_on: bool) -> Option<f32> {
+    (!reduce_motion && focused && loops && pointer_on).then_some(AMBIENT_FRAME)
+}
 
 /// The living skyline in `rect`: the Play page's hero. Moves with the
 /// pointer (eased, deeper layers less) and drifts for two seconds after its
@@ -1406,18 +1461,29 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     let moving = state.pull != before || state.pull != state.target || drift > 0.0;
     // The slow life: only under a resting pointer, in a focused window,
     // and when loops may run at all (not while the game runs).
-    let alive = !reduce_motion
-        && focused
-        && super::anim::ambient(&ctx)
-        && pointer.is_some_and(|p| rect.contains(p));
+    let frame = ambient_frame(reduce_motion, focused, super::anim::ambient(&ctx), pointer.is_some_and(|p| rect.contains(p)));
+    let alive = frame.is_some();
     if moving {
         state.clock += dt;
         ctx.request_repaint();
-    } else if alive {
+    } else if let Some(frame) = frame {
         state.clock += (now - state.ambient_at).clamp(0.0, 0.1) as f32;
-        ctx.request_repaint_after(std::time::Duration::from_secs_f32(AMBIENT_FRAME));
+        ctx.request_repaint_after(std::time::Duration::from_secs_f32(frame));
     }
     state.ambient_at = now;
+    // The tilt: the pull across, as the layers have it, coming in over the
+    // hero's first moments in view (so it starts flat, as the welcome left
+    // it).
+    if state.seen_pass.is_none_or(|p| p + 1 < pass) {
+        state.seen_at = now;
+    }
+    state.seen_pass = Some(pass);
+    let lean = state.pull[0] + drift;
+    let coming = tilt_in((now - state.seen_at) as f32, reduce_motion);
+    state.hero.warp = tilt::Warp::new(rect, lean * coming);
+    if coming < 1.0 && lean != 0.0 {
+        ctx.request_repaint();
+    }
     let cam = Camera {
         frame: rect,
         radius: RADIUS,
@@ -1676,6 +1742,53 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn the_slow_life_runs_only_under_the_pointer_and_at_30_frames_at_most() {
+        assert_eq!(ambient_frame(false, true, true, true), Some(AMBIENT_FRAME));
+        assert!(AMBIENT_FRAME >= 1.0 / 30.0);
+        // Motion reduced, the window not focused, loops off (the game
+        // running: `anim::configure`), or the pointer off the hero: still.
+        for (reduce, focused, loops, on) in [(true, true, true, true), (false, false, true, true), (false, true, false, true), (false, true, true, false)] {
+            assert_eq!(ambient_frame(reduce, focused, loops, on), None);
+        }
+        // The tilt comes in once the hero is in view, and never with motion
+        // reduced.
+        assert_eq!(tilt_in(0.0, false), 0.0);
+        assert_eq!(tilt_in(TILT_IN, false), 1.0);
+        assert!(tilt_in(TILT_IN * 0.5, false) > 0.0 && tilt_in(TILT_IN * 0.5, false) < 1.0);
+        assert_eq!(tilt_in(5.0, true), 0.0);
+    }
+
+    #[test]
+    fn the_tilted_hero_keeps_its_parts_together() {
+        // Tilted, the layers, the sky and water behind and the moving parts
+        // are all moved by the same perspective, and the moving parts keep
+        // clear of the tilted corners.
+        let g = Geometry::new((0, 0, 0, Sky::default()), 1000.0, 476.0, 1.0);
+        let rect = Rect::from_min_size(pos2(50.0, 20.0), vec2(1000.0, 476.0));
+        let cam = Camera { frame: rect, radius: RADIUS, view: rect, dolly: 1.0, pull: [1.0, 0.0], lights: 1.0, clock: 3.0, opacity: 1.0 };
+        let warp = tilt::Warp::new(rect, 1.0);
+        let ctx = egui::Context::default();
+        let mut flat = Live::default();
+        let mut tilted = Live { warp, ..Live::default() };
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            paint(ui.painter(), &g, &mut flat, &cam);
+            paint(ui.painter(), &g, &mut tilted, &cam);
+        });
+        out.textures_delta.clear();
+        for (a, b) in flat.meshes.iter().zip(&tilted.meshes) {
+            for (u, v) in a.vertices.iter().zip(&b.vertices) {
+                assert!((warp.at(u.pos) - v.pos).length() < 1e-3);
+            }
+        }
+        for (u, v) in flat.backdrop.vertices.iter().zip(&tilted.backdrop.vertices) {
+            assert!((warp.at(u.pos) - v.pos).length() < 1e-3);
+        }
+        // The tilted frame stays in the hero's place (its soft edge aside).
+        assert!(rect.expand(1.0).contains_rect(tilted.backdrop.calc_bounds()), "{:?}", tilted.backdrop.calc_bounds());
+        assert_eq!(tilted.cars.vertices.len(), flat.cars.vertices.len());
     }
 
     /// What a frame of the hero costs at 1280 by 900, at rest and moving,

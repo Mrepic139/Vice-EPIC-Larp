@@ -214,14 +214,16 @@ fn panel(p: &egui::Painter, rect: Rect, shadow: egui::Vec2, glint: Option<(f32, 
 
 /// The shade under the words at the hero's top left: dark under them,
 /// clear by the panels and to the right.
-fn top_shade(p: &egui::Painter, rect: Rect) {
+fn top_shade(p: &egui::Painter, rect: Rect, warp: super::super::skyline::tilt::Warp) {
     let area = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + PANEL_TOP + 24.0));
     let w = rect.width().max(1.0);
-    let mesh = rounded_grid(area, super::super::skyline::RADIUS, 12, &|q| {
+    let mut mesh = rounded_grid(area, super::super::skyline::RADIUS, 12, &|q| {
         let down = shade_at(q.y - rect.top());
         let across = 1.0 - (((q.x - rect.left()) / w - 0.5) / 0.3).clamp(0.0, 1.0);
         Color32::from_rgba_premultiplied(0, 0, 0, (255.0 * TOP_SHADE * down * across) as u8)
     });
+    // Tilted with the scene under it, so its corner stays the hero's.
+    warp.mesh(&mut mesh);
     p.add(Shape::mesh(mesh));
 }
 
@@ -449,7 +451,7 @@ impl App {
         };
 
         let p = ui.painter().clone();
-        top_shade(&p, rect);
+        top_shade(&p, rect, self.welcome.skyline.warp());
         let s = slots(rect);
         let lift = float(self.welcome.skyline.pull());
         let shadow = -lift / PANEL_SHIFT[0] * SHADOW_SHIFT;
