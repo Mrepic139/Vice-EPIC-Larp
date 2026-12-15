@@ -1114,6 +1114,10 @@ pub fn split_unit(text: &str) -> (&str, &str) {
 /// The glyph a line of text starts with: a check, a cross or a warning
 /// sign for status, a short dash for anything else.
 pub fn line_glyph(p: &egui::Painter, icon: Icon, c: Pos2, colour: Color32) {
+    if glass::on() {
+        // Glass: the line's own icon, small, never a bare dash.
+        return paint_icon(p, icon, c, 12.0, colour);
+    }
     match icon {
         Icon::Check | Icon::Cross | Icon::Warn => paint_icon(p, icon, c, 11.0, colour),
         _ => {

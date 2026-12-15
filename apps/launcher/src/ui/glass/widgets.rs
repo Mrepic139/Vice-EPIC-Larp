@@ -296,28 +296,31 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             }
             let width = ui.available_width();
             let control_w = (width * 0.38).clamp(150.0, 300.0);
-            ui.horizontal(|ui| {
-                ui.set_min_height(ROW_MIN_H - 12.0);
-                ui.allocate_ui_with_layout(vec2(width - control_w - 24.0, 0.0), Layout::top_down(Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    match &guidance {
-                        Some(g) => {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = vec2(10.0, 2.0);
-                                ui.label(RichText::new(title).font(body(BODY)).color(TEXT));
-                                super::super::guideui::chip(ui, g);
-                            });
-                        }
-                        None => {
-                            ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).wrap());
-                        }
+            // The words first, from the top; then the control, centred on
+            // them at the right.
+            let top = ui.cursor().min;
+            let words = ui.allocate_ui_with_layout(vec2(width - control_w - 24.0, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().interact_size.y = 18.0;
+                match &guidance {
+                    Some(g) => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(10.0, 2.0);
+                            ui.label(RichText::new(title).font(body(BODY)).color(TEXT));
+                            super::super::guideui::chip(ui, g);
+                        });
                     }
-                    if !about.is_empty() {
-                        ui.add(Label::new(RichText::new(about).font(body(FOOTNOTE)).color(TEXT_2)).wrap());
+                    None => {
+                        ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).wrap());
                     }
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), control);
+                }
+                if !about.is_empty() {
+                    ui.add(Label::new(RichText::new(about).font(body(FOOTNOTE)).color(TEXT_2)).wrap());
+                }
             });
+            let h = words.response.rect.height().max(ROW_MIN_H - 12.0);
+            let at = Rect::from_min_max(pos2(top.x + width - control_w, top.y), pos2(top.x + width, top.y + h));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(Layout::right_to_left(Align::Center)), control);
         })
     });
     if let Some(g) = &guidance {
@@ -338,6 +341,7 @@ pub fn divider(ui: &mut Ui) {
 /// A section: its name in sentence case in secondary text, what
 /// `trailing` puts beside it, and `add` in a grouped inset list.
 pub fn card_with(ui: &mut Ui, title: &str, trailing: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui)) {
+    super::play::land(ui, title);
     anim::entering(ui, |ui, _| {
         section_head(ui, title, subtitle(title), trailing);
         group(ui, add);
@@ -454,8 +458,14 @@ pub fn chip(ui: &mut Ui, text: &str, colour: Color32, status: bool) -> Response 
     let t = spring_to(ui.ctx(), response.id.with("g-chip"), if response.hovered() { 1.0 } else { 0.0 }, HOVER);
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
-        p.rect_filled(rect, corner(pill(rect.height())), white((8.0 + 6.0 * t) as u8));
-        p.rect_stroke(rect, corner(pill(rect.height())), Stroke::new(1.0, white((8.0 + 8.0 * t) as u8)), StrokeKind::Inside);
+        let tint = super::tokens::recolour(colour);
+        let (fill, rim) = if status {
+            (fade(tint, 0.12 + 0.06 * t), fade(tint, 0.24 + 0.12 * t))
+        } else {
+            (white((8.0 + 6.0 * t) as u8), white((8.0 + 8.0 * t) as u8))
+        };
+        p.rect_filled(rect, corner(pill(rect.height())), fill);
+        p.rect_stroke(rect, corner(pill(rect.height())), Stroke::new(1.0, rim), StrokeKind::Inside);
         if status {
             let c = pos2(rect.left() + 12.0, rect.center().y);
             p.circle_filled(c, 3.5 + 0.5 * t, theme::lerp_colour(super::tokens::recolour(colour), Color32::WHITE, 0.15 * t));
@@ -881,34 +891,40 @@ pub fn icon_row(
     let id = ui.make_persistent_id(("g-icon-row", salt));
     let wash = ui.painter().add(Shape::Noop);
     let top = ui.cursor().min;
-    let inner = ui.horizontal(|ui| {
-        ui.set_min_height(ROW_MIN_H);
-        ui.spacing_mut().item_spacing.x = 12.0;
-        let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
-        icon_tile(ui.painter(), r, icon, tint);
-        let text_w = (width - 40.0 - 200.0).max(140.0);
-        ui.allocate_ui_with_layout(vec2(text_w, 0.0), Layout::top_down(Align::Min), |ui| {
-            ui.spacing_mut().item_spacing.y = 1.0;
-            ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).truncate());
-            if !detail.is_empty() {
-                ui.add(Label::new(RichText::new(detail).font(body(FOOTNOTE)).color(TEXT_2)).truncate())
-                    .on_hover_text(detail);
-            }
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            if more {
-                let (r, _) = ui.allocate_exact_size(vec2(12.0, 20.0), Sense::hover());
-                let over = ui.rect_contains_pointer(Rect::from_min_max(top, r.right_bottom()).expand(6.0));
-                let t = spring_to(ui.ctx(), id.with("chev"), if over { 1.0 } else { 0.0 }, HOVER);
-                let nudge = if anim::reduced(ui.ctx()) { 0.0 } else { 2.0 * t };
-                let c = r.center() + vec2(nudge, 0.0);
-                ui.painter().line(
-                    vec![c + vec2(-2.5, -5.0), c + vec2(2.5, 0.0), c + vec2(-2.5, 5.0)],
-                    Stroke::new(1.6, mix(TEXT_3, TEXT_2, t)),
-                );
-            }
-            trailing(ui);
+    // The row senses its clicks under what it holds, so a button in it
+    // keeps its own.
+    let sense = if more { Sense::click() } else { Sense::hover() };
+    let inner = ui.scope_builder(egui::UiBuilder::new().id_salt(id).sense(sense), |ui| {
+        let h = if detail.is_empty() { ROW_MIN_H } else { 52.0 };
+        ui.allocate_ui_with_layout(vec2(width, h), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_height(h);
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+            icon_tile(ui.painter(), r, icon, tint);
+            let text_w = (width - 40.0 - 200.0).max(140.0);
+            ui.allocate_ui_with_layout(vec2(text_w, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).truncate());
+                if !detail.is_empty() {
+                    ui.add(Label::new(RichText::new(detail).font(body(FOOTNOTE)).color(TEXT_2)).truncate())
+                        .on_hover_text(detail);
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if more {
+                    let (r, _) = ui.allocate_exact_size(vec2(12.0, 20.0), Sense::hover());
+                    let over = ui.rect_contains_pointer(Rect::from_min_max(top, r.right_bottom()).expand(6.0));
+                    let t = spring_to(ui.ctx(), id.with("chev"), if over { 1.0 } else { 0.0 }, HOVER);
+                    let nudge = if anim::reduced(ui.ctx()) { 0.0 } else { 2.0 * t };
+                    let c = r.center() + vec2(nudge, 0.0);
+                    ui.painter().line(
+                        vec![c + vec2(-2.5, -5.0), c + vec2(2.5, 0.0), c + vec2(-2.5, 5.0)],
+                        Stroke::new(1.6, mix(TEXT_3, TEXT_2, t)),
+                    );
+                }
+                trailing(ui);
+            });
         });
     });
     let rect = inner.response.rect;
@@ -918,7 +934,12 @@ pub fn icon_row(
     if t > 0.01 {
         ui.painter().set(wash, Shape::rect_filled(lit, corner(R_CONTROL), white((5.0 * t).round() as u8)));
     }
-    ui.interact(rect, id, Sense::hover())
+    if !more {
+        return inner.response;
+    }
+    let response = inner.response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    focus_ring(ui, &response, lit, R_CONTROL);
+    response
 }
 
 /// A hairline between icon rows, inset to where the text starts.

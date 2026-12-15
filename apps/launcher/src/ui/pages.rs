@@ -11,8 +11,6 @@ use super::widgets::{
     keycap, ok_line, segmented, setting, stat, toggle,
 };
 use super::{App, anim, elevated, pick_folder, vendor_name};
-// MERGE (skyline-dec15): becomes `use super::skyline;` when the skyline lands.
-use super::glass::skyline_stub as skyline;
 use crate::config;
 use crate::fmt;
 use crate::gpu;
@@ -29,7 +27,7 @@ impl App {
     /// Under the game-folder row: a scan sweeping to and fro while the
     /// drives are searched, then a one-click list of the installs found that
     /// are not already chosen.
-    fn detect_strip(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn detect_strip(&mut self, ui: &mut egui::Ui) {
         if self.detect_busy() {
             let scanned = self.detect_scanned();
             let text = if scanned > 0 {
@@ -529,6 +527,9 @@ impl App {
         self.last_run_strip(ui);
         self.stats_row(ui);
 
+        if super::glass::on() {
+            self.glass_game_folder(ui);
+        } else {
         card(ui, Icon::Folder, "Game folder", |ui| {
             ui.label(
                 RichText::new("The folder that holds game_scarlett_master.exe.")
@@ -581,6 +582,7 @@ impl App {
                 );
             }
         });
+        }
 
         self.ready_card(ui);
         self.prep_card(ui);
@@ -722,6 +724,10 @@ impl App {
     /// will be set beside it; while the drives are swept or a move copies,
     /// how far it is.
     fn hero(&mut self, ui: &mut egui::Ui) {
+        if super::glass::on() {
+            self.glass_hero(ui);
+            return;
+        }
         let pace = self.pace_words();
         let frame_gen = self.fg_spec();
         let summary = (self.ready() && self.moving_percent().is_none()).then(|| self.ready_summary(ui.input(|i| i.time)));
@@ -764,32 +770,8 @@ impl App {
         ];
         let blocked = self.fix_blocked();
         let mut fix = None;
-        let glass = super::glass::on();
-        let mut play = false;
-        let can_play = glass && self.ready() && !self.game.phase().busy() && moving.is_none();
 
         anim::entering(ui, |ui, _| {
-            // Glass: the hero is a panel (the skyline's, once it lands) with
-            // all this inside it; its height is the last frame's content's.
-            let hero = glass.then(|| {
-                let id = egui::Id::unique("g-hero-height");
-                let h: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(236.0);
-                let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), h));
-                skyline::hero(ui, rect, self.ready());
-                (id, rect)
-            });
-            let mut held = hero.map(|(_, rect)| {
-                ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(rect.shrink2(vec2(28.0, 24.0)))
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                )
-            });
-            {
-            let ui = match held.as_mut() {
-                Some(child) => child,
-                None => &mut *ui,
-            };
             let width = ui.available_width();
             let wide = width >= 760.0;
             let left_w = if wide { width * 0.6 } else { width };
@@ -801,12 +783,12 @@ impl App {
                     |ui| {
                         ui.set_width(left_w);
                         ui.spacing_mut().item_spacing.y = 6.0;
-                        let title_font = if glass {
-                            super::glass::tokens::display(30.0)
-                        } else {
-                            display_light(46.0)
-                        };
-                        ui.add(egui::Label::new(RichText::new(title).font(title_font).color(TEXT)).wrap());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(title).font(display_light(46.0)).color(TEXT),
+                            )
+                            .wrap(),
+                        );
                         ui.add(egui::Label::new(RichText::new(sub).size(14.5).color(SOFT)).wrap());
                         if let Some(pct) = moving {
                             ui.add_space(6.0);
@@ -828,12 +810,6 @@ impl App {
                             ui.add_space(12.0);
                             fix = summary_rows(ui, summary.as_ref(), blocked);
                         }
-                        if can_play {
-                            ui.add_space(10.0);
-                            play = button(ui, Some(Icon::Play), "Play", true, true)
-                                .on_hover_text("Start the game  (F5 or Ctrl+Enter)")
-                                .clicked();
-                        }
                     },
                 );
                 if wide {
@@ -851,35 +827,23 @@ impl App {
                     );
                 }
             });
-            }
-            if let (Some((id, rect)), Some(child)) = (hero, held) {
-                let h = (child.min_rect().bottom() + 24.0 - rect.top()).max(200.0);
-                if (h - rect.height()).abs() > 0.5 {
-                    ui.ctx().data_mut(|d| d.insert_temp(id, h));
-                    ui.ctx().request_repaint();
-                }
-                ui.allocate_rect(rect, Sense::hover());
-            }
         });
-        ui.add_space(if glass { 28.0 } else { 40.0 });
+        ui.add_space(40.0);
         if let Some(f) = fix {
             self.apply_fix(ui.ctx(), f);
-        }
-        if play {
-            self.start_game(ui.ctx());
         }
     }
 
     /// The ready checks and the shaders, summed up for the hero; `None`
     /// while the checks are still being made.
-    fn ready_summary(&mut self, now: f64) -> Option<readysum::Summary> {
+    pub(super) fn ready_summary(&mut self, now: f64) -> Option<readysum::Summary> {
         self.refresh_ready(now, false);
         let checks = self.ready.lock().ok().and_then(|r| r.as_ref().map(|(_, c)| c.clone()))?;
         Some(readysum::summarize(&checks, self.shader_state(), self.fsr_wanted()))
     }
 
     /// Why each kind of fix can't be pressed now, if it can't.
-    fn fix_blocked(&self) -> FixBlocked {
+    pub(super) fn fix_blocked(&self) -> FixBlocked {
         let busy = self.tool.is_busy() || self.game.phase().busy();
         FixBlocked {
             get: busy.then_some("Wait for the game or the download under way"),
@@ -890,7 +854,7 @@ impl App {
     }
 
     /// Does what a summary line's button says.
-    fn apply_fix(&mut self, ctx: &egui::Context, fix: readysum::Fix) {
+    pub(super) fn apply_fix(&mut self, ctx: &egui::Context, fix: readysum::Fix) {
         match fix {
             readysum::Fix::Get(f) => self.fetch_runtime(f),
             readysum::Fix::Prepare => self.prep_now(ctx),
@@ -903,7 +867,7 @@ impl App {
     /// summary under the title says whether it is prepared): four readouts
     /// in a row, each after a hairline.
     fn stats_row(&mut self, ui: &mut egui::Ui) {
-        let gap = 12.0;
+        let gap = if super::glass::on() { super::glass::play::GRID_GUTTER } else { 12.0 };
         let w = ((ui.available_width() - gap * 3.0) / 4.0).max(140.0);
         let cache = self.cache_stats();
         let (play, sessions, last) = (
@@ -926,7 +890,7 @@ impl App {
                 stat(ui, w, Icon::Disk, GOOD, &value, &caption);
             });
         });
-        ui.add_space(40.0);
+        ui.add_space(if super::glass::on() { super::glass::widgets::SECTION_GAP } else { 40.0 });
     }
 
     /// What a start needs that the launcher can check first, with the
@@ -2294,7 +2258,7 @@ fn key_row(ui: &mut egui::Ui, keys: &[String], sep: keyref::Sep, what: &str, key
 }
 
 /// What a Get it button downloads, for its hover.
-fn fetch_tip(f: ready::Fetch) -> &'static str {
+pub(super) fn fetch_tip(f: ready::Fetch) -> &'static str {
     match f {
         ready::Fetch::Agility => {
             "Microsoft's Agility SDK 1.620.2 from nuget.org, checked by SHA-256, into D3D12\\ beside larp.exe"
@@ -2312,7 +2276,7 @@ fn fetch_tip(f: ready::Fetch) -> &'static str {
 
 /// Why each kind of summary fix can't be pressed now, if it can't.
 #[derive(Clone, Copy, Default)]
-struct FixBlocked {
+pub(super) struct FixBlocked {
     get: Option<&'static str>,
     prepare: Option<&'static str>,
     check: Option<&'static str>,
@@ -2320,7 +2284,7 @@ struct FixBlocked {
 }
 
 impl FixBlocked {
-    fn of(self, fix: readysum::Fix) -> Option<&'static str> {
+    pub(super) fn of(self, fix: readysum::Fix) -> Option<&'static str> {
         match fix {
             readysum::Fix::Get(_) => self.get,
             readysum::Fix::Prepare => self.prepare,

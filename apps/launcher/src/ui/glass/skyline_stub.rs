@@ -1,8 +1,8 @@
 //! MERGE (skyline-dec15): a stand-in for `ui::skyline::hero`, the living
 //! skyline the welcome flies into, which another branch builds. Until it
 //! lands the Play page's hero is a plain glass panel. On merge: delete this
-//! file and its `mod` line in `glass/mod.rs`, and in `ui/pages.rs` change
-//! `use super::glass::skyline_stub as skyline;` to `use super::skyline;`
+//! file and its `mod` line in `glass/mod.rs`, and in `ui/glass/play.rs` change
+//! `use super::skyline_stub as skyline;` to `use super::super::skyline;`
 //! (adjusting the call if its signature differs).
 
 use eframe::egui::{Rect, Shape, Ui};

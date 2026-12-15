@@ -1062,7 +1062,14 @@ impl App {
 
     fn go(&mut self, page: Page, ctx: &egui::Context) {
         if self.page != page {
-            let at = |p: Page| PAGES.iter().position(|q| q.0 == p).unwrap_or(0) as f32;
+            let at = |p: Page| {
+                if glass::on() {
+                    // Glass's sidebar has its own order.
+                    glass::shell::nav_layout().0.iter().position(|q| q.0 == p).unwrap_or(0) as f32
+                } else {
+                    PAGES.iter().position(|q| q.0 == p).unwrap_or(0) as f32
+                }
+            };
             self.page_travel = (at(page) - at(self.page)).signum();
             self.page = page;
             self.page_since = ctx.input(|i| i.time);

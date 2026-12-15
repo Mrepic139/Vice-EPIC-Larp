@@ -238,6 +238,13 @@ impl App {
             _ => None,
         };
         let cap = cap_of(latest, &self.settings);
+        if super::glass::on() {
+            if self.glass_last_run(ui, latest, report, &text, compared.as_ref(), cap) {
+                let ctx = ui.ctx().clone();
+                self.go(Page::Runs, &ctx);
+            }
+            return;
+        }
         let mut open = false;
         anim::entering(ui, |ui, _| {
             let width = ui.available_width();
@@ -336,6 +343,130 @@ impl App {
             let ctx = ui.ctx().clone();
             self.go(Page::Runs, &ctx);
         }
+    }
+
+    /// The last run in Glass: one card, its figures side by side between
+    /// hairlines, the range under them, and the averages of the runs kept
+    /// as a line when there are two or more. True: open the Runs page.
+    fn glass_last_run(
+        &self,
+        ui: &mut egui::Ui,
+        latest: Option<&Run>,
+        report: FrameReport,
+        text: &str,
+        compared: Option<&runs::Comparison>,
+        cap: Option<f32>,
+    ) -> bool {
+        use super::glass::tokens as g;
+        use super::glass::widgets as gw;
+        let mut open = false;
+        let sub = match (latest, compared.is_some()) {
+            (Some(run), true) => format!("{} against the run before", short_name(run)),
+            (Some(run), false) => short_name(run),
+            (None, _) => "From the game's last line".to_owned(),
+        };
+        anim::entering(ui, |ui, _| {
+            gw::section_head(ui, "Last run", &sub, |ui| {
+                if compared.is_some() && button(ui, None, "Compare on the Runs page", false, true).clicked() {
+                    open = true;
+                }
+            });
+            gw::group(ui, |ui| {
+                let mut figures: [(&str, &str, String, &str); 4] = [
+                    ("Average", "Average", format!("{:.1}", report.average_fps), "fps"),
+                    ("1% low", "1% low", format!("{:.1}", report.low1_fps), "fps"),
+                    ("99th percentile", "99th percentile", format!("{:.2}", report.p99_ms), "ms"),
+                    ("", "", String::new(), ""),
+                ];
+                let mut n = 3;
+                if let Some(shown) = report.on_screen_fps {
+                    figures[3] = ("On screen", "On screen (frame generation)", format!("{shown:.0}"), "fps");
+                    n = 4;
+                }
+                let width = ui.available_width();
+                // Thin rules between the figures, the full height of the row.
+                let gap = 32.0;
+                let w = (width - gap * (n as f32 - 1.0)) / n as f32;
+                let row = ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for (label, row_label, value, unit) in &figures[..n] {
+                        ui.vertical(|ui| {
+                            ui.set_width(w);
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            widgets::readout(ui, w, label, value, unit, 30.0);
+                            match compared.and_then(|c| c.rows.iter().find(|r| r.label == *row_label)) {
+                                Some(r) if !r.delta.is_empty() => {
+                                    delta(ui, &r.delta, r.verdict).on_hover_text(verdict_words(r.verdict));
+                                }
+                                _ => ui.add_space(17.0),
+                            }
+                        });
+                    }
+                });
+                let rect = row.response.rect;
+                for i in 1..n {
+                    let x = rect.left() + i as f32 * (w + gap) - gap / 2.0;
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(pos2(x, rect.top() + 4.0), pos2(x + 1.0, rect.bottom() - 4.0)),
+                        0.0,
+                        g::SEPARATOR,
+                    );
+                }
+                ui.add_space(10.0);
+                widgets::range_meter(ui, report.low1_fps as f32, report.average_fps as f32, cap);
+                ui.label(
+                    RichText::new(match cap {
+                        Some(c) => format!("Bar: 1% low to average · dashed tick: the {c:.0} fps cap"),
+                        None => "Bar: 1% low to average · no cap".to_owned(),
+                    })
+                    .font(g::body(g::CAPTION))
+                    .color(g::TEXT_3),
+                );
+                // The averages of the runs kept, oldest first, when there
+                // are two or more: no allocation, the last 32 at most.
+                let kept = &self.settings.runs;
+                if kept.len() >= 2 {
+                    let mut buf = [0.0f32; 32];
+                    let from = kept.len().saturating_sub(buf.len());
+                    let shown = &kept[from..];
+                    for (b, r) in buf.iter_mut().zip(shown) {
+                        *b = r.report.average_fps as f32;
+                    }
+                    let values = &buf[..shown.len()];
+                    gw::icon_divider(ui);
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 16.0;
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.label(RichText::new("Average, run by run").font(g::body(g::FOOTNOTE)).color(g::TEXT_2));
+                            let (lo, hi) = values.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+                            ui.label(
+                                RichText::new(format!("Last {} runs · {lo:.0} to {hi:.0} fps", values.len()))
+                                    .font(g::body(g::CAPTION))
+                                    .color(g::TEXT_3),
+                            );
+                        });
+                        let room = ui.available_width();
+                        gw::sparkline(ui, values, vec2(room, 40.0))
+                            .on_hover_text("The average frame rate of each run kept, oldest at the left");
+                    });
+                }
+                let rest = rest_of_line(text);
+                if !rest.is_empty() {
+                    gw::icon_divider(ui);
+                    for part in rest {
+                        icon_line(ui, Icon::Info, part, SOFT);
+                    }
+                }
+                if let Some(why) = compared.and_then(|c| c.not_comparable.as_ref()) {
+                    ui.add_space(2.0);
+                    chip(ui, "Not a fair comparison", WARN).on_hover_text(why.as_str());
+                }
+            });
+        });
+        ui.add_space(gw::SECTION_GAP);
+        open
     }
 
     /// What to try next, from the latest run's own figures (and the run it

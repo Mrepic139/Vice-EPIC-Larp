@@ -309,47 +309,62 @@ impl App {
         let full = bar.expand2(vec2(GUTTER, 0.0));
         let p = ui.painter().clone();
         p.rect_filled(Rect::from_min_size(full.left_top(), vec2(full.width(), 1.0)), 0.0, white(8));
-        let Bar { lamp_colour, state, status, launch, detail, safe_button } = self.bar_state(&ctx, &phase);
+        let Bar { lamp_colour, state, status, launch, detail, .. } = self.bar_state(&ctx, &phase);
+        // Safe mode beside Play on every page, while a start is possible.
+        let safe_button = matches!(launch, Launch::Ready | Launch::Stopped);
         let lamp = recolour(lamp_colour);
+        // The chip: what the game is doing, or, at rest, whether a start
+        // can be made.
+        let (chip_words, lamp) = match &phase {
+            Phase::Idle if self.ready() => ("Ready", SIGNAL),
+            Phase::Idle => (glass::Status::Problem.words(), ALERT),
+            _ => (state, lamp),
+        };
+        // The line beside it: what the bar has to say, else the profile and
+        // the last run.
+        let line = match (&phase, detail.is_empty()) {
+            (Phase::Running { .. }, true) => status.clone(),
+            (Phase::Running { .. }, false) => format!("{status} · {detail}"),
+            (_, false) => detail,
+            (_, true) => context_line(
+                super::super::short_console(&self.settings.console),
+                self.settings.sessions,
+                &crate::fmt::ago(self.settings.last_played, crate::fmt::now()),
+            ),
+        };
         let mut start_safe = false;
         ui.horizontal_centered(|ui| {
             let beside = if safe_button { 140.0 } else { 0.0 };
             let text_w = (ui.available_width() - 208.0 - 40.0 - beside).max(160.0);
-            ui.allocate_ui_with_layout(vec2(text_w, 44.0), Layout::top_down(Align::Min), |ui| {
-                ui.set_min_size(vec2(text_w, 44.0));
-                ui.spacing_mut().item_spacing.y = 3.0;
+            ui.allocate_ui_with_layout(vec2(text_w, 32.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_size(vec2(text_w, 32.0));
+                ui.spacing_mut().item_spacing.x = 12.0;
                 ui.spacing_mut().interact_size.y = 18.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
-                    let blink = match &phase {
-                        Phase::Preparing => anim::ambient_phase(&ctx, 0.9)
-                            .map_or(1.0, |t| 0.35 + 0.65 * (1.0 - (2.0 * t - 1.0).abs())),
-                        _ => 1.0,
-                    };
-                    // A soft halo, and a ring sent out once on a change.
-                    p.circle_filled(r.center(), 8.0, fade(lamp, 0.16 * blink));
-                    p.circle_filled(r.center(), 4.0, fade(lamp, blink));
-                    let since = anim::shown_since(&ctx, Id::unique(("g-play-state", state)));
-                    let age = (anim::now(&ctx) - since) as f32;
-                    let ring = motion::progress(age, anim::secs(&ctx, 0.6));
-                    if ring < 1.0 {
-                        ctx.request_repaint();
-                        p.circle_stroke(r.center(), 4.0 + 10.0 * motion::ease_out(ring), Stroke::new(1.5, fade(lamp, 0.8 * (1.0 - ring))));
-                    }
-                    let words = motion::spring(motion::progress(age, anim::secs(&ctx, STATE)));
-                    ui.scope(|ui| {
+                let blink = match &phase {
+                    Phase::Preparing => anim::ambient_phase(&ctx, 0.9)
+                        .map_or(1.0, |t| 0.35 + 0.65 * (1.0 - (2.0 * t - 1.0).abs())),
+                    _ => 1.0,
+                };
+                // The chip comes in with each change, its dot sending a
+                // ring out once.
+                let since = anim::shown_since(&ctx, Id::unique(("g-play-state", chip_words)));
+                let age = (anim::now(&ctx) - since) as f32;
+                let words = motion::spring(motion::progress(age, anim::secs(&ctx, STATE)));
+                let chip = ui
+                    .scope(|ui| {
                         ui.multiply_opacity(words);
-                        ui.label(RichText::new(state).font(strong(BODY)).color(mix(TEXT, lamp, 0.35)));
-                        if !status.is_empty() {
-                            ui.label(RichText::new(status).font(body(BODY)).color(TEXT));
-                        }
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.add_space(20.0);
-                    ui.add(egui::Label::new(RichText::new(detail).font(body(FOOTNOTE)).color(TEXT_2)).truncate());
-                });
+                        glass::chip(ui, chip_words, fade(lamp, blink), true)
+                    })
+                    .inner;
+                let dot = pos2(chip.rect.left() + 12.0, chip.rect.center().y);
+                p.circle_filled(dot, 9.0, fade(lamp, 0.14 * blink));
+                let ring = motion::progress(age, anim::secs(&ctx, 0.6));
+                if ring < 1.0 {
+                    ctx.request_repaint();
+                    p.circle_stroke(dot, 4.0 + 10.0 * motion::ease_out(ring), Stroke::new(1.5, fade(lamp, 0.8 * (1.0 - ring))));
+                }
+                ui.add(egui::Label::new(RichText::new(line.as_str()).font(body(FOOTNOTE + 0.5)).color(TEXT_2)).truncate())
+                    .on_hover_text(line.as_str());
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let clicked = match launch {
@@ -415,6 +430,15 @@ fn badge(p: &egui::Painter, right_center: egui::Pos2, count: usize) -> Rect {
     rect
 }
 
+/// The bar's line at rest: the profile, and when the game was last played.
+pub fn context_line(profile: &str, sessions: u32, ago: &str) -> String {
+    if sessions == 0 {
+        format!("Profile: {profile} · No runs yet")
+    } else {
+        format!("Profile: {profile} · Last run {ago}")
+    }
+}
+
 /// How far the large title has shrunk into the top bar, 0 to 1, by how far
 /// the page has scrolled.
 pub fn collapse(offset: f32) -> f32 {
@@ -449,6 +473,12 @@ mod tests {
         assert_eq!(rows[1].1, SIDEBAR_ROW_H + 2.0 + GROUP_GAP + CAPTION_H);
         assert_eq!(rows[2].1 - rows[1].1, SIDEBAR_ROW_H + 2.0);
         assert!(captions.windows(2).all(|w| w[0].1 < w[1].1));
+    }
+
+    #[test]
+    fn the_bar_says_the_profile_and_the_last_run() {
+        assert_eq!(context_line("Console by card", 0, "never"), "Profile: Console by card · No runs yet");
+        assert_eq!(context_line("Series X", 4, "3 days ago"), "Profile: Series X · Last run 3 days ago");
     }
 
     #[test]
