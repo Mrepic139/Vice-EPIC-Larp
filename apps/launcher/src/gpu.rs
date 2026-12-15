@@ -256,8 +256,10 @@ pub fn first_adapter() -> Option<(windows::Win32::Graphics::Dxgi::IDXGIAdapter1,
     }
 }
 
+/// The primary display's refresh rate now (also read by the Tools page's
+/// "This PC" panel, `crate::telemetry`).
 #[cfg(windows)]
-fn refresh_hz() -> Option<u32> {
+pub fn refresh_hz() -> Option<u32> {
     use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
     use windows::core::PCWSTR;
     // SAFETY: a query of the primary display into a zeroed DEVMODEW of the

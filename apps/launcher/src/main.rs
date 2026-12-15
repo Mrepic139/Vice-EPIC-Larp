@@ -9,6 +9,7 @@
 
 mod advice;
 mod autopilot;
+mod autotune;
 mod bench;
 mod cachefind;
 mod cardtimes;
@@ -45,6 +46,7 @@ mod oldname;
 mod profiles;
 mod palette;
 mod pccheck;
+mod perfprofile;
 mod phonemap;
 mod potato;
 mod presence;
@@ -58,6 +60,7 @@ mod timeline;
 mod trial;
 mod saves;
 mod share;
+mod telemetry;
 #[cfg(any(windows, feature = "preview"))]
 mod single;
 mod testpc;

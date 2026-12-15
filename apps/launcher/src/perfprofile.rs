@@ -1,0 +1,726 @@
+//! Performance profiles: eight named sets of settings the Graphics page
+//! already has, picked in one step at the top of the page.
+//!
+//! A profile only sets what the launcher already sets: the frame-rate cap,
+//! the upscaler and its render size, frame generation and its generator,
+//! even frame pacing, the FSR version on an RX 9000 under Windows, or Potato
+//! mode (`crate::potato`, which keeps its own way back). Nothing else, and no
+//! frame rate is promised: a profile says what it changes, not what it gives.
+//!
+//! The values follow the PC ([`Machine`]): DLSS on an NVIDIA RTX card, FSR
+//! on every other; FSR 4 (the version `Newest`) on an RX 9000 under Windows;
+//! caps that fit the display's rate.
+//!
+//! Which profile is in force ([`current`]) is not stored as a fact: the one
+//! last picked (`perf_profile` in `launcher.ini`) shows only while every
+//! value it set is still as it set it. Changing any of them shows Custom,
+//! and the values stay the player's. A `launcher.ini` from before the
+//! profiles has none picked: Custom, its settings untouched.
+//!
+//! Picking one gives what changed, setting by setting ([`Applied::changes`]),
+//! and its Undo puts back every value the pick changed that is still as the
+//! pick left it ([`undo`]); one changed since keeps the newer choice.
+
+use crate::config::{self, Choice, Settings};
+use crate::gpu;
+use crate::potato;
+
+/// A profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Profile {
+    MaxQuality,
+    Balanced,
+    HighFps,
+    Competitive,
+    FrameGen,
+    Quiet,
+    Potato,
+    Custom,
+}
+
+/// All eight, in the order the chooser lists them.
+pub const ALL: [Profile; 8] = [
+    Profile::MaxQuality,
+    Profile::Balanced,
+    Profile::HighFps,
+    Profile::Competitive,
+    Profile::FrameGen,
+    Profile::Quiet,
+    Profile::Potato,
+    Profile::Custom,
+];
+
+impl Profile {
+    /// The value kept in `launcher.ini` (`perf_profile`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::MaxQuality => "max-quality",
+            Self::Balanced => "balanced",
+            Self::HighFps => "high-fps",
+            Self::Competitive => "competitive",
+            Self::FrameGen => "frame-gen",
+            Self::Quiet => "quiet",
+            Self::Potato => "potato",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        ALL.into_iter().find(|p| p.key() == key.trim())
+    }
+
+    /// Its name in the chooser.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MaxQuality => "Max quality",
+            Self::Balanced => "Balanced",
+            Self::HighFps => "High FPS",
+            Self::Competitive => "Competitive",
+            Self::FrameGen => "Smooth frame gen",
+            Self::Quiet => "Quiet",
+            Self::Potato => "Potato",
+            Self::Custom => "Custom",
+        }
+    }
+
+    /// What it does, in a line. No frame rate is named.
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::MaxQuality => {
+                "The sharpest picture: full render size with the upscaler as anti-aliasing only, a 60 fps cap, no generated frames."
+            }
+            Self::Balanced => {
+                "The everyday pick: Quality render size (Balanced below 16 GB), a cap of 60, or 120 on a fast display."
+            }
+            Self::HighFps => {
+                "More frames for a fast display: Balanced render size and a cap at your display's rate, no generated frames."
+            }
+            Self::Competitive => {
+                "The least delay from input to screen: Performance render size, a cap at your display's rate, no generated frames and no pacing wait."
+            }
+            Self::FrameGen => {
+                "Smoother motion: generated frames at 2x from your card's own generator, Quality render size, even frame pacing. Adds a little delay."
+            }
+            Self::Quiet => {
+                "Less work for the card, so it runs cooler and quieter (and longer on a battery): a 30 or 40 fps cap, evenly paced."
+            }
+            Self::Potato => {
+                "Potato mode: smooth over sharp for a weak PC. Lowers the output size, render size and textures; only ever lowers."
+            }
+            Self::Custom => "Your own values, as you set them on this page.",
+        }
+    }
+}
+
+/// What the profiles' values follow: the card, the display, and Wine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Machine {
+    /// The card's PCI vendor id (`gpu::AMD`, ...); 0: no card found.
+    pub vendor: u32,
+    pub device: u32,
+    /// The card's own memory in MB (none: not known).
+    pub vram_mb: Option<u64>,
+    pub refresh_hz: Option<u32>,
+    /// Running under Wine or Proton (`crate::autotune::on_wine`).
+    pub wine: bool,
+}
+
+impl Machine {
+    pub fn of(card: Option<&gpu::Card>, refresh_hz: Option<u32>, wine: bool) -> Self {
+        Self {
+            vendor: card.map_or(0, |c| c.vendor),
+            device: card.map_or(0, |c| c.device),
+            vram_mb: card.map(|c| c.vram_mb).filter(|&mb| mb > 0),
+            refresh_hz,
+            wine,
+        }
+    }
+
+    pub fn rdna4(&self) -> bool {
+        self.vendor == gpu::AMD && gpu::amd_generation(self.device) == Some("RDNA 4")
+    }
+
+    /// An NVIDIA card with DLSS: an RTX one ([`nvidia_rtx`]).
+    pub fn dlss(&self) -> bool {
+        self.vendor == gpu::NVIDIA && nvidia_rtx(self.device)
+    }
+
+    /// The upscaler the profiles pick: DLSS where the card has it, FSR (which
+    /// runs on every card) elsewhere.
+    pub fn upscaler(&self) -> &'static str {
+        if self.dlss() { "dlss" } else { "fsr" }
+    }
+
+    /// FSR 4 (the FSR version `Newest`) is picked: an RX 9000 under Windows.
+    /// Under Wine, AMD's Windows driver that offers FSR 4 is not there, so
+    /// the version is left as it is.
+    pub fn fsr4(&self) -> bool {
+        self.rdna4() && !self.wine
+    }
+
+    fn hz(&self) -> u32 {
+        self.refresh_hz.unwrap_or(60)
+    }
+
+    /// Memory for the Series X profile, as `larp setup` draws the line.
+    fn big_card(&self) -> bool {
+        self.vram_mb.is_some_and(|mb| mb >= gpu::SERIES_X_FROM_MB)
+    }
+}
+
+/// Whether an NVIDIA device id is an RTX card (DLSS needs its tensor cores):
+/// Turing and later (0x1e00 up), except Turing's GTX 16 and MX cards
+/// (TU116 at 0x2180-0x21ff, TU117 at 0x1f80-0x1fff), which have none.
+/// An unknown id below Turing is not.
+pub fn nvidia_rtx(device: u32) -> bool {
+    device >= 0x1e00 && !(0x1f80..=0x1fff).contains(&device) && !(0x2180..=0x21ff).contains(&device)
+}
+
+/// The largest frame-rate cap the launcher offers at or under `hz`, 30 at
+/// least.
+pub fn cap_at_most(hz: u32) -> &'static str {
+    config::FRAME_RATES
+        .iter()
+        .filter_map(|c| c.0.parse::<u32>().ok().map(|n| (n, c.0)))
+        .filter(|&(n, _)| n <= hz)
+        .max_by_key(|&(n, _)| n)
+        .map_or("30", |(_, v)| v)
+}
+
+/// A setting a profile changes (or shows as changed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Potato,
+    Console,
+    Resolution,
+    Upscaler,
+    UpscalerScale,
+    FsrVersion,
+    FrameGeneration,
+    FrameGenerator,
+    FrameRate,
+    EvenPacing,
+    CompileThreads,
+    CardTimes,
+}
+
+/// Every field, in the order "what changed" lists them.
+pub const FIELDS: &[Field] = &[
+    Field::Potato,
+    Field::Console,
+    Field::Resolution,
+    Field::Upscaler,
+    Field::UpscalerScale,
+    Field::FsrVersion,
+    Field::FrameGeneration,
+    Field::FrameGenerator,
+    Field::FrameRate,
+    Field::EvenPacing,
+    Field::CompileThreads,
+    Field::CardTimes,
+];
+
+fn on_off(on: bool) -> String {
+    if on { "1" } else { "0" }.into()
+}
+
+impl Field {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Potato => "Potato mode",
+            Self::Console => "Console profile",
+            Self::Resolution => "Resolution",
+            Self::Upscaler => "Upscaler",
+            Self::UpscalerScale => "Render size",
+            Self::FsrVersion => "FSR version",
+            Self::FrameGeneration => "Frame generation",
+            Self::FrameGenerator => "Frame generator",
+            Self::FrameRate => "Frame-rate cap",
+            Self::EvenPacing => "Even frame pacing",
+            Self::CompileThreads => "Shader compile threads",
+            Self::CardTimes => "Where frame time goes",
+        }
+    }
+
+    fn choices(self) -> Option<&'static [Choice]> {
+        Some(match self {
+            Self::Console => config::CONSOLES,
+            Self::Resolution => config::RESOLUTIONS,
+            Self::Upscaler => config::UPSCALERS,
+            Self::UpscalerScale => config::UPSCALER_SCALES,
+            Self::FsrVersion => config::FSR_VERSIONS,
+            Self::FrameGeneration => config::FRAME_GENERATIONS,
+            Self::FrameGenerator => config::FRAME_GENERATORS,
+            Self::FrameRate => config::FRAME_RATES,
+            Self::CompileThreads => config::COMPILE_THREADS,
+            Self::Potato | Self::EvenPacing | Self::CardTimes => return None,
+        })
+    }
+
+    /// The value as `launcher.ini` keeps it (`1` / `0` for a switch).
+    pub fn get(self, s: &Settings) -> String {
+        match self {
+            Self::Potato => on_off(s.potato),
+            Self::Console => s.console.clone(),
+            Self::Resolution => s.resolution.clone(),
+            Self::Upscaler => s.upscaler.clone(),
+            Self::UpscalerScale => s.upscaler_scale.clone(),
+            Self::FsrVersion => s.fsr_version.clone(),
+            Self::FrameGeneration => s.frame_generation.clone(),
+            Self::FrameGenerator => s.frame_generator.clone(),
+            Self::FrameRate => s.frame_rate.clone(),
+            Self::EvenPacing => on_off(s.even_pacing),
+            Self::CompileThreads => s.compile_threads.clone(),
+            Self::CardTimes => on_off(s.card_times),
+        }
+    }
+
+    /// Sets a value the launcher itself offers; any other is refused.
+    /// Potato mode is not set here (it goes on and off with its backup,
+    /// [`apply`] and [`undo`]).
+    fn set(self, s: &mut Settings, v: &str) -> bool {
+        match self.choices() {
+            Some(choices) if !choices.iter().any(|c| c.0 == v) => return false,
+            None if !matches!(v, "0" | "1") => return false,
+            _ => {}
+        }
+        let v = v.to_owned();
+        match self {
+            Self::Potato => return false,
+            Self::Console => s.console = v,
+            Self::Resolution => s.resolution = v,
+            Self::Upscaler => s.upscaler = v,
+            Self::UpscalerScale => s.upscaler_scale = v,
+            Self::FsrVersion => s.fsr_version = v,
+            Self::FrameGeneration => s.frame_generation = v,
+            Self::FrameGenerator => s.frame_generator = v,
+            Self::FrameRate => s.frame_rate = v,
+            Self::EvenPacing => s.even_pacing = v == "1",
+            Self::CompileThreads => s.compile_threads = v,
+            Self::CardTimes => s.card_times = v == "1",
+        }
+        true
+    }
+
+    /// The value in words.
+    pub fn words(self, v: &str) -> String {
+        match self.choices() {
+            Some(choices) => config::label(choices, v),
+            None => if v == "1" { "On" } else { "Off" }.into(),
+        }
+    }
+}
+
+/// The values `p` sets on `m`, field by field. Potato sets none here (Potato
+/// mode lowers what it finds, `crate::potato`); Custom sets none.
+pub fn targets(p: Profile, m: &Machine) -> Vec<(Field, &'static str)> {
+    let hz = m.hz();
+    let (scale, generation, cap, pacing) = match p {
+        Profile::MaxQuality => ("native", "off", "60", false),
+        Profile::Balanced => (
+            if m.big_card() { "quality" } else { "balanced" },
+            "off",
+            if hz >= 120 { "120" } else { "60" },
+            false,
+        ),
+        Profile::HighFps => ("balanced", "off", cap_at_most(hz), false),
+        Profile::Competitive => ("performance", "off", cap_at_most(hz), false),
+        Profile::FrameGen => ("quality", "2x", cap_at_most(hz), true),
+        // 40 divides a 120 or 240 Hz display's frames evenly; 30 the rest.
+        Profile::Quiet => ("balanced", "off", if hz % 40 == 0 { "40" } else { "30" }, true),
+        Profile::Potato | Profile::Custom => return Vec::new(),
+    };
+    let mut out = vec![(Field::Upscaler, m.upscaler()), (Field::UpscalerScale, scale)];
+    if m.fsr4() {
+        out.push((Field::FsrVersion, "default"));
+    }
+    out.push((Field::FrameGeneration, generation));
+    if generation != "off" {
+        // Automatic: the card's own generator (what really runs shows under
+        // the Graphics page's frame generation rows).
+        out.push((Field::FrameGenerator, ""));
+    }
+    out.push((Field::FrameRate, cap));
+    out.push((Field::EvenPacing, if pacing { "1" } else { "0" }));
+    out
+}
+
+/// Whether `s` holds every value `p` sets on `m` (Potato: Potato mode on).
+pub fn holds(p: Profile, s: &Settings, m: &Machine) -> bool {
+    match p {
+        Profile::Custom => false,
+        Profile::Potato => s.potato,
+        _ => !s.potato && targets(p, m).iter().all(|&(f, v)| f.get(s) == v),
+    }
+}
+
+/// The profile in force: the one last picked while it still holds; Potato
+/// whenever Potato mode is on (however it was turned on); else Custom.
+pub fn current(s: &Settings, m: &Machine) -> Profile {
+    if s.potato {
+        return Profile::Potato;
+    }
+    match Profile::parse(&s.perf_profile) {
+        Some(p) if holds(p, s, m) => p,
+        _ => Profile::Custom,
+    }
+}
+
+/// Every field's value, Potato mode's backup and the profile picked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    values: Vec<(Field, String)>,
+    potato_backup: String,
+    perf_profile: String,
+}
+
+impl Snapshot {
+    pub fn of(s: &Settings) -> Self {
+        Self {
+            values: FIELDS.iter().map(|&f| (f, f.get(s))).collect(),
+            potato_backup: s.potato_backup.clone(),
+            perf_profile: s.perf_profile.clone(),
+        }
+    }
+
+    fn value(&self, f: Field) -> &str {
+        self.values.iter().find(|(g, _)| *g == f).map_or("", |(_, v)| v)
+    }
+}
+
+/// One line of what a pick changed: the setting, from, to (in words).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub name: &'static str,
+    pub from: String,
+    pub to: String,
+}
+
+/// A pick, kept for its Undo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Applied {
+    pub profile: Profile,
+    pub before: Snapshot,
+    pub after: Snapshot,
+}
+
+impl Applied {
+    /// What the pick changed, in the order of [`FIELDS`].
+    pub fn changes(&self) -> Vec<Change> {
+        FIELDS
+            .iter()
+            .filter_map(|&f| {
+                let (from, to) = (self.before.value(f), self.after.value(f));
+                (from != to).then(|| Change { name: f.name(), from: f.words(from), to: f.words(to) })
+            })
+            .collect()
+    }
+}
+
+/// Picks `p` on `m`: Potato mode off first when another profile is picked
+/// (the player's own values come back, so nothing of it is left half on),
+/// then the profile's values. Potato turns Potato mode on, as its own
+/// switch does. Custom changes nothing and gives none.
+pub fn apply(s: &mut Settings, p: Profile, m: &Machine) -> Option<Applied> {
+    if p == Profile::Custom {
+        return None;
+    }
+    let before = Snapshot::of(s);
+    if p == Profile::Potato {
+        potato::apply(s);
+    } else {
+        if s.potato {
+            potato::undo(s);
+        }
+        for (f, v) in targets(p, m) {
+            f.set(s, v);
+        }
+    }
+    s.perf_profile = p.key().into();
+    Some(Applied { profile: p, before, after: Snapshot::of(s) })
+}
+
+/// Takes a pick back: each value still as the pick left it goes back to
+/// what it was before; one the player changed since keeps their choice.
+/// Potato mode goes back with its backup when both are as the pick left
+/// them. Returns how many settings were put back.
+pub fn undo(s: &mut Settings, a: &Applied) -> usize {
+    let mut put = 0;
+    let potato_as_left = s.potato == (a.after.value(Field::Potato) == "1") && s.potato_backup == a.after.potato_backup;
+    if potato_as_left && a.before.value(Field::Potato) != a.after.value(Field::Potato) {
+        s.potato = a.before.value(Field::Potato) == "1";
+        s.potato_backup = a.before.potato_backup.clone();
+        put += 1;
+    }
+    for &f in FIELDS {
+        if f == Field::Potato {
+            continue;
+        }
+        let (was, left) = (a.before.value(f), a.after.value(f));
+        if was != left && f.get(s) == left && f.set(s, was) {
+            put += 1;
+        }
+    }
+    if s.perf_profile == a.after.perf_profile {
+        s.perf_profile = a.before.perf_profile.clone();
+    }
+    put
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RX_9070_XT: Machine =
+        Machine { vendor: gpu::AMD, device: 0x7550, vram_mb: Some(16_304), refresh_hz: Some(165), wine: false };
+    const RTX_4070: Machine =
+        Machine { vendor: gpu::NVIDIA, device: 0x2786, vram_mb: Some(12_282), refresh_hz: Some(144), wine: false };
+    const GTX_1660: Machine =
+        Machine { vendor: gpu::NVIDIA, device: 0x2184, vram_mb: Some(6_144), refresh_hz: Some(60), wine: false };
+    const ARC_A770: Machine =
+        Machine { vendor: gpu::INTEL, device: 0x56a0, vram_mb: Some(16_032), refresh_hz: Some(60), wine: false };
+
+    fn mine() -> Settings {
+        Settings {
+            console: "series-x".into(),
+            resolution: "2560x1440".into(),
+            frame_rate: "144".into(),
+            upscaler: "fsr".into(),
+            upscaler_scale: "quality".into(),
+            frame_generation: "off".into(),
+            compile_threads: "max".into(),
+            ..Settings::default()
+        }
+    }
+
+    fn value(p: Profile, m: &Machine, f: Field) -> Option<&'static str> {
+        targets(p, m).into_iter().find(|(g, _)| *g == f).map(|(_, v)| v)
+    }
+
+    #[test]
+    fn eight_profiles_with_their_own_keys_names_and_lines() {
+        assert_eq!(ALL.len(), 8);
+        for p in ALL {
+            assert_eq!(Profile::parse(p.key()), Some(p));
+            assert!(!p.name().is_empty() && p.about().ends_with('.'));
+            // No profile promises a frame rate.
+            assert!(!p.about().contains("fps more") && !p.about().contains('%'), "{p:?}");
+        }
+        assert_eq!(Profile::parse("nope"), None);
+        let names: std::collections::HashSet<_> = ALL.iter().map(|p| p.name()).collect();
+        assert_eq!(names.len(), 8);
+    }
+
+    #[test]
+    fn every_value_a_profile_sets_is_one_the_launcher_offers() {
+        for m in [RX_9070_XT, RTX_4070, GTX_1660, ARC_A770, Machine::default()] {
+            for p in ALL {
+                for (f, v) in targets(p, &m) {
+                    let mut s = Settings::default();
+                    assert!(f.set(&mut s, v), "{p:?} {f:?}={v}");
+                    assert_eq!(f.get(&s), v);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_settings_each_profile_sets_on_an_rx_9070_xt_at_165_hz() {
+        let m = RX_9070_XT;
+        let t = |p| targets(p, &m);
+        use Field::*;
+        assert_eq!(
+            t(Profile::MaxQuality),
+            vec![(Upscaler, "fsr"), (UpscalerScale, "native"), (FsrVersion, "default"), (FrameGeneration, "off"), (FrameRate, "60"), (EvenPacing, "0")]
+        );
+        assert_eq!(
+            t(Profile::Balanced),
+            vec![(Upscaler, "fsr"), (UpscalerScale, "quality"), (FsrVersion, "default"), (FrameGeneration, "off"), (FrameRate, "120"), (EvenPacing, "0")]
+        );
+        assert_eq!(
+            t(Profile::HighFps),
+            vec![(Upscaler, "fsr"), (UpscalerScale, "balanced"), (FsrVersion, "default"), (FrameGeneration, "off"), (FrameRate, "165"), (EvenPacing, "0")]
+        );
+        assert_eq!(
+            t(Profile::Competitive),
+            vec![(Upscaler, "fsr"), (UpscalerScale, "performance"), (FsrVersion, "default"), (FrameGeneration, "off"), (FrameRate, "165"), (EvenPacing, "0")]
+        );
+        assert_eq!(
+            t(Profile::FrameGen),
+            vec![
+                (Upscaler, "fsr"),
+                (UpscalerScale, "quality"),
+                (FsrVersion, "default"),
+                (FrameGeneration, "2x"),
+                (FrameGenerator, ""),
+                (FrameRate, "165"),
+                (EvenPacing, "1")
+            ]
+        );
+        assert_eq!(
+            t(Profile::Quiet),
+            vec![(Upscaler, "fsr"), (UpscalerScale, "balanced"), (FsrVersion, "default"), (FrameGeneration, "off"), (FrameRate, "30"), (EvenPacing, "1")]
+        );
+        assert!(t(Profile::Potato).is_empty() && t(Profile::Custom).is_empty());
+    }
+
+    #[test]
+    fn the_upscaler_follows_the_card() {
+        assert_eq!(value(Profile::Balanced, &RTX_4070, Field::Upscaler), Some("dlss"));
+        assert_eq!(value(Profile::Balanced, &GTX_1660, Field::Upscaler), Some("fsr"));
+        assert_eq!(value(Profile::Balanced, &ARC_A770, Field::Upscaler), Some("fsr"));
+        assert_eq!(value(Profile::Balanced, &Machine::default(), Field::Upscaler), Some("fsr"));
+        // FSR 4 only on an RX 9000 under Windows; elsewhere the version stays as it is.
+        assert_eq!(value(Profile::Balanced, &RX_9070_XT, Field::FsrVersion), Some("default"));
+        let wine = Machine { wine: true, ..RX_9070_XT };
+        assert_eq!(value(Profile::Balanced, &wine, Field::FsrVersion), None);
+        let rdna3 = Machine { device: 0x744c, ..RX_9070_XT };
+        assert_eq!(value(Profile::Balanced, &rdna3, Field::FsrVersion), None);
+        assert_eq!(value(Profile::Balanced, &RTX_4070, Field::FsrVersion), None);
+    }
+
+    #[test]
+    fn rtx_cards_by_device_id() {
+        for (id, rtx) in [
+            (0x2684, true),  // RTX 4090
+            (0x2786, true),  // RTX 4070
+            (0x2504, true),  // RTX 3060
+            (0x2b85, true),  // RTX 5090
+            (0x1f08, true),  // RTX 2060
+            (0x1e87, true),  // RTX 2080
+            (0x2184, false), // GTX 1660
+            (0x21c4, false), // GTX 1660 Super
+            (0x1f82, false), // GTX 1650
+            (0x1b80, false), // GTX 1080
+            (0x1c03, false), // GTX 1060
+        ] {
+            assert_eq!(nvidia_rtx(id), rtx, "{id:#x}");
+        }
+    }
+
+    #[test]
+    fn caps_fit_the_display() {
+        for (hz, cap) in [(60, "60"), (75, "60"), (100, "90"), (120, "120"), (144, "144"), (165, "165"), (170, "165"), (240, "240"), (360, "240"), (50, "40"), (24, "30")] {
+            assert_eq!(cap_at_most(hz), cap, "{hz}");
+        }
+        let at = |hz| Machine { refresh_hz: hz, ..RX_9070_XT };
+        assert_eq!(value(Profile::HighFps, &at(None), Field::FrameRate), Some("60"));
+        assert_eq!(value(Profile::Balanced, &at(Some(144)), Field::FrameRate), Some("120"));
+        assert_eq!(value(Profile::Balanced, &at(Some(75)), Field::FrameRate), Some("60"));
+        assert_eq!(value(Profile::Quiet, &at(Some(120)), Field::FrameRate), Some("40"));
+        assert_eq!(value(Profile::Quiet, &at(Some(240)), Field::FrameRate), Some("40"));
+        assert_eq!(value(Profile::Quiet, &at(Some(144)), Field::FrameRate), Some("30"));
+        assert_eq!(value(Profile::Quiet, &at(Some(60)), Field::FrameRate), Some("30"));
+        // Balanced's render size by the card's memory, as the Recommended button.
+        assert_eq!(value(Profile::Balanced, &RTX_4070, Field::UpscalerScale), Some("balanced"));
+    }
+
+    #[test]
+    fn an_installed_players_settings_show_custom_and_are_not_changed() {
+        let s = mine();
+        let before = s.clone();
+        assert_eq!(current(&s, &RX_9070_XT), Profile::Custom);
+        assert_eq!(current(&Settings::default(), &RX_9070_XT), Profile::Custom);
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn a_pick_shows_what_changed_and_holds_until_one_setting_changes() {
+        let m = RX_9070_XT;
+        let mut s = mine();
+        let a = apply(&mut s, Profile::HighFps, &m).unwrap();
+        assert_eq!(current(&s, &m), Profile::HighFps);
+        assert_eq!(s.perf_profile, "high-fps");
+        let changes = a.changes();
+        let names: Vec<_> = changes.iter().map(|c| c.name).collect();
+        assert_eq!(names, ["Render size", "FSR version", "Frame-rate cap"]);
+        assert_eq!(changes[0], Change { name: "Render size", from: "Quality".into(), to: "Balanced".into() });
+        assert_eq!(changes[2].to, "165 fps");
+        // Anything else the player had stays.
+        assert_eq!((s.console.as_str(), s.resolution.as_str(), s.compile_threads.as_str()), ("series-x", "2560x1440", "max"));
+        // One setting changed: Custom, and the values stay the player's.
+        s.frame_rate = "120".into();
+        assert_eq!(current(&s, &m), Profile::Custom);
+        assert_eq!(s.upscaler_scale, "balanced");
+        // Back as the profile set it: the profile shows again.
+        s.frame_rate = "165".into();
+        assert_eq!(current(&s, &m), Profile::HighFps);
+        // Another display: the profile's cap no longer holds.
+        assert_eq!(current(&s, &Machine { refresh_hz: Some(60), ..m }), Profile::Custom);
+    }
+
+    #[test]
+    fn undo_puts_back_exactly_what_the_pick_changed() {
+        let m = RTX_4070;
+        let mut s = mine();
+        let before = s.clone();
+        let a = apply(&mut s, Profile::FrameGen, &m).unwrap();
+        assert_eq!((s.upscaler.as_str(), s.frame_generation.as_str(), s.even_pacing), ("dlss", "2x", true));
+        let n = undo(&mut s, &a);
+        assert_eq!(n, a.changes().len());
+        assert_eq!(s, before);
+        assert_eq!(current(&s, &m), Profile::Custom);
+    }
+
+    #[test]
+    fn undo_keeps_a_setting_changed_since() {
+        let m = RX_9070_XT;
+        let mut s = mine();
+        let a = apply(&mut s, Profile::Competitive, &m).unwrap();
+        s.frame_rate = "60".into();
+        undo(&mut s, &a);
+        assert_eq!(s.frame_rate, "60");
+        assert_eq!(s.upscaler_scale, "quality");
+        assert!(s.perf_profile.is_empty());
+    }
+
+    #[test]
+    fn potato_goes_on_with_its_backup_and_comes_off_for_another_profile() {
+        let m = GTX_1660;
+        let mut s = mine();
+        let before = s.clone();
+        let a = apply(&mut s, Profile::Potato, &m).unwrap();
+        assert!(s.potato && !s.potato_backup.is_empty());
+        assert_eq!(current(&s, &m), Profile::Potato);
+        assert_eq!(a.changes()[0], Change { name: "Potato mode", from: "Off".into(), to: "On".into() });
+        assert!(a.changes().iter().any(|c| c.name == "Resolution"));
+        // Another profile: potato's values come back first, then the profile's.
+        let b = apply(&mut s, Profile::Balanced, &m).unwrap();
+        assert!(!s.potato && s.potato_backup.is_empty());
+        assert_eq!(s.resolution, "2560x1440");
+        assert_eq!(s.console, "series-x");
+        assert_eq!(current(&s, &m), Profile::Balanced);
+        // Its Undo turns potato back on as it was.
+        undo(&mut s, &b);
+        assert!(s.potato);
+        assert_eq!(current(&s, &m), Profile::Potato);
+        undo(&mut s, &a);
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn potato_turned_on_by_its_own_switch_shows_as_potato() {
+        let mut s = mine();
+        potato::apply(&mut s);
+        assert_eq!(current(&s, &RX_9070_XT), Profile::Potato);
+        // Potato on leaves no other profile in force.
+        s.perf_profile = "high-fps".into();
+        assert!(!holds(Profile::HighFps, &s, &RX_9070_XT));
+    }
+
+    #[test]
+    fn custom_changes_nothing() {
+        let mut s = mine();
+        assert_eq!(apply(&mut s, Profile::Custom, &RX_9070_XT), None);
+        assert_eq!(s, mine());
+    }
+
+    #[test]
+    fn picking_the_profile_in_force_again_changes_nothing() {
+        let m = RX_9070_XT;
+        let mut s = mine();
+        apply(&mut s, Profile::Balanced, &m).unwrap();
+        let again = apply(&mut s, Profile::Balanced, &m).unwrap();
+        assert!(again.changes().is_empty());
+    }
+}

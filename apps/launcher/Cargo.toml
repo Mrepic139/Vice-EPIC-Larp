@@ -39,6 +39,9 @@ eframe = { version = "0.38.0", default-features = false, features = ["accesskit"
 rfd = { version = "0.18.0", default-features = false }
 raw-window-handle = "0.6.2"
 windows = { workspace = true, features = [
+    # Read only: the card's temperature, fan and clocks as Windows' graphics
+    # kernel reports them (the Tools page's "This PC", `telemetry`).
+    "Wdk_Graphics_Direct3D",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D12",
