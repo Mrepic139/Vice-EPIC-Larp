@@ -51,6 +51,7 @@ mod presence;
 mod prep;
 mod quickresume;
 mod ready;
+mod readysum;
 mod run;
 mod runs;
 mod savefind;

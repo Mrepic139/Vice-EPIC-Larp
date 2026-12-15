@@ -312,11 +312,16 @@ impl App {
                 }
             });
             ui.add_space(14.0);
-            widgets::range_meter(ui, report.low1_fps as f32, report.average_fps as f32, cap)
-                .on_hover_text(match cap {
-                    Some(c) => format!("1% low and average on a scale to the {c:.0} fps cap"),
-                    None => "1% low and average, with no cap".to_owned(),
-                });
+            widgets::range_meter(ui, report.low1_fps as f32, report.average_fps as f32, cap);
+            // What the bar is, quietly under its scale.
+            ui.label(
+                RichText::new(match cap {
+                    Some(c) => format!("Bar: 1% low to average · dashed tick: the {c:.0} fps cap"),
+                    None => "Bar: 1% low to average · no cap".to_owned(),
+                })
+                .size(11.5)
+                .color(FAINT),
+            );
             // The rest of the run's line: what held the frame rate, the
             // shaders it compiled.
             for part in rest_of_line(&text) {

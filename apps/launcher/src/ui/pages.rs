@@ -16,6 +16,7 @@ use crate::fmt;
 use crate::gpu;
 use crate::modman;
 use crate::ready::{self, Level};
+use crate::readysum;
 use crate::run;
 
 /// The width of a setting's drop-down.
@@ -713,12 +714,14 @@ impl App {
         self.output_card(ui);
     }
 
-    /// The top of the Play page: what the next run will be, large, with
-    /// the card and its settings listed beside it; while the drives are
-    /// swept or a move copies, how far it is.
+    /// The top of the Play page: whether the game can start, large, with
+    /// what is not ready under it (each with its fix), and how the next run
+    /// will be set beside it; while the drives are swept or a move copies,
+    /// how far it is.
     fn hero(&mut self, ui: &mut egui::Ui) {
         let pace = self.pace_words();
         let frame_gen = self.fg_spec();
+        let summary = (self.ready() && self.moving_percent().is_none()).then(|| self.ready_summary(ui.input(|i| i.time)));
         let (title, sub) = if let (Some(pct), Some(m)) = (self.moving_percent(), &self.moving) {
             (
                 "Bringing your things over",
@@ -727,16 +730,10 @@ impl App {
                     m.from.display()
                 ),
             )
+        } else if self.ready() && summary.as_ref().is_some_and(|s| s.as_ref().is_some_and(|s| s.items.first().is_some_and(|i| i.level == Level::Bad))) {
+            ("Almost ready", pace)
         } else if self.ready() {
-            (
-                "Ready when you are",
-                format!(
-                    "{}  ·  {}  ·  {}",
-                    super::short_console(&self.settings.console),
-                    super::short_controls(&self.settings.controls),
-                    pace
-                ),
-            )
+            ("Ready when you are", pace)
         } else if !self.game_ok() {
             (
                 "Let's find your game",
@@ -755,15 +752,15 @@ impl App {
             "" => "From F10".to_owned(),
             u => config::label(config::UPSCALERS, u),
         };
-        let mut spec: Vec<(&str, String)> = Vec::new();
-        if let Some(c) = &self.card {
-            spec.push(("Card", super::short_card(&c.name)));
-        }
-        if let Some(hz) = self.refresh_hz {
-            spec.push(("Display", format!("{hz} Hz")));
-        }
-        spec.push(("Upscaler", upscaler));
-        spec.push(("Frame gen", frame_gen));
+        // The card and display are in the top bar: here, how the run is set.
+        let spec: Vec<(&str, String)> = vec![
+            ("Profile", super::short_console(&self.settings.console).to_owned()),
+            ("Controls", super::short_controls(&self.settings.controls).to_owned()),
+            ("Upscaler", upscaler),
+            ("Frame gen", frame_gen),
+        ];
+        let blocked = self.fix_blocked();
+        let mut fix = None;
 
         anim::entering(ui, |ui, _| {
             let width = ui.available_width();
@@ -800,6 +797,10 @@ impl App {
                             };
                             ui.label(RichText::new(text).size(12.5).color(WEAK));
                         }
+                        if let Some(summary) = &summary {
+                            ui.add_space(12.0);
+                            fix = summary_rows(ui, summary.as_ref(), blocked);
+                        }
                     },
                 );
                 if wide {
@@ -819,14 +820,47 @@ impl App {
             });
         });
         ui.add_space(40.0);
+        if let Some(f) = fix {
+            self.apply_fix(ui.ctx(), f);
+        }
     }
 
-    /// Time played, sessions, when last, and the cache: four readouts in a
-    /// row, each after a hairline.
+    /// The ready checks and the shaders, summed up for the hero; `None`
+    /// while the checks are still being made.
+    fn ready_summary(&mut self, now: f64) -> Option<readysum::Summary> {
+        self.refresh_ready(now, false);
+        let checks = self.ready.lock().ok().and_then(|r| r.as_ref().map(|(_, c)| c.clone()))?;
+        Some(readysum::summarize(&checks, self.shader_state(), self.fsr_wanted()))
+    }
+
+    /// Why each kind of fix can't be pressed now, if it can't.
+    fn fix_blocked(&self) -> FixBlocked {
+        let busy = self.tool.is_busy() || self.game.phase().busy();
+        FixBlocked {
+            get: busy.then_some("Wait for the game or the download under way"),
+            prepare: self.prep_blocked(),
+            check: (!self.ready() || self.game.phase().busy()).then_some("Not while the game runs"),
+            ask: (self.fsr_probe.busy() || busy).then_some("Wait for the game or the check under way"),
+        }
+    }
+
+    /// Does what a summary line's button says.
+    fn apply_fix(&mut self, ctx: &egui::Context, fix: readysum::Fix) {
+        match fix {
+            readysum::Fix::Get(f) => self.fetch_runtime(f),
+            readysum::Fix::Prepare => self.prep_now(ctx),
+            readysum::Fix::CheckShaders => self.check_shaders_now(),
+            readysum::Fix::AskFsr => self.fsr_probe.again(),
+        }
+    }
+
+    /// Time played, sessions, when last, and whether the shaders are
+    /// prepared: four readouts in a row, each after a hairline.
     fn stats_row(&mut self, ui: &mut egui::Ui) {
         let gap = 12.0;
         let w = ((ui.available_width() - gap * 3.0) / 4.0).max(140.0);
         let cache = self.cache_stats();
+        let shaders = self.shader_state();
         let (play, sessions, last) = (
             fmt::play_time(self.settings.play_seconds),
             fmt::count(u64::from(self.settings.sessions)),
@@ -843,14 +877,7 @@ impl App {
                 };
                 stat(ui, w, Icon::Play, ACCENT, &sessions, runs);
                 stat(ui, w, Icon::Spark, ACCENT, &last, "last played");
-                let (value, caption) = match cache {
-                    Some(c) if c.files > 0 => (
-                        fmt::bytes(c.bytes),
-                        format!("cache · {} files", fmt::count(c.files)),
-                    ),
-                    Some(_) => ("Empty".into(), "first start compiles".into()),
-                    None => ("...".into(), "counting the cache".into()),
-                };
+                let (value, caption) = readysum::shader_stat(&shaders, cache.map(|c| (c.bytes, c.files)));
                 stat(ui, w, Icon::Disk, GOOD, &value, &caption);
             });
         });
@@ -933,23 +960,7 @@ impl App {
                         });
                         if let Some(f) = c.fetch
                             && button(ui, None, "Get it", c.level >= Level::Warn, !busy)
-                                .on_hover_text(match f {
-                                    ready::Fetch::Agility => {
-                                        "Microsoft's Agility SDK 1.620.2 from nuget.org, checked by SHA-256, into D3D12\\ beside larp.exe"
-                                    }
-                                    ready::Fetch::Fsr => {
-                                        "AMD's FidelityFX SDK 2.4.0 runtime from its GitHub repository, checked by SHA-256, into the FSR folder (files there before are kept in a previous- folder)"
-                                    }
-                                    ready::Fetch::Kerosene => {
-                                        "Kerosene's larp release from its GitHub page, checked by SHA-256, into mods\\"
-                                    }
-                                    ready::Fetch::Meritline => {
-                                        "Meritline's release Achievements.dll from its GitHub page, checked by SHA-256, into mods\\"
-                                    }
-                                    ready::Fetch::Arabic => {
-                                        "Tetn_5's Arabic pack v0.5 from its GitHub release, checked by SHA-256, into arabic\\"
-                                    }
-                                })
+                                .on_hover_text(if busy { "Wait for the game or the download under way" } else { fetch_tip(f) })
                                 .clicked()
                         {
                             fetch = Some(f);
@@ -2117,6 +2128,122 @@ pub(super) fn progress(ui: &mut egui::Ui, width: f32, pct: u32) {
 
 /// Labels in capitals over a hairline, each with its value: the Play
 /// page's list of what the next run starts with.
+/// What a Get it button downloads, for its hover.
+fn fetch_tip(f: ready::Fetch) -> &'static str {
+    match f {
+        ready::Fetch::Agility => {
+            "Microsoft's Agility SDK 1.620.2 from nuget.org, checked by SHA-256, into D3D12\\ beside larp.exe"
+        }
+        ready::Fetch::Fsr => {
+            "AMD's FidelityFX SDK 2.4.0 runtime from its GitHub repository, checked by SHA-256, into the FSR folder (files there before are kept in a previous- folder)"
+        }
+        ready::Fetch::Kerosene => "Kerosene's larp release from its GitHub page, checked by SHA-256, into mods\\",
+        ready::Fetch::Meritline => {
+            "Meritline's release Achievements.dll from its GitHub page, checked by SHA-256, into mods\\"
+        }
+        ready::Fetch::Arabic => "Tetn_5's Arabic pack v0.5 from its GitHub release, checked by SHA-256, into arabic\\",
+    }
+}
+
+/// Why each kind of summary fix can't be pressed now, if it can't.
+#[derive(Clone, Copy, Default)]
+struct FixBlocked {
+    get: Option<&'static str>,
+    prepare: Option<&'static str>,
+    check: Option<&'static str>,
+    ask: Option<&'static str>,
+}
+
+impl FixBlocked {
+    fn of(self, fix: readysum::Fix) -> Option<&'static str> {
+        match fix {
+            readysum::Fix::Get(_) => self.get,
+            readysum::Fix::Prepare => self.prepare,
+            readysum::Fix::CheckShaders => self.check,
+            readysum::Fix::AskFsr => self.ask,
+        }
+    }
+}
+
+/// How many of the summary's lines the hero shows; the rest are counted.
+const SUMMARY_SHOWN: usize = 3;
+
+/// The hero's ready summary: one green line when all is well, else what is
+/// not, worst first, each cut to a line (whole on hover) with its fix at
+/// the right. The first fix of a warning is the accent. Gives the fix
+/// pressed.
+fn summary_rows(ui: &mut egui::Ui, summary: Option<&readysum::Summary>, blocked: FixBlocked) -> Option<readysum::Fix> {
+    let Some(s) = summary else {
+        widgets::icon_line(ui, Icon::Clock, "Checking what a start needs…", WEAK);
+        return None;
+    };
+    if s.clear() {
+        ok_line(ui, &s.clear_line());
+        return None;
+    }
+    let mut pressed = None;
+    ui.spacing_mut().item_spacing.y = 4.0;
+    for (i, item) in s.items.iter().take(SUMMARY_SHOWN).enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let room = ui.available_width() - if item.fix.is_some() { 128.0 } else { 0.0 };
+            ui.allocate_ui_with_layout(
+                vec2(room, 30.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(room);
+                    let (icon, colour) = match item.level {
+                        Level::Bad => (Icon::Cross, BAD),
+                        Level::Warn => (Icon::Warn, WARN),
+                        _ => (Icon::Info, SOFT),
+                    };
+                    let (r, _) = ui.allocate_exact_size(vec2(14.0, 19.0), Sense::hover());
+                    widgets::line_glyph(ui.painter(), icon, r.center(), colour);
+                    let ink = if item.level >= Level::Warn { TEXT } else { SOFT };
+                    let words = RichText::new(format!("{}: {}", item.title, item.line)).color(ink);
+                    let r = ui.add(egui::Label::new(words).truncate());
+                    if !item.detail.is_empty() {
+                        r.on_hover_text(item.detail.as_str());
+                    }
+                },
+            );
+            if let Some(fix) = item.fix {
+                let why = blocked.of(fix);
+                let accent = i == 0 && item.level >= Level::Warn;
+                let r = button(ui, None, fix.words(), accent, why.is_none());
+                let r = match (why, fix) {
+                    (Some(why), _) => r.on_hover_text(why),
+                    (None, readysum::Fix::Get(f)) => r.on_hover_text(fetch_tip(f)),
+                    (None, _) => r,
+                };
+                if r.clicked() {
+                    pressed = Some(fix);
+                }
+            }
+        });
+    }
+    let more = s.items.len().saturating_sub(SUMMARY_SHOWN);
+    let passed = match s.passed {
+        0 => String::new(),
+        1 => "1 check passes".to_owned(),
+        n => format!("{n} checks pass"),
+    };
+    let tail = match (more, passed.is_empty()) {
+        (0, true) => String::new(),
+        (0, false) => passed,
+        (m, true) => format!("{m} more under Ready check below"),
+        (m, false) => format!("{m} more under Ready check below · {passed}"),
+    };
+    if !tail.is_empty() {
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.add_space(22.0);
+            ui.label(RichText::new(tail).size(12.5).color(WEAK));
+        });
+    }
+    pressed
+}
+
 fn spec_list(ui: &mut egui::Ui, rows: &[(&str, String)]) {
     let width = ui.available_width();
     let label_w = 96.0;
