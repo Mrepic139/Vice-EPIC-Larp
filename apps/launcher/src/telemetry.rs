@@ -70,6 +70,162 @@ pub struct Live {
 pub struct Reading {
     pub facts: Facts,
     pub live: Live,
+    /// The live values' last readings since the panel opened, for its graphs.
+    pub history: History,
+}
+
+// ------------------------------------------------------------- history ---
+
+/// How many readings a live value's graph keeps: two minutes at [`EVERY`].
+pub const HISTORY: usize = 60;
+
+/// The last [`HISTORY`] readings of one value in a fixed ring: it never
+/// grows; a new reading past the last place takes the oldest one's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ring {
+    values: [u32; HISTORY],
+    len: usize,
+    /// Where the next reading goes.
+    next: usize,
+}
+
+impl Default for Ring {
+    fn default() -> Self {
+        Self { values: [0; HISTORY], len: 0, next: 0 }
+    }
+}
+
+impl Ring {
+    pub fn push(&mut self, v: u32) {
+        self.values[self.next] = v;
+        self.next = (self.next + 1) % HISTORY;
+        self.len = (self.len + 1).min(HISTORY);
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The readings, oldest first.
+    pub fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+        let first = (self.next + HISTORY - self.len) % HISTORY;
+        (0..self.len).map(move |i| self.values[(first + i) % HISTORY])
+    }
+}
+
+/// The live values' recent readings, each only as Windows reported it (a
+/// value it did not report adds nothing).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct History {
+    pub vram_budget_mb: Ring,
+    pub ram_free_mb: Ring,
+    pub temperature_dc: Ring,
+    pub fan_rpm: Ring,
+    pub clock_mhz: Ring,
+    pub memory_clock_mhz: Ring,
+}
+
+impl History {
+    pub fn add(&mut self, live: &Live) {
+        let mut put = |ring: &mut Ring, v: Option<u64>| {
+            if let Some(v) = v {
+                ring.push(u32::try_from(v).unwrap_or(u32::MAX));
+            }
+        };
+        let s = live.sensors;
+        put(&mut self.vram_budget_mb, live.vram_budget_mb);
+        put(&mut self.ram_free_mb, live.ram_free_mb);
+        put(&mut self.temperature_dc, s.temperature_dc.map(u64::from));
+        put(&mut self.fan_rpm, s.fan_rpm.map(u64::from));
+        put(&mut self.clock_mhz, s.clock_mhz);
+        put(&mut self.memory_clock_mhz, s.memory_clock_mhz);
+    }
+}
+
+/// One live value of the Glass panel: what it is, a line on it, its figure
+/// now (none: Windows does not report it here), and its graph, oldest
+/// first, with the least range the graph spans (so a value that barely
+/// moves draws a calm line, not noise blown up).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gauge {
+    pub title: &'static str,
+    pub detail: String,
+    pub now: Option<String>,
+    pub graph: Vec<f32>,
+    pub span: f32,
+}
+
+/// What the Glass panel says when Windows does not report a value.
+pub const NOT_REPORTED: &str = "Not reported";
+
+/// The live values for `card` (name, own memory in MB, driver) and a
+/// reading: the card's memory in use, its temperature, clocks and fan, and
+/// the PC's free memory.
+pub fn gauges(card: Option<(&str, u64, Option<String>)>, r: &Reading) -> Vec<Gauge> {
+    let h = &r.history;
+    let s = r.live.sensors;
+    let series = |ring: &Ring| ring.iter().map(|v| v as f32).collect::<Vec<f32>>();
+    let mut out = Vec::with_capacity(6);
+    if let Some((_, total, _)) = card {
+        out.push(Gauge {
+            title: "Card memory in use",
+            detail: format!("Of {} on the card", gb(total)),
+            now: vram_in_use(total, r.live.vram_budget_mb).map(gb),
+            graph: h
+                .vram_budget_mb
+                .iter()
+                .filter_map(|b| vram_in_use(total, Some(u64::from(b))))
+                .map(|u| u as f32)
+                .collect(),
+            span: 512.0,
+        });
+    }
+    out.push(Gauge {
+        title: "Card temperature",
+        detail: "The card's own sensor".into(),
+        now: s.temperature_dc.map(|dc| format!("{:.0} °C", dc as f64 / 10.0)),
+        graph: h.temperature_dc.iter().map(|v| v as f32 / 10.0).collect(),
+        span: 5.0,
+    });
+    out.push(Gauge {
+        title: "Card clock",
+        detail: "How fast the card runs now".into(),
+        now: s.clock_mhz.map(|c| format!("{c} MHz")),
+        graph: series(&h.clock_mhz),
+        span: 200.0,
+    });
+    out.push(Gauge {
+        title: "Memory clock",
+        detail: "The card's memory".into(),
+        now: s.memory_clock_mhz.map(|m| format!("{m} MHz")),
+        graph: series(&h.memory_clock_mhz),
+        span: 200.0,
+    });
+    out.push(Gauge {
+        title: "Card fan",
+        detail: "Its speed, where the card reports it".into(),
+        now: s.fan_rpm.map(|rpm| format!("{rpm} RPM")),
+        graph: series(&h.fan_rpm),
+        span: 300.0,
+    });
+    out.push(Gauge {
+        title: "PC memory free",
+        detail: r.facts.ram_total_mb.map_or_else(|| "What programs can still use".into(), |t| format!("Of {}", gb(t))),
+        now: r.live.ram_free_mb.map(gb),
+        graph: series(&h.ram_free_mb),
+        span: 1024.0,
+    });
+    // A value with nothing to show draws no line.
+    for g in &mut out {
+        if g.now.is_none() {
+            g.graph.clear();
+        }
+    }
+    out
 }
 
 // ------------------------------------------------------------ in words ---
@@ -265,9 +421,20 @@ impl Sampler {
 fn sample(slot: &Mutex<Option<Reading>>, drawn: &AtomicU64, game: &AtomicBool, wake: &Wake) {
     let facts = read_facts();
     let mut gauges = sys::Gauges::open();
+    let mut history = History::default();
+    // PREVIEW ONLY (Linux preview, `LARPCITY_PREVIEW_THISPC=full`): the
+    // graphs filled with the stand-in readings at once, for a screenshot.
+    // Never in a Windows build: there every point is a real reading.
+    #[cfg(all(feature = "preview", not(windows)))]
+    if !cfg!(test) && std::env::var("LARPCITY_PREVIEW_THISPC").as_deref() == Ok("full") {
+        for _ in 1..HISTORY {
+            history.add(&gauges.read());
+        }
+    }
     loop {
         let live = gauges.read();
-        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Reading { facts: facts.clone(), live });
+        history.add(&live);
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Reading { facts: facts.clone(), live, history });
         let then = drawn.load(Ordering::Acquire);
         wake();
         std::thread::sleep(EVERY);
@@ -429,28 +596,40 @@ mod sys {
     }
 }
 
-/// The preview off Windows: stand-in readings, said to be stand-ins.
+/// PREVIEW ONLY: the preview (and the tests) off Windows read stand-in
+/// figures, a stand-in RX 9070 XT's, that wander a little from reading to
+/// reading so the graphs have a line to draw. No Windows build has this
+/// module: there every figure is Windows' own, or "Not reported".
 #[cfg(not(windows))]
 mod sys {
     use super::{Live, Sensors};
 
-    pub struct Gauges;
+    /// PREVIEW ONLY: counts the stand-in readings.
+    pub struct Gauges(u32);
 
     impl Gauges {
         pub fn open() -> Self {
-            Self
+            Self(0)
         }
 
+        /// PREVIEW ONLY: stand-in figures, never a real card's.
         pub fn read(&mut self) -> Live {
+            self.0 = self.0.wrapping_add(1);
+            let t = self.0 as f32;
+            // A slow swell and a faster flicker, the same at every run.
+            let wave = |a: f32, b: f32| (t * a).sin() * 0.7 + (t * b).sin() * 0.3;
+            let by = |base: f32, reach: f32, a: f32, b: f32| (base + reach * wave(a, b)).round().max(0.0);
             Live {
-                vram_budget_mb: Some(14_900),
-                ram_free_mb: Some(21_340),
+                vram_budget_mb: Some(by(14_900.0, 420.0, 0.21, 0.83) as u64),
+                ram_free_mb: Some(by(21_340.0, 380.0, 0.13, 0.57) as u64),
                 refresh_hz: Some(165),
                 sensors: Sensors {
-                    temperature_dc: std::env::var_os("LARPCITY_PREVIEW_NO_SENSORS").is_none().then_some(486),
+                    temperature_dc: std::env::var_os("LARPCITY_PREVIEW_NO_SENSORS")
+                        .is_none()
+                        .then_some(by(486.0, 22.0, 0.17, 0.71) as u32),
                     fan_rpm: None,
-                    clock_mhz: Some(2_970),
-                    memory_clock_mhz: Some(2_518),
+                    clock_mhz: Some(by(2_970.0, 160.0, 0.31, 1.13) as u64),
+                    memory_clock_mhz: Some(by(2_518.0, 40.0, 0.09, 0.47) as u64),
                 },
             }
         }
@@ -487,6 +666,7 @@ mod tests {
                 refresh_hz: Some(165),
                 sensors: Sensors { temperature_dc: Some(486), fan_rpm: Some(0), clock_mhz: Some(2_970), memory_clock_mhz: None },
             },
+            history: History::default(),
         }
     }
 
@@ -555,6 +735,68 @@ mod tests {
         let no_driver = super::rows(Some(("Card", 8_192, None)), &bare);
         assert_eq!(row(&no_driver, "Driver"), "not reported");
         assert_eq!(row(&no_driver, "Video memory"), "8.0 GB");
+    }
+
+    #[test]
+    fn a_ring_keeps_the_last_readings_and_never_grows() {
+        let mut r = Ring::default();
+        assert!(r.is_empty());
+        assert_eq!(r.iter().count(), 0);
+        r.push(7);
+        assert_eq!(r.iter().collect::<Vec<_>>(), vec![7]);
+        for v in 0..(HISTORY as u32 * 3 + 5) {
+            r.push(v);
+            assert!(r.len() <= HISTORY);
+        }
+        assert_eq!(r.len(), HISTORY);
+        // Oldest first, the newest last, the older ones gone.
+        let all: Vec<u32> = r.iter().collect();
+        let last = HISTORY as u32 * 3 + 4;
+        assert_eq!(all.len(), HISTORY);
+        assert_eq!(*all.last().unwrap(), last);
+        assert_eq!(all[0], last + 1 - HISTORY as u32);
+        assert!(all.windows(2).all(|w| w[1] == w[0] + 1));
+        // The ring is a fixed array: its size does not depend on what it holds.
+        assert_eq!(size_of::<Ring>(), size_of::<[u32; HISTORY]>() + 2 * size_of::<usize>());
+    }
+
+    #[test]
+    fn the_history_adds_only_what_windows_reported() {
+        let mut h = History::default();
+        let live = reading().live;
+        h.add(&live);
+        h.add(&Live { sensors: Sensors::default(), ..live });
+        assert_eq!(h.vram_budget_mb.len(), 2);
+        assert_eq!(h.temperature_dc.iter().collect::<Vec<_>>(), vec![486]);
+        assert_eq!(h.fan_rpm.len(), 1);
+        assert!(h.memory_clock_mhz.is_empty());
+        // A figure past u32 is held at its top, not wrapped.
+        h.add(&Live { ram_free_mb: Some(u64::MAX), ..Live::default() });
+        assert_eq!(h.ram_free_mb.iter().last(), Some(u32::MAX));
+    }
+
+    #[test]
+    fn the_glass_gauges_say_not_reported_and_draw_no_line_for_what_is_missing() {
+        let mut r = reading();
+        for _ in 0..3 {
+            r.history.add(&r.live);
+        }
+        let card = Some(("AMD Radeon RX 9070 XT", 16_304, None));
+        let g = gauges(card, &r);
+        let by = |t: &str| g.iter().find(|x| x.title == t).unwrap().clone();
+        assert_eq!(by("Card memory in use").now.as_deref(), Some("1.4 GB"));
+        assert_eq!(by("Card memory in use").graph, vec![1_404.0; 3]);
+        assert_eq!(by("Card temperature").now.as_deref(), Some("49 °C"));
+        assert_eq!(by("Card temperature").graph, vec![48.6; 3]);
+        assert_eq!(by("Card fan").now.as_deref(), Some("0 RPM"));
+        // Not reported: said so, and no line.
+        assert_eq!(by("Memory clock").now, None);
+        assert!(by("Memory clock").graph.is_empty());
+        assert_eq!(by("PC memory free").detail, "Of 31.7 GB");
+        let bare = gauges(None, &Reading::default());
+        assert!(bare.iter().all(|x| x.now.is_none() && x.graph.is_empty()));
+        assert!(!bare.iter().any(|x| x.title == "Card memory in use"));
+        assert_eq!(NOT_REPORTED, "Not reported");
     }
 
     #[test]
