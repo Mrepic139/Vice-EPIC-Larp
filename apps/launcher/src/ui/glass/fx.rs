@@ -376,13 +376,16 @@ fn radial(mesh: &mut Mesh, rect: Rect, radius: f32, centre: Pos2, rays: usize, s
     }
     let c = inside(rect, radius, centre);
     let rays = rays.clamp(8, 128);
+    let far = stops[s - 1].0;
     let base = mesh.vertices.len() as u32;
     mesh.reserve_vertices(rays * s);
     mesh.reserve_triangles(rays * (s - 1) * 2);
     for k in 0..rays {
         let a = std::f32::consts::TAU * k as f32 / rays as f32;
         let dir = vec2(a.cos(), a.sin());
-        let edge = exit(rect, radius, c, dir);
+        // A ray whose last stop is inside needs no search for the edge: the
+        // shape is convex, so all of it is inside.
+        let edge = if sdf(rect, radius, c + dir * far) <= 0.0 { far } else { exit(rect, radius, c, dir) };
         for &(d, _) in stops {
             let d = d.clamp(0.0, edge);
             mesh.colored_vertex(c + dir * d, sample(stops, d));
