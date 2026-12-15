@@ -361,7 +361,14 @@ jobs:
 
       - name: Run workspace unit tests (includes PSO blob scoping regression)
         if: steps.filter.outputs.code_changed == 'true'
-        run: cargo test --locked --workspace --no-fail-fast
+        run: cargo test --locked --workspace --no-fail-fast --exclude larp-shader
+
+      # larp-shader's GPU tests run shaders on WARP, which has crashed the test
+      # process (0xc0000005) when several make devices at once; one at a time,
+      # every one of them passes (diag-shader-dec15 run 49561596838).
+      - name: Run shader tests one at a time (WARP)
+        if: steps.filter.outputs.code_changed == 'true'
+        run: cargo test --locked -p larp-shader --no-fail-fast -- --test-threads=1
 
       - name: Check diagnostics feature build
         if: steps.filter.outputs.code_changed == 'true'
@@ -369,7 +376,7 @@ jobs:
 
       - name: Run shader tests with diagnostics
         if: steps.filter.outputs.code_changed == 'true'
-        run: cargo test --locked -p larp-shader --features diagnostics
+        run: cargo test --locked -p larp-shader --features diagnostics -- --test-threads=1
 
       # The build's stamp: its commit and that commit's time, which ViceLarp's
       # updater compares to tell a newer package from an older one.
