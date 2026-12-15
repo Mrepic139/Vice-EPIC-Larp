@@ -35,6 +35,7 @@ mod ps5_trigger;
 mod script;
 mod sdl;
 mod stats;
+mod sticks;
 #[cfg(any(windows, test))]
 mod touchpad;
 
@@ -1258,6 +1259,13 @@ impl State {
         }
         if !keys.is_empty() {
             note_input(LastInput::KeyboardMouse);
+        }
+        // The dead zone and curve `controls.ini` sets for the host pads'
+        // sticks; none set, nothing changes.
+        mouse::read_sticks_once();
+        let (left, right) = sticks::current();
+        if !(left.is_raw() && right.is_raw()) {
+            pads = pads.map(|p| p.map(|p| sticks::apply(p, left, right)));
         }
         let any_pad = pads.iter().any(Option::is_some);
         // While the pad in use is gone, no stand-in: the title shows its own

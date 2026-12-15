@@ -1644,6 +1644,10 @@ impl App {
             }
             _ => {}
         }
+        if self.settings.controls != "kbm" {
+            divider(ui);
+            self.sticks_rows(ui);
+        }
         divider(ui);
         let ini = self.paths.root.join("controls.ini");
         let mut edit = false;

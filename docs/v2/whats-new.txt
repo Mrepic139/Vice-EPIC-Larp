@@ -19,6 +19,10 @@
 - Tools, Save backups: a second copy of each backup in a folder you
   choose, best on another drive, so a dead disk does not take both.
   The newest copies are kept, as with the first.
+- Controls, with a controller: a dead zone for each stick (for a worn
+  stick that drifts) and a curve for aiming and for steering (Fine:
+  small moves slower, full tilt as fast as before). Saved into
+  controls.ini with Undo; the game uses them from its next start.
 [Better]
 - F9, Weapons: the aim test range is gone (its teleport, its targets
   and its corner line), as asked. The aim assist and its four sliders

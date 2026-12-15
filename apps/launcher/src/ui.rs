@@ -20,6 +20,7 @@ mod guideui;
 mod holdrow;
 mod hunt;
 mod keysheet;
+mod sticks;
 mod modwatch;
 mod pages;
 mod perfprofile;
@@ -271,6 +272,8 @@ pub struct App {
     this_pc: thispc::ThisPcView,
     /// Glass's key binding editor (`keysheet`).
     keysheet: keysheet::KeySheet,
+    /// Glass's stick dead zone and curve rows (`sticks`).
+    sticks: sticks::SticksEdit,
     /// Autopilot for mods: the mods of each run, and its card (`modwatch`).
     modwatch: modwatch::ModWatchView,
     /// The palette, the shortcut sheet and the other conveniences (`qol`).
@@ -461,6 +464,7 @@ impl App {
             tune: perfprofile::TuneView::default(),
             this_pc: thispc::ThisPcView::default(),
             keysheet: keysheet::KeySheet::default(),
+            sticks: sticks::SticksEdit::default(),
             modwatch: modwatch::ModWatchView::default(),
             qol: qol::Qol::default(),
             problems: problems::ProblemsView::default(),

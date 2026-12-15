@@ -927,6 +927,141 @@ pub fn undo(path: &Path, saved: &Saved) -> Result<(), String> {
     .map_err(|e| format!("controls.ini could not be put back ({e})."))
 }
 
+// ----------------------------------------------------------- sticks ---
+
+/// The sticks' settings larp reads from the file (its `gameinput::sticks`):
+/// each stick's dead zone, a percent of its travel, and its curve.
+pub const STICK_KEYS: [&str; 4] = ["left_stick_dead_zone", "right_stick_dead_zone", "left_stick_curve", "right_stick_curve"];
+
+/// The sticks' settings by [`STICK_KEYS`], each as the file writes it ("" when it is not set).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sticks(pub [String; 4]);
+
+impl Sticks {
+    /// Whether every setting leaves the pad as it is (unset, a dead zone of
+    /// 0, a curve of 1).
+    pub fn straight(&self) -> bool {
+        self.0.iter().enumerate().all(|(i, v)| stick_straight(i, v))
+    }
+}
+
+/// Whether `value` of the setting at `index` leaves the stick as it is.
+fn stick_straight(index: usize, value: &str) -> bool {
+    let v = value.trim().trim_end_matches('%').trim();
+    v.is_empty() || v.parse::<f32>().is_ok_and(|n| n == if index < 2 { 0.0 } else { 1.0 })
+}
+
+/// The sticks' settings in `text`, as the launcher offers them: a dead
+/// zone without its "%", and a setting that leaves its stick as it is "".
+pub fn sticks(text: &str) -> Sticks {
+    let e = entries(text);
+    let mut i = 0;
+    Sticks(STICK_KEYS.map(|k| {
+        let v = e.get(k).map(|v| v.trim().trim_end_matches('%').trim().to_owned()).unwrap_or_default();
+        i += 1;
+        if stick_straight(i - 1, &v) { String::new() } else { v }
+    }))
+}
+
+/// `text` with the sticks as `want` has them: a setting that leaves its
+/// stick as it is goes from the file; every other line stays.
+pub fn write_sticks(text: &str, want: &Sticks) -> String {
+    let mut out = text.to_owned();
+    for (i, key) in STICK_KEYS.iter().enumerate() {
+        out = if stick_straight(i, &want.0[i]) { remove(&out, &[key]) } else { upsert(&out, key, &[], want.0[i].trim()) };
+    }
+    out
+}
+
+/// Saves the sticks into the `controls.ini` at `path` as it is on the disk
+/// now, as [`save`] saves keys: a backup first, then the whole file. None
+/// when nothing changes.
+pub fn save_sticks(path: &Path, want: &Sticks) -> Result<Option<Saved>, String> {
+    let before = read(path)?;
+    let text = before.as_deref().map(decode).unwrap_or_default();
+    let written = write_sticks(&text, want);
+    if written == text {
+        return Ok(None);
+    }
+    let back = sticks(&written);
+    for (i, v) in want.0.iter().enumerate() {
+        let same = if stick_straight(i, v) { stick_straight(i, &back.0[i]) } else { back.0[i] == v.trim() };
+        if !same {
+            return Err(format!("Nothing was saved: the file would not read back as set ({}).", STICK_KEYS[i]));
+        }
+    }
+    if let Some(bytes) = &before {
+        crate::config::write_replacing(&backup_path(path), bytes)
+            .map_err(|e| format!("Nothing was saved: the backup controls.ini.bak could not be written ({e})."))?;
+    }
+    crate::config::write_replacing(path, written.as_bytes())
+        .map_err(|e| format!("controls.ini could not be written ({e}). It is as it was."))?;
+    Ok(Some(Saved { before, written }))
+}
+
+#[cfg(test)]
+mod stick_tests {
+    use super::*;
+
+    const GAME: &str = include_str!("../../../crates/larp-hle/src/modules/gameinput/sticks.rs");
+
+    fn set(values: [&str; 4]) -> Sticks {
+        Sticks(values.map(str::to_owned))
+    }
+
+    #[test]
+    fn the_game_reads_the_names_the_launcher_writes() {
+        assert!(GAME.contains("\"{side}_stick_dead_zone\"") && GAME.contains("\"{side}_stick_curve\""));
+        assert!(GAME.contains("from_entries(entries, \"left\")") && GAME.contains("from_entries(entries, \"right\")"));
+        for key in STICK_KEYS {
+            let side = key.split('_').next().unwrap();
+            assert!(side == "left" || side == "right", "{key}");
+        }
+    }
+
+    #[test]
+    fn sticks_are_read_and_written_in_place_and_straight_ones_taken_out() {
+        let text = "# mine\r\nprofile = custom\r\njump = space\r\nLeft_Stick_Dead_Zone = 12 %\r\nright_stick_curve = 1.0\r\n";
+        let now = sticks(text);
+        assert_eq!(now, set(["12", "", "", ""]), "the % dropped, a curve of 1 read as unset");
+        assert!(!now.straight());
+        let want = set(["10", "5", "", "1.5"]);
+        let out = write_sticks(text, &want);
+        assert_eq!(
+            out,
+            "# mine\r\nprofile = custom\r\njump = space\r\nleft_stick_dead_zone = 10\r\nright_stick_curve = 1.5\r\nright_stick_dead_zone = 5\r\n"
+        );
+        assert_eq!(sticks(&out), want);
+        // A dead zone of 0 and a curve of 1 are the pad as it is: no line.
+        let straight = set(["0", "0%", "1", ""]);
+        assert!(straight.straight());
+        assert_eq!(write_sticks(&out, &straight), "# mine\r\nprofile = custom\r\njump = space\r\n");
+    }
+
+    #[test]
+    fn a_save_keeps_a_backup_and_undoes_and_no_change_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("keybind-sticks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("controls.ini");
+        // No file and nothing set: no file made.
+        assert_eq!(save_sticks(&path, &Sticks::default()), Ok(None));
+        assert!(!path.exists());
+        std::fs::write(&path, "jump = space\n").unwrap();
+        let want = set(["15", "", "", "2"]);
+        let saved = save_sticks(&path, &want).unwrap().unwrap();
+        assert_eq!(saved.before.as_deref(), Some(&b"jump = space\n"[..]));
+        assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), "jump = space\n");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(sticks(&text), want);
+        assert!(text.starts_with("jump = space\n"), "{text}");
+        assert_eq!(save_sticks(&path, &want), Ok(None));
+        undo(&path, &saved).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "jump = space\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

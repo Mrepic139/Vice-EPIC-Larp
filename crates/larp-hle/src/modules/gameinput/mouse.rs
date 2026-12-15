@@ -1236,6 +1236,43 @@ fn first_controls(candidates: &[PathBuf]) -> (Option<(PathBuf, String)>, Vec<Str
     (None, tried)
 }
 
+/// Where `controls.ini` is looked for, in order ([`controls_candidates`]).
+fn controls_search() -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(explicit) = larp_core::config::env_path("LARP_CONTROLS_INI") {
+        candidates.push(explicit);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(root) = exe.parent().and_then(|p| p.parent()) {
+            candidates.push(root.join("controls.ini"));
+            candidates.push(root.join("data").join("7952987A").join("controls.ini"));
+        }
+        if let Some(bin) = exe.parent() {
+            candidates.push(bin.join("controls.ini"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("controls.ini"));
+    }
+    controls_candidates(candidates, &crate::runtime::title().settings_file())
+}
+
+/// The sticks' settings (`super::sticks`) from `controls.ini`, read once
+/// at the first poll. Only that file: a pad-only start never loads the
+/// mouse's settings, and still does not (they set the vehicle's camera and
+/// driving). Once those are loaded, each save of them sets the sticks too.
+pub(super) fn read_sticks_once() {
+    static READ: std::sync::Once = std::sync::Once::new();
+    READ.call_once(|| {
+        if STORE_INIT.load(Ordering::Acquire) {
+            return;
+        }
+        if let (Some((_, text)), _) = first_controls(&controls_search()) {
+            super::sticks::set(&parse_ini_text(&text));
+        }
+    });
+}
+
 fn controls_candidates(mut searched: Vec<PathBuf>, settings: &std::path::Path) -> Vec<PathBuf> {
     if let Some(dir) = settings.parent().filter(|d| !d.as_os_str().is_empty()) {
         searched.push(dir.join("controls.ini"));
@@ -1587,6 +1624,7 @@ fn sync_atomics(s: &LiveStore) {
     crate::vehicle::set_keyboard_driving(s.keyboard_driving);
     MNK_LIVE_ENABLED.store(s.enabled, Ordering::Relaxed);
     SOFT_TRIGGER_SCALE_BITS.store(parse_soft_trigger_scale(&s.entries).to_bits(), Ordering::Relaxed);
+    super::sticks::set(&s.entries);
     CONFIG_REV.fetch_add(1, Ordering::Release);
     STORE_INIT.store(true, Ordering::Release);
 }
@@ -1646,24 +1684,7 @@ fn store() -> &'static Mutex<LiveStore> {
         let mut custom: HashMap<String, String> = HashMap::new();
         let mut raw_text = String::new();
         let mut loaded_path: Option<PathBuf> = None;
-        let mut candidates: Vec<PathBuf> = Vec::new();
-        if let Some(explicit) = larp_core::config::env_path("LARP_CONTROLS_INI") {
-            candidates.push(explicit);
-        }
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(root) = exe.parent().and_then(|p| p.parent()) {
-                candidates.push(root.join("controls.ini"));
-                candidates.push(root.join("data").join("7952987A").join("controls.ini"));
-            }
-            if let Some(bin) = exe.parent() {
-                candidates.push(bin.join("controls.ini"));
-            }
-        }
-        if let Ok(cwd) = std::env::current_dir() {
-            candidates.push(cwd.join("controls.ini"));
-        }
-        let candidates = controls_candidates(candidates, &crate::runtime::title().settings_file());
-        let (found, tried) = first_controls(&candidates);
+        let (found, tried) = first_controls(&controls_search());
         if let Some((path, text)) = found {
             custom = parse_ini_text(&text);
             raw_text = text;
