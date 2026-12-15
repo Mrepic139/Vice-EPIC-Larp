@@ -176,8 +176,21 @@ runs its lights are out and only its sky is drawn.
 | 152 | Dot on Runs (a run not seen yet): pops in | a run ends | 380 ms |
 | 153 | Dock: the picked page's icon pops out of the glass (grows to 1.28, its face rising on its own sides as its shadow falls further) and settles with a small dip | page change (click, Ctrl and a number, arrows) | 500 ms |
 | 154 | Dock: the row the pill goes to flashes, a bloom of Tide spreading under it, settling to the pill's glow (as a choice, row 108) | page change | 450 ms |
+| 155 | Welcome reel: streaks run in from the edges to the middle | start | 0 to 0.62 s |
+| 156 | Welcome reel: a spark in the middle grows and gives way to the mark | start | 0.1 to 0.52 s |
+| 157 | Welcome reel: the mark assembles tipped back in depth, turns flat and lands a little past its size (spring, about 9%) | start | 0.3 to 1.0 s |
+| 158 | Welcome reel: two rings (Neon, then Sodium) go out from the mark as it lands | start | 0.9 to 1.56 s |
+| 159 | Welcome reel: the glow under the mark pulses, then rests at a third | start | 0.86 to 1.6 s |
+| 160 | Welcome reel: the mark slides aside for the name | start | 0.96 to 1.52 s |
+| 161 | Welcome reel: the name's letters rise one after another from behind a line, past their place and back, with a short trail and a cyan and pink split while they move | start | 1.0 to 1.82 s |
+| 162 | Welcome reel: a light crosses the mark and the name | start | 1.6 to 2.1 s |
+| 163 | Welcome reel: the greeting's title, its line, the status chips and the tip rise in, one after another | start | 1.36 to 2.08 s |
+| 164 | Welcome reel: the night over the city thins as the camera comes down onto it and its lights come on | start | 0 to 2.15 s |
+| 165 | Welcome reel: the words go, the night lifts, the scene settles into the Play hero and the mark and the name travel to the sidebar | start | 2.3 to 2.8 s |
+| 166 | Welcome reel with Reduce motion: a still, then one cross-fade to the page | start | 1.7 s held, 0.3 s fade |
+| 167 | Sidebar tip (the reel's tip, kept after it): fades in | the reel ends | 300 ms (none with Reduce motion) |
 
-**Count: 154** distinct animations drawn by Glass.
+**Count: 167** distinct animations drawn by Glass.
 
 Rows 91 to 109 are the light and motion over the controls (`glass/fx.rs`).
 With Reduce motion there is no ripple, sparks, flash, sheen, squash, lift
@@ -193,12 +206,21 @@ plays; the pill, the card and the look switch change at once. Each asks for fram
 it moves: once the pointer rests (or leaves) and they end, the dock draws
 nothing.
 
+The welcome reel (`welcome::Reel`, drawn by `ui/welcome.rs`) is 2.8 s,
+1.4 s with `welcome=short` in `launcher.ini` (`welcome=0` turns it off);
+a click or a key jumps to its end, and a click on its tip goes where the
+tip shows. It asks for frames only while it plays. Each start it says
+one of 67 lines (`welcome::greetings`) and shows one of 68 tips
+(`welcome::tips`): a line is said only when every fact in it is known,
+and neither repeats one of the last starts' (`welcome_recent` in
+`launcher.ini` keeps the last 16 lines and 12 tips).
+
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab
-dots, callouts revealing, What's new sinking as it closes, toasts, the scan line, spinners, the welcome. The Play hero is the
+dots, callouts revealing, What's new sinking as it closes, toasts, the scan line, spinners. The Play hero is the
 living skyline, merged from its own branch: its pull, drift and slow
-life, and the Glass welcome flying onto it, are its own and not counted
-here. Its sky follows the PC's clock (night, sunrise, day, dusk; a phase
+life are its own and not counted here (the welcome reel's camera over
+it is, in rows 164 and 165). Its sky follows the PC's clock (night, sunrise, day, dusk; a phase
 comes in with one frame at its start) and, on some days chosen by the
 date, rain: thin streaks and rings in the puddles and on the bay, which
 move only as its slow life does and are a still frame otherwise.

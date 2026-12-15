@@ -1455,6 +1455,11 @@ impl App {
         // A pick's sparks, kept to the slab.
         fx::sparks(&p.with_clip_rect(slab.intersect(p.clip_rect())), &ctx, burst_id(), d.burst_row);
 
+        // The welcome's tip, kept in the room between the pages and the foot.
+        let room_top = top + rows.last().map_or(0.0, |r| r.1) + SIDEBAR_ROW_H + 16.0;
+        let room_foot = slab.bottom() - 12.0 - if self.card.is_some() { 126.0 } else { 70.0 };
+        self.sidebar_tip(ui, Rect::from_min_max(pos2(row_left, room_top), pos2(row_left + row_w, room_foot)));
+
         // At the foot: the look's switch, and the card over it.
         let foot = slab.bottom() - 12.0;
         let switch_rect = Rect::from_min_max(pos2(row_left, foot - 32.0), pos2(row_left + row_w, foot));

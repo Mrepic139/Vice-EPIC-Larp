@@ -688,7 +688,7 @@ impl App {
     }
 
     /// What a picked entry does.
-    fn palette_run(&mut self, ctx: &egui::Context, target: Target) {
+    pub(super) fn palette_run(&mut self, ctx: &egui::Context, target: Target) {
         match target {
             Target::Page(page) => self.go(page, ctx),
             Target::Row(page, title) => {
