@@ -232,10 +232,42 @@ pub fn shown(ledger: &[Learned]) -> Vec<Shown> {
     rows
 }
 
+/// The settings that move the frame rate most, the most first: worth
+/// learning before the others.
+const WORTH_LEARNING: &[&str] = &["frame_generation", "ray_tracing", "upscaler_scale", "upscaler", "resolution", "even_pacing"];
+
+/// Of the settings worth learning, the names of those nothing is learned
+/// about yet, the most worth it first: what to change (one at a time)
+/// between the next runs.
+pub fn not_learned(ledger: &[Learned]) -> Vec<&'static str> {
+    WORTH_LEARNING
+        .iter()
+        .filter(|key| !ledger.iter().any(|l| l.key == **key))
+        .filter_map(|key| runs::SWITCHES.iter().find(|s| s.key == *key).map(|s| s.label))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::run::FrameReport;
+
+    #[test]
+    fn what_to_learn_next_leaves_out_what_is_learned() {
+        let all = not_learned(&[]);
+        assert_eq!(all.len(), WORTH_LEARNING.len(), "every one is a switch kept with runs");
+        assert_eq!(all[0], "Frame generation");
+        let learned = Learned::parse_line("ray_tracing|off|on|2|-0.4|-0.2|7").unwrap();
+        let rest = not_learned(std::slice::from_ref(&learned));
+        assert!(!rest.contains(&"Ray tracing"), "{rest:?}");
+        assert_eq!(rest.len(), all.len() - 1);
+        let every: Vec<Learned> = WORTH_LEARNING
+            .iter()
+            .filter_map(|k| Learned::parse_line(&format!("{k}|a|b|1|0.1|0.1|7")))
+            .collect();
+        assert_eq!(every.len(), WORTH_LEARNING.len());
+        assert!(not_learned(&every).is_empty());
+    }
 
     fn run(fps: f64, low: f64, secs: u64, switches: &[(&str, &str)]) -> Run {
         // Every switch, as a kept run has them.

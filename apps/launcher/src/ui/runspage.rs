@@ -533,6 +533,7 @@ impl App {
     /// pairs of runs that differ in it alone (`crate::costs`).
     fn costs_card(&mut self, ui: &mut egui::Ui) {
         let rows = crate::costs::shown(&self.settings.costs);
+        let next = crate::costs::not_learned(&self.settings.costs);
         card_with(
             ui,
             Icon::Bars,
@@ -543,7 +544,7 @@ impl App {
                      and not held at the frame-rate cap. Kept after the runs themselves drop off.",
                 );
             },
-            |ui| glassview::cost_rows(ui, &rows),
+            |ui| glassview::cost_rows(ui, &rows, &next),
         );
     }
 

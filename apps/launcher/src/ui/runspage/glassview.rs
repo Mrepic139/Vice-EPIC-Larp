@@ -484,7 +484,7 @@ mod tests {
 
 /// What each setting costs: a row each, largest change first, the faster
 /// value's gain as its chip; an empty state until a pair of runs teaches one.
-pub(super) fn cost_rows(ui: &mut egui::Ui, rows: &[crate::costs::Shown]) {
+pub(super) fn cost_rows(ui: &mut egui::Ui, rows: &[crate::costs::Shown], next: &[&str]) {
     if rows.is_empty() {
         rows::empty_state(
             ui,
@@ -494,6 +494,7 @@ pub(super) fn cost_rows(ui: &mut egui::Ui, rows: &[crate::costs::Shown]) {
              and gets surer as more runs come in.",
             None,
         );
+        learn_next(ui, next);
         return;
     }
     let pct = |share: f64| format!("{:+.0} %", share * 100.0);
@@ -524,4 +525,20 @@ pub(super) fn cost_rows(ui: &mut egui::Ui, rows: &[crate::costs::Shown]) {
             rows::icon_chip(ui, None, &chip, tone);
         });
     }
+    learn_next(ui, next);
+}
+
+/// What to change between the next runs: the settings that move the frame
+/// rate most and are not learned yet.
+fn learn_next(ui: &mut egui::Ui, next: &[&str]) {
+    let names = match next {
+        [] => return,
+        [one] => (*one).to_owned(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    };
+    gw::divider(ui);
+    let detail = format!(
+        "Not learned yet: {names}. Change one of them, and nothing else, before your next run of a few minutes."
+    );
+    rows::list_row(ui, ("cost", "next"), Icon::Bars, tint(Tone::Plain), "Learn next", &detail, false, |_| {});
 }
