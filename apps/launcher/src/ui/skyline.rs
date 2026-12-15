@@ -621,6 +621,7 @@ impl Geometry {
         }
     }
 
+    #[cfg(test)]
     fn vertices(&self) -> usize {
         self.layers.iter().map(|l| l.base.vertices.len()).sum()
     }

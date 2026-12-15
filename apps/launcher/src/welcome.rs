@@ -443,7 +443,9 @@ impl Cinema {
         if self.reduced { STILL_FOR + CROSS_FADE } else { SETTLE.1 }
     }
 
-    /// The end, as a skip jumps to it: the scene is the hero.
+    /// The end, as a skip jumps to it: the scene is the hero (so the
+    /// window draws nothing more of the welcome once skipped).
+    #[cfg(test)]
     pub fn end(&self) -> Shot {
         let mut end = self.at(self.total());
         // Skipped, nothing fades: the hero is simply there.
