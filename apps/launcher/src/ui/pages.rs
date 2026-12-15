@@ -2902,6 +2902,22 @@ fn ran_line(ran: Option<&str>, generation: Option<&str>, fsr_pick: &str, upscale
     })
 }
 
+/// What a mod's row says in Glass: whether it loads with the game, and the
+/// folder it loads from (`mods\`, `bin\mods\`, or the full one outside
+/// the Larp folder).
+pub(super) fn mod_row_words(m: &modman::ModEntry, root: &std::path::Path) -> String {
+    let dir = m.path.parent().unwrap_or(root);
+    let place = match dir.strip_prefix(root) {
+        Ok(rel) if !rel.as_os_str().is_empty() => format!("{}\\", rel.display()).replace('/', "\\"),
+        _ => dir.display().to_string(),
+    };
+    if m.enabled {
+        format!("Loads with the game, from {place}")
+    } else {
+        format!("Off: left in {place} as {}, not loaded", m.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{RanLine, ran_line};
@@ -2945,21 +2961,5 @@ mod tests {
         assert!(matches!(ran_line(None, Some("RDNA 2"), "", "fsr"), Some(RanLine::Note(t)) if t.contains("INT8")));
         assert_eq!(ran_line(None, Some("RDNA 4"), "", "dlss"), None);
         assert_eq!(ran_line(None, None, "", "fsr"), None);
-    }
-}
-
-/// What a mod's row says in Glass: whether it loads with the game, and the
-/// folder it loads from (`mods\`, `bin\mods\`, or the full one outside
-/// the Larp folder).
-pub(super) fn mod_row_words(m: &modman::ModEntry, root: &std::path::Path) -> String {
-    let dir = m.path.parent().unwrap_or(root);
-    let place = match dir.strip_prefix(root) {
-        Ok(rel) if !rel.as_os_str().is_empty() => format!("{}\\", rel.display()).replace('/', "\\"),
-        _ => dir.display().to_string(),
-    };
-    if m.enabled {
-        format!("Loads with the game, from {place}")
-    } else {
-        format!("Off: left in {place} as {}, not loaded", m.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
     }
 }
