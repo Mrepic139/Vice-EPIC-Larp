@@ -534,6 +534,9 @@ pub fn on_orderly_shutdown(hook: Box<dyn FnOnce() + Send>) {
 /// registration order. `end` calls this before `TerminateProcess`; it is
 /// separate so tests can exercise the cleanup without ending the process.
 pub fn run_orderly_shutdown_hooks() {
+    // Saves the title submitted are on disk first, on every call (not only
+    // the first): a later path to the end may follow a later save.
+    super::xgamesave::write_pending();
     if ORDERLY_SHUTDOWN_RAN.swap(true, Ordering::SeqCst) {
         return;
     }

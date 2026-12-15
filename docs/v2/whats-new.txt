@@ -54,6 +54,11 @@
 - Two rare GPU crashes: a copy read after its source was let go, and a
   missing buffer for the ray-tracing index count (LarpCity).
 - Upload slots of recording threads that end are given back.
+[Faster]
+- Saving no longer stops the game while the save is written: the game
+  hands it over and goes on, and it is written in the background, in
+  order. When the game quits, it waits for the save first, so the
+  last save is kept.
 
 == 2026-12-15.3 | A living window, Leonida Menu, mod signs
 [New]
