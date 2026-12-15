@@ -1817,11 +1817,6 @@ pub fn play_button(ui: &mut Ui, grads: &Gradients, state: PlayState, animate: bo
     )
 }
 
-/// The Stop button while the game runs: the Play button in its Running
-/// state, so one turns into the other.
-pub fn stop_button(ui: &mut Ui) -> Response {
-    launch_button(ui, Launch::Running)
-}
 
 #[cfg(test)]
 mod tests {

@@ -147,12 +147,6 @@ pub fn beat(second: u64, reduced: bool) -> f32 {
     if reduced || second.is_multiple_of(2) { 1.0 } else { 0.45 }
 }
 
-/// A figure `t` of the way through its count from zero: the number shown
-/// at that moment, eased out like every count (`tween_figure`).
-pub fn count_up(value: f64, t: f32) -> f64 {
-    value * f64::from(ease_out(t))
-}
-
 /// From `a` to `b` by `t`.
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -338,7 +332,7 @@ mod tests {
     fn the_spring_is_quick_and_settles_with_barely_a_wobble() {
         assert!(spring(0.25) > 0.6, "{}", spring(0.25));
         let peak = (0..=400).map(|i| spring(i as f32 / 400.0)).fold(0.0, f32::max);
-        assert!(peak >= 1.0 && peak < 1.01, "{peak}");
+        assert!((1.0..1.01).contains(&peak), "{peak}");
         assert_eq!(spring(1.0), 1.0);
         assert!((arrive_scale(0.0) - ARRIVE_SCALE).abs() < 1e-6);
         assert_eq!(arrive_scale(1.0), 1.0);
@@ -354,18 +348,20 @@ mod tests {
 
     #[test]
     fn a_count_up_is_eased_from_zero_and_lands_on_its_value() {
-        assert_eq!(count_up(104.2, 0.0), 0.0);
-        assert!((count_up(104.2, 1.0) - 104.2).abs() < 1e-9);
-        // Eased out: most of the way there by half the time.
-        assert!((count_up(100.0, 0.5) - 87.5).abs() < 1e-4);
+        // A figure's count (`ui::anim::figure`) is `tween_figure` along
+        // `ease_out` over SLOW: from zero, most of the way by half the
+        // time, never past its value, and exactly it at the end.
+        let at = |t: f32| tween_figure("", "104.2 fps", ease_out(t));
+        assert_eq!(at(0.0), "0.0 fps");
+        assert_eq!(at(0.5), "91.2 fps");
+        assert_eq!(at(1.0), "104.2 fps");
         let mut last = 0.0;
         for i in 0..=20 {
-            let v = count_up(71.3, i as f32 / 20.0);
-            assert!(v >= last && v <= 71.3 + 1e-9, "{i}: {v}");
+            let shown = at(i as f32 / 20.0);
+            let v: f64 = shown.trim_end_matches(" fps").parse().unwrap();
+            assert!(v >= last && v <= 104.2, "{i}: {v}");
             last = v;
         }
-        // The figure as written follows the same curve.
-        assert_eq!(tween_figure("", "100 fps", ease_out(0.5)), "88 fps");
     }
 
     #[test]

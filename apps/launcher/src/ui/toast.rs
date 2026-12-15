@@ -161,7 +161,7 @@ impl App {
             // where it belongs; the ones above move up to make room).
             let foot = widgets::glide(ctx, Id::unique(("toast", toast.number)), y, anim::secs(ctx, motion::MOVE));
             let rect = Rect::from_min_size(pos2(x, foot - size.y + (1.0 - ph.enter) * IN_Y), size);
-            let grow = motion::lerp(motion::ARRIVE_SCALE, 1.0, ph.enter);
+            let grow = motion::arrive_scale(motion::progress(age, enter_secs));
             let at = rect.center().to_vec2();
             ctx.set_transform_layer(
                 layer,
