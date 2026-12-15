@@ -309,11 +309,19 @@ fn wave32_and_wave64_dxil_parity() {
         ("ps_w32_lane", 1490, "cf05ef3807229852d1c12e720467ebf4c373add6c2691b7430f4629733faf84d"),
         ("ps_w64_lane", 1498, "b150d01cc63218a0db163038fd252741129f49c991ec751ff7f482e2f9f6064b"),
     ];
+    // The rows above are with `LARP_JOIN_EDGES` off, as upstream has it. This build turns
+    // it on by default off Wine (`emit::WINDOWS_AMD_DEFAULTS`): the early-out fixture's
+    // empty edge block is then left out (`bitcode::Module::skip_empty_edges`; one block
+    // and its `br` fewer, its branch goes to the join), and it has this row instead.
+    const JOINED: (&str, usize, &str) =
+        ("cs_w64_early_out_h32", 2840, "18456e30282340885d936e37180801819d104a09ac3ae5dc9891671c4281c863");
     let mut failures = Vec::new();
     for ((name, host_wave, native, osg1), &(exp_name, exp_len, exp_hash)) in
         fixtures().into_iter().zip(EXPECTED)
     {
         assert_eq!(name, exp_name);
+        let (exp_len, exp_hash) =
+            if emit::join_edges() && name == JOINED.0 { (JOINED.1, JOINED.2) } else { (exp_len, exp_hash) };
         emit::set_host_max_wave(host_wave);
         let shader = translate_fixture(&native, &osg1);
         let hash = blake3::hash(&shader.dxil);
