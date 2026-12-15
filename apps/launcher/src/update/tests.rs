@@ -1180,3 +1180,11 @@ fn real_builds_update_in_place_and_keep_everything_of_the_players() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn settings_backups_are_the_players_and_a_package_may_not_write_them() {
+    assert!(players("settings-backups/20261215-094100/launcher.ini"));
+    assert!(players("Settings-Backups/20261215-094100/bin/larp.ini"));
+    assert!(players("settings-backups/notes.txt"));
+    assert!(!players("bin/larp.exe"));
+}

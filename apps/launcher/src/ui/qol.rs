@@ -14,6 +14,8 @@ pub struct Qol {
     pub maximized: Option<bool>,
     /// The preview's one drop (`LARPCITY_PREVIEW_DROP`) is made.
     pub preview_dropped: bool,
+    /// The settings backups as last read (None: read at the next look).
+    pub backups: Option<Vec<crate::setbackup::Kept>>,
 }
 
 use eframe::egui::{self, vec2};
@@ -286,5 +288,111 @@ mod drop_tests {
         let why = crate::update::candidate(&text).map(|_| ()).unwrap_err().to_string();
         assert!(why.contains("Nothing was changed"), "{why}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+impl App {
+    /// "Back up my settings": launcher.ini written first, so the copy is
+    /// what the window shows.
+    pub(super) fn back_up_settings(&mut self, ctx: &egui::Context) {
+        self.save_now();
+        self.qol.backups = None;
+        match crate::setbackup::back_up(&self.paths.root, &crate::run::now_stamp()) {
+            Ok(k) => self.toast(
+                ctx,
+                Icon::Disk,
+                super::theme::GOOD,
+                format!("Settings backed up: {} files in {}\\{}", k.files, crate::setbackup::DIR, k.name),
+            ),
+            Err(e) => self.toast(ctx, Icon::Warn, super::theme::WARN, format!("The settings could not be backed up: {e}")),
+        }
+    }
+
+    /// Puts a settings backup back (the settings now are backed up first),
+    /// and reads launcher.ini again; the play time and the runs stay as
+    /// they are now.
+    fn restore_settings(&mut self, ctx: &egui::Context, kept: &crate::setbackup::Kept) {
+        if self.game.phase().busy() {
+            self.toast(ctx, Icon::Info, super::theme::WEAK, "Close the game first: it reads these files while it runs.");
+            return;
+        }
+        self.save_now();
+        self.qol.backups = None;
+        match crate::setbackup::restore(&self.paths.root, &kept.name, &crate::run::now_stamp()) {
+            Ok(done) => {
+                if let crate::config::IniRead::Text(text) = crate::config::read_ini(&self.paths.settings_file()) {
+                    let mut back = crate::config::Settings::parse(&text);
+                    let now = &self.settings;
+                    back.play_seconds = now.play_seconds;
+                    back.sessions = now.sessions;
+                    back.last_played = now.last_played;
+                    back.last_report = now.last_report.clone();
+                    back.runs = now.runs.clone();
+                    back.window = now.window.clone();
+                    self.settings = back;
+                }
+                self.toast(
+                    ctx,
+                    Icon::Check,
+                    super::theme::GOOD,
+                    format!(
+                        "{} put back from {}. The ones before are backed up as {}. Start ViceLarp again so every part reads them.",
+                        if done.files == 1 { "1 settings file".to_owned() } else { format!("{} settings files", done.files) },
+                        kept.when(),
+                        done.before.name
+                    ),
+                );
+            }
+            Err(e) => self.toast(ctx, Icon::Warn, super::theme::WARN, format!("Nothing was put back: {e}")),
+        }
+    }
+
+    /// Glass's Tools page: "Back up my settings" and the last backups, each
+    /// with Restore. Saves have their own backups above.
+    pub(super) fn settings_backups_card(&mut self, ui: &mut egui::Ui) {
+        if !glass::on() {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        let kept = self.qol.backups.get_or_insert_with(|| crate::setbackup::list(&self.paths.root)).clone();
+        let mut back_up = false;
+        let mut put_back = None;
+        let busy = self.game.phase().busy();
+        super::widgets::card(ui, Icon::Disk, "Settings backups", |ui| {
+            super::widgets::setting(
+                ui,
+                "Back up my settings",
+                "Every .ini of ViceLarp: the launcher's, larp's, F10's, the controls and each mod's own, into settings-backups\\. Saves are not part of it.",
+                |ui| {
+                    back_up = super::widgets::button(ui, None, "Back up now", false, true).clicked();
+                },
+            );
+            for k in kept.iter().take(crate::setbackup::LISTED) {
+                super::widgets::divider(ui);
+                let files = if k.files == 1 { "1 file".to_owned() } else { format!("{} files", k.files) };
+                super::widgets::setting(ui, &k.when(), &format!("{files} · restoring backs up the settings now first"), |ui| {
+                    if super::widgets::button(ui, None, "Restore", false, !busy)
+                        .on_hover_text(format!("{}\\{}", crate::setbackup::DIR, k.name))
+                        .clicked()
+                    {
+                        put_back = Some(k.clone());
+                    }
+                });
+            }
+            if kept.is_empty() {
+                super::widgets::divider(ui);
+                ui.label(
+                    egui::RichText::new("No settings backup yet.")
+                        .font(glass::tokens::body(glass::tokens::FOOTNOTE))
+                        .color(glass::tokens::TEXT_2),
+                );
+            }
+        });
+        if back_up {
+            self.back_up_settings(&ctx);
+        }
+        if let Some(k) = put_back {
+            self.restore_settings(&ctx, &k);
+        }
     }
 }

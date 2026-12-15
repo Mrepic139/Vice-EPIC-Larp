@@ -62,6 +62,7 @@ mod savefind;
 mod timeline;
 mod trial;
 mod saves;
+mod setbackup;
 mod share;
 mod skyline_scene;
 mod telemetry;

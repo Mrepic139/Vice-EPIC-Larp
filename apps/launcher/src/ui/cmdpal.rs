@@ -40,12 +40,13 @@ pub enum Act {
     OpenGame,
     OpenViceLarp,
     BackUpSaves,
+    BackUpSettings,
     SwitchLook,
     Shortcuts,
 }
 
 /// The actions, with what they are called and the key that also does it.
-pub const ACTIONS: [(Act, &str, &str, &str); 9] = [
+pub const ACTIONS: [(Act, &str, &str, &str); 10] = [
     (Act::Play, "Play", "Start the game", "F5"),
     (Act::SafeMode, "Start in safe mode", "Every mod off and plain graphics, this start only", ""),
     (Act::CheckUpdates, "Check GitHub for updates", "Reads the newest build (Tools page)", ""),
@@ -53,6 +54,7 @@ pub const ACTIONS: [(Act, &str, &str, &str); 9] = [
     (Act::OpenGame, "Open game folder", "The game's folder in Windows Explorer", ""),
     (Act::OpenViceLarp, "Open ViceLarp folder", "The folder ViceLarp.exe is in", ""),
     (Act::BackUpSaves, "Back up saves now", "Copies the game's saves into save-backups\\", ""),
+    (Act::BackUpSettings, "Back up my settings", "Every .ini of ViceLarp into settings-backups\\", ""),
     (Act::SwitchLook, "Switch look", "Glass or Classic", ""),
     (Act::Shortcuts, "Keyboard shortcuts", "Every key the launcher answers", "F1"),
 ];
@@ -98,7 +100,7 @@ fn page_of_fn(name: &str) -> Option<Page> {
         "graphics_page" | "amd_fsr_card" | "hold_row" | "profile_bar" | "potato_card" => Page::Graphics,
         "controls_page" | "glass_play_with" => Page::Controls,
         "tools_page" | "updates_card" | "glass_updates_card" | "github_row" | "autopilot_card" | "look_row"
-        | "discord_card" => Page::Tools,
+        | "discord_card" | "settings_backups_card" => Page::Tools,
         "play_page" | "prep_card" | "mods_card" | "phone_map_card" => Page::Play,
         "look_extras" => Page::About,
         "language_page" | "language_choice" | "game_text_card" | "text_options" => Page::Language,
@@ -711,6 +713,7 @@ impl App {
             },
             Act::OpenViceLarp => crate::run::open(&self.paths.root),
             Act::BackUpSaves => self.back_up_saves_now(ctx),
+            Act::BackUpSettings => self.back_up_settings(ctx),
             Act::SwitchLook => {
                 self.settings.look = match self.settings.look {
                     crate::config::Look::Glass => crate::config::Look::Classic,
@@ -799,7 +802,7 @@ fn palette_line(ui: &mut egui::Ui, e: &Entry, picked: bool, g: bool) -> egui::Re
         Target::Row(..) => Icon::Tools,
         Target::Act(Act::Play | Act::SafeMode) => Icon::Play,
         Target::Act(Act::OpenLogs | Act::OpenGame | Act::OpenViceLarp) => Icon::Folder,
-        Target::Act(Act::BackUpSaves) => Icon::Disk,
+        Target::Act(Act::BackUpSaves | Act::BackUpSettings) => Icon::Disk,
         Target::Act(Act::CheckUpdates) => Icon::Spark,
         Target::Act(Act::Shortcuts) => Icon::Keyboard,
         Target::Act(_) => Icon::Bolt,

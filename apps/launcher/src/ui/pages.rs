@@ -1928,6 +1928,7 @@ impl App {
             divider(ui);
             self.find_saves_row(ui);
         });
+        self.settings_backups_card(ui);
 
         let nvidia = self.card.as_ref().is_some_and(|c| c.vendor == gpu::NVIDIA);
         card(ui, Icon::Shield, "Fixes (need Administrator)", |ui| {
