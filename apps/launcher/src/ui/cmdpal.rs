@@ -44,10 +44,11 @@ pub enum Act {
     SwitchLook,
     Shortcuts,
     AllUpdates,
+    CopySetup,
 }
 
 /// The actions, with what they are called and the key that also does it.
-pub const ACTIONS: [(Act, &str, &str, &str); 11] = [
+pub const ACTIONS: [(Act, &str, &str, &str); 12] = [
     (Act::Play, "Play", "Start the game", "F5"),
     (Act::SafeMode, "Start in safe mode", "Every mod off and plain graphics, this start only", ""),
     (Act::CheckUpdates, "Check GitHub for updates", "Reads the newest build (Tools page)", ""),
@@ -59,6 +60,7 @@ pub const ACTIONS: [(Act, &str, &str, &str); 11] = [
     (Act::SwitchLook, "Switch look", "Glass or Classic", ""),
     (Act::Shortcuts, "Keyboard shortcuts", "Every key the launcher answers", "F1"),
     (Act::AllUpdates, "All updates", "What changed in each ViceLarp build, newest first", ""),
+    (Act::CopySetup, "Copy my setup", "Build, card and settings as text, for a post or a report", ""),
 ];
 
 /// One entry: its name, a line under it, and what it does.
@@ -724,6 +726,7 @@ impl App {
             }
             Act::Shortcuts => self.qol.pal.shortcuts = true,
             Act::AllUpdates => self.show_all_updates(ctx),
+            Act::CopySetup => self.copy_setup(ctx),
         }
         ctx.request_repaint();
     }
@@ -806,6 +809,7 @@ fn palette_line(ui: &mut egui::Ui, e: &Entry, picked: bool, g: bool) -> egui::Re
         Target::Act(Act::Play | Act::SafeMode) => Icon::Play,
         Target::Act(Act::OpenLogs | Act::OpenGame | Act::OpenViceLarp) => Icon::Folder,
         Target::Act(Act::BackUpSaves | Act::BackUpSettings) => Icon::Disk,
+        Target::Act(Act::CopySetup) => Icon::Log,
         Target::Act(Act::CheckUpdates | Act::AllUpdates) => Icon::Spark,
         Target::Act(Act::Shortcuts) => Icon::Keyboard,
         Target::Act(_) => Icon::Bolt,

@@ -1795,6 +1795,7 @@ impl App {
                         out + "\nReview the zip for personal information before you share it."
                     });
                 }
+                self.copy_setup_button(ui);
                 start_safe = button(ui, Some(Icon::Shield), "Start in safe mode", false, can_play)
                     .on_hover_text(
                         "Start once with every mod off and plain graphics (no frame generation, no upscaler, 60 fps, no HDR). Nothing is saved: the next Play is a normal one.",

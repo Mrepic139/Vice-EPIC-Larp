@@ -149,7 +149,7 @@ impl UpdatesView {
 }
 
 /// The running build in a line: its version, commit and day.
-fn this_build(running: Option<&Stamp>) -> String {
+pub(super) fn this_build(running: Option<&Stamp>) -> String {
     match running {
         Some(s) => format!(
             "{}  ·  {}  ·  {}",

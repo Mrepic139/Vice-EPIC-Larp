@@ -675,3 +675,144 @@ mod close_tests {
         );
     }
 }
+
+/// The player's setup, as "Copy my setup" puts it in words: no folder, no
+/// file path, no user name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Setup {
+    pub build: String,
+    pub card: Option<String>,
+    pub driver: Option<String>,
+    pub display_hz: Option<u32>,
+    pub profile: String,
+    pub console: String,
+    pub controls: String,
+    pub upscaler: String,
+    pub frame_gen: String,
+    pub cap: String,
+    pub mods_on: Vec<String>,
+}
+
+/// [`Setup`] as plain text, a line each, for a forum post or a report.
+pub fn setup_text(s: &Setup) -> String {
+    let mut out = vec!["ViceLarp setup".to_owned(), format!("Build: {}", s.build.replace("  ", " "))];
+    out.push(format!("Card: {}", s.card.as_deref().unwrap_or("not found")));
+    if let Some(d) = &s.driver {
+        out.push(format!("Driver: {d}"));
+    }
+    if let Some(hz) = s.display_hz {
+        out.push(format!("Display: {hz} Hz"));
+    }
+    out.push(format!("Performance profile: {}", s.profile));
+    out.push(format!("Console: {}", s.console));
+    out.push(format!("Controls: {}", s.controls));
+    out.push(format!("Upscaler: {}", s.upscaler));
+    out.push(format!("Frame generation: {}", s.frame_gen));
+    out.push(format!("Frame rate: {}", s.cap));
+    // A mod's file name only (never where it is), in case one is a path.
+    let names: Vec<&str> = s
+        .mods_on
+        .iter()
+        .map(|m| m.rsplit(['\\', '/']).next().unwrap_or(m).trim())
+        .filter(|m| !m.is_empty())
+        .collect();
+    out.push(match names.len() {
+        0 => "Mods on: none".to_owned(),
+        n => format!("Mods on: {n} ({})", names.join(", ")),
+    });
+    out.join("\n") + "\n"
+}
+
+impl App {
+    /// The setup as it is now.
+    pub(super) fn setup_now(&mut self) -> Setup {
+        let profile = crate::perfprofile::Profile::parse(&self.settings.perf_profile).map_or("Custom", |p| p.name());
+        let upscaler = match self.settings.upscaler.as_str() {
+            "" => "From F10".to_owned(),
+            u => crate::config::label(crate::config::UPSCALERS, u),
+        };
+        Setup {
+            build: super::updates::this_build(crate::update::running().as_ref()),
+            card: self.card.as_ref().map(crate::gpu::Card::summary),
+            driver: self.card.as_ref().and_then(crate::gpu::Card::driver_text),
+            display_hz: self.refresh_hz,
+            profile: profile.to_owned(),
+            console: super::short_console(&self.settings.console).to_owned(),
+            controls: super::short_controls(&self.settings.controls).to_owned(),
+            upscaler,
+            frame_gen: self.fg_spec(),
+            cap: super::frame_rate_words(&self.settings.frame_rate),
+            mods_on: self.mods.iter().filter(|m| m.enabled).map(|m| m.display.clone()).collect(),
+        }
+    }
+
+    /// "Copy my setup": the setup as text on the clipboard, and a toast.
+    pub(super) fn copy_setup(&mut self, ctx: &egui::Context) {
+        let text = setup_text(&self.setup_now());
+        ctx.copy_text(text);
+        self.toast(ctx, Icon::Check, super::theme::GOOD, "Your setup is copied: paste it in a post or a report");
+    }
+
+    /// Glass's "Copy my setup" button, in the Tools page's Check row.
+    pub(super) fn copy_setup_button(&mut self, ui: &mut egui::Ui) {
+        if !glass::on() {
+            return;
+        }
+        if super::widgets::button(ui, Some(Icon::Log), "Copy my setup", false, true)
+            .on_hover_text("Build, card, driver and the settings a run starts with, as text; no folders or names")
+            .clicked()
+        {
+            self.copy_setup(ui.ctx());
+        }
+    }
+}
+
+#[cfg(test)]
+mod setup_tests {
+    use super::*;
+
+    fn sample() -> Setup {
+        Setup {
+            build: "0.1.0  ·  local build".into(),
+            card: Some("AMD Radeon RX 9070 XT (AMD, RDNA 4), 16.0 GB of its own memory".into()),
+            driver: Some("32.0.21001.9024".into()),
+            display_hz: Some(165),
+            profile: "High FPS".into(),
+            console: "Console by card".into(),
+            controls: "Xbox controller".into(),
+            upscaler: "AMD FSR".into(),
+            frame_gen: "2x · FSR".into(),
+            cap: "144 fps cap".into(),
+            mods_on: vec!["trainer.asi".into(), "C:\\Users\\someone\\mods\\menu.dll".into()],
+        }
+    }
+
+    #[test]
+    fn the_setup_reads_as_one_line_a_setting() {
+        let text = setup_text(&sample());
+        for line in [
+            "ViceLarp setup",
+            "Build: 0.1.0 · local build",
+            "Card: AMD Radeon RX 9070 XT (AMD, RDNA 4), 16.0 GB of its own memory",
+            "Driver: 32.0.21001.9024",
+            "Display: 165 Hz",
+            "Performance profile: High FPS",
+            "Upscaler: AMD FSR",
+            "Frame generation: 2x · FSR",
+            "Frame rate: 144 fps cap",
+            "Mods on: 2 (trainer.asi, menu.dll)",
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line:?} in\n{text}");
+        }
+    }
+
+    #[test]
+    fn the_setup_carries_no_folder_or_user_name() {
+        let text = setup_text(&sample());
+        assert!(!text.contains('\\') && !text.contains("Users") && !text.contains("someone"), "{text}");
+        // What is not known is left out, or said so.
+        let bare = setup_text(&Setup { card: None, driver: None, display_hz: None, ..sample() });
+        assert!(bare.contains("Card: not found") && !bare.contains("Driver:") && !bare.contains("Display:"));
+        assert!(setup_text(&Setup { mods_on: vec![], ..sample() }).contains("Mods on: none"));
+    }
+}
