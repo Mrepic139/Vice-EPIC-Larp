@@ -521,7 +521,9 @@ impl App {
         self.test_notice(ui);
         self.autopilot_notice(ui);
         self.away_notice(ui);
-        self.hero(ui);
+        if !self.skyline_preview(ui) {
+            self.hero(ui);
+        }
         self.firstrun_card(ui);
         self.live_strip(ui);
         self.last_run_strip(ui);

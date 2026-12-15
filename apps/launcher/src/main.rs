@@ -62,6 +62,7 @@ mod timeline;
 mod trial;
 mod saves;
 mod share;
+mod skyline_scene;
 mod telemetry;
 #[cfg(any(windows, feature = "preview"))]
 mod single;

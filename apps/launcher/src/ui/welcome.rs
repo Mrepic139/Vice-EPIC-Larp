@@ -42,6 +42,8 @@ pub struct WelcomeView {
     lines: Option<Vec<Line>>,
     /// The mark's place in the bar, as the bar last drew it.
     pub(super) slot: Option<Rect>,
+    /// The Play page's skyline: the welcome opens on it and settles into it.
+    pub(super) skyline: super::skyline::SkylineState,
 }
 
 impl Default for WelcomeView {
@@ -60,6 +62,7 @@ impl Default for WelcomeView {
             greeting: None,
             lines: None,
             slot: None,
+            skyline: super::skyline::SkylineState::default(),
         }
     }
 }

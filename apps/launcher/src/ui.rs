@@ -26,6 +26,7 @@ mod prepcard;
 mod runspage;
 mod savebanner;
 mod sharecard;
+mod skyline;
 mod testcard;
 mod freezes;
 mod tabdots;
