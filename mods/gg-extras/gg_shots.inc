@@ -261,8 +261,17 @@ std::wstring ourIni() {
     const std::wstring d = dataDir();
     return d.empty() ? d : d + L"gg-extras.ini";
 }
-const char* const kIniHeader =
-    "# GG Extras (LarpCity V2): the benchmark's start, the free camera's type and the aim test range. Safe to delete.\n";
+const char* const kIniHeader = "# GG Extras (LarpCity V2): the benchmark's start and the free camera's type. Safe to delete.\n";
+
+// 1.5.0 took the aim test range out: the spot its "Set test range here" kept (aim_range=) goes from the file. The file
+// is written only when it has that line.
+void dropOldRangeSpot() {
+    Ini ini = readIni(ourIni());
+    const size_t had = ini.kv.size();
+    ini.kv.erase(std::remove_if(ini.kv.begin(), ini.kv.end(), [](const auto& p) { return p.first == "aim_range"; }), ini.kv.end());
+    if (ini.kv.size() != had && writeIni(ourIni(), ini, kIniHeader))
+        logf(KEROSENE_LOG_INFO, "gg-extras.ini: the old aim test range spot taken out");
+}
 
 struct Start {
     bool have = false;

@@ -1,6 +1,6 @@
 // Loads GG-Extras.asi with a fake Kerosene, a fake ViceHook (fakehook.cpp) and a fake GG Engine table, and drives the
-// aim assist, its tuning sliders, the aim test range and the Realism page through a small made-up world: `test/run.sh`
-// and `build.bat test` run it. Kerosene's jobs (the teleports) wait in a queue until the test runs them.
+// aim assist, its tuning sliders and the Realism page through a small made-up world: `test/run.sh`
+// and `build.bat test` run it. Kerosene's jobs wait in a queue and are never run.
 //   host.exe <work folder> <GG-Extras.asi> [v3]      v3: a larp without look_assist (GG Engine version 3)
 #include <windows.h>
 
@@ -38,12 +38,11 @@ enum : uint64_t {
     IS_ENTITY_IN_AIR = 0xB68DFF497791C813ull, IS_PED_SWIMMING = 0xED6A4B3D621CD89Cull, GET_ENTITY_HEALTH = 0x158C3F087DC97878ull,
     GET_VEHICLE_ENGINE_HEALTH = 0xBC4DDF7E6F240053ull, GET_VEHICLE_BODY_HEALTH = 0x81CC3E91BDEEC47Aull,
     SET_VEHICLE_STEER_BIAS = 0x1611B03C7B2551EEull, SET_PLAYER_HEALTH_RECHARGE_MULTIPLIER = 0x14308F2177663DBBull,
-    // the teleport and the aim test range
+    // the teleport, the quick resume and god mode
     SET_ENTITY_COORDS = 0xF9F5FD94F97BC258ull, GET_ENTITY_HEADING = 0x91D0AAF83DCF226Aull, SET_ENTITY_HEADING = 0xBA3B9AE430D463F9ull,
     GET_GROUND_Z = 0x9CE61954D5D63565ull, HAS_COLLISION_LOADED = 0xAD4630A3414E9FF6ull, GET_OFFSET_IN_WORLD = 0x4F1ED7B7E7660CD7ull,
     GET_ENTITY_MODEL = 0x6DEF2C9A2589560Cull, HAS_MODEL_LOADED = 0x622A2E49ED7C4747ull, FREEZE_ENTITY_POSITION = 0x294E68AB82610485ull,
-    SET_ENTITY_INVINCIBLE = 0x3BD903475A3C78C9ull, SET_ENTITY_AS_MISSION_ENTITY = 0xF7D1A79123E63D77ull, DELETE_PED = 0x066C9A3A33F10EBFull,
-    DELETE_ENTITY = 0x42E65B68B32C7387ull, SET_BLOCKING_OF_NON_TEMPORARY_EVENTS = 0x9268240B607556B2ull,
+    SET_ENTITY_INVINCIBLE = 0x3BD903475A3C78C9ull,
 };
 constexpr uint64_t kPlayerModel = 0x5EED00000000ABCDull;
 constexpr uint32_t kPistolGroup = 0x18D5FA97u;  // any number: the world says which group it means
@@ -52,7 +51,6 @@ constexpr uint32_t kPistolGroup = 0x18D5FA97u;  // any number: the world says wh
 struct Ped {
     float x, y, z;
     bool hostile, dead, exists;
-    bool spawned = false, frozen = false, invincible = false, mission = false, calm = false;  // the range's targets
 };
 constexpr uint64_t kPlayer = 0x10, kCar = 0x20, kPedBase = 0x100;
 struct World {
@@ -71,8 +69,6 @@ struct World {
     float bias = 0.f, regen = -1.f;
     std::map<uint64_t, int> calls;
     uint64_t probeTo = 0;
-    bool spawnWorks = true;
-    int spawns = 0, deletes = 0;
 } W;
 
 float fl(uint64_t cell) {
@@ -137,28 +133,6 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
         break;
     case GET_ENTITY_MODEL: ret[0] = a[0] == kPlayer ? kPlayerModel : 0; break;
     case HAS_MODEL_LOADED: ret[0] = a[0] == kPlayerModel; break;
-    case FREEZE_ENTITY_POSITION:
-        if (Ped* p = pedOf(a[0])) p->frozen = (a[2] & 0xFF) != 0;
-        break;
-    case SET_ENTITY_INVINCIBLE:
-        if (Ped* p = pedOf(a[0])) p->invincible = (a[2] & 0xFF) != 0;
-        break;
-    case SET_ENTITY_AS_MISSION_ENTITY:
-        if (Ped* p = pedOf(a[0])) p->mission = true;
-        break;
-    case SET_BLOCKING_OF_NON_TEMPORARY_EVENTS:
-        if (Ped* p = pedOf(a[0])) p->calm = (a[2] & 0xFF) != 0;
-        break;
-    case DELETE_PED:
-    case DELETE_ENTITY: {  // the address of a cell with the reference: a mission entity goes
-        const uint64_t* cell = reinterpret_cast<const uint64_t*>(a[0]);
-        Ped* p = cell ? pedOf(cell[0]) : nullptr;
-        if (p && p->exists && p->mission) {
-            p->exists = false;
-            ++W.deletes;
-        }
-        break;
-    }
     case GET_VEHICLE_PED_IS_USING:
         if (W.inCar) {
             ret[0] = kCar;
@@ -234,23 +208,6 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
     }
 }
 int nativeThere(uint64_t) { return 1; }
-// ViceHook's spawnPed: a ped that is not fighting anyone, where it was asked for.
-int spawned(uint64_t model, const float* at, float, uint64_t* out) {
-    if (!W.spawnWorks || model != kPlayerModel) return 0;
-    Ped p{at[0], at[1], at[2], false, false, true};
-    p.spawned = true;
-    W.peds.push_back(p);
-    ++W.spawns;
-    out[0] = kPedBase + W.peds.size() - 1;
-    out[1] = 1;
-    return 1;
-}
-int targetsLeft() {
-    int n = 0;
-    for (const Ped& p : W.peds)
-        if (p.spawned && p.exists) ++n;
-    return n;
-}
 
 // A ped `dist` metres from the camera, `yaw` degrees left and `pitch` up of straight ahead (+y).
 Ped pedAt(float dist, float yaw, float pitch, bool hostile = true) {
@@ -389,15 +346,6 @@ Control* control(const char* label) {
         if (c.label == label) return &c;
     return nullptr;
 }
-void press(const char* label) {
-    Control* c = control(label);
-    if (!c || !c->onPress) {
-        std::printf("FAIL  no button %s\n", label);
-        ++g_fails;
-        return;
-    }
-    c->onPress(c->user);
-}
 void set(const char* label, float v) {
     Control* c = control(label);
     if (!c) {
@@ -413,15 +361,8 @@ void set(const char* label, float v) {
 // ---- the fake Kerosene ----------------------------------------------------------------------------------------
 KeroTickFn g_tick;
 std::string g_dataDir;
-std::vector<std::pair<KeroJobFn, void*>> g_jobs;  // posted, not run yet
+std::vector<std::pair<KeroJobFn, void*>> g_jobs;  // posted, never run
 KeroEventFn g_effectsOff = nullptr;
-void runJobs() {
-    while (!g_jobs.empty()) {
-        const std::pair<KeroJobFn, void*> j = g_jobs.front();
-        g_jobs.erase(g_jobs.begin());
-        j.first(j.second);
-    }
-}
 void ticks(int count, double dt = 1.0 / 60.0) {
     for (int i = 0; i < count; ++i) g_tick(nullptr, dt);
 }
@@ -433,13 +374,12 @@ void allOff() {
 }
 void calmWorld() {
     const std::map<uint64_t, int> none;
-    W.player = W.camRenders = W.faded = W.spawnWorks = true;
+    W.player = W.camRenders = W.faded = true;
     W.dead = W.aimCam = W.inCar = W.shooting = W.inAir = W.swimming = W.blocked = W.probeFails = false;
     W.x = 0.f;
     W.y = -3.f;
     W.z = 1.f;
     W.speed = W.heading = 0.f;
-    W.spawns = W.deletes = 0;
     W.camYaw = W.camPitch = 0.f;
     W.health = W.maxHealth = 200;
     W.weapon = W.group = 0;
@@ -480,8 +420,6 @@ int main(int argc, char** argv) {
     }
     typedef void (*Handler)(uint64_t, const uint64_t*, int, uint64_t*);
     reinterpret_cast<void (*)(Handler, int (*)(uint64_t))>(reinterpret_cast<void*>(GetProcAddress(hook, "setHandler")))(native, nativeThere);
-    typedef int (*Spawn)(uint64_t, const float*, float, uint64_t*);
-    reinterpret_cast<void (*)(Spawn)>(reinterpret_cast<void*>(GetProcAddress(hook, "setSpawn")))(spawned);
 
     static KeroseneApiV1 a{};
     a.size = sizeof a;
@@ -537,7 +475,21 @@ int main(int argc, char** argv) {
 
     const auto init = reinterpret_cast<KeroseneAddonInitFn>(reinterpret_cast<void*>(GetProcAddress(addon, "kerosene_addon_init")));
     const auto shutdown = reinterpret_cast<KeroseneAddonShutdownFn>(reinterpret_cast<void*>(GetProcAddress(addon, "kerosene_addon_shutdown")));
+    const std::string iniPath = g_dataDir + "gg-extras.ini";  // as 1.4.0 left it, with the test range's spot kept
+    if (FILE* f = std::fopen(iniPath.c_str(), "wb")) {
+        std::fputs("# GG Extras\nbench_start=1.00 2.00 3.00 4.0\naim_range=5.00 6.00 7.00 8.0\ncamera_type=0x10\n", f);
+        std::fclose(f);
+    }
     ck(init && shutdown && init(&a) == 0 && g_tick, "GG Extras loads");
+    std::string iniText;
+    if (FILE* f = std::fopen(iniPath.c_str(), "rb")) {
+        char buf[512];
+        for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) iniText.append(buf, n);
+        std::fclose(f);
+    }
+    ck(iniText.find("aim_range") == std::string::npos && iniText.find("bench_start=1.00 2.00 3.00 4.0") != std::string::npos &&
+           iniText.find("camera_type=0x10") != std::string::npos,
+       "1.4.0's test range spot is taken out of gg-extras.ini, the rest kept");
 
     // ---- the rows
     const char* const kSwitches[] = {"Aim assist: slow near targets", "Aim assist: soft pull", "Recoil", "Weapon sway", "Harder falls", "Damage affects driving"};
@@ -550,12 +502,13 @@ int main(int argc, char** argv) {
     ck(there, "the six switches are there");
     ck(off && control("Health regeneration") && control("Health regeneration")->initial == 0.f, "all off at first, health regeneration Normal");
     const char* const kAimRows[] = {"Aim assist: soft pull", "Aim slowdown strength", "Aim pull strength", "Aim assist cone",
-                                    "Aim assist range", "Aim assist now", "Go to aim test range", "Leave test range",
-                                    "Set test range here"};
+                                    "Aim assist range"};
     bool onWeapons = true;
     for (const char* l : kAimRows)
         if (!control(l) || control(l)->page != "Weapons") onWeapons = false;
-    ck(onWeapons, "the aim assist, its four sliders, its read-out and the test range are on the Weapons page");
+    ck(onWeapons, "the aim assist and its four sliders are on the Weapons page");
+    ck(!control("Go to aim test range") && !control("Leave test range") && !control("Set test range here") && !control("Aim assist now"),
+       "1.5.0: the aim test range and its read-out are gone");
     ck(!control("Aim assist strength"), "1.3.0's single strength slider is split in two");
     ck(control("Recoil") && control("Recoil")->page == "Realism" && control("Recoil amount") && control("Recoil amount")->page == "Realism" &&
            control("Harder falls")->page == "Realism" && control("Damage affects driving")->page == "Realism" &&
@@ -589,11 +542,6 @@ int main(int argc, char** argv) {
         for (const char* l : kSwitches) set(l, 1.f);
         ticks(120);
         ck(g_assists == 0 && W.calls[GET_PED_NEARBY_PEDS] == 0 && W.calls[IS_PED_SHOOTING] == 0, "switched on anyway, they do nothing");
-        g_menuOpen = true;
-        set("Aim pull strength", 0.9f);
-        ticks(20);
-        ck(control("Aim assist now")->text.find("no look assist") != std::string::npos, "the read-out row says why, and keeps saying it");
-        g_menuOpen = false;
         shutdown();
         std::printf("%d checks, %d failed\n", g_checks, g_fails);
         return g_fails ? 1 : 0;
@@ -941,182 +889,8 @@ int main(int argc, char** argv) {
     ticks(120);
     ck(W.regen == 1.f && W.regenSets == sets, "Normal: 1 again, once, and then it is left alone");
 
-    // ---- the read-out while tuning
+    // ---- GG Extras switched off in Kerosene: everything is handed back
     calm();
-    allOff();
-    calm();
-    g_corner.clear();
-    g_cornerSays = 0;
-    ticks(10);
-    ck(g_cornerSays == 0, "nothing in the corner while nobody tunes and nobody is on the range");
-    set("Aim assist: slow near targets", 1.f);
-    set("Aim slowdown strength", 0.8f);
-    ticks(1);
-    ck(g_corner.find("slow 0.80 pull 0.50 cone 6 range 80 m") != std::string::npos && g_corner.find("( ) idle") != std::string::npos,
-       "a slider moved: the corner says the values at once, and that the assist is idle");
-    W.peds.push_back(pedAt(20.f, 1.f, 0.f));
-    ticks(10);
-    ck(g_corner.find("(*) engaged") != std::string::npos, "an attacker near the crosshair: the dot says engaged");
-    ck(control("Aim assist now")->text.find("Slow 0.80 (look to 64 % on target)") != std::string::npos &&
-           control("Aim assist now")->text.find("engaged") != std::string::npos,
-       "F9's Aim assist now says the same");
-    W.peds[0].exists = false;
-    ticks(40);
-    ck(g_corner.find("( ) idle") != std::string::npos, "the attacker gone: idle again");
-    set("Aim assist: slow near targets", 0.f);
-    ticks(2);
-    ck(g_corner.find("( ) off") != std::string::npos, "both switches off: it says so");
-    const int says = g_cornerSays;
-    ticks(30);
-    ck(g_cornerSays == says, "nothing changing: the corner is not written again");
-    set("Aim slowdown strength", 0.5f);
-    ticks(400);  // the five seconds of tuning, in the game's frames
-    ck(g_corner.empty(), "five seconds after the last slider moved, the line is gone");
-
-    // ---- the aim test range
-    calm();
-    allOff();
-    calm();
-    press("Set test range here");  // the range is where the player stands now: (0, -3), in front of the camera
-    ticks(1);
-    ck(g_note.find("range is here") != std::string::npos, "Set test range here keeps the spot");
-    W.x = 500.f;
-    W.y = 400.f;
-    W.z = 10.f;
-    W.heading = 77.f;
-    g_jobs.clear();
-    press("Go to aim test range");
-    ticks(1);
-    ck(g_jobs.size() == 1, "Go to aim test range posts one teleport");
-    press("Go to aim test range");
-    ticks(1);
-    ck(g_jobs.size() == 1 && g_note.find("still teleporting") != std::string::npos, "pressed again while it runs: refused");
-    W.peds.push_back(pedAt(20.f, 2.f, 0.f, false));  // someone who is not fighting you
-    runJobs();
-    ticks(2);
-    ck(std::fabs(W.x) < 0.01f && std::fabs(W.y + 3.f) < 0.01f && std::fabs(W.z - 1.f) < 0.01f && W.heading == 0.f,
-       "landed on the range's spot, on the ground, facing its way");
-    ck(W.spawns == 3 && targetsLeft() == 3, "three targets are put down");
-    bool held = true, ahead = true;
-    const float marks[3] = {10.f, 25.f, 50.f};
-    int t = 0;
-    for (const Ped& p : W.peds) {
-        if (!p.spawned) continue;
-        if (!p.frozen || !p.invincible || !p.mission || !p.calm || p.hostile) held = false;
-        if (std::fabs(p.y - (-3.f + marks[t])) > 0.01f || std::fabs(p.x) > 0.01f || std::fabs(p.z - 0.5f) > 0.01f) ahead = false;
-        ++t;
-    }
-    ck(held, "each held still, unhurt, the game's hands off it, and fighting nobody");
-    ck(ahead, "at 10, 25 and 50 m straight ahead, on the ground");
-    ck(g_note.find("targets ahead") != std::string::npos, "and you are told");
-    ck(g_corner.find("Aim: slow 0.50 pull 0.50") != std::string::npos && g_corner.find("crosshair >100 m") != std::string::npos,
-       "on the range the corner shows the values and the crosshair's distance");
-    set("Aim assist cone", 11.5f);
-    ticks(1);
-    ck(g_corner.find("cone 11.5 range 80 m | ( ) off | crosshair >100 m") != std::string::npos && g_corner.size() <= 80,
-       "its longest line fits the 80 characters larp shows");
-    set("Aim assist cone", 6.f);
-    W.blocked = true;  // a wall 2 m ahead
-    ticks(20);
-    ck(g_corner.find("crosshair 2 m") != std::string::npos, "the crosshair on a wall 2 m away: 2 m");
-    W.blocked = false;
-    set("Aim assist: slow near targets", 1.f);
-    clearAssists();
-    ticks(20);
-    ck(g_assists > 0 && g_minScale < 1.f, "on the range, someone who is not fighting you counts as a target");
-    ck(g_corner.find("(*) engaged") != std::string::npos, "and the corner's dot says engaged");
-    // A benchmark under way: the range's buttons are refused, the targets stay.
-    press("Run benchmark (60 s)");
-    ticks(1);
-    const size_t jobs = g_jobs.size();
-    press("Leave test range");
-    ticks(1);
-    ck(g_jobs.size() == jobs && g_note.find("benchmark is running") != std::string::npos && targetsLeft() == 3,
-       "during a benchmark Leave test range is refused, and nothing is deleted");
-    press("Run benchmark (60 s)");  // stops it
-    ticks(1);
-    runJobs();
-    ticks(2);
-    // Leave: back where you were, the targets deleted.
-    press("Leave test range");
-    ticks(1);
-    ck(targetsLeft() == 0 && W.deletes == 3, "Leave test range deletes the targets");
-    runJobs();
-    ticks(2);
-    ck(std::fabs(W.x - 500.f) < 0.01f && std::fabs(W.y - 400.f) < 0.01f && std::fabs(W.z - 10.f) < 0.01f && W.heading == 77.f,
-       "and puts you back where you were, facing the same way");
-    clearAssists();
-    ticks(20);
-    ck(g_assists == 0, "off the range, someone who is not fighting you is no target again");
-    ck(g_corner.empty(), "the corner line is gone");
-    press("Leave test range");
-    ticks(1);
-    ck(g_jobs.empty() && g_note.find("not on the aim test range") != std::string::npos, "Leave test range off the range does nothing");
-    set("Aim assist: slow near targets", 0.f);
-    // Going while a benchmark runs: refused.
-    press("Run benchmark (60 s)");
-    ticks(1);
-    g_jobs.clear();  // the benchmark's own job, never run: it stays under way
-    press("Go to aim test range");
-    ticks(1);
-    ck(g_jobs.empty() && g_note.find("benchmark is running") != std::string::npos, "during a benchmark Go to aim test range is refused");
-    press("Run benchmark (60 s)");
-    ticks(1);
-    if (g_effectsOff) g_effectsOff(nullptr, nullptr);  // Turn Everything Off ends the benchmark that never ran
-    ticks(2);
-    // Wandering off, and Turn Everything Off: the targets go.
-    W.x = 500.f;
-    W.y = 400.f;
-    press("Go to aim test range");
-    ticks(1);
-    runJobs();
-    ticks(2);
-    ck(targetsLeft() == 3, "back on the range: three targets again");
-    W.x = 0.f;
-    W.y = 300.f;  // 303 m from the range
-    ticks(40);  // it looks at where you are twice a second
-    ck(targetsLeft() == 0 && g_note.find("left the aim test range") != std::string::npos, "more than 250 m away: the range ends, the targets go");
-    W.x = 500.f;
-    W.y = 400.f;
-    press("Go to aim test range");
-    ticks(1);
-    runJobs();
-    ticks(2);
-    ck(g_effectsOff && targetsLeft() == 3, "on the range once more");
-    g_effectsOff(nullptr, nullptr);
-    ticks(2);
-    ck(targetsLeft() == 0 && g_corner.empty(), "Turn Everything Off: the targets are deleted and the corner line is gone");
-    // ViceHook can't spawn: the range works without targets, and says so.
-    W.spawnWorks = false;
-    W.x = 500.f;
-    W.y = 400.f;
-    press("Go to aim test range");
-    ticks(1);
-    runJobs();
-    ticks(2);
-    ck(targetsLeft() == 0 && g_note.find("no targets") != std::string::npos && std::fabs(W.x) < 0.01f,
-       "spawning refused: on the range without targets, and told why");
-    W.peds.push_back(pedAt(20.f, 2.f, 0.f, false));
-    set("Aim assist: slow near targets", 1.f);
-    clearAssists();
-    ticks(20);
-    ck(g_assists > 0, "anyone there is still a target (peds spawned with Kerosene)");
-    set("Aim assist: slow near targets", 0.f);
-    press("Leave test range");
-    ticks(1);
-    runJobs();
-    ticks(2);
-    W.spawnWorks = true;
-
-    // ---- GG Extras switched off in Kerosene: everything is handed back (on the test range: its targets deleted)
-    calm();
-    W.x = 500.f;
-    W.y = 400.f;
-    press("Go to aim test range");
-    ticks(1);
-    runJobs();
-    ticks(2);
-    const int rangeTargets = targetsLeft();
     set("Damage affects driving", 1.f);
     set("Health regeneration", 2.f);
     W.inCar = true;
@@ -1124,7 +898,6 @@ int main(int argc, char** argv) {
     ticks(60);
     shutdown();
     ck(W.bias == 0.f && W.regen == 1.f, "switched off in Kerosene: the steering and the health regeneration are the game's again");
-    ck(rangeTargets == 3 && targetsLeft() == 0, "and the test range's targets are deleted");
 
     std::printf("%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

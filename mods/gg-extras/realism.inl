@@ -37,7 +37,6 @@ struct FeelRt {
     int count = 0;
     Entity target;
     float ramp = 0.f;
-    float engaged = 0.f;  // seconds of play the read-out still shows the assist as acting (aim_range.inl counts down)
     // recoil and sway
     feel::RecoilState recoil;
     feel::SwayState sway;
@@ -173,10 +172,8 @@ feel::AimTune aimTuneNow() {
     return feel::aimTune(g_slide[sAimSlow].load(), g_slide[sAimPull].load(), g_slide[sAimCone].load(), g_slide[sAimRange].load());
 }
 
-// The peds near the crosshair that are fighting the player (on the aim test range: anyone), and the one the assist
-// works on.
+// The peds near the crosshair that are fighting the player, and the one the assist works on.
 void aimScan(const Entity& p, const Entity& car, const Vec3& cam, feel::Angles look, const feel::AimTune& tune) {
-    const bool anyone = range::here();
     const Entity held = g_feel.target;
     g_feel.count = 0;
     alignas(16) uint64_t buf[8] = {};
@@ -197,7 +194,7 @@ void aimScan(const Entity& p, const Entity& car, const Vec3& cam, feel::Angles l
                 at.z += kAimChest;
                 // Most peds are outside the cone or the range: they cost the two natives above and no more.
                 if (!feel::aimInReach(feel::aimOffset(v3(cam), look, v3(at)), tune)) continue;
-                if (!n::IS_ENTITY_A_PED(e) || n::IS_ENTITY_DEAD(e) || n::IS_PED_A_PLAYER(e) || !(anyone || n::IS_PED_IN_COMBAT(e, p)))
+                if (!n::IS_ENTITY_A_PED(e) || n::IS_ENTITY_DEAD(e) || n::IS_PED_A_PLAYER(e) || !n::IS_PED_IN_COMBAT(e, p))
                     continue;
                 g_feel.cand[g_feel.count] = e;
                 g_feel.pos[g_feel.count].pos = v3(at);
@@ -315,7 +312,6 @@ void feelTick(const Entity& p) {
     const bool aiming = (g_feel.hasAimCam && n::IS_AIM_CAM_ACTIVE()) || (g_feel.hasFreeAim && n::IS_PLAYER_FREE_AIMING(g_feel.player));
     float scale = 1.f;
     feel::Turn turn{0.f, 0.f};
-    bool assisting = false;  // the aim assist asks something of the look this frame
 
     if (aimOn && (onFoot || aiming)) {  // in a vehicle only while aiming
         const feel::AimTune tune = aimTuneNow();
@@ -339,7 +335,6 @@ void feelTick(const Entity& p) {
                     if (feelCan(kAimSlow)) scale = feel::aimLookScale(tune.slow, feel::aimCloseness(o, tune.cone));
                     if (feelCan(kAimPull) && aiming) turn = feel::aimPull(o, look, tune.cone, tune.pull, g_feel.ramp, dt);
                 }
-                assisting = scale < 1.f || turn.yaw != 0.f || turn.pitch != 0.f;
             }
         }
     } else if (g_feel.target.valid()) {
@@ -369,7 +364,7 @@ void feelTick(const Entity& p) {
         }
     }
     if (scale < 1.f || turn.yaw != 0.f || turn.pitch != 0.f) {
-        if (g_gg->look_assist(scale, turn.yaw, turn.pitch) && assisting) g_feel.engaged = 0.3f;
+        g_gg->look_assist(scale, turn.yaw, turn.pitch);
     }
 }
 
@@ -455,7 +450,6 @@ void feelWeaponRows() {
              feel::kTuneConeMax, 0.5f);
     slideRow(sAimRange, aim, "Aim assist range", "Metres: nobody further away is assisted (80 at most).", feel::kTuneReachMin,
              feel::kTuneReachMax, 5.f);
-    range::rows(aim);
 }
 
 // The Realism page.

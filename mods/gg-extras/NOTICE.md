@@ -20,21 +20,12 @@ same licence. In 1.2.0, the phone map's pin (a blip added, moved and removed the
 made without ViceHook's SDK. `gg_natives.h` calls them the way ViceHook's `nativecaller.h` does. Two more exports,
 `blockGameInput` and `getPadState`, are looked up by name when GG Extras runs (a ViceHook without them still loads it;
 the pad is then read through XInput), and Quick Resume (1.2.0) looks up `spawnVehicle` the same way (its signature as in
-the SDK's `main.h`; a ViceHook without it is fine: the vehicle is left out). The aim test range (1.4.0) looks up
-`spawnPed` the same way, and holds and deletes its targets the way Kerosene holds and deletes its own spawns
-(`src/game.cpp`, `src/npc.cpp`, MIT). No ViceHook code is included. ViceHook:
+the SDK's `main.h`; a ViceHook without it is fine: the vehicle is left out). No ViceHook code is included. ViceHook:
 Copyright (c) 2026 Ethan Aldrich, MIT, shipped with Kerosene's SDK (`sdk/vicehook`).
 
 The GG Mod (F9) features in `gg_extras.cpp` (which natives each one calls, with which arguments, what turning it off
 undoes, and what is re-applied every frame or every half second) follow ViceHook's sample menu
 (`sdk/vicehook/menu/menu.cpp`), under the same licence. The code is GG Extras' own.
-
-## Map data (CC BY 4.0)
-
-The aim test range's default spot (1.4.0, `aim_range.inl`) is one airfield's position from the community landmark data
-that [Kerosene](https://github.com/ACDevkit/Kerosene)'s `data/locations.txt` carries, licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). That file's header names the data's creators, its
-contributors and where it comes from. Changed: one position taken, its height left for the landing to find.
 
 ## NativeDB (CC BY 4.0)
 
