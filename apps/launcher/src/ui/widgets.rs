@@ -1578,9 +1578,10 @@ pub enum Launch {
     /// No game folder (or no larp.exe): nothing to start.
     NotReady,
     Ready,
-    /// Started, not yet running: a sweep along the button's foot.
+    /// Started, not yet running: a light sweeping across it.
     Launching,
-    /// The game is running: the button stops it.
+    /// The game is running: it says so with the time played and a quiet
+    /// beat, and under the pointer turns to Stop, which stops it.
     Running,
     /// The game closed: ready to play again.
     Stopped,
@@ -1590,8 +1591,8 @@ impl Launch {
     fn words(self) -> &'static str {
         match self {
             Self::NotReady | Self::Ready => "Play",
-            Self::Launching => "Launching",
-            Self::Running => "Stop",
+            Self::Launching => "Starting",
+            Self::Running => "Running",
             Self::Stopped => "Play again",
         }
     }
@@ -1613,10 +1614,26 @@ struct Morph {
 }
 
 /// The Play button through its states: the accent when there is a game to
-/// start, a sweep along its foot while it launches, Stop (with a red lamp)
-/// while it runs, Play again once it stopped. A new state's word slides up
-/// into place as the old one leaves.
+/// start, a light sweeping across it while it starts, Running (with the
+/// time and a lamp beating once a second, Stop under the pointer) while it
+/// runs, Play again once it stopped. A new state's word slides up into
+/// place as the old one leaves.
 pub fn launch_button(ui: &mut Ui, state: Launch) -> Response {
+    launch_button_timed(ui, state, None)
+}
+
+/// The Play button while the game runs, with how long it has run.
+pub fn running_button(ui: &mut Ui, secs: u64) -> Response {
+    launch_button_timed(ui, Launch::Running, Some(secs))
+}
+
+/// A run's time as the Running button shows it: `4:07`, `1:02:03`.
+pub fn run_clock(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, (secs / 60) % 60, secs % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+}
+
+fn launch_button_timed(ui: &mut Ui, state: Launch, elapsed: Option<u64>) -> Response {
     let sense = if state.live() {
         Sense::click()
     } else {
@@ -1673,20 +1690,36 @@ pub fn launch_button(ui: &mut Ui, state: Launch) -> Response {
         Launch::Ready | Launch::Stopped => lerp_colour(TEXT, INK, lit),
         _ => TEXT,
     };
+    // Running: the word turns to Stop under the pointer, and the lamp
+    // beats with the once-a-second redraw of the time (no frames of its own).
+    let stop = if state == Launch::Running { hover } else { 0.0 };
+    let beat = motion::beat(elapsed.unwrap_or(0), anim::reduced(&ctx) || elapsed.is_none());
     let label = |s: Launch, dy: f32, alpha: f32| {
         if alpha <= 0.0 {
             return;
         }
         let c = r.center() + vec2(0.0, dy);
         let colour = ink(s).gamma_multiply(alpha);
-        let words = paint_caps(&clip, c, Align2::CENTER_CENTER, s.words(), 16.0, colour);
         if s == Launch::Running {
-            lamp(
-                &clip,
-                pos2(words.left() - 12.0, c.y),
-                BAD.gamma_multiply(alpha),
-            );
+            let run = alpha * (1.0 - stop);
+            let words = paint_caps(&clip, c - vec2(0.0, 8.0 * stop), Align2::CENTER_CENTER, s.words(), 16.0, TEXT.gamma_multiply(run));
+            let quit = paint_caps(&clip, c + vec2(0.0, 8.0 * (1.0 - stop)), Align2::CENTER_CENTER, "Stop", 16.0, TEXT.gamma_multiply(alpha * stop));
+            let lamp_x = motion::lerp(words.left(), quit.left(), stop) - 12.0;
+            let lit = lerp_colour(GOOD.gamma_multiply(beat), BAD, stop);
+            lamp(&clip, pos2(lamp_x, c.y), lit.gamma_multiply(alpha));
+            if let Some(secs) = elapsed {
+                paint_figure(
+                    &clip,
+                    pos2(r.right() - 12.0, c.y),
+                    Align2::RIGHT_CENTER,
+                    &run_clock(secs),
+                    display(11.0),
+                    WEAK.gamma_multiply(alpha),
+                );
+            }
+            return;
         }
+        paint_caps(&clip, c, Align2::CENTER_CENTER, s.words(), 16.0, colour);
         if s.lit() {
             paint_caps(
                 &clip,
@@ -1713,6 +1746,13 @@ pub fn launch_button(ui: &mut Ui, state: Launch) -> Response {
         );
         match anim::ambient_phase(&ctx, 1.2) {
             Some(phase) => {
+                // A soft light crossing the face, and its edge along the foot.
+                let sheen = r.width() * 0.45;
+                let sx = r.left() - sheen + phase * (r.width() + sheen);
+                let half = sheen / 2.0;
+                let glow = ACCENT.gamma_multiply(0.10);
+                theme::ramp(&clip, Rect::from_min_max(pos2(sx, r.top()), pos2(sx + half, r.bottom())), Color32::TRANSPARENT, glow);
+                theme::ramp(&clip, Rect::from_min_max(pos2(sx + half, r.top()), pos2(sx + sheen, r.bottom())), glow, Color32::TRANSPARENT);
                 let w = foot.width() * 0.35;
                 let x = foot.left() - w + phase * (foot.width() + w);
                 let head = Rect::from_min_max(pos2(x, foot.top()), pos2(x + w, foot.bottom()))
@@ -1762,7 +1802,15 @@ pub fn stop_button(ui: &mut Ui) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::split_unit;
+    use super::{run_clock, split_unit};
+
+    #[test]
+    fn the_running_button_shows_the_time_short() {
+        assert_eq!(run_clock(0), "0:00");
+        assert_eq!(run_clock(247), "4:07");
+        assert_eq!(run_clock(3723), "1:02:03");
+        assert_eq!(run_clock(36_000), "10:00:00");
+    }
 
     #[test]
     fn a_unit_is_split_off_only_from_the_end() {
