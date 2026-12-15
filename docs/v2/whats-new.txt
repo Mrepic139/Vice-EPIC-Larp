@@ -8,6 +8,22 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-15.1 | A new look: Glass
+[New]
+- Glass: a new look with a sidebar, grouped settings and a night
+  skyline on Play. Classic (the orange and black look) is one click away
+  at the bottom of the sidebar, under Look.
+- A new welcome that comes down into the skyline. Click or press a key
+  to skip it; Reduce motion turns it into a fade.
+- Graphics: eight performance profiles in one step, with Undo, and a
+  suggestion for this PC's card and display.
+- Tools > This PC: the card's memory, temperature, fan and clocks where
+  Windows reports them. Read only: nothing is ever changed.
+- Controls: what each key does on foot and at the wheel.
+[Faster]
+- Kerosene (F3): fixes for small hitches every second or two, from
+  Kerosene 0.11.1.
+
 == 2026-12-14.3 | New GG menus, mods from inside the game, aim assist
 [New]
 - GG Mod (F9) and GG Engine (F11) are a side panel now, in the
