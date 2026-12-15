@@ -1,0 +1,1869 @@
+//! Glass's dock: the sidebar as a slab of tinted glass floating a few
+//! points in from the window's edges, lit from the top, with a thick rim
+//! catching the light along its inner edge and a long soft shadow onto the
+//! page. Under the pointer it tilts a degree or two toward it (its corners
+//! move, nothing is skewed) and a light follows the pointer over the glass.
+//!
+//! What is on it: the mark (an extruded tile and V, a glint each time the
+//! window gains focus, a lean toward the pointer), the pages with their
+//! group captions (a divider draws in and the caption slides in once, as the
+//! window opens), a glass pill on the page on show that slides on a spring,
+//! stretching like liquid and leaving a short light trail, the card at the
+//! foot (its vendor's colour along its edge, turning over to its driver and
+//! refresh rate under the pointer) and the look's switch (a liquid thumb).
+//!
+//! Each page's icon has its own short movement, played under the pointer
+//! and again, stronger, when its page is picked; the row under the pointer
+//! grows (its neighbours a little), and a click sends out a ripple and a
+//! few sparks. Everything moves only while it changes: at rest the dock
+//! asks for no frame. With Reduce motion nothing tilts, grows or moves:
+//! changes show at once.
+//!
+//! The pure parts (the spring, the pill, magnification, tilt, the icons'
+//! poses, the sparks, the vendor colours, contrast) are plain functions,
+//! tested below; `App::dock` draws with them.
+
+use std::sync::Arc;
+
+use eframe::egui::{
+    self, Align2, Color32, Id, Key, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
+    Vec2, epaint::RectShape, pos2, vec2,
+};
+
+use super::super::{App, PAGES, Page, anim, markpaint, tabdots, widgets as classic};
+use super::depth;
+use super::shell;
+use super::tokens::*;
+use super::touch;
+use super::widgets as glass;
+use crate::config::Look;
+use crate::icon_art as art;
+use crate::motion;
+
+// ------------------------------------------------------------- the slab ---
+
+/// How far the slab floats in from the sidebar's edges.
+pub const INSET: f32 = 8.0;
+/// The slab's corners.
+pub const SLAB_R: f32 = 20.0;
+/// The glass's tint (a step up from the night), cooler at the top where the
+/// light falls on it, and how much of it there is: a tenth of what is
+/// behind shows through.
+pub const SLAB_TINT: Color32 = Color32::from_rgb(0x15, 0x11, 0x2C);
+pub const SLAB_TINT_TOP: Color32 = Color32::from_rgb(0x19, 0x14, 0x38);
+pub const SLAB_ALPHA: f32 = 0.90;
+/// White along the top of the glass, gone this far down (points).
+pub const TOP_LIGHT: f32 = 0.045;
+pub const LIGHT_FALL: f32 = 260.0;
+/// The light that follows the pointer over the glass, at its middle.
+pub const POINTER_LIGHT: f32 = 0.06;
+/// The captions over the groups: secondary text, which keeps 4.5:1 on the
+/// glass whatever is behind it.
+pub const CAPTION_INK: Color32 = TEXT_2;
+/// The rows start this far below the slab's top.
+const NAV_TOP: f32 = 66.0;
+
+/// How far down the light from the top has fallen `dy` points below the
+/// slab's top: 1 at the top, 0 from [`LIGHT_FALL`] on.
+fn fall(dy: f32) -> f32 {
+    let lit = (1.0 - dy / LIGHT_FALL).clamp(0.0, 1.0);
+    lit * lit
+}
+
+/// The white the top's light adds `dy` points below the slab's top.
+pub fn top_light_at(dy: f32) -> f32 {
+    TOP_LIGHT * fall(dy)
+}
+
+/// The slab's tint `dy` points below its top.
+fn tint_at(dy: f32) -> Color32 {
+    mix(SLAB_TINT, SLAB_TINT_TOP, fall(dy))
+}
+
+/// The slab's colour (opaque) `dy` points below its top, its light
+/// included, over `behind`.
+pub fn glass_at(behind: Color32, dy: f32) -> Color32 {
+    let a = SLAB_ALPHA;
+    let t = tint_at(dy);
+    let ch = |t: u8, b: u8| (f32::from(t) * a + f32::from(b) * (1.0 - a)).round() as u8;
+    let c = Color32::from_rgb(ch(t.r(), behind.r()), ch(t.g(), behind.g()), ch(t.b(), behind.b()));
+    lit(c, top_light_at(dy))
+}
+
+/// `c` (opaque) with white at `share` over it.
+pub fn lit(c: Color32, share: f32) -> Color32 {
+    let s = share.clamp(0.0, 1.0);
+    let ch = |v: u8| (f32::from(v) * (1.0 - s) + 255.0 * s).round() as u8;
+    Color32::from_rgb(ch(c.r()), ch(c.g()), ch(c.b()))
+}
+
+/// WCAG contrast between two opaque colours, 1 to 21.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    fn lum(c: Color32) -> f32 {
+        let ch = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+    }
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// White at `share` (premultiplied).
+fn light(share: f32) -> Color32 {
+    let a = (share.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgba_premultiplied(a, a, a, a)
+}
+
+/// `src` over `dst`, both premultiplied.
+fn over(src: Color32, dst: Color32) -> Color32 {
+    let k = 1.0 - f32::from(src.a()) / 255.0;
+    let ch = |s: u8, d: u8| (f32::from(s) + f32::from(d) * k).round().min(255.0) as u8;
+    Color32::from_rgba_premultiplied(ch(src.r(), dst.r()), ch(src.g(), dst.g()), ch(src.b(), dst.b()), ch(src.a(), dst.a()))
+}
+
+/// The points round a rounded rect, clockwise from the top-left corner's
+/// start, `steps` on each corner's arc.
+fn outline(rect: Rect, radius: f32, steps: usize, out: &mut Vec<Pos2>) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
+    let corners = [
+        (pos2(rect.left() + r, rect.top() + r), PI),
+        (pos2(rect.right() - r, rect.top() + r), 1.5 * PI),
+        (pos2(rect.right() - r, rect.bottom() - r), 0.0),
+        (pos2(rect.left() + r, rect.bottom() - r), 0.5 * PI),
+    ];
+    let n = steps.max(1);
+    for (c, start) in corners {
+        for i in 0..=n {
+            let a = start + FRAC_PI_2 * i as f32 / n as f32;
+            out.push(c + vec2(a.cos(), a.sin()) * r);
+        }
+    }
+}
+
+/// A band `width` wide inside the edge of a rounded rect, each point's
+/// colour at the edge from `edge`, fading to nothing inward.
+fn edge_band(rect: Rect, radius: f32, width: f32, edge: impl Fn(Pos2) -> Color32) -> Mesh {
+    let mut outer = Vec::with_capacity(44);
+    outline(rect, radius, 10, &mut outer);
+    let mut inner = Vec::with_capacity(44);
+    outline(rect.shrink(width), (radius - width).max(0.0), 10, &mut inner);
+    let mut m = Mesh::default();
+    m.reserve_vertices(outer.len() * 2);
+    m.reserve_triangles(outer.len() * 2);
+    for (o, i) in outer.iter().zip(&inner) {
+        m.colored_vertex(*o, edge(*o));
+        m.colored_vertex(*i, Color32::TRANSPARENT);
+    }
+    let n = outer.len() as u32;
+    for k in 0..n {
+        let (a, b) = (2 * k, 2 * ((k + 1) % n));
+        m.add_triangle(a, a + 1, b);
+        m.add_triangle(a + 1, b + 1, b);
+    }
+    m
+}
+
+/// The slab's glass at rest, as one mesh: the tinted fill lit from the top
+/// and shaded at the foot, the 1 pt rim (light along the top, a shade at
+/// the foot), the thick rim catching the light along the inner (right)
+/// edge, and the bevel's highlight just inside the top. Built once for a
+/// slab and kept.
+pub fn slab_mesh(slab: Rect) -> Mesh {
+    use std::f32::consts::FRAC_PI_2;
+    let r = SLAB_R.min(slab.width() / 2.0).min(slab.height() / 2.0);
+    let (top, h) = (slab.top(), slab.height().max(1.0));
+    let colour = |y: f32| {
+        let u = ((y - top) / h).clamp(0.0, 1.0);
+        let foot = ((u - 0.78) / 0.22).clamp(0.0, 1.0);
+        let tint = tint_at(y - top).gamma_multiply(SLAB_ALPHA);
+        over(light(top_light_at(y - top)), over(shadow(0.16 * foot), tint))
+    };
+    // Levels down the slab: the top corners' arc, the light's fall, the
+    // bottom corners' arc; at each, the slab's width there.
+    let mut levels: Vec<(f32, f32)> = Vec::with_capacity(32);
+    for k in 0..=9 {
+        let a = FRAC_PI_2 * k as f32 / 9.0;
+        levels.push((top + r - r * a.cos(), r - r * a.sin()));
+    }
+    // The light's fall (by points from the top), then the foot's shade.
+    let mut stops = [0.0f32; 9];
+    for (k, dy) in [40.0, 80.0, 130.0, 190.0, LIGHT_FALL].iter().enumerate() {
+        stops[k] = top + dy;
+    }
+    for (k, f) in [0.5, 0.78, 0.9, 0.97].iter().enumerate() {
+        stops[5 + k] = top + h * f;
+    }
+    stops.sort_by(f32::total_cmp);
+    for y in stops {
+        if y > top + r && y < slab.bottom() - r && levels.last().is_none_or(|l| y > l.0 + 1.0) {
+            levels.push((y, 0.0));
+        }
+    }
+    for k in 0..=9 {
+        let a = FRAC_PI_2 * k as f32 / 9.0;
+        levels.push((slab.bottom() - r + r * a.sin(), r - r * a.cos()));
+    }
+    let mut m = Mesh::default();
+    m.reserve_vertices(levels.len() * 2);
+    for (y, inset) in &levels {
+        let c = colour(*y);
+        m.colored_vertex(pos2(slab.left() + inset, *y), c);
+        m.colored_vertex(pos2(slab.right() - inset, *y), c);
+    }
+    for k in 0..levels.len().saturating_sub(1) as u32 {
+        let (a, b) = (2 * k, 2 * k + 2);
+        m.add_triangle(a, a + 1, b);
+        m.add_triangle(a + 1, b + 1, b);
+    }
+    let mut out = Vec::with_capacity(3);
+    depth::rim(&mut out, slab, r, 0.16, 0.05, 0.22);
+    depth::rim(&mut out, slab.shrink(1.5), r - 1.5, 0.07, 0.0, 0.0);
+    // The inner edge: 3 pt of light, strongest at the top right.
+    out.push(Shape::mesh(edge_band(slab, r, 3.0, |q| {
+        let right = ((q.x - (slab.right() - r - 2.0)) / (r + 2.0)).clamp(0.0, 1.0);
+        let down = ((q.y - top) / h).clamp(0.0, 1.0);
+        light(right * (0.20 - 0.13 * down))
+    })));
+    for s in out {
+        if let Shape::Mesh(more) = s {
+            m.append_ref(&more);
+        }
+    }
+    m
+}
+
+// ------------------------------------------------------------ the spring ---
+
+/// A damped spring toward `to`, in closed form from where it was and how
+/// fast it went when last aimed: the same at any frame rate, and exactly
+/// `to` once settled. Under critical damping, so it overshoots a little.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spring {
+    from: f32,
+    to: f32,
+    v0: f32,
+    start: f64,
+    /// Natural frequency (radians a second) and damping ratio (0 to 1).
+    omega: f32,
+    zeta: f32,
+}
+
+/// Within this of its target and as slow as this, a spring is settled.
+const SETTLE: f32 = 0.15;
+
+impl Spring {
+    pub fn at(value: f32, omega: f32, zeta: f32) -> Self {
+        Self { from: value, to: value, v0: 0.0, start: f64::NEG_INFINITY, omega: omega.max(0.1), zeta: zeta.clamp(0.05, 0.98) }
+    }
+
+    fn parts(&self) -> (f32, f32, f32, f32) {
+        let (z, w) = (self.zeta, self.omega);
+        let wd = w * (1.0 - z * z).sqrt();
+        let a = self.from - self.to;
+        let b = (self.v0 + z * w * a) / wd;
+        (z * w, wd, a, b)
+    }
+
+    /// How long after its start it is settled.
+    pub fn settles_after(&self) -> f32 {
+        let (decay, _, a, b) = self.parts();
+        let size = (a * a + b * b).sqrt() + self.v0.abs() / self.omega;
+        if size <= SETTLE * 0.5 {
+            return 0.0;
+        }
+        (size / (SETTLE * 0.5)).ln() / decay
+    }
+
+    fn age(&self, now: f64) -> f32 {
+        if self.start.is_finite() { ((now - self.start) as f32).max(0.0) } else { f32::INFINITY }
+    }
+
+    pub fn value(&self, now: f64) -> f32 {
+        let t = self.age(now);
+        if t >= self.settles_after() {
+            return self.to;
+        }
+        let (decay, wd, a, b) = self.parts();
+        self.to + (-decay * t).exp() * (a * (wd * t).cos() + b * (wd * t).sin())
+    }
+
+    pub fn velocity(&self, now: f64) -> f32 {
+        let t = self.age(now);
+        if t >= self.settles_after() {
+            return 0.0;
+        }
+        let (decay, wd, a, b) = self.parts();
+        let (c, s) = ((wd * t).cos(), (wd * t).sin());
+        (-decay * t).exp() * (-decay * (a * c + b * s) + wd * (b * c - a * s))
+    }
+
+    pub fn moving(&self, now: f64) -> bool {
+        self.age(now) < self.settles_after()
+    }
+
+    pub fn target(&self) -> f32 {
+        self.to
+    }
+
+    /// Aims it at `to` from where it is and how fast it goes now.
+    pub fn aim(&mut self, to: f32, now: f64) {
+        if (to - self.to).abs() <= f32::EPSILON {
+            return;
+        }
+        let (x, v) = (self.value(now), self.velocity(now));
+        self.from = x;
+        self.v0 = v;
+        self.to = to;
+        self.start = now;
+    }
+
+    /// Changes how it springs (from now on, from where it is).
+    pub fn tune(&mut self, omega: f32, zeta: f32, now: f64) {
+        let (x, v) = (self.value(now), self.velocity(now));
+        *self = Self { from: x, to: self.to, v0: v, start: now, omega: omega.max(0.1), zeta: zeta.clamp(0.05, 0.98) };
+    }
+
+    pub fn snap(&mut self, to: f32) {
+        *self = Self::at(to, self.omega, self.zeta);
+    }
+
+    /// When it settles (the window's clock).
+    pub fn settled_at(&self) -> f64 {
+        if self.start.is_finite() { self.start + f64::from(self.settles_after()) } else { f64::NEG_INFINITY }
+    }
+}
+
+// ---------------------------------------------------------- the indicator ---
+
+/// The pill's edges: the one in front springs quick and a little loose, the
+/// one behind slower and firmer, so it stretches toward the pick, lands
+/// past it a little and settles.
+pub const LEAD: (f32, f32) = (17.0, 0.72);
+pub const TRAIL: (f32, f32) = (12.0, 0.88);
+/// How long it stretches at most (a share of a row over its height), and
+/// how short it squashes.
+pub const STRETCH_MAX: f32 = 1.4;
+pub const SQUASH_MIN: f32 = 0.8;
+/// Light left behind: this many ghosts, this far apart in time.
+pub const TRAIL_GHOSTS: usize = 4;
+const TRAIL_STEP: f64 = 0.022;
+/// After it lands, its glow breathes this many times, each this long.
+pub const BREATHS: f32 = 2.0;
+pub const BREATH: f32 = 1.7;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Indicator {
+    top: Spring,
+    bottom: Spring,
+    height: f32,
+}
+
+impl Indicator {
+    pub fn new(top: f32, height: f32) -> Self {
+        Self { top: Spring::at(top, LEAD.0, LEAD.1), bottom: Spring::at(top + height, LEAD.0, LEAD.1), height }
+    }
+
+    /// Sends it to the row at `top`; with Reduce motion it is there at once.
+    pub fn go(&mut self, top: f32, now: f64, reduced: bool) {
+        if reduced {
+            self.top.snap(top);
+            self.bottom.snap(top + self.height);
+            return;
+        }
+        if (top - self.top.target()).abs() <= f32::EPSILON {
+            return;
+        }
+        let down = top > self.top.value(now);
+        let (lead, trail) = if down { (&mut self.bottom, &mut self.top) } else { (&mut self.top, &mut self.bottom) };
+        lead.tune(LEAD.0, LEAD.1, now);
+        trail.tune(TRAIL.0, TRAIL.1, now);
+        self.top.aim(top, now);
+        self.bottom.aim(top + self.height, now);
+    }
+
+    /// Its top and bottom now, held within the stretch and squash.
+    pub fn at(&self, now: f64) -> (f32, f32) {
+        let (t, b) = (self.top.value(now), self.bottom.value(now));
+        bounded(t, b, self.height)
+    }
+
+    pub fn moving(&self, now: f64) -> bool {
+        self.top.moving(now) || self.bottom.moving(now)
+    }
+
+    /// How fast it goes, in points a second.
+    pub fn speed(&self, now: f64) -> f32 {
+        (self.top.velocity(now) + self.bottom.velocity(now)).abs() / 2.0
+    }
+
+    /// Where it was a moment ago, newest first, with how bright each ghost
+    /// is (none at rest).
+    pub fn trail(&self, now: f64) -> [(f32, f32, f32); TRAIL_GHOSTS] {
+        let mut out = [(0.0, 0.0, 0.0); TRAIL_GHOSTS];
+        let speed = (self.speed(now) / 900.0).clamp(0.0, 1.0);
+        if speed <= 0.0 {
+            return out;
+        }
+        for (k, g) in out.iter_mut().enumerate() {
+            let then = now - TRAIL_STEP * (k + 1) as f64;
+            let (t, b) = self.at(then);
+            *g = (t, b, speed * (1.0 - (k as f32 + 1.0) / (TRAIL_GHOSTS as f32 + 1.0)));
+        }
+        out
+    }
+
+    /// When it came to rest.
+    pub fn settled_at(&self) -> f64 {
+        self.top.settled_at().max(self.bottom.settled_at())
+    }
+}
+
+/// Edges `t` and `b` of a pill `h` tall at rest, held between
+/// [`SQUASH_MIN`] and [`STRETCH_MAX`] of a row over `h` (about its middle).
+pub fn bounded(t: f32, b: f32, h: f32) -> (f32, f32) {
+    let (t, b) = if b < t { (b, t) } else { (t, b) };
+    let len = b - t;
+    let max = h * (1.0 + STRETCH_MAX);
+    let min = h * SQUASH_MIN;
+    if len > max {
+        let mid = (t + b) / 2.0;
+        (mid - max / 2.0, mid + max / 2.0)
+    } else if len < min {
+        let mid = (t + b) / 2.0;
+        (mid - min / 2.0, mid + min / 2.0)
+    } else {
+        (t, b)
+    }
+}
+
+/// The glow's breath, 0 to 1, `since` seconds after the pill landed: two
+/// slow breaths, then still (0).
+pub fn breath(since: f32) -> f32 {
+    if !(0.0..BREATHS * BREATH).contains(&since) {
+        return 0.0;
+    }
+    let s = (std::f32::consts::PI * since / BREATH).sin();
+    s * s
+}
+
+// --------------------------------------------------------- magnification ---
+
+/// The row under the pointer grows to this, its neighbours to the next.
+pub const MAG_HOVER: f32 = 1.08;
+pub const MAG_NEAR: f32 = 1.03;
+const MAG_SECS: f32 = 0.2;
+
+/// How large row `i` is drawn with `hovered` under the pointer.
+pub fn magnification(i: usize, hovered: Option<usize>, reduced: bool) -> f32 {
+    match hovered {
+        _ if reduced => 1.0,
+        Some(h) if h == i => MAG_HOVER,
+        Some(h) if h.abs_diff(i) == 1 => MAG_NEAR,
+        _ => 1.0,
+    }
+}
+
+/// How far each row moves (down positive) to make room for the grown ones:
+/// rows part about the growth's middle, so it stays put and the rows round
+/// it move away from it. `pitch` is a row's height.
+pub fn push_apart(scales: &[f32; 8], pitch: f32) -> [f32; 8] {
+    let grow: [f32; 8] = std::array::from_fn(|i| (scales[i] - 1.0).max(0.0) * pitch);
+    let total: f32 = grow.iter().sum();
+    let mut out = [0.0; 8];
+    if total <= 1e-4 {
+        return out;
+    }
+    let mut before = 0.0;
+    let mut centres = [0.0; 8];
+    for i in 0..8 {
+        centres[i] = before + grow[i] / 2.0;
+        before += grow[i];
+    }
+    let middle: f32 = centres.iter().zip(&grow).map(|(c, g)| c * g).sum::<f32>() / total;
+    for i in 0..8 {
+        out[i] = centres[i] - middle;
+    }
+    out
+}
+
+// ------------------------------------------------------------------ tilt ---
+
+/// The most the dock turns toward the pointer, each way.
+pub const MAX_TILT_DEG: f32 = 1.5;
+/// The eye's distance for the perspective, in points.
+const FOCAL: f32 = 900.0;
+
+/// The turn (radians, about the upright and the level axis) for a pointer
+/// at `lean` (-1 to 1 each way) by `amount` (0 to 1).
+pub fn tilt_angles(lean: Vec2, amount: f32, reduced: bool) -> Vec2 {
+    if reduced || !lean.x.is_finite() || !lean.y.is_finite() || !amount.is_finite() {
+        return Vec2::ZERO;
+    }
+    let k = MAX_TILT_DEG.to_radians() * amount.clamp(0.0, 1.0);
+    vec2(lean.x.clamp(-1.0, 1.0) * k, lean.y.clamp(-1.0, 1.0) * k)
+}
+
+/// Where `p` shows when the surface about `c` is turned by `angles`: the
+/// side toward the pointer comes nearer (and so grows), the other goes back.
+pub fn tilt_point(p: Pos2, c: Pos2, angles: Vec2, focal: f32) -> Pos2 {
+    if angles == Vec2::ZERO {
+        return p;
+    }
+    let d = p - c;
+    let z = d.x * angles.x.sin() + d.y * angles.y.sin();
+    let k = focal / (focal - z).max(focal * 0.5);
+    c + vec2(d.x * angles.x.cos(), d.y * angles.y.cos()) * k
+}
+
+fn tilt_mesh(m: &mut Mesh, c: Pos2, angles: Vec2, focal: f32) {
+    for v in &mut m.vertices {
+        v.pos = tilt_point(v.pos, c, angles, focal);
+    }
+}
+
+// ----------------------------------------------------------------- icons ---
+
+/// The pages' icons, each with its own movement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyph {
+    Play,
+    Mods,
+    Runs,
+    Graphics,
+    Controls,
+    Language,
+    Tools,
+    About,
+}
+
+impl Glyph {
+    pub const ALL: [Glyph; 8] =
+        [Glyph::Play, Glyph::Mods, Glyph::Runs, Glyph::Graphics, Glyph::Controls, Glyph::Language, Glyph::Tools, Glyph::About];
+
+    fn of(page: Page) -> Self {
+        match page {
+            Page::Play => Glyph::Play,
+            Page::Mods => Glyph::Mods,
+            Page::Runs => Glyph::Runs,
+            Page::Graphics => Glyph::Graphics,
+            Page::Controls => Glyph::Controls,
+            Page::Language => Glyph::Language,
+            Page::Tools => Glyph::Tools,
+            Page::About => Glyph::About,
+        }
+    }
+
+    /// How long its movement lasts.
+    pub fn secs(self) -> f32 {
+        match self {
+            Glyph::Play => 0.56,
+            Glyph::Mods => 0.42,
+            Glyph::Runs => 0.52,
+            Glyph::Graphics => 0.48,
+            Glyph::Controls => 0.46,
+            Glyph::Language => 0.6,
+            Glyph::Tools => 0.5,
+            Glyph::About => 0.52,
+        }
+    }
+}
+
+/// How an icon is drawn at a moment of its movement. All zero is at rest.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Pose {
+    /// A turn of the whole icon or its moving part (radians).
+    pub turn: f32,
+    /// How far its moving part has gone (a share of the icon's size).
+    pub shift: f32,
+    /// A light on it: a flicker, a blink, a shimmer's strength (0 to 1).
+    pub glow: f32,
+    /// A line or band crossing it, 0 to 1 of the way (0: none).
+    pub sweep: f32,
+    /// A ring going out from it, 0 to 1 of the way (0: none).
+    pub ring: f32,
+}
+
+impl Pose {
+    pub const REST: Pose = Pose { turn: 0.0, shift: 0.0, glow: 0.0, sweep: 0.0, ring: 0.0 };
+}
+
+/// Hover plays a movement at this strength; a pick plays it stronger.
+pub const STRENGTH_HOVER: f32 = 1.0;
+pub const STRENGTH_PICK: f32 = 1.5;
+
+/// `g`'s pose `t` (0 to 1) of the way through its movement at `strength`;
+/// at rest before 0 and from 1 on.
+pub fn pose(g: Glyph, t: f32, strength: f32) -> Pose {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    if !(t > 0.0 && t < 1.0) {
+        return Pose::REST;
+    }
+    let k = strength.clamp(0.0, 2.0);
+    let fall = 1.0 - t;
+    let bell = (PI * t).sin();
+    match g {
+        // The triangle shimmers (a light crosses it) and a ring pulses out.
+        Glyph::Play => Pose { glow: bell * (0.6 + 0.3 * k).min(1.0), sweep: motion::ease_in_out(t).clamp(0.001, 0.999), ring: t, ..Pose::REST },
+        // The plus turns a quarter, past it a little and back: a plus
+        // turned a quarter is the plus at rest.
+        Glyph::Mods => {
+            let c1 = 1.2 + 0.5 * k;
+            let c3 = c1 + 1.0;
+            let u = t - 1.0;
+            Pose { turn: FRAC_PI_2 * (1.0 + c3 * u * u * u + c1 * u * u), ..Pose::REST }
+        }
+        // The needle sweeps back, then forward past rest, and settles.
+        Glyph::Runs => Pose { turn: -0.9 * k * (1.5 * PI * t).sin() * fall * fall, ..Pose::REST },
+        // The screen flickers on, a scanline runs down it, then it fades.
+        Glyph::Graphics => {
+            let flick = match (t * 12.0) as u32 {
+                0 => 0.9,
+                1 => 0.15,
+                2 => 0.8,
+                3 => 0.3,
+                _ => 1.0,
+            };
+            let fade = if t < 0.35 { 1.0 } else { 1.0 - (t - 0.35) / 0.65 };
+            Pose { glow: (flick * fade * (0.55 + 0.25 * k)).min(1.0), sweep: t.clamp(0.001, 0.999), ..Pose::REST }
+        }
+        // The pad wiggles and a button blinks twice.
+        Glyph::Controls => {
+            let blink = |a: f32, b: f32| ((t - a) * (b - t)).max(0.0) / ((b - a) * (b - a) / 4.0);
+            Pose { turn: 0.13 * k * (TAU * 3.0 * t).sin() * fall, glow: (blink(0.12, 0.32) + blink(0.46, 0.66)).min(1.0), ..Pose::REST }
+        }
+        // The globe turns half round (its meridians come round to where
+        // they were).
+        Glyph::Language => Pose { turn: PI * motion::ease_in_out(t), glow: bell, ..Pose::REST },
+        // The sliders slide out and back.
+        Glyph::Tools => Pose { shift: 0.22 * k * (TAU * t).sin() * fall, ..Pose::REST },
+        // The "i" bounces twice, lower the second time.
+        Glyph::About => Pose { shift: -0.24 * k * (TAU * t).sin().abs() * fall * fall, ..Pose::REST },
+    }
+}
+
+/// Paints `g` centred on `c`, about `size` across, in thin strokes of
+/// `ink`, at `pose`; `accent` for what lights up.
+fn paint_glyph(out: &mut Vec<Shape>, g: Glyph, c: Pos2, size: f32, ink: Color32, accent: Color32, pose: Pose) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let h = size / 2.0;
+    let s = Stroke::new((size / 11.0).max(1.2), ink);
+    let turn = |q: Pos2, about: Pos2, a: f32| {
+        let (sn, cs) = a.sin_cos();
+        let d = q - about;
+        about + vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs)
+    };
+    match g {
+        Glyph::Play => {
+            let (a, b, d) = (pos2(c.x - h * 0.6, c.y - h * 0.85), pos2(c.x + h * 0.85, c.y), pos2(c.x - h * 0.6, c.y + h * 0.85));
+            if pose.glow > 0.0 {
+                out.push(Shape::convex_polygon(vec![a, b, d], fade(accent, 0.22 * pose.glow), Stroke::NONE));
+            }
+            out.push(Shape::closed_line(vec![a, b, d], s));
+            if pose.sweep > 0.0 {
+                // The light: an upright line across the triangle.
+                let x = a.x + (b.x - a.x) * pose.sweep;
+                let reach = h * 0.85 * (1.0 - (x - a.x) / (b.x - a.x));
+                out.push(Shape::line_segment(
+                    [pos2(x, c.y - reach), pos2(x, c.y + reach)],
+                    Stroke::new(s.width * 1.3, light(0.85 * pose.glow)),
+                ));
+            }
+            if pose.ring > 0.0 {
+                out.push(Shape::circle_stroke(
+                    c,
+                    h * (0.8 + 0.9 * motion::ease_out(pose.ring)),
+                    Stroke::new(1.3, fade(accent, 0.7 * (1.0 - pose.ring))),
+                ));
+            }
+        }
+        Glyph::Mods => {
+            for a in [0.0, FRAC_PI_2] {
+                let d = vec2((a + pose.turn).cos(), (a + pose.turn).sin()) * h;
+                out.push(Shape::line_segment([c - d, c + d], s));
+            }
+        }
+        Glyph::Runs => {
+            let hub = c + vec2(0.0, h * 0.3);
+            let arc: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let a = PI * (1.0 + i as f32 / 16.0);
+                    hub + vec2(a.cos(), a.sin()) * h
+                })
+                .collect();
+            out.push(Shape::line(arc, s));
+            let rest = (-0.55f32).atan2(0.5);
+            let a = (rest + pose.turn).clamp(-PI, 0.0);
+            let len = h * 0.743;
+            let tip = hub + vec2(a.cos(), a.sin()) * len;
+            if pose.turn != 0.0 {
+                out.push(Shape::circle_filled(tip, 1.6, fade(accent, (pose.turn.abs() * 2.0).min(1.0))));
+            }
+            out.push(Shape::line_segment([hub, tip], s));
+        }
+        Glyph::Graphics => {
+            let screen = Rect::from_center_size(c - vec2(0.0, h * 0.2), vec2(size, size * 0.64));
+            if pose.glow > 0.0 {
+                out.push(Shape::rect_filled(screen.shrink(1.0), 1.0, fade(accent, 0.38 * pose.glow)));
+            }
+            if pose.sweep > 0.0 {
+                let y = screen.top() + 1.5 + (screen.height() - 3.0) * pose.sweep;
+                out.push(Shape::line_segment(
+                    [pos2(screen.left() + 1.5, y), pos2(screen.right() - 1.5, y)],
+                    Stroke::new(1.2, light(0.9 * (PI * pose.sweep).sin())),
+                ));
+            }
+            out.push(Shape::rect_stroke(screen, 1.5, s, egui::StrokeKind::Middle));
+            out.push(Shape::line_segment([pos2(c.x, screen.max.y), pos2(c.x, c.y + h)], s));
+            out.push(Shape::line_segment([pos2(c.x - h * 0.45, c.y + h), pos2(c.x + h * 0.45, c.y + h)], s));
+        }
+        Glyph::Controls => {
+            let body = Rect::from_center_size(c, vec2(size * 1.1, size * 0.66));
+            let mut pts = Vec::with_capacity(20);
+            outline(body, size * 0.3, 4, &mut pts);
+            let pts: Vec<Pos2> = pts.into_iter().map(|q| turn(q, c, pose.turn)).collect();
+            out.push(Shape::closed_line(pts, s));
+            let l = turn(c - vec2(h * 0.5, 0.0), c, pose.turn);
+            let (dx, dy) = (turn(c + vec2(h * 0.22, 0.0), c, pose.turn) - c, turn(c + vec2(0.0, h * 0.22), c, pose.turn) - c);
+            out.push(Shape::line_segment([l - dx, l + dx], s));
+            out.push(Shape::line_segment([l - dy, l + dy], s));
+            let button = turn(c + vec2(h * 0.5, 0.0), c, pose.turn);
+            if pose.glow > 0.0 {
+                out.push(Shape::circle_filled(button, size * 0.07 + 1.5 * pose.glow, fade(accent, pose.glow)));
+            }
+            out.push(Shape::circle_stroke(button, size * 0.07, s));
+        }
+        Glyph::Language => {
+            out.push(Shape::circle_stroke(c, h, s));
+            out.push(Shape::line_segment([c - vec2(h, 0.0), c + vec2(h, 0.0)], s));
+            let rest = 0.45f32.asin();
+            for (k, alpha) in [(0.0, 1.0), (1.0, pose.glow)] {
+                if alpha <= 0.01 {
+                    continue;
+                }
+                let rx = h * (rest + k * FRAC_PI_2 + pose.turn).sin().abs();
+                let pts: Vec<Pos2> = (0..=24)
+                    .map(|i| {
+                        let a = std::f32::consts::TAU * i as f32 / 24.0;
+                        c + vec2(a.cos() * rx, a.sin() * h)
+                    })
+                    .collect();
+                out.push(Shape::line(pts, Stroke::new(s.width, fade(ink, alpha))));
+            }
+        }
+        Glyph::Tools => {
+            for (i, knob) in [0.3f32, -0.25, 0.1].iter().enumerate() {
+                let y = c.y - h * 0.7 + i as f32 * h * 0.7;
+                let dir = if i == 1 { -1.0 } else { 1.0 };
+                let x = (c.x + (knob + dir * pose.shift) * size).clamp(c.x - h, c.x + h);
+                out.push(Shape::line_segment([pos2(c.x - h, y), pos2(c.x + h, y)], s));
+                out.push(Shape::line_segment([pos2(x, y - h * 0.22), pos2(x, y + h * 0.22)], s));
+            }
+        }
+        Glyph::About => {
+            out.push(Shape::circle_stroke(c, h, s));
+            let up = vec2(0.0, pose.shift * size);
+            out.push(Shape::line_segment([c - vec2(0.0, h * 0.1) + up, c + vec2(0.0, h * 0.5) + up * 0.4], s));
+            out.push(Shape::line_segment([c - vec2(0.0, h * 0.5) + up * 1.3, c - vec2(0.0, h * 0.38) + up * 1.3], s));
+        }
+    }
+}
+
+// ---------------------------------------------------------------- sparks ---
+
+/// Sparks alive at once at most, and how many a click sends.
+pub const SPARKS: usize = 16;
+pub const BURST: usize = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spark {
+    at: Pos2,
+    dir: Vec2,
+    reach: f32,
+    born: f64,
+    life: f32,
+    warm: bool,
+}
+
+impl Spark {
+    const NONE: Spark = Spark { at: Pos2::ZERO, dir: Vec2::ZERO, reach: 0.0, born: f64::NEG_INFINITY, life: 0.0, warm: false };
+
+    fn age(&self, now: f64) -> Option<f32> {
+        let a = (now - self.born) as f32;
+        (a >= 0.0 && a < self.life).then_some(a / self.life)
+    }
+}
+
+/// A fixed ring of sparks: a burst takes the oldest places.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sparks {
+    items: [Spark; SPARKS],
+    next: usize,
+    bursts: u32,
+}
+
+impl Default for Sparks {
+    fn default() -> Self {
+        Self { items: [Spark::NONE; SPARKS], next: 0, bursts: 0 }
+    }
+}
+
+/// 0 to 1 from two small numbers (a hash, so each burst looks different).
+fn scatter(a: u32, b: u32) -> f32 {
+    let mut x = a.wrapping_mul(0x9E37_79B9) ^ b.wrapping_mul(0x85EB_CA6B);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2C1B_3C6D);
+    x ^= x >> 12;
+    (x & 0xFFFF) as f32 / 65535.0
+}
+
+impl Sparks {
+    /// Sends a burst out from `at` (none with Reduce motion).
+    pub fn burst(&mut self, at: Pos2, now: f64, strength: f32, reduced: bool) {
+        if reduced || !at.x.is_finite() || !at.y.is_finite() {
+            return;
+        }
+        self.bursts = self.bursts.wrapping_add(1);
+        let b = self.bursts;
+        for k in 0..BURST {
+            let j = scatter(b, k as u32);
+            let a = std::f32::consts::TAU * (k as f32 + 0.6 * j) / BURST as f32 + b as f32 * 0.7;
+            self.items[self.next] = Spark {
+                at,
+                dir: vec2(a.cos(), a.sin()),
+                reach: (13.0 + 9.0 * scatter(b, k as u32 + 31)) * strength.clamp(0.5, 2.0),
+                born: now,
+                life: 0.38 + 0.2 * scatter(b, k as u32 + 77),
+                warm: k % 3 == 0,
+            };
+            self.next = (self.next + 1) % SPARKS;
+        }
+    }
+
+    pub fn alive(&self, now: f64) -> usize {
+        self.items.iter().filter(|s| s.age(now).is_some()).count()
+    }
+
+    /// Their shapes now; whether any is alive.
+    fn shapes(&self, now: f64, out: &mut Vec<Shape>) -> bool {
+        let mut any = false;
+        for s in &self.items {
+            let Some(u) = s.age(now) else { continue };
+            any = true;
+            let head = s.at + s.dir * s.reach * motion::ease_out(u);
+            let tail = head - s.dir * 6.0 * (1.0 - u);
+            let ink = if s.warm { mix(SODIUM, Color32::WHITE, 0.4) } else { mix(TIDE, Color32::WHITE, 0.25) };
+            let a = (1.0 - u) * (1.0 - u);
+            out.push(Shape::line_segment([tail, head], Stroke::new(0.6 + 1.2 * (1.0 - u), fade(ink, a))));
+        }
+        any
+    }
+}
+
+// ---------------------------------------------------------------- vendor ---
+
+/// The edge colour of the card at the foot: its vendor's.
+pub fn vendor_colour(vendor: u32) -> Color32 {
+    match vendor {
+        crate::gpu::AMD => Color32::from_rgb(0xED, 0x1C, 0x24),
+        crate::gpu::NVIDIA => Color32::from_rgb(0x76, 0xB9, 0x00),
+        crate::gpu::INTEL => Color32::from_rgb(0x00, 0x71, 0xC5),
+        _ => TIDE,
+    }
+}
+
+// ------------------------------------------------------------ the state ---
+
+/// What the dock keeps between frames (in egui's memory).
+#[derive(Clone)]
+struct Dock {
+    /// The frame it was last drawn in.
+    pass: u64,
+    indicator: Option<Indicator>,
+    /// The row picked last frame.
+    picked: Option<usize>,
+    /// Which rows the pointer was over last frame.
+    hovered: [bool; 8],
+    /// Each row's icon movement: when it started and how strong.
+    plays: [(f64, f32); 8],
+    /// Each row's light sweep: when it started.
+    sweeps: [f64; 8],
+    /// The ripple: its row, where it started (from the row's middle), when.
+    ripple: Option<(usize, Vec2, f64)>,
+    sparks: Sparks,
+    /// The window opened (the captions come in from here).
+    opened: Option<f64>,
+    /// The glint: wanted (the window gained focus), and when it started.
+    focused: bool,
+    glint_wanted: bool,
+    glint_at: f64,
+    /// The look switch's thumb (its edges), the look it goes to and when.
+    thumb: Option<(Spring, Spring)>,
+    look_to: Option<(Look, f64)>,
+    /// The newest run seen (ended, number): a newer one has a dot on Runs.
+    runs_seen: Option<(u64, u32)>,
+    /// The slab's glass, kept for the slab it was built for.
+    slab: Option<(Rect, Arc<Mesh>)>,
+    /// The mark, without its V and the V alone, for the rect and scale.
+    mark: Option<(Rect, f32, Arc<Mesh>, Arc<Mesh>)>,
+    /// The tilt this frame and the slab's right edge, for the shade on the
+    /// page.
+    shade: (f32, Vec2, f32),
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        Self {
+            pass: 0,
+            indicator: None,
+            picked: None,
+            hovered: [false; 8],
+            plays: [(f64::NEG_INFINITY, 0.0); 8],
+            sweeps: [f64::NEG_INFINITY; 8],
+            ripple: None,
+            sparks: Sparks::default(),
+            opened: None,
+            focused: false,
+            glint_wanted: false,
+            glint_at: f64::NEG_INFINITY,
+            thumb: None,
+            look_to: None,
+            runs_seen: None,
+            slab: None,
+            mark: None,
+            shade: (0.0, Vec2::ZERO, 0.0),
+        }
+    }
+}
+
+fn key() -> Id {
+    Id::unique("g-dock")
+}
+
+fn glide(ctx: &egui::Context, id: Id, target: f32, secs: f32) -> f32 {
+    classic::glide_with(ctx, id, target, secs, motion::spring)
+}
+
+/// How far through something that started at `since` and lasts `secs` it
+/// is now, or none when it is not under way.
+fn running(now: f64, since: f64, secs: f32) -> Option<f32> {
+    let t = ((now - since) as f32) / secs;
+    (t >= 0.0 && t < 1.0).then_some(t)
+}
+
+/// The caption's entrance `delay` seconds after the window opened, over
+/// `secs`, eased; whole with Reduce motion.
+pub fn reveal(since_open: f32, delay: f32, secs: f32, reduced: bool) -> f32 {
+    if reduced {
+        return 1.0;
+    }
+    motion::ease_out(motion::progress(since_open - delay, secs))
+}
+
+/// The glint over the mark lasts this long.
+pub const GLINT_SECS: f32 = 0.9;
+/// A row's light sweep, a click's ripple.
+const SWEEP_SECS: f32 = 0.55;
+const RIPPLE_SECS: f32 = 0.5;
+/// The card turns over in this long.
+const FLIP_SECS: f32 = 0.42;
+/// The look switch's thumb springs, and the look changes once it is there.
+const THUMB: (f32, f32) = (19.0, 0.66);
+const LOOK_AFTER: f64 = 0.3;
+
+impl App {
+    /// The dock, once a frame (the sidebar's panel is `ui`).
+    pub(in crate::ui) fn dock(&mut self, ui: &mut Ui) {
+        #[cfg(feature = "preview")]
+        let started = std::time::Instant::now();
+        let ctx = ui.ctx().clone();
+        let now = anim::now(&ctx);
+        let reduced = anim::reduced(&ctx);
+        let pass = ctx.cumulative_pass_nr();
+        let mut d: Dock = ctx.data(|m| m.get_temp(key())).unwrap_or_default();
+        let returning = d.pass > 0 && d.pass + 1 < pass;
+        let first = d.pass == 0;
+        d.pass = pass;
+        let side = ui.max_rect();
+        let slab = side.shrink(INSET);
+        let p = ui.painter().clone();
+        let mut busy = false;
+
+        // The pointer, and the tilt it gives.
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let over = pointer.is_some_and(|q| side.contains(q));
+        let lean = depth::lean(slab, pointer.filter(|_| over));
+        let id = key();
+        let lx = glide(&ctx, id.with("lean-x"), lean.x, 0.22);
+        let ly = glide(&ctx, id.with("lean-y"), lean.y, 0.22);
+        let amount = glide(&ctx, id.with("lean"), if over && !reduced { 1.0 } else { 0.0 }, 0.3);
+        let angles = tilt_angles(vec2(lx, ly), amount, reduced);
+        let centre = slab.center();
+        let moved = |q: Pos2| tilt_point(q, centre, angles, FOCAL) - q;
+        d.shade = (side.right(), vec2(lx, ly) * amount, amount);
+
+        // The slab: its shadows, then its glass (kept), then the light
+        // over it where the pointer is.
+        let away = -vec2(lx, ly) * 3.0 * amount;
+        let mut shapes: Vec<Shape> = Vec::with_capacity(64);
+        shapes.push(Shape::Rect(
+            RectShape::filled(slab.translate(vec2(6.0, 12.0) + away * 2.0), corner(SLAB_R), shadow(0.5)).with_blur_width(36.0),
+        ));
+        shapes.push(Shape::Rect(
+            RectShape::filled(slab.translate(vec2(1.0, 3.0) + away), corner(SLAB_R), shadow(0.42)).with_blur_width(10.0),
+        ));
+        let glass_mesh = match &d.slab {
+            Some((r, m)) if *r == slab => m.clone(),
+            _ => {
+                let m = Arc::new(slab_mesh(slab));
+                d.slab = Some((slab, m.clone()));
+                m
+            }
+        };
+        if angles == Vec2::ZERO {
+            shapes.push(Shape::Mesh(glass_mesh));
+        } else {
+            let mut m = (*glass_mesh).clone();
+            tilt_mesh(&mut m, centre, angles, FOCAL);
+            shapes.push(Shape::mesh(m));
+        }
+        if amount > 0.01 {
+            let at = pos2(
+                glide(&ctx, id.with("light-x"), pointer.map_or(centre.x, |q| q.x), 0.12),
+                glide(&ctx, id.with("light-y"), pointer.map_or(centre.y, |q| q.y), 0.12),
+            );
+            // It keeps off the name at the top (its contrast).
+            let near_name = ((at.y - slab.top() - 60.0) / 40.0).clamp(0.0, 1.0);
+            let mut light_shapes = Vec::with_capacity(1);
+            depth::highlight(&mut light_shapes, slab, SLAB_R, at, 170.0, POINTER_LIGHT * amount * near_name);
+            for s in light_shapes {
+                if let Shape::Mesh(m) = s {
+                    let mut m = (*m).clone();
+                    tilt_mesh(&mut m, centre, angles, FOCAL);
+                    shapes.push(Shape::mesh(m));
+                }
+            }
+        }
+        p.extend(std::mem::take(&mut shapes));
+
+        // The mark and the name: where the welcome lands.
+        let owned = self.welcome.owns_brand(reduced);
+        let mark = Rect::from_center_size(pos2(slab.left() + 28.0, slab.top() + 30.0), vec2(32.0, 32.0));
+        self.welcome.slot = Some(mark);
+        let focused = ctx.input(|i| i.focused);
+        if focused && !d.focused {
+            d.glint_wanted = !reduced;
+        }
+        d.focused = focused;
+        let word_font = strong(HEADLINE);
+        let vice_w = p.layout_no_wrap("Vice".into(), word_font.clone(), TEXT).size().x;
+        let larp_w = p.layout_no_wrap("Larp".into(), word_font.clone(), NEON).size().x;
+        let brand = Rect::from_min_max(mark.min - vec2(4.0, 4.0), pos2(mark.right() + 14.0 + vice_w + larp_w, mark.bottom() + 4.0));
+        let brand_hover = ui.interact(brand, Id::unique("g-wordmark"), Sense::hover());
+        let mark_lean = depth::lean(mark, pointer.filter(|_| brand_hover.hovered()));
+        let mx = glide(&ctx, id.with("mark-x"), mark_lean.x, 0.2);
+        let my = glide(&ctx, id.with("mark-y"), mark_lean.y, 0.2);
+        let mark_amount = glide(&ctx, id.with("mark"), if brand_hover.hovered() && !reduced { 1.0 } else { 0.0 }, 0.25);
+        if !owned {
+            busy |= self.paint_mark(&p, &mut d, mark, moved(mark.center()), vec2(mx, my) * mark_amount, now, reduced);
+        }
+        let shown = if owned { 0.0 } else { 1.0 };
+        let name_at = pos2(mark.right() + 11.0, mark.center().y) + moved(mark.center()) + vec2(mx, my) * mark_amount;
+        let vice = p.text(name_at, Align2::LEFT_CENTER, "Vice", word_font.clone(), fade(TEXT, shown));
+        p.text(pos2(vice.right(), name_at.y), Align2::LEFT_CENTER, "Larp", word_font, fade(NEON, shown));
+        brand_hover.on_hover_text(match self.welcome.summary() {
+            Some(lines) => format!("ViceLarp, launcher {}\n\n{lines}", crate::VERSION),
+            None => format!("ViceLarp, launcher {}", crate::VERSION),
+        });
+
+        // The pages, in their groups.
+        if d.opened.is_none() && !self.welcome.covering() {
+            d.opened = Some(now);
+        }
+        let since_open = d.opened.map_or(0.0, |o| (now - o) as f32);
+        let top = slab.top() + NAV_TOP;
+        let (rows, captions) = shell::nav_layout();
+        let row_left = slab.left() + 8.0;
+        let row_w = slab.width() - 16.0;
+        let base = |i: usize| Rect::from_min_size(pos2(row_left, top + rows[i].1), vec2(row_w, SIDEBAR_ROW_H));
+        for (c, (caption, y)) in captions.iter().enumerate() {
+            let next = rows.iter().map(|r| r.1).find(|r| r > y).unwrap_or(y + 24.0);
+            let foot = top + next - 5.0;
+            let delay = 0.12 * c as f32;
+            let line_t = reveal(since_open, 0.08 + delay, 0.5, reduced);
+            let word_t = reveal(since_open, 0.16 + delay, 0.38, reduced);
+            busy |= d.opened.is_none() || word_t < 1.0 || line_t < 1.0;
+            let at = pos2(row_left + 12.0 - 8.0 * (1.0 - word_t), foot);
+            let at = at + moved(at);
+            let g = p.layout_no_wrap((*caption).to_owned(), strong(CAPTION), CAPTION_INK);
+            let w = g.size().x;
+            p.galley(at - vec2(0.0, g.size().y), g, fade(CAPTION_INK, word_t));
+            let (x0, x1) = (row_left + 12.0 + w + 8.0, row_left + row_w - 6.0);
+            if line_t > 0.0 && x1 > x0 {
+                let ly = foot - 6.5;
+                let x1 = x0 + (x1 - x0) * line_t;
+                let a = pos2(x0, ly) + moved(pos2(x0, ly));
+                let b = pos2(x1, ly) + moved(pos2(x1, ly));
+                let mut m = Mesh::default();
+                m.colored_vertex(a, white(10));
+                m.colored_vertex(b, Color32::TRANSPARENT);
+                m.colored_vertex(b + vec2(0.0, 1.0), Color32::TRANSPARENT);
+                m.colored_vertex(a + vec2(0.0, 1.0), white(10));
+                m.add_triangle(0, 1, 2);
+                m.add_triangle(0, 2, 3);
+                p.add(Shape::mesh(m));
+            }
+        }
+
+        let picked = rows.iter().position(|r| r.0 == self.page).unwrap_or(0);
+        let responses: [Response; 8] = std::array::from_fn(|i| {
+            let keys = PAGES.iter().find(|q| q.0 == rows[i].0).map_or("", |q| q.3);
+            ui.interact(base(i), Id::unique(("g-nav", i)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(keys)
+        });
+        let hovered = responses.iter().position(Response::hovered);
+        let scales: [f32; 8] =
+            std::array::from_fn(|i| glide(&ctx, id.with(("mag", i)), magnification(i, hovered, reduced), MAG_SECS));
+        let push = push_apart(&scales, SIDEBAR_ROW_H + 2.0);
+
+        // A page picked (a click, a key, Ctrl and its number): the pill
+        // goes, and its icon plays stronger with a burst of sparks.
+        let indicator = d.indicator.get_or_insert_with(|| Indicator::new(base(picked).top(), SIDEBAR_ROW_H));
+        if d.picked != Some(picked) {
+            indicator.go(base(picked).top(), now, reduced || d.picked.is_none());
+            if d.picked.is_some() && !reduced {
+                d.plays[picked] = (now, STRENGTH_PICK);
+                let icon = pos2(base(picked).left() + 20.0, base(picked).center().y + push[picked]);
+                d.sparks.burst(icon + moved(icon), now, 1.0, reduced);
+                if d.ripple.is_none_or(|r| r.0 != picked || now - r.2 > 0.05) {
+                    d.ripple = Some((picked, vec2(-base(picked).width() / 2.0 + 20.0, 0.0), now));
+                }
+            }
+            d.picked = Some(picked);
+        }
+        let indicator = *indicator;
+        busy |= indicator.moving(now);
+
+        // The pill: its trail, its glow (breathing a little once landed),
+        // and the glass.
+        let (pt, pb) = indicator.at(now);
+        let pill_at = |t: f32, b: f32| {
+            let stretch = ((b - t) / SIDEBAR_ROW_H - 1.0).max(0.0);
+            let w = row_w * (1.0 - 0.05 * stretch.min(1.0));
+            let r = Rect::from_min_max(pos2(row_left + (row_w - w) / 2.0, t), pos2(row_left + (row_w + w) / 2.0, b));
+            r.translate(vec2(0.0, push[picked]) + moved(r.center()))
+        };
+        let pill = pill_at(pt, pb);
+        for (t, b, a) in indicator.trail(now) {
+            if a > 0.01 {
+                let g = pill_at(t, b);
+                shapes.push(Shape::rect_filled(g, corner(R_CONTROL), fade(TIDE, 0.10 * a)));
+            }
+        }
+        let landed = (now - indicator.settled_at()) as f32;
+        let breathing = !indicator.moving(now) && anim::ambient(&ctx) && landed < BREATHS * BREATH;
+        let glow = 1.0 + 0.6 * if breathing { breath(landed) } else { 0.0 };
+        if breathing {
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        }
+        shapes.push(Shape::Rect(
+            RectShape::filled(pill.expand(1.0), corner(R_CONTROL + 1.0), fade(TIDE, 0.13 * glow)).with_blur_width(16.0),
+        ));
+        depth::surface_shapes(&mut shapes, pill, R_CONTROL, 1.0, fade(TIDE, 0.17), depth::Tilt::NONE);
+        depth::rim(&mut shapes, pill, R_CONTROL, 0.22, 0.04, 0.0);
+        p.extend(std::mem::take(&mut shapes));
+
+        let dots = self.tab_dots();
+        let wanting = self.trial.wanting();
+        let suspects = self.modwatch_finding().map_or(0, |f| f.suspects.len());
+        let newest_run = self.settings.runs.iter().map(|r| (r.ended, r.number)).max();
+        if d.runs_seen.is_none() || self.page == Page::Runs {
+            d.runs_seen = Some(newest_run.unwrap_or((0, 0)));
+        }
+        let run_unread = newest_run.is_some_and(|n| Some(n) > d.runs_seen);
+        let mut go = None;
+        for (i, (page, _)) in rows.iter().enumerate() {
+            let Some((_, _, name, _)) = PAGES.iter().find(|q| q.0 == *page) else { continue };
+            let response = &responses[i];
+            let selected = i == picked;
+            let glyph = Glyph::of(*page);
+            let t = touch::touch(ui, response, true, 0.0);
+            if response.hovered() && !d.hovered[i] && !reduced {
+                if running(now, d.plays[i].0, glyph.secs()).is_none() {
+                    d.plays[i] = (now, STRENGTH_HOVER);
+                }
+                d.sweeps[i] = now;
+            }
+            d.hovered[i] = response.hovered();
+            let s = scales[i] * t.scale;
+            let mid = base(i).center() + vec2(0.0, push[i]);
+            let mid = mid + moved(mid);
+            let grow = (scales[i] - 1.0) * 20.0;
+            let plate = Rect::from_center_size(mid, vec2(row_w + 2.0 * grow, SIDEBAR_ROW_H * s));
+            if !selected && t.hover > 0.01 {
+                depth::surface_shapes(&mut shapes, plate, R_CONTROL, 0.8 * t.hover, fade(white(7), t.hover), depth::Tilt::NONE);
+            }
+            p.extend(std::mem::take(&mut shapes));
+            let clip = p.with_clip_rect(plate.intersect(p.clip_rect()));
+            if let Some(u) = running(now, d.sweeps[i], SWEEP_SECS) {
+                busy = true;
+                let x = plate.left() - 40.0 + (plate.width() + 80.0) * motion::ease_in_out(u);
+                let a = light(0.11 * (std::f32::consts::PI * u).sin());
+                let (y0, y1) = (plate.top(), plate.bottom());
+                let mut m = Mesh::default();
+                for (dx, c) in [(-22.0, Color32::TRANSPARENT), (0.0, a), (22.0, Color32::TRANSPARENT)] {
+                    m.colored_vertex(pos2(x + dx + 10.0, y0), c);
+                    m.colored_vertex(pos2(x + dx - 10.0, y1), c);
+                }
+                for k in 0..2u32 {
+                    let o = 2 * k;
+                    m.add_triangle(o, o + 1, o + 2);
+                    m.add_triangle(o + 1, o + 3, o + 2);
+                }
+                clip.add(Shape::mesh(m));
+            }
+            if let Some((row, from, at)) = d.ripple
+                && row == i
+            {
+                if let Some(u) = running(now, at, RIPPLE_SECS) {
+                    busy = true;
+                    let c = plate.center() + from;
+                    let r = 6.0 + plate.width() * 0.95 * motion::ease_out(u);
+                    clip.circle_filled(c, r, fade(mix(TIDE, Color32::WHITE, 0.35), 0.2 * (1.0 - u) * (1.0 - u)));
+                } else {
+                    d.ripple = None;
+                }
+            }
+
+            // The icon, playing its movement.
+            let pose = match running(now, d.plays[i].0, anim::secs(&ctx, glyph.secs())) {
+                Some(u) => {
+                    busy = true;
+                    pose(glyph, u, d.plays[i].1)
+                }
+                None => Pose::REST,
+            };
+            let nudge = if reduced { 0.0 } else { 2.0 * t.hover };
+            let ink = if selected { TEXT } else { mix(TEXT_2, TEXT, t.hover) };
+            let icon_ink = if selected { TIDE } else { ink };
+            let icon_at = pos2(plate.left() + 20.0 + grow + nudge, plate.center().y);
+            if selected {
+                shapes.push(Shape::circle_filled(icon_at, 11.0, fade(TIDE, 0.07 * glow)));
+            }
+            paint_glyph(&mut shapes, glyph, icon_at, 17.0 * s, icon_ink, TIDE, pose);
+            p.extend(std::mem::take(&mut shapes));
+            let font = if selected { strong(BODY) } else { body(BODY) };
+            let slide = if reduced { 0.0 } else { 4.0 * t.hover };
+            p.text(pos2(plate.left() + 40.0 + 2.0 * grow + slide, plate.center().y), Align2::LEFT_CENTER, *name, font, ink);
+
+            // What wants a look there: the Mods count, a dot on Runs for a
+            // run not seen yet, the page's dot.
+            let mut dot_x = plate.right() - 14.0;
+            let count = if *page == Page::Mods { wanting.total() + suspects } else { 0 };
+            if count > 0 {
+                let pop = badge_pop(&ctx, Id::unique(("g-dock-badge", count)));
+                busy |= pop < 1.0;
+                let badge = badge(&p, pos2(plate.right() - 10.0, plate.center().y), count, pop);
+                let mut words = wanting.words();
+                if suspects > 0 {
+                    if !words.is_empty() {
+                        words.push_str(" · ");
+                    }
+                    words.push_str(&match suspects {
+                        1 => "1 mod named by Autopilot for mods".to_owned(),
+                        n => format!("{n} mods named by Autopilot for mods"),
+                    });
+                }
+                ui.interact(badge, Id::unique("g-mods-badge"), Sense::hover()).on_hover_text(words);
+                dot_x = badge.left() - 8.0;
+            }
+            if *page == Page::Runs && run_unread {
+                let pop = badge_pop(&ctx, Id::unique("g-dock-runs-dot"));
+                busy |= pop < 1.0;
+                let c = pos2(plate.right() - 14.0, plate.center().y);
+                p.circle_filled(c, 7.0 * pop, fade(TIDE, 0.18));
+                p.circle_filled(c, 3.5 * pop, TIDE);
+                ui.interact(Rect::from_center_size(c, vec2(16.0, 16.0)), Id::unique("g-runs-dot"), Sense::hover())
+                    .on_hover_text("A new run: its report is on the Runs page");
+                dot_x = c.x - 14.0;
+            }
+            tabdots::paint(&p, &ctx, response.id, pos2(dot_x, plate.center().y), dots.of(*page));
+            glass::focus_ring(ui, response, plate, R_CONTROL);
+            if response.clicked() {
+                go = Some(*page);
+                if !reduced {
+                    let from = response.interact_pointer_pos().map_or(Vec2::ZERO, |q| q - plate.center());
+                    d.ripple = Some((i, from, now));
+                }
+            }
+            if response.has_focus() {
+                let step = ui.input(|inp| {
+                    (inp.key_pressed(Key::ArrowDown) || inp.key_pressed(Key::ArrowRight)) as i32
+                        - (inp.key_pressed(Key::ArrowUp) || inp.key_pressed(Key::ArrowLeft)) as i32
+                });
+                if step != 0 {
+                    let next = (i as i32 + step).rem_euclid(rows.len() as i32) as usize;
+                    go = Some(rows[next].0);
+                    ui.memory_mut(|m| m.request_focus(Id::unique(("g-nav", next))));
+                }
+            }
+        }
+        busy |= d.sparks.shapes(now, &mut shapes);
+        p.extend(std::mem::take(&mut shapes));
+
+        // At the foot: the look's switch, and the card over it.
+        let foot = slab.bottom() - 12.0;
+        let switch_rect = Rect::from_min_max(pos2(row_left, foot - 32.0), pos2(row_left + row_w, foot));
+        busy |= self.look_switch(ui, &mut d, switch_rect, moved(switch_rect.center()), now, reduced, returning, first);
+        let label = pos2(row_left + 2.0, switch_rect.top() - 8.0);
+        p.text(label + moved(label), Align2::LEFT_BOTTOM, "Look", strong(CAPTION), CAPTION_INK);
+        if self.card.is_some() {
+            let card_rect = Rect::from_min_max(pos2(row_left, switch_rect.top() - 30.0 - 54.0), pos2(row_left + row_w, switch_rect.top() - 30.0));
+            busy |= self.gpu_card(ui, card_rect, moved(card_rect.center()), reduced);
+        }
+
+        if let Some(page) = go {
+            self.go(page, &ctx);
+        }
+        if busy {
+            ctx.request_repaint();
+        }
+        ctx.data_mut(|m| m.insert_temp(key(), d));
+
+        #[cfg(feature = "preview")]
+        {
+            static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *ON.get_or_init(|| std::env::var_os("LARPCITY_PREVIEW_FRAMES").is_some()) {
+                eprintln!("dock {:.1}", started.elapsed().as_secs_f64() * 1e6);
+            }
+        }
+    }
+
+    /// The mark with depth: its tile in layers behind it (the sides darker),
+    /// the scene, the V standing out of it on its own sides, the glint once
+    /// the window gains focus; leaning with `lean` toward the pointer.
+    /// Whether it moves.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_mark(&self, p: &Painter, d: &mut Dock, mark: Rect, shift: Vec2, lean: Vec2, now: f64, reduced: bool) -> bool {
+        let ppp = p.ctx().pixels_per_point();
+        let (scene, v) = match &d.mark {
+            Some((r, s, a, b)) if *r == mark && *s == ppp => (a.clone(), b.clone()),
+            _ => {
+                let without_v = markpaint::Parts { white: 0.0, neon: 0.0, ..markpaint::Parts::WHOLE };
+                let only_v = markpaint::Parts { tile: 0.0, ring: 0.0, sun: 0.0, skyline: 0.0, grid: 0.0, palms: 0.0, white: 1.0, neon: 1.0 };
+                let a = Arc::new(markpaint::mesh(mark, &without_v, 1.0, ppp));
+                let b = Arc::new(markpaint::mesh(mark, &only_v, 1.0, ppp));
+                d.mark = Some((mark, ppp, a.clone(), b.clone()));
+                (a, b)
+            }
+        };
+        let size = mark.width();
+        let face = shift + lean * 1.2;
+        // The sides go away from the light (top left) and from the pointer.
+        let side = vec2(0.55 - 0.7 * lean.x, 0.8 - 0.7 * lean.y);
+        let tile = mark.shrink(art::INSET * size);
+        let radius = art::RADIUS * size;
+        let ink = Color32::from_rgb(art::INK[0], art::INK[1], art::INK[2]);
+        let violet = Color32::from_rgb(art::VIOLET[0], art::VIOLET[1], art::VIOLET[2]);
+        let mut out = Vec::with_capacity(12);
+        out.push(Shape::Rect(
+            RectShape::filled(tile.translate(face + side * 4.0), corner(radius), shadow(0.55)).with_blur_width(7.0),
+        ));
+        for k in (1..=3).rev() {
+            let shade = mix(ink, violet, 0.34 - 0.07 * k as f32);
+            out.push(Shape::rect_filled(tile.translate(face + side * k as f32 * 0.85), corner(radius), shade));
+        }
+        let angles = vec2(lean.x, lean.y) * 0.16;
+        let place = |m: &Arc<Mesh>| -> Shape {
+            if face == Vec2::ZERO && angles == Vec2::ZERO {
+                return Shape::Mesh(m.clone());
+            }
+            let mut m = (**m).clone();
+            tilt_mesh(&mut m, mark.center(), angles, 120.0);
+            m.translate(face);
+            Shape::mesh(m)
+        };
+        out.push(place(&scene));
+        // The V's own sides, under it.
+        let white_side = mix(Color32::from_rgb(art::WHITE_FOOT[0], art::WHITE_FOOT[1], art::WHITE_FOOT[2]), ink, 0.62);
+        let neon_side = mix(violet, ink, 0.5);
+        for k in (1..=2).rev() {
+            let off = face + side * 0.55 * k as f32;
+            for (arm, colour) in [(art::NEON_ARM, neon_side), (art::WHITE_ARM, white_side)] {
+                let pts: Vec<Pos2> = arm.iter().map(|&(x, y)| mark.min + vec2(x, y) * size + off).collect();
+                out.push(Shape::convex_polygon(pts, colour, Stroke::NONE));
+            }
+        }
+        out.push(place(&v));
+        let mut moving = false;
+        if d.glint_wanted && !reduced {
+            d.glint_at = now;
+            d.glint_wanted = false;
+        }
+        if let Some(u) = running(now, d.glint_at, GLINT_SECS) {
+            moving = true;
+            let m = markpaint::shine_mesh(mark, motion::ease_in_out(u), 1.0, ppp);
+            if !m.is_empty() {
+                out.push(place(&Arc::new(m)));
+            }
+        }
+        p.extend(out);
+        moving
+    }
+
+    /// The look's switch: Glass and Classic in a track, a liquid thumb
+    /// under the one picked, stretching as it goes and squashing as it
+    /// lands; the look changes once the thumb is there. Whether it moves.
+    #[allow(clippy::too_many_arguments)]
+    fn look_switch(&mut self, ui: &mut Ui, d: &mut Dock, rect: Rect, shift: Vec2, now: f64, reduced: bool, returning: bool, first: bool) -> bool {
+        let ctx = ui.ctx().clone();
+        let p = ui.painter().clone();
+        let rect = rect.translate(shift);
+        let half = rect.width() / 2.0;
+        let slot = |i: usize| Rect::from_min_size(pos2(rect.left() + 2.0 + i as f32 * (half - 2.0), rect.top() + 2.0), vec2(half - 2.0, rect.height() - 4.0));
+        let target = match d.look_to {
+            Some((Look::Classic, _)) => 1,
+            _ => 0,
+        };
+        let thumb = d.thumb.get_or_insert_with(|| {
+            let s = slot(0);
+            (Spring::at(s.left(), THUMB.0, THUMB.1), Spring::at(s.right(), THUMB.0, THUMB.1))
+        });
+        if returning && !reduced && !first {
+            // Back from Classic: the thumb comes over from it.
+            let s = slot(1);
+            thumb.0.snap(s.left());
+            thumb.1.snap(s.right());
+        }
+        let goal = slot(target);
+        if reduced {
+            thumb.0.snap(goal.left());
+            thumb.1.snap(goal.right());
+        } else {
+            let rightward = goal.left() > thumb.0.value(now);
+            let (lead, trail) = if rightward { (&mut thumb.1, &mut thumb.0) } else { (&mut thumb.0, &mut thumb.1) };
+            if (lead.target() - if rightward { goal.right() } else { goal.left() }).abs() > f32::EPSILON {
+                lead.tune(THUMB.0 * 1.25, THUMB.1, now);
+                trail.tune(THUMB.0 * 0.8, 0.85, now);
+            }
+            thumb.0.aim(goal.left(), now);
+            thumb.1.aim(goal.right(), now);
+        }
+        let (l, r) = (thumb.0.value(now), thumb.1.value(now));
+        let moving = thumb.0.moving(now) || thumb.1.moving(now);
+        p.rect_filled(rect, corner(rect.height() / 2.0), shadow(0.28));
+        let mut track = Vec::with_capacity(1);
+        depth::rim(&mut track, rect, rect.height() / 2.0, 0.0, 0.05, 0.0);
+        p.extend(track);
+        let mut words_hover = [0.0f32; 2];
+        let mut picked = None;
+        for i in 0..2 {
+            let s = slot(i);
+            let resp = ui.interact(s, Id::unique(("g-look", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let t = touch::touch(ui, &resp, i != target, 0.0);
+            words_hover[i] = t.hover;
+            if t.hover > 0.01 && i != target {
+                p.rect_filled(s, corner(s.height() / 2.0), white((6.0 * t.hover) as u8));
+            }
+            if resp.clicked() && i != target {
+                picked = Some(i);
+            }
+            glass::focus_ring(ui, &resp, s, s.height() / 2.0);
+        }
+        // Under the pointer, the thumb reaches a little toward the other side.
+        let other = 1 - target;
+        let reach = glide(&ctx, Id::unique("g-look-reach"), if words_hover[other] > 0.5 && !reduced { 1.0 } else { 0.0 }, HOVER);
+        let (l, r) = if other == 1 { (l, r + 6.0 * reach) } else { (l - 6.0 * reach, r) };
+        let w0 = half - 2.0;
+        let w = (r - l).max(4.0);
+        let h0 = rect.height() - 4.0;
+        let h = (h0 * (w0 / w).sqrt()).clamp(h0 * 0.82, h0 * 1.08);
+        let thumb_rect = Rect::from_min_max(pos2(l, rect.center().y - h / 2.0), pos2(r, rect.center().y + h / 2.0));
+        depth::surface(&p, thumb_rect, h / 2.0, 1.0, Color32::from_rgb(0x4A, 0x45, 0x63), depth::Tilt::NONE);
+        let mut out = Vec::with_capacity(1);
+        depth::rim(&mut out, thumb_rect, h / 2.0, 0.2, 0.05, 0.0);
+        p.extend(out);
+        for (i, words) in ["Glass", "Classic"].iter().enumerate() {
+            let s = slot(i);
+            let on = i == target;
+            let colour = if on { TEXT } else { mix(TEXT_2, TEXT, words_hover[i]) };
+            p.text(s.center(), Align2::CENTER_CENTER, *words, strong(13.5), colour);
+        }
+        if let Some(i) = picked {
+            let look = if i == 1 { Look::Classic } else { Look::Glass };
+            d.look_to = Some((look, now));
+        }
+        // The look changes once the thumb is (nearly) there.
+        if let Some((look, since)) = d.look_to
+            && (reduced || now - since >= LOOK_AFTER)
+        {
+            d.look_to = None;
+            if look != self.settings.look {
+                self.settings.look = look;
+            }
+            if look == Look::Classic {
+                // Glass comes back with the thumb on Glass's side.
+                let s = slot(0);
+                thumb.0.snap(s.left());
+                thumb.1.snap(s.right());
+            }
+        }
+        moving || d.look_to.is_some() || reach > 0.0 && reach < 1.0
+    }
+
+    /// The card at the foot: glass, its vendor's colour along its edge;
+    /// under the pointer it turns over to the driver and the refresh rate.
+    /// Whether it moves.
+    fn gpu_card(&self, ui: &mut Ui, rect: Rect, shift: Vec2, reduced: bool) -> bool {
+        let Some(card) = &self.card else { return false };
+        let ctx = ui.ctx().clone();
+        let p = ui.painter().clone();
+        let resp = ui.interact(rect, Id::unique("g-card"), Sense::hover());
+        let flip = classic::glide_with(&ctx, Id::unique("g-card-flip"), if resp.hovered() { 1.0 } else { 0.0 }, FLIP_SECS, motion::ease_in_out);
+        let flip = if reduced { if resp.hovered() { 1.0 } else { 0.0 } } else { flip };
+        let angle = std::f32::consts::PI * flip;
+        let squash = angle.cos().abs().max(0.04);
+        let narrow = 1.0 - 0.06 * angle.sin();
+        let r = Rect::from_center_size(rect.center() + shift, vec2(rect.width() * narrow, rect.height() * squash));
+        let vendor = vendor_colour(card.vendor);
+        let mut out = Vec::with_capacity(6);
+        out.push(Shape::Rect(
+            RectShape::filled(Rect::from_min_size(r.left_top(), vec2(r.width() * 0.45, r.height())), corner(12.0), fade(vendor, 0.16)).with_blur_width(14.0),
+        ));
+        let level = if resp.hovered() { 1.5 } else { 1.0 };
+        depth::surface_shapes(&mut out, r, 12.0, level, shadow(0.22), depth::Tilt::NONE);
+        let edge = r;
+        out.push(Shape::mesh(edge_band(r, 12.0, 1.6, |q| {
+            let u = ((q.x - edge.left()) / edge.width().max(1.0)).clamp(0.0, 1.0);
+            fade(vendor, 0.95 - 0.8 * u)
+        })));
+        p.extend(out);
+        // The words: the face on show, fading as it turns edge on.
+        let words = smooth((squash - 0.25) / 0.6);
+        let back = flip > 0.5;
+        let clip = p.with_clip_rect(r.intersect(p.clip_rect()));
+        let x = r.left() + 34.0;
+        if !back {
+            classic::paint_icon(&clip, classic::Icon::Chip, pos2(r.left() + 18.0, r.center().y), 15.0, fade(vendor, words));
+            let name = super::super::short_card(&card.name);
+            let mut detail = vec![format!("{} GB", (card.vram_mb + 512) / 1024)];
+            if let Some(hz) = self.refresh_hz {
+                detail.push(format!("{hz} Hz"));
+            }
+            clip.text(pos2(x, r.center().y - 9.0), Align2::LEFT_CENTER, name, strong(FOOTNOTE), fade(TEXT, words));
+            clip.text(pos2(x, r.center().y + 9.0), Align2::LEFT_CENTER, detail.join(" · "), body(CAPTION), fade(TEXT_2, words));
+        } else {
+            let driver = card.driver_text().map_or_else(|| "Driver not reported".to_owned(), |v| format!("Driver {v}"));
+            let hz = self.refresh_hz.map_or_else(|| "Refresh rate not reported".to_owned(), |hz| format!("{hz} Hz display · {}", card.vendor_name()));
+            classic::paint_icon(&clip, classic::Icon::Display, pos2(r.left() + 18.0, r.center().y), 15.0, fade(vendor, words));
+            clip.text(pos2(x, r.center().y - 9.0), Align2::LEFT_CENTER, driver, strong(FOOTNOTE), fade(TEXT, words));
+            clip.text(pos2(x, r.center().y + 9.0), Align2::LEFT_CENTER, hz, body(CAPTION), fade(TEXT_2, words));
+        }
+        resp.on_hover_text(card.summary());
+        flip > 0.0 && flip < 1.0
+    }
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A badge's pop as it comes on show: from small, a little past its size
+/// and back; whole with Reduce motion.
+fn badge_pop(ctx: &egui::Context, id: Id) -> f32 {
+    let since = anim::shown_since(ctx, id);
+    let t = motion::progress((anim::now(ctx) - since) as f32, anim::secs(ctx, 0.38));
+    motion::lerp(0.4, 1.0, motion::overshoot(t))
+}
+
+/// A count in a Tide pill, its right edge at `right_center`, at `scale` of
+/// its size. Gives its rect (at full size).
+fn badge(p: &Painter, right_center: Pos2, count: usize, scale: f32) -> Rect {
+    let words = if count > 99 { "99+".to_owned() } else { count.to_string() };
+    let g = p.layout_no_wrap(words, strong(CAPTION - 0.5), TIDE);
+    let w = (g.size().x + 12.0).max(20.0);
+    let rect = Rect::from_min_size(pos2(right_center.x - w, right_center.y - 9.0), vec2(w, 18.0));
+    let shown = Rect::from_center_size(rect.center(), rect.size() * scale);
+    p.rect_filled(shown, pill(18.0 * scale), fade(TIDE, 0.18));
+    p.rect_stroke(shown, pill(18.0 * scale), Stroke::new(1.0, fade(TIDE, 0.30)), egui::StrokeKind::Inside);
+    let words = ((scale - 0.7) / 0.3).clamp(0.0, 1.0);
+    p.galley(rect.center() - g.size() / 2.0, g, fade(TIDE, words));
+    rect
+}
+
+/// The dock's long shadow on the page beside it: painted over the page and
+/// the bar at its foot, after them, strongest at the dock's edge.
+pub fn cast_shadow(ui: &Ui) {
+    let ctx = ui.ctx();
+    let Some(d) = ctx.data(|m| m.get_temp::<Dock>(key())) else { return };
+    let (edge, lean, amount) = d.shade;
+    let window = ctx.content_rect();
+    let reach = 40.0 - 6.0 * lean.x * amount;
+    let top = window.top() + 18.0 - 4.0 * lean.y;
+    let mut m = Mesh::default();
+    const STEPS: usize = 5;
+    for k in 0..=STEPS {
+        let u = k as f32 / STEPS as f32;
+        let x = edge + reach * u;
+        let c = shadow(0.32 * (1.0 - u) * (1.0 - u));
+        m.colored_vertex(pos2(x, top), c);
+        m.colored_vertex(pos2(x, window.bottom()), c);
+    }
+    for k in 0..STEPS as u32 {
+        let o = 2 * k;
+        m.add_triangle(o, o + 1, o + 2);
+        m.add_triangle(o + 1, o + 3, o + 2);
+    }
+    ui.painter().add(Shape::mesh(m));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_spring_lands_exactly_on_its_target_and_overshoots_a_little() {
+        let mut s = Spring::at(0.0, LEAD.0, LEAD.1);
+        s.aim(100.0, 10.0);
+        assert_eq!(s.value(10.0), 0.0);
+        let mut peak = 0.0f32;
+        for k in 0..400 {
+            let v = s.value(10.0 + k as f64 / 240.0);
+            assert!(v.is_finite());
+            peak = peak.max(v);
+        }
+        assert!(peak > 100.0, "it lands past the target: {peak}");
+        assert!(peak < 106.0, "by a little: {peak}");
+        let done = 10.0 + f64::from(s.settles_after());
+        assert_eq!(s.value(done), 100.0);
+        assert_eq!(s.velocity(done), 0.0);
+        assert!(!s.moving(done) && s.moving(10.1));
+        assert!(s.settles_after() < 1.0, "{}", s.settles_after());
+        // Aimed again on the way: it goes on from where it is, no jump.
+        let mut s = Spring::at(0.0, LEAD.0, LEAD.1);
+        s.aim(100.0, 0.0);
+        let x = s.value(0.1);
+        s.aim(-50.0, 0.1);
+        assert!((s.value(0.1) - x).abs() < 1e-3);
+        assert_eq!(s.value(5.0), -50.0);
+    }
+
+    #[test]
+    fn the_pill_stretches_toward_the_pick_within_bounds_and_settles_on_the_row() {
+        let h = SIDEBAR_ROW_H;
+        for (from, to) in [(0.0, 38.0), (0.0, 400.0), (400.0, 0.0), (120.0, 158.0), (300.0, 76.0)] {
+            let mut ind = Indicator::new(from, h);
+            ind.go(to, 1.0, false);
+            let mut stretched = false;
+            let mut over = 0.0f32;
+            for k in 0..600 {
+                let now = 1.0 + k as f64 / 300.0;
+                let (t, b) = ind.at(now);
+                let len = b - t;
+                assert!(len <= h * (1.0 + STRETCH_MAX) + 1e-3 && len >= h * SQUASH_MIN - 1e-3, "{from}->{to} at {now}: {len}");
+                stretched |= len > h + 2.0;
+                let past = if to > from { (t - to).max(b - (to + h)) } else { (to - t).max(to + h - b) };
+                over = over.max(past);
+            }
+            assert!(stretched, "{from}->{to} stretches on the way");
+            // A small overshoot: under 6% of the way, never more than 16 pt.
+            assert!(over <= ((to - from) as f32).abs() * 0.06 + 0.5 && over <= 16.0, "{from}->{to}: {over}");
+            let end = ind.settled_at() + 0.001;
+            assert_eq!(ind.at(end), (to, to + h));
+            assert!(!ind.moving(end));
+            assert!(ind.trail(end).iter().all(|g| g.2 == 0.0));
+        }
+        // Reduce motion: there at once, no trail.
+        let mut ind = Indicator::new(0.0, h);
+        ind.go(200.0, 3.0, true);
+        assert_eq!(ind.at(3.0), (200.0, 200.0 + h));
+        assert!(!ind.moving(3.0));
+        assert!(ind.trail(3.0).iter().all(|g| g.2 == 0.0));
+        assert_eq!(bounded(10.0, 5.0, 36.0), bounded(5.0, 10.0, 36.0));
+    }
+
+    #[test]
+    fn the_glow_breathes_twice_after_landing_then_is_still() {
+        assert_eq!(breath(-0.1), 0.0);
+        assert_eq!(breath(0.0), 0.0);
+        assert!((breath(BREATH / 2.0) - 1.0).abs() < 1e-4);
+        assert!(breath(BREATH * 1.5) > 0.99);
+        assert_eq!(breath(BREATHS * BREATH), 0.0);
+        assert_eq!(breath(100.0), 0.0);
+    }
+
+    #[test]
+    fn the_row_under_the_pointer_grows_and_its_neighbours_a_little() {
+        assert_eq!(magnification(3, Some(3), false), MAG_HOVER);
+        assert_eq!(magnification(2, Some(3), false), MAG_NEAR);
+        assert_eq!(magnification(4, Some(3), false), MAG_NEAR);
+        assert_eq!(magnification(5, Some(3), false), 1.0);
+        assert_eq!(magnification(0, None, false), 1.0);
+        assert_eq!(magnification(3, Some(3), true), 1.0);
+        assert!((MAG_HOVER - 1.08).abs() < 1e-6 && (MAG_NEAR - 1.03).abs() < 1e-6);
+        // The rows part about the grown one, which stays put.
+        let pitch = SIDEBAR_ROW_H + 2.0;
+        let scales: [f32; 8] = std::array::from_fn(|i| magnification(i, Some(4), false));
+        let push = push_apart(&scales, pitch);
+        assert!(push[4].abs() < 0.5, "{push:?}");
+        assert!(push[0] < 0.0 && push[7] > 0.0);
+        assert!(push.windows(2).all(|w| w[0] <= w[1]));
+        let total: f32 = scales.iter().map(|s| (s - 1.0) * pitch).sum();
+        assert!(push.iter().all(|p| p.abs() <= total));
+        assert_eq!(push_apart(&[1.0; 8], pitch), [0.0; 8]);
+    }
+
+    #[test]
+    fn the_tilt_is_a_degree_or_two_and_moves_the_slab_a_few_points() {
+        let slab = Rect::from_min_size(pos2(8.0, 8.0), vec2(216.0, 900.0));
+        let c = slab.center();
+        for lean in [vec2(1.0, 1.0), vec2(-1.0, 0.3), vec2(9.0, -9.0), vec2(f32::NAN, 0.0)] {
+            let a = tilt_angles(lean, 1.0, false);
+            assert!(a.x.abs().to_degrees() <= 2.0 && a.y.abs().to_degrees() <= 2.0, "{a:?}");
+            for q in [slab.left_top(), slab.right_top(), slab.left_bottom(), slab.right_bottom(), c] {
+                let moved = tilt_point(q, c, a, FOCAL);
+                assert!(moved.distance(q) <= 8.0, "{q:?} -> {moved:?}");
+            }
+        }
+        assert!((MAX_TILT_DEG - 1.5).abs() < 1e-6);
+        // The side toward the pointer comes nearer: it grows.
+        let a = tilt_angles(vec2(1.0, 0.0), 1.0, false);
+        let right = tilt_point(slab.right_top(), c, a, FOCAL);
+        let left = tilt_point(slab.left_top(), c, a, FOCAL);
+        assert!((right.y - c.y).abs() > (left.y - c.y).abs());
+        assert_eq!(tilt_angles(vec2(1.0, 1.0), 0.0, false), Vec2::ZERO);
+        assert_eq!(tilt_point(slab.left_top(), c, Vec2::ZERO, FOCAL), slab.left_top());
+    }
+
+    #[test]
+    fn every_icon_movement_starts_and_ends_at_rest() {
+        for g in Glyph::ALL {
+            for strength in [STRENGTH_HOVER, STRENGTH_PICK] {
+                assert_eq!(pose(g, 0.0, strength), Pose::REST, "{g:?}");
+                assert_eq!(pose(g, 1.0, strength), Pose::REST, "{g:?}");
+                assert_eq!(pose(g, 1.7, strength), Pose::REST, "{g:?}");
+                assert_eq!(pose(g, f32::NAN, strength), Pose::REST, "{g:?}");
+                // Close to the end it is nearly at rest (no jump as it stops);
+                // a plus a quarter turned is the plus at rest.
+                let late = pose(g, 0.995, strength);
+                let turn = if g == Glyph::Mods { late.turn - std::f32::consts::FRAC_PI_2 } else { late.turn };
+                let turn = if g == Glyph::Language { late.turn - std::f32::consts::PI } else { turn };
+                assert!(turn.abs() < 0.03 && late.shift.abs() < 0.01 && late.glow < 0.06 && late.ring <= 1.0, "{g:?} {late:?}");
+                // And it moves at all somewhere along the way.
+                let moves = (1..20).any(|k| pose(g, k as f32 / 20.0, strength) != Pose::REST);
+                assert!(moves, "{g:?}");
+            }
+            let s = g.secs();
+            assert!((0.3..=0.6).contains(&s), "{g:?}: {s}");
+        }
+        // A pick plays the same movement, stronger.
+        let hover = pose(Glyph::Runs, 0.2, STRENGTH_HOVER).turn.abs();
+        let pick = pose(Glyph::Runs, 0.2, STRENGTH_PICK).turn.abs();
+        assert!(pick > hover);
+    }
+
+    #[test]
+    fn sparks_are_bounded_and_die_out() {
+        let mut s = Sparks::default();
+        for k in 0..20 {
+            s.burst(pos2(50.0, 50.0), 1.0 + k as f64 * 0.01, 1.0, false);
+            assert!(s.alive(1.0 + k as f64 * 0.01) <= SPARKS);
+        }
+        assert_eq!(s.items.len(), SPARKS);
+        assert!(s.alive(1.2) > 0);
+        assert_eq!(s.alive(5.0), 0);
+        let mut out = Vec::new();
+        assert!(!s.shapes(5.0, &mut out) && out.is_empty());
+        assert!(s.shapes(1.2, &mut out) && out.len() <= SPARKS);
+        const { assert!(BURST <= SPARKS) };
+        let mut none = Sparks::default();
+        none.burst(pos2(1.0, 1.0), 1.0, 1.0, true);
+        none.burst(pos2(f32::NAN, 1.0), 1.0, 1.0, false);
+        assert_eq!(none.alive(1.0), 0);
+    }
+
+    #[test]
+    fn reduce_motion_turns_the_movement_off() {
+        assert_eq!(magnification(2, Some(2), true), 1.0);
+        assert_eq!(tilt_angles(vec2(1.0, -1.0), 1.0, true), Vec2::ZERO);
+        let mut s = Sparks::default();
+        s.burst(pos2(0.0, 0.0), 0.0, 2.0, true);
+        assert_eq!(s.alive(0.0), 0);
+        let mut ind = Indicator::new(0.0, 36.0);
+        ind.go(300.0, 0.0, true);
+        assert!(!ind.moving(0.0) && ind.at(0.0) == (300.0, 336.0));
+        assert_eq!(reveal(0.0, 0.3, 0.4, true), 1.0);
+        assert!(reveal(0.0, 0.3, 0.4, false) < 1.0);
+        assert_eq!(reveal(5.0, 0.3, 0.4, false), 1.0);
+    }
+
+    #[test]
+    fn the_card_takes_its_vendors_colour() {
+        assert_eq!(vendor_colour(crate::gpu::AMD), Color32::from_rgb(0xED, 0x1C, 0x24));
+        assert_eq!(vendor_colour(crate::gpu::NVIDIA), Color32::from_rgb(0x76, 0xB9, 0x00));
+        assert_eq!(vendor_colour(crate::gpu::INTEL), Color32::from_rgb(0x00, 0x71, 0xC5));
+        assert_eq!(vendor_colour(0x1234), TIDE);
+        // Red, green and blue: each its own.
+        let amd = vendor_colour(crate::gpu::AMD);
+        assert!(amd.r() > amd.g() && amd.r() > amd.b());
+        let nv = vendor_colour(crate::gpu::NVIDIA);
+        assert!(nv.g() > nv.r() && nv.g() > nv.b());
+        let intel = vendor_colour(crate::gpu::INTEL);
+        assert!(intel.b() > intel.r() && intel.b() > intel.g());
+    }
+
+    #[test]
+    fn text_on_the_translucent_dock_keeps_its_contrast_whatever_shows_through() {
+        // The rows and captions (the first caption is over 100 pt down):
+        // through the glass the night, bright night scenes, or the worst,
+        // white; lit by the top's light where they are and the pointer's.
+        for behind in [BAY_NIGHT, SODIUM, TIDE, Color32::WHITE] {
+            for dy in [100.0, 160.0, 300.0, 800.0] {
+                for pointer in [0.0, POINTER_LIGHT] {
+                    let bg = lit(glass_at(behind, dy), pointer);
+                    for (ink, name) in [(TEXT, "text"), (TEXT_2, "secondary"), (CAPTION_INK, "caption")] {
+                        let c = contrast(ink, bg);
+                        assert!(c >= 4.5, "{name} over {behind:?} {dy} pt down, pointer {pointer}: {c:.2}");
+                    }
+                }
+            }
+        }
+        // The name at the top (the pointer's light keeps off it: a third
+        // at most reaches it): "Vice" over anything, "Larp" in Neon over the
+        // night and a bright night sky.
+        let violet = Color32::from_rgb(art::VIOLET[0], art::VIOLET[1], art::VIOLET[2]);
+        for dy in [16.0, 30.0, 44.0] {
+            for behind in [BAY_NIGHT, violet, Color32::WHITE] {
+                let c = contrast(TEXT, lit(glass_at(behind, dy), POINTER_LIGHT / 3.0));
+                assert!(c >= 4.5, "Vice over {behind:?}: {c:.2}");
+            }
+            for behind in [BAY_NIGHT, violet] {
+                let c = contrast(NEON, lit(glass_at(behind, dy), POINTER_LIGHT / 3.0));
+                assert!(c >= 4.5, "Larp over {behind:?}: {c:.2}");
+            }
+        }
+        // The glass lets something through, but only a little.
+        assert!(SLAB_ALPHA < 1.0 && SLAB_ALPHA >= 0.85);
+        assert_ne!(glass_at(Color32::WHITE, 400.0), glass_at(Color32::BLACK, 400.0));
+        assert!((contrast(Color32::WHITE, Color32::BLACK) - 21.0).abs() < 0.01);
+        // Lit from the top: lighter there than lower down.
+        assert!(glass_at(BAY_NIGHT, 0.0).g() > glass_at(BAY_NIGHT, 400.0).g());
+    }
+
+    #[test]
+    fn the_slab_is_one_valid_mesh_inside_the_slab() {
+        let slab = Rect::from_min_size(pos2(8.0, 8.0), vec2(216.0, 840.0));
+        let m = slab_mesh(slab);
+        assert!(m.is_valid() && !m.is_empty());
+        assert!(slab.expand(0.01).contains_rect(m.calc_bounds()), "{:?}", m.calc_bounds());
+        // Lit from the top: lighter near the top than in the middle.
+        let near = |y: f32| m.vertices.iter().filter(|v| (v.pos.y - y).abs() < 30.0 && v.pos.x < 100.0).map(|v| v.color.r()).max();
+        assert!(near(slab.top() + 30.0) >= near(slab.center().y));
+        // Small and kept: a few hundred points.
+        assert!(m.vertices.len() < 600, "{}", m.vertices.len());
+    }
+}

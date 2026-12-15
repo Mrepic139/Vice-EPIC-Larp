@@ -5,26 +5,15 @@
 //! What the pages hold, and what the bar says, is Classic's code.
 
 use eframe::egui::{
-    self, Align, Align2, Color32, Id, Key, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, pos2,
-    vec2,
+    self, Align, Align2, Color32, Id, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2,
 };
 
-use super::super::{App, Bar, PAGES, Page, anim, markpaint, tabdots, widgets as classic};
-use super::depth::{self, Tilt};
+use super::super::{App, Bar, PAGES, Page, anim, widgets as classic};
 use super::tokens::*;
-use super::touch;
 use super::widgets as glass;
-use crate::config::Look;
 use crate::motion;
 use crate::run::{self, Phase};
 use classic::{Icon, Launch};
-
-/// The sidebar's fill: a step up from the night.
-const SIDEBAR_FILL: Color32 = Color32::from_rgb(0x12, 0x0F, 0x24);
-
-fn spring_to(ctx: &egui::Context, id: Id, target: f32, secs: f32) -> f32 {
-    classic::glide_with(ctx, id, target, secs, motion::spring)
-}
 
 /// The sidebar's groups, in order: a caption (none for the first) and its
 /// pages.
@@ -72,7 +61,7 @@ impl App {
         egui::Panel::left("g-sidebar")
             .exact_size(SIDEBAR_W)
             .resizable(false)
-            .frame(egui::Frame::new().fill(SIDEBAR_FILL))
+            .frame(egui::Frame::new().fill(BAY_NIGHT))
             .show(ui, |ui| self.sidebar(ui));
 
         egui::Panel::bottom("g-play-bar")
@@ -127,125 +116,13 @@ impl App {
                     });
                 self.top_bar_glass(ui, panel, out.state.clamped_offset().y, title(page));
             });
+        super::dock::cast_shadow(ui);
     }
 
-    /// The sidebar: the mark and name, the pages, and at the foot the card
-    /// and the look's switch.
+    /// The sidebar: the dock (`dock`), with the mark and name, the pages,
+    /// and at the foot the card and the look's switch.
     fn sidebar(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
-        let side = ui.max_rect();
-        let p = ui.painter().clone();
-        p.rect_filled(
-            Rect::from_min_max(pos2(side.right() - 1.0, side.top()), side.right_bottom()),
-            0.0,
-            white(7),
-        );
-
-        // The mark and the name: where the welcome lands.
-        let owned = self.welcome.owns_brand(anim::reduced(&ctx));
-        let shown = if owned { 0.0 } else { 1.0 };
-        let mark = Rect::from_center_size(pos2(side.left() + 34.0, side.top() + 34.0), vec2(30.0, 30.0));
-        self.welcome.slot = Some(mark);
-        markpaint::paint(&p, mark, &markpaint::Parts::WHOLE, shown);
-        let font = strong(HEADLINE);
-        let vice = p.text(pos2(mark.right() + 10.0, mark.center().y), Align2::LEFT_CENTER, "Vice", font.clone(), fade(TEXT, shown));
-        let larp = p.text(pos2(vice.right(), mark.center().y), Align2::LEFT_CENTER, "Larp", font, fade(NEON, shown));
-        ui.interact(vice.union(larp), Id::unique("g-wordmark"), Sense::hover())
-            .on_hover_text(match self.welcome.summary() {
-                Some(lines) => format!("ViceLarp, launcher {}\n\n{lines}", crate::VERSION),
-                None => format!("ViceLarp, launcher {}", crate::VERSION),
-            });
-
-        // The pages, in their groups.
-        let top = side.top() + 74.0;
-        let (rows, captions) = nav_layout();
-        for (caption, y) in captions {
-            p.text(pos2(side.left() + 24.0, top + y + CAPTION_H - 5.0), Align2::LEFT_BOTTOM, caption, strong(CAPTION), TEXT_3);
-        }
-        let row_rect = |i: usize| {
-            Rect::from_min_size(pos2(side.left() + 12.0, top + rows[i].1), vec2(side.width() - 24.0, SIDEBAR_ROW_H))
-        };
-        let picked = rows.iter().position(|r| r.0 == self.page).unwrap_or(0);
-        let pill_y = spring_to(&ctx, Id::unique("g-pill-y"), row_rect(picked).top(), STATE);
-        let pill = Rect::from_min_size(pos2(row_rect(0).left(), pill_y), row_rect(0).size());
-        depth::surface(&p, pill, R_CONTROL, 1.0, fade(TIDE, 0.16), Tilt::NONE);
-        let dots = self.tab_dots();
-        let wanting = self.trial.wanting();
-        let mut go = None;
-        for (i, (page, _)) in rows.iter().enumerate() {
-            let Some((_, icon, name, keys)) = PAGES.iter().find(|p| p.0 == *page) else { continue };
-            let rect = row_rect(i);
-            let response = ui
-                .interact(rect, Id::unique(("g-nav", i)), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(*keys);
-            let selected = i == picked;
-            let t = touch::touch(ui, &response, true, 0.0);
-            let r = egui::Rect::from_center_size(rect.center(), rect.size() * t.scale);
-            if !selected && t.hover > 0.01 {
-                p.rect_filled(r, corner(R_CONTROL), white((6.0 * t.hover) as u8));
-            }
-            let nudge = if anim::reduced(&ctx) { 0.0 } else { 2.0 * t.hover };
-            let ink = if selected { TEXT } else { mix(TEXT_2, TEXT, t.hover) };
-            let icon_ink = if selected { TIDE } else { ink };
-            classic::paint_icon(&p, *icon, pos2(r.left() + 20.0 + nudge, r.center().y), 17.0, icon_ink);
-            let font = if selected { strong(BODY) } else { body(BODY) };
-            p.text(pos2(r.left() + 40.0 + nudge * 0.5, r.center().y), Align2::LEFT_CENTER, *name, font, ink);
-            let mut dot_x = r.right() - 14.0;
-            if *page == Page::Mods && wanting.total() > 0 {
-                let badge = badge(&p, pos2(r.right() - 10.0, r.center().y), wanting.total());
-                ui.interact(badge, Id::unique("g-mods-badge"), Sense::hover()).on_hover_text(wanting.words());
-                dot_x = badge.left() - 8.0;
-            }
-            tabdots::paint(&p, &ctx, response.id, pos2(dot_x, r.center().y), dots.of(*page));
-            glass::focus_ring(ui, &response, rect, R_CONTROL);
-            if response.clicked() {
-                go = Some(*page);
-            }
-            if response.has_focus() {
-                let step = ui.input(|i| {
-                    (i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowRight)) as i32
-                        - (i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowLeft)) as i32
-                });
-                if step != 0 {
-                    let next = (i as i32 + step).rem_euclid(rows.len() as i32) as usize;
-                    go = Some(rows[next].0);
-                    ui.memory_mut(|m| m.request_focus(Id::unique(("g-nav", next))));
-                }
-            }
-        }
-        if let Some(page) = go {
-            self.go(page, &ctx);
-        }
-
-        // At the foot: the look's switch, and the card over it.
-        let foot = side.bottom() - 20.0;
-        let switch_rect = Rect::from_min_max(pos2(side.left() + 16.0, foot - 32.0), pos2(side.right() - 16.0, foot));
-        let mut look = self.settings.look.key().to_owned();
-        let before = look.clone();
-        ui.scope_builder(egui::UiBuilder::new().max_rect(switch_rect), |ui| {
-            glass::segmented(ui, "g-look", &mut look, &[("glass", "Glass", None), ("classic", "Classic", None)]);
-        });
-        if look != before {
-            self.settings.look = Look::parse(&look).unwrap_or_default();
-        }
-        p.text(pos2(side.left() + 18.0, foot - 44.0), Align2::LEFT_BOTTOM, "Look", strong(CAPTION), TEXT_3);
-        if let Some(card) = &self.card {
-            let name = super::super::short_card(&card.name);
-            let mut words = vec![format!("{} GB", (card.vram_mb + 512) / 1024)];
-            if let Some(hz) = self.refresh_hz {
-                words.push(format!("{hz} Hz"));
-            }
-            let y = foot - 80.0;
-            p.rect_filled(
-                Rect::from_min_size(pos2(side.left() + 16.0, y - 34.0), vec2(side.width() - 32.0, 1.0)),
-                0.0,
-                SEPARATOR,
-            );
-            let a = p.text(pos2(side.left() + 18.0, y - 18.0), Align2::LEFT_CENTER, name, strong(FOOTNOTE), TEXT_2);
-            let b = p.text(pos2(side.left() + 18.0, y), Align2::LEFT_CENTER, words.join(" · "), body(CAPTION), TEXT_3);
-            ui.interact(a.union(b), Id::unique("g-card"), Sense::hover()).on_hover_text(card.summary());
-        }
+        self.dock(ui);
     }
 
     /// The bar over the page: clear at the top of the page, glass once the
@@ -414,19 +291,6 @@ impl App {
             self.launch_safe(&ctx);
         }
     }
-}
-
-/// A count in a Tide pill, its right edge at `right_center`. Gives its
-/// rect.
-fn badge(p: &egui::Painter, right_center: egui::Pos2, count: usize) -> Rect {
-    let words = if count > 99 { "99+".to_owned() } else { count.to_string() };
-    let g = p.layout_no_wrap(words, strong(CAPTION - 0.5), TIDE);
-    let w = (g.size().x + 12.0).max(20.0);
-    let rect = Rect::from_min_size(pos2(right_center.x - w, right_center.y - 9.0), vec2(w, 18.0));
-    p.rect_filled(rect, pill(18.0), fade(TIDE, 0.18));
-    p.rect_stroke(rect, pill(18.0), Stroke::new(1.0, fade(TIDE, 0.30)), egui::StrokeKind::Inside);
-    p.galley(rect.center() - g.size() / 2.0, g, TIDE);
-    rect
 }
 
 /// The bar's line at rest: the profile, and when the game was last played.
