@@ -11,7 +11,9 @@
 //! into Glass's palette as the frame ends (`recolour`). Switching is
 //! instant and keeps the page.
 //!
-//! Every animation Glass adds is listed in `docs/v2/glass-motion.md`.
+//! Every animation Glass adds is listed in `docs/v2/glass-motion.md`. The
+//! light and motion over its controls (spotlight, sheen, ripple, sparks,
+//! the liquid glides) are `fx`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +23,7 @@ use eframe::egui::{
 };
 
 pub mod depth;
+pub mod fx;
 pub mod hero;
 pub mod play;
 pub mod recolour;

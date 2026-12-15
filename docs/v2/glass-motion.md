@@ -105,26 +105,52 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 88 | Compare change tag: its figures count up from zero | a compare comes on show | STATE |
 | 89 | Compare: the switches that differ fade in after the tags | a compare comes on show | STATE |
 | 90 | Key chip (Controls' key bindings sheet): fill and rim brighten, sinks to 0.97 | hover, press | HOVER, PRESS |
-| 91 | Play hero: the whole scene, its rounded frame with it, turns about 3 degrees toward the pointer (perspective; the far side shorter) | pointer moves over the window | follows the pull; comes in over 0.6 s once the hero is in view |
-| 92 | Play hero: time played counts up from zero | page shows | 1.25 s (`ease_out_expo`) after 0.12 s, once per show |
-| 93 | Play hero: the last seven days' bars grow up, day after day | page shows | 0.55 s spring each, 60 ms apart |
-| 94 | Play hero: the time panel, the facts panel and each button rise 10 pt and fade in, one after another | page shows | 0.45 s each, 80 ms apart |
-| 95 | Play hero facts: each row rises 6 pt and fades in, row after row | page shows | 0.4 s each, 50 ms apart |
-| 96 | Play hero panels: float up to 8 pt against the pointer, in front of the city's nearest layer | pointer moves over the window | follows the pull |
-| 97 | Play hero panels: their soft shadows move the other way | pointer moves over the window | follows the pull |
-| 98 | Play hero panel: a holographic glint (Tide to Neon to Sodium) follows the pointer across the glass | hover | 2 × HOVER in and out |
-| 99 | Play hero button: lifts a level and its glow comes up | hover | HOVER |
-| 100 | Play hero button: sinks | press | PRESS |
-| 101 | Play hero button: a ripple spreads from where it was pressed | press | 0.55 s |
-| 102 | Play hero scene: the towers' window grids glimmer, a few rooms go dark and light again | the scene's slow life (pointer on the hero) | 14 s cycle (ambient, 30 fps at most) |
-| 103 | Play hero scene: neon signs breathe; now and then a tube flickers | slow life | 7 s breath, 11 s cycle |
-| 104 | Play hero scene: high clouds drift across | slow life | continuous (ambient) |
-| 105 | Play hero scene: two searchlights sweep from downtown | slow life | 33 s cycle |
-| 106 | Play hero scene: a plane crosses high up, its strobe flashing | slow life | 46 s crossing, 1.4 s strobe |
-| 107 | Play hero scene: a helicopter circles over the bay, its searchlight on the water | slow life | 57 s loop |
-| 108 | Play hero scene: the towers' and signs' light shimmers on the water | slow life | continuous (ambient) |
+| 91 | Control light: a soft spotlight follows the pointer across the control, kept inside its rounded shape (buttons, switches, segments, drop-downs, chips, key chips) | hover, pointer moves | HOVER in, then with the pointer |
+| 92 | Control sheen: one band of light sweeps across the face, once each time the pointer comes in (not on rows, which a pointer crosses by the dozen) | pointer comes in | 550 ms |
+| 93 | Ripple: a fill and a bright ring grow from the point pressed out to the whole control, inside its shape (from its centre on a key press) | press | 620 ms |
+| 94 | Spring back: let go, the control springs a little past its rest size and settles | release | 420 ms |
+| 95 | Lift: the control rises 1.5 px as its shadow grows; keyboard focus lifts and lights it the same | hover, keyboard focus | HOVER |
+| 96 | Glow: a soft halo in the control's colour comes up round it (a switch that is on, the segment thumb, an open drop-down, a primary button) | on, pick, open, hover | STATE, HOVER |
+| 97 | Sparks: 12 to 16 sparks in the control's colour, each with a short light trail, fly out past the control's edge and fade (from a switch's thumb, the picked segment, the chosen drop-down value) | switch turned on, a pick, a value chosen | 600 ms |
+| 98 | Switch: the green fills behind the thumb as a wave with a lit crest, leaning into its travel | toggle | 480 ms |
+| 99 | Switch: the thumb stretches along its travel with its speed (up to 1.45 times its width) and lands past its end | toggle | 480 ms |
+| 100 | Segmented: the thumb glides like liquid, its front edge leading and the back following; it thins as it stretches, then settles | pick | 360 ms |
+| 101 | Segmented: the labels cross-fade as the thumb passes over them | pick | 360 ms |
+| 102 | Drop-down: the shown value rolls, the old one rising out as the new one rises in | value chosen | STATE |
+| 103 | Drop-down menu: the check by the picked item draws itself in | menu opens | STATE |
+| 104 | Drop-down field: Tide rim and glow come up while it is open | open / close | STATE |
+| 105 | Row light: a soft Tide spotlight follows the pointer along a grouped-list, icon, list or reading row | pointer moves | HOVER in, then with the pointer |
+| 106 | Sign chip: rises 1.5 px, its light follows the pointer, ripples when pressed | hover, press | HOVER, 620 ms |
+| 107 | Button: the "Copied" tick draws itself in (and back out) | click on a copy button | 160 ms |
+| 108 | Choice flash: a bright bloom of the control's colour spreads out under it as its face flashes, settling to its steady glow (a switch turned on, a segment picked, a value chosen) | a choice | 450 ms |
+| 109 | Switch: the thumb squashes against the end it lands on (narrower and taller) and springs back round | toggle | 480 ms |
+| 110 | Play hero: the whole scene, its rounded frame with it, turns about 3 degrees toward the pointer (perspective; the far side shorter) | pointer moves over the window | follows the pull; comes in over 0.6 s once the hero is in view |
+| 111 | Play hero: time played counts up from zero | page shows | 1.25 s (`ease_out_expo`) after 0.12 s, once per show |
+| 112 | Play hero: the last seven days' bars grow up, day after day | page shows | 0.55 s spring each, 60 ms apart |
+| 113 | Play hero: the time panel, the facts panel and each button rise 10 pt and fade in, one after another | page shows | 0.45 s each, 80 ms apart |
+| 114 | Play hero facts: each row rises 6 pt and fades in, row after row | page shows | 0.4 s each, 50 ms apart |
+| 115 | Play hero panels: float up to 8 pt against the pointer, in front of the city's nearest layer | pointer moves over the window | follows the pull |
+| 116 | Play hero panels: their soft shadows move the other way | pointer moves over the window | follows the pull |
+| 117 | Play hero panel: a holographic glint (Tide to Neon to Sodium) follows the pointer across the glass | hover | 2 × HOVER in and out |
+| 118 | Play hero button: lifts a level and its glow comes up | hover | HOVER |
+| 119 | Play hero button: sinks | press | PRESS |
+| 120 | Play hero button: a ripple spreads from where it was pressed | press | 0.55 s |
+| 121 | Play hero scene: the towers' window grids glimmer, a few rooms go dark and light again | the scene's slow life (pointer on the hero) | 14 s cycle (ambient, 30 fps at most) |
+| 122 | Play hero scene: neon signs breathe; now and then a tube flickers | slow life | 7 s breath, 11 s cycle |
+| 123 | Play hero scene: high clouds drift across | slow life | continuous (ambient) |
+| 124 | Play hero scene: two searchlights sweep from downtown | slow life | 33 s cycle |
+| 125 | Play hero scene: a plane crosses high up, its strobe flashing | slow life | 46 s crossing, 1.4 s strobe |
+| 126 | Play hero scene: a helicopter circles over the bay, its searchlight on the water | slow life | 57 s loop |
+| 127 | Play hero scene: the towers' and signs' light shimmers on the water | slow life | continuous (ambient) |
 
-**Count: 108** distinct animations drawn by Glass.
+**Count: 127** distinct animations drawn by Glass.
+
+Rows 91 to 109 are the light and motion over the controls (`glass/fx.rs`);
+rows 110 to 127 are the Play hero's dashboard and scene.
+With Reduce motion there is no ripple, sparks, flash, sheen, squash, lift
+or spring back and every change lands at once; the light (the top light,
+the rim, the spotlight under the pointer, the glow round what is on)
+stays, still.
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab
@@ -132,8 +158,8 @@ dots, callouts revealing, What's new sinking as it closes, toasts, the scan line
 living skyline, merged from its own branch: its pull, drift and the slow
 life it came with (stars, beacons, rooms, shore traffic, ripples), and
 the Glass welcome flying onto it, are its own and not counted here; the
-dashboard over it and the detail and tilt added to it are rows 91 to
-108. The slow life only moves while the pointer rests on the hero in a
+dashboard over it and the detail and tilt added to it are rows 110 to
+127. The slow life only moves while the pointer rests on the hero in a
 focused window, at 30 frames a second at most, never while the game
 runs; with Reduce motion the hero is a still frame with no tilt. Its sky follows the PC's clock (night, sunrise, day, dusk; a phase
 comes in with one frame at its start) and, on some days chosen by the

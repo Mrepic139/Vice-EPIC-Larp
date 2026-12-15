@@ -294,6 +294,7 @@ fn profile_combo(ui: &mut egui::Ui, current: Profile, recommended: Profile) -> O
     if inner.inner.is_none() {
         widgets::folded(ui, open);
     }
+    widgets::field_light(ui, &inner.response);
     widgets::focus_ring(ui, &inner.response, inner.response.rect, 3.0);
     picked
 }
