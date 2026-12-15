@@ -109,6 +109,8 @@ impl App {
                             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
                                 ui.set_width(width);
                                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                                // The page's top, when the bar's chip asks for it.
+                                super::play::land(ui, title(page));
                                 large_title(ui, title(page));
                                 ui.add_space(RHYTHM - 8.0);
                                 match page {
@@ -356,6 +358,7 @@ impl App {
                         glass::chip(ui, chip_words, fade(lamp, blink), true)
                     })
                     .inner;
+                self.chip_opens(ui, &chip);
                 let dot = pos2(chip.rect.left() + 12.0, chip.rect.center().y);
                 p.circle_filled(dot, 9.0, fade(lamp, 0.14 * blink));
                 let ring = motion::progress(age, anim::secs(&ctx, 0.6));

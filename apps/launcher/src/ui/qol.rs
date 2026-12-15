@@ -971,3 +971,105 @@ mod esc_tests {
         assert_eq!(esc_closes(false, false), EscCloses::Nothing);
     }
 }
+
+/// Where the bar's status chip leads, and what it says on hover: a section
+/// of the Play page by its title ("Play" is the page's top, where a bad end
+/// is told), or `None` while nothing needs the player. A bad end comes
+/// first, then the Ready list's first problem, then its first thing to
+/// check; nothing while the game starts or runs.
+pub fn chip_goes(busy: bool, ended_badly: bool, rows: &[glass::play::ReadyRow]) -> Option<(&'static str, String)> {
+    use glass::widgets::Status;
+    if busy {
+        return None;
+    }
+    if ended_badly {
+        return Some(("Play", "The last start went wrong: see what happened on the Play page".to_owned()));
+    }
+    let row = rows
+        .iter()
+        .find(|r| r.status == Status::Problem)
+        .or_else(|| rows.iter().find(|r| r.status == Status::NeedsCheck))?;
+    Some((row.jump.unwrap_or("Play"), format!("{}: {}. Open it on the Play page", row.title, row.detail)))
+}
+
+impl App {
+    /// Glass's status chip in the bar opens what needs the player: see
+    /// [`chip_goes`]. Looked at only while it is hovered or pressed.
+    pub(super) fn chip_opens(&mut self, ui: &mut egui::Ui, chip: &egui::Response) {
+        let phase = self.game.phase();
+        let busy = phase.busy();
+        let ended_badly = matches!(phase, crate::run::Phase::Ended { code, .. } if code != Some(0))
+            || matches!(phase, crate::run::Phase::Failed(_));
+        let response = ui.interact(chip.rect, chip.id.with("opens"), egui::Sense::click());
+        glass::widgets::focus_ring(ui, &response, chip.rect, chip.rect.height() / 2.0);
+        if !(response.hovered() || response.clicked() || response.has_focus()) {
+            return;
+        }
+        let rows = if busy || ended_badly { Vec::new() } else { self.ready_rows_now(ui.input(|i| i.time)) };
+        let Some((title, words)) = chip_goes(busy, ended_badly, &rows) else { return };
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(words);
+        if response.clicked() {
+            let ctx = ui.ctx().clone();
+            self.go(Page::Play, &ctx);
+            glass::play::jump_to(&ctx, title);
+        }
+    }
+
+    /// The Play page's Ready list, as its hero has it now.
+    fn ready_rows_now(&mut self, now: f64) -> Vec<glass::play::ReadyRow> {
+        use glass::play::Folder;
+        let summary = (self.ready() && self.moving_percent().is_none()).then(|| self.ready_summary(now)).flatten();
+        let folder = match self.settings.game_exe() {
+            Some(exe) if exe.is_file() => Folder::Found,
+            Some(_) => Folder::Missing,
+            None => Folder::None,
+        };
+        glass::play::ready_rows(folder, self.paths.larp_exe.is_file(), summary.as_ref())
+    }
+}
+
+#[cfg(test)]
+mod chip_tests {
+    use super::*;
+    use glass::play::{Folder, ready_rows};
+    use glass::widgets::Status;
+
+    #[test]
+    fn the_chip_leads_to_what_needs_the_player_first() {
+        // No game folder: its card.
+        let rows = ready_rows(Folder::None, true, None);
+        let (to, words) = chip_goes(false, false, &rows).unwrap();
+        assert_eq!(to, "Game folder");
+        assert!(words.starts_with("Game folder: No folder picked yet"), "{words}");
+        // larp.exe missing has no section of its own: the page's top.
+        let rows = ready_rows(Folder::Found, false, None);
+        assert_eq!(chip_goes(false, false, &rows).unwrap().0, "Play");
+        // A bad end is told at the top of the page, before the rest.
+        let rows = ready_rows(Folder::None, true, None);
+        assert_eq!(chip_goes(false, true, &rows).unwrap().0, "Play");
+        // Nothing while the game starts or runs.
+        assert_eq!(chip_goes(true, true, &rows), None);
+    }
+
+    #[test]
+    fn a_problem_comes_before_a_thing_to_check_and_all_clear_leads_nowhere() {
+        let row = |title: &'static str, status, jump| glass::play::ReadyRow {
+            icon: Icon::Shield,
+            title,
+            detail: "words".into(),
+            more: String::new(),
+            status,
+            fix: None,
+            jump,
+        };
+        let rows = vec![
+            row("Game folder", Status::Ready, Some("Game folder")),
+            row("Driver", Status::NeedsCheck, Some("Ready check")),
+            row("Shaders", Status::Problem, Some("Shaders")),
+        ];
+        assert_eq!(chip_goes(false, false, &rows).unwrap().0, "Shaders");
+        assert_eq!(chip_goes(false, false, &rows[..2]).unwrap().0, "Ready check");
+        assert_eq!(chip_goes(false, false, &rows[..1]), None);
+        assert_eq!(chip_goes(false, false, &[]), None);
+    }
+}
