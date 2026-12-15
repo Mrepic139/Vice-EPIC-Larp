@@ -687,11 +687,13 @@ const POOL: &[Line] = &[
 ];
 
 /// How many greetings there are in all.
+#[cfg(test)]
 pub fn count() -> usize {
     POOL.len()
 }
 
 /// Every id of the pool, in its order.
+#[cfg(test)]
 pub fn ids() -> impl Iterator<Item = &'static str> {
     POOL.iter().map(|l| l.0)
 }
