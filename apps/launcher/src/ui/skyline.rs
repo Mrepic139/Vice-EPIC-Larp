@@ -1478,18 +1478,6 @@ pub fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
 }
 
 impl super::App {
-    /// The hero on the Play page: as wide as the column, 320 points tall,
-    /// with the game's state over it (the Glass look's call).
-    pub(super) fn skyline_hero(&mut self, ui: &mut egui::Ui) -> Rect {
-        let w = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(vec2(w, HEIGHT), egui::Sense::hover());
-        let reduced = self.settings.reduce_motion;
-        hero(ui, rect, &mut self.welcome.skyline, reduced);
-        let (title, detail) = self.hero_words();
-        caption(ui.painter(), rect, &title, &detail, 1.0, self.welcome.skyline.sky());
-        rect
-    }
-
     /// What the hero says: the game's state, and one line under it, from
     /// what the launcher knows (as the Play page's top says it).
     pub(super) fn hero_words(&mut self) -> (String, String) {
@@ -1504,6 +1492,23 @@ impl super::App {
         }
         ("Almost there".into(), "bin\\larp.exe is missing: keep ViceLarp.exe in the Larp folder".into())
     }
+}
+
+/// The sky's colour at `y` (a share of the height) under `sky`, as the
+/// backdrop paints it: for the contrast of words drawn over it.
+#[cfg(test)]
+pub(super) fn sky_at(sky: Sky, y: f32) -> [f32; 3] {
+    let c = gradient(&palette(sky).sky, y);
+    [f32::from(c.r()), f32::from(c.g()), f32::from(c.b())]
+}
+
+/// The most light the sky's own parts add over the hero's top left (the
+/// high clouds, and a star at its brightest), for the same checks.
+#[cfg(test)]
+pub(super) fn cloud_light(sky: Sky) -> [f32; 3] {
+    let pal = palette(sky);
+    let star = 0.6 * pal.stars;
+    [0, 1, 2].map(|i| f32::from(pal.clouds.0[i]) * pal.clouds.1 + f32::from([0xE8u8, 0xE4, 0xFF][i]) * star)
 }
 
 #[cfg(test)]

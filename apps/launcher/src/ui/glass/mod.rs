@@ -21,6 +21,7 @@ use eframe::egui::{
 };
 
 pub mod depth;
+pub mod hero;
 pub mod play;
 pub mod recolour;
 pub mod rows;

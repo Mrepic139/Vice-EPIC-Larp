@@ -1,4 +1,5 @@
-//! The top of the Play page in Glass: the hero (the living skyline), then a
+//! The top of the Play page in Glass: the hero (the living skyline and the
+//! player's dashboard over it, `hero`), then a
 //! band of two grouped lists, what a start needs at the left and how the
 //! next run is set at the right; and the game folder as one row. Every
 //! word and figure is the launcher's own, as Classic's Play page says it.
@@ -209,7 +210,8 @@ impl App {
         // The hero: the skyline, with what the game's state is at its
         // foot (its own words); over it, the status, and how far a sweep or
         // a move is.
-        let rect = self.skyline_hero(ui);
+        let rect = self.hero_dashboard(ui);
+        let (title, detail) = self.hero_words();
         let inner = rect.shrink2(vec2(28.0, 24.0));
         // A child that leaves the page's cursor under the hero.
         let mut over = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
@@ -217,6 +219,11 @@ impl App {
             let ui = &mut over;
             ui.spacing_mut().item_spacing.y = 8.0;
             glass::status_chip(ui, status);
+            // What the game's state is, over the scene's shade (`hero`).
+            ui.add_space(2.0);
+            ui.label(RichText::new(title).font(strong(TITLE)).color(TEXT));
+            ui.add_space(-6.0);
+            ui.label(RichText::new(detail).font(body(FOOTNOTE)).color(super::hero::SOFT));
             let w = inner.width().min(420.0);
             if let Some(pct) = moving {
                 pages::progress(ui, w, pct);

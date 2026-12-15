@@ -304,6 +304,11 @@ impl App {
         // What the file holds: nothing is written until something changes
         // (a first start writes the file at once).
         let loaded = (!first_start && ini_unreadable.is_none()).then(|| settings.clone());
+        // The play tally's first start: it begins with the runs kept, once
+        // (`crate::playstats`).
+        if ini_unreadable.is_none() {
+            settings.tally.seed(&settings.runs, settings.sessions, fmt::now(), crate::played::utc_offset());
+        }
         if settings.game_dir.is_empty()
             && let Ok(text) = std::fs::read_to_string(paths.game_dir_file())
             && let Some(dir) = text.lines().next().and_then(config::clean_path)
@@ -1139,6 +1144,8 @@ impl App {
                 self.settings.play_seconds += played;
                 self.settings.sessions += 1;
                 self.settings.last_played = fmt::now();
+                let end = self.settings.last_played;
+                self.settings.tally.add(self.settings.sessions, end.saturating_sub(played), end, crate::played::utc_offset());
             }
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);

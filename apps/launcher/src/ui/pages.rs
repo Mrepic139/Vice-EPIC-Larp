@@ -525,7 +525,10 @@ impl App {
         self.firstrun_card(ui);
         self.live_strip(ui);
         self.last_run_strip(ui);
-        self.stats_row(ui);
+        // Glass's hero has the play time, the sessions and today's play.
+        if !super::glass::on() {
+            self.stats_row(ui);
+        }
 
         if super::glass::on() {
             self.glass_game_folder(ui);
@@ -889,8 +892,6 @@ impl App {
                 let (value, caption) = readysum::cache_stat(cache.map(|c| (c.bytes, c.files)));
                 stat(ui, w, Icon::Disk, GOOD, &value, &caption);
             });
-            // Glass: today's play and the days in a row, from the kept runs.
-            self.played_today_line(ui);
         });
         ui.add_space(if super::glass::on() { super::glass::widgets::SECTION_GAP } else { 40.0 });
     }
