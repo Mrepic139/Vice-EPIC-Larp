@@ -107,6 +107,8 @@ impl App {
         if !minimized && let Some(m) = maximized {
             self.qol.maximized = Some(m);
         }
+        // Glass's accent, as picked (read by its widgets as they paint).
+        glass::tokens::set_accent(self.settings.prefs.accent_index());
     }
 
     /// As the window closes: the page and the maximized state, kept for the
@@ -119,11 +121,21 @@ impl App {
     }
 
     /// Under the look's switch, in Glass only (Classic stays as it was):
-    /// the start page.
+    /// the accent and the start page.
     pub(super) fn look_extras(&mut self, ui: &mut egui::Ui) {
         if !glass::on() {
             return;
         }
+        super::widgets::divider(ui);
+        super::widgets::setting(ui, "Accent", "The colour of Play and of each section's main button.", |ui| {
+            const OPTIONS: [(&str, &str, Option<Icon>); 4] = [
+                (crate::prefs::ACCENTS[0].0, crate::prefs::ACCENTS[0].1, None),
+                (crate::prefs::ACCENTS[1].0, crate::prefs::ACCENTS[1].1, None),
+                (crate::prefs::ACCENTS[2].0, crate::prefs::ACCENTS[2].1, None),
+                (crate::prefs::ACCENTS[3].0, crate::prefs::ACCENTS[3].1, None),
+            ];
+            super::widgets::segmented(ui, "qol-accent", &mut self.settings.prefs.accent, &OPTIONS);
+        });
         super::widgets::divider(ui);
         super::widgets::setting(
             ui,

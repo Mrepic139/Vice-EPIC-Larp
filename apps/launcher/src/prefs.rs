@@ -1,14 +1,18 @@
 //! The launcher's own conveniences kept in `launcher.ini`: the window's
-//! maximized state and the page it opens on. Launcher settings only:
-//! nothing here is passed to the game. A key is written only when it differs from
+//! maximized state, the page it opens on, and Glass's accent. Launcher
+//! settings only: nothing here is passed to the game. A key is written only when it differs from
 //! its default, so a `launcher.ini` from before them reads the same.
 
 /// The keys [`Prefs`] reads and writes (`config::Settings::parse` hands
 /// them over).
-pub const KEYS: &[&str] = &["window_maximized", "last_page", "start_on_play"];
+pub const KEYS: &[&str] = &["window_maximized", "last_page", "start_on_play", "accent"];
 
 /// The pages a start can open on, by their key.
 pub const PAGES: [&str; 8] = ["play", "mods", "runs", "graphics", "controls", "tools", "language", "about"];
+
+/// Glass's accent: the colour of the main action (Play, a section's main
+/// button), by key and name. Sodium is the default.
+pub const ACCENTS: [(&str, &str); 4] = [("sodium", "Sodium"), ("tide", "Tide"), ("neon", "Neon"), ("signal", "Signal")];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prefs {
@@ -18,6 +22,8 @@ pub struct Prefs {
     pub last_page: String,
     /// Open on Play every start instead of the last page. Off by default.
     pub start_on_play: bool,
+    /// Glass's accent ([`ACCENTS`]).
+    pub accent: String,
 }
 
 impl Default for Prefs {
@@ -26,6 +32,7 @@ impl Default for Prefs {
             maximized: false,
             last_page: "play".into(),
             start_on_play: false,
+            accent: "sodium".into(),
         }
     }
 }
@@ -54,6 +61,11 @@ impl Prefs {
         if let Some(v) = get("start_on_play").and_then(flag) {
             p.start_on_play = v;
         }
+        if let Some(v) = get("accent").map(str::trim)
+            && ACCENTS.iter().any(|a| a.0 == v)
+        {
+            p.accent = v.to_owned();
+        }
         p
     }
 
@@ -69,6 +81,14 @@ impl Prefs {
         if self.start_on_play != d.start_on_play {
             put("start_on_play", "1");
         }
+        if self.accent != d.accent {
+            put("accent", &self.accent);
+        }
+    }
+
+    /// The accent's place in [`ACCENTS`].
+    pub fn accent_index(&self) -> usize {
+        ACCENTS.iter().position(|a| a.0 == self.accent).unwrap_or(0)
     }
 
     /// The page a start opens on, by its key: Play when asked for, else the
@@ -105,6 +125,7 @@ mod tests {
             maximized: true,
             last_page: "graphics".into(),
             start_on_play: true,
+            accent: "tide".into(),
         };
         let lines = written(&p);
         let pairs: Vec<(&str, &str)> = lines.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -116,7 +137,7 @@ mod tests {
 
     #[test]
     fn values_out_of_range_keep_the_default() {
-        let p = read(&[("last_page", "C:\\Users"), ("window_maximized", "maybe"), ("start_on_play", "2")]);
+        let p = read(&[("last_page", "C:\\Users"), ("window_maximized", "maybe"), ("start_on_play", "2"), ("accent", "purple")]);
         assert_eq!(p, Prefs::default());
     }
 
@@ -141,5 +162,13 @@ mod tests {
         assert_eq!(p.start_page(), "tools");
         p.start_on_play = true;
         assert_eq!(p.start_page(), "play");
+    }
+
+    #[test]
+    fn the_accent_is_one_of_four_and_sodium_by_default() {
+        assert_eq!(Prefs::default().accent_index(), 0);
+        for (i, (key, _)) in ACCENTS.iter().enumerate() {
+            assert_eq!(read(&[("accent", key)]).accent_index(), i);
+        }
     }
 }

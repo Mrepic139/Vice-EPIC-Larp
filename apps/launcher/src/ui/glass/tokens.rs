@@ -32,6 +32,38 @@ pub const TEXT: Color32 = Color32::from_rgb(0xF4, 0xF2, 0xFA);
 pub const TEXT_2: Color32 = Color32::from_rgb(0xAB, 0xA5, 0xC2);
 pub const TEXT_3: Color32 = Color32::from_rgb(0x6F, 0x6A, 0x86);
 
+/// The main action's colour (Play, a section's one main button) and its
+/// lit tone, as the player picks it (`crate::prefs::ACCENTS`, in that
+/// order): Sodium, the default, Tide, Neon or Signal. Warnings stay
+/// Sodium whatever is picked.
+pub const ACCENTS: [(Color32, Color32); 4] = [
+    (SODIUM, SODIUM_HI),
+    (TIDE, Color32::from_rgb(0x66, 0xD4, 0xF5)),
+    (NEON, Color32::from_rgb(0xFF, 0x66, 0xB8)),
+    (SIGNAL, Color32::from_rgb(0x5C, 0xDD, 0xAD)),
+];
+
+static ACCENT_PICKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Picks the accent by its place in [`ACCENTS`] (anything else: Sodium).
+pub fn set_accent(i: usize) {
+    ACCENT_PICKED.store(if i < ACCENTS.len() { i } else { 0 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn picked() -> (Color32, Color32) {
+    ACCENTS[ACCENT_PICKED.load(std::sync::atomic::Ordering::Relaxed).min(ACCENTS.len() - 1)]
+}
+
+/// The main action's colour now.
+pub fn accent() -> Color32 {
+    picked().0
+}
+
+/// The main action's colour under the pointer.
+pub fn accent_hi() -> Color32 {
+    picked().1
+}
+
 /// White at `percent` of full (premultiplied): Dusk Glass is 5 to 9%.
 pub const fn white(percent: u8) -> Color32 {
     let a = (percent as u16 * 255 / 100) as u8;
@@ -274,6 +306,27 @@ mod tests {
             let (lo, hi) = (elevation(i as f32), elevation(i as f32 + 1.0));
             assert!(hi.ambient_blur > lo.ambient_blur && hi.key_alpha > lo.key_alpha);
         }
+    }
+
+    #[test]
+    fn every_accent_carries_its_dark_ink_and_sodium_is_the_default() {
+        fn lum(c: Color32) -> f64 {
+            let ch = |v: u8| {
+                let v = f64::from(v) / 255.0;
+                if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+        }
+        for (base, hi) in ACCENTS {
+            for c in [base, hi] {
+                let ratio = (lum(c) + 0.05) / (lum(SODIUM_INK) + 0.05);
+                assert!(ratio >= 4.5, "{c:?}: {ratio:.2}");
+            }
+            assert!(lum(hi) > lum(base), "{hi:?} lights {base:?}");
+        }
+        assert_eq!(ACCENTS[0], (SODIUM, SODIUM_HI));
+        assert_eq!(crate::prefs::ACCENTS.len(), ACCENTS.len());
+        assert_eq!(accent(), SODIUM);
     }
 
     #[test]

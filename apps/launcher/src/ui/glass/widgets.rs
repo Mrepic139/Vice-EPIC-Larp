@@ -666,7 +666,7 @@ pub fn button(
         let light = t.light();
         let (fill, fg) = match (enabled, primary) {
             (false, _) => (white(4), TEXT_3),
-            (true, true) => (mix(SODIUM, SODIUM_HI, light), SODIUM_INK),
+            (true, true) => (mix(accent(), accent_hi(), light), SODIUM_INK),
             (true, false) => (white((9.0 + 6.0 * light) as u8), TEXT),
         };
         depth::surface(p, r, R_CONTROL, t.level, fill, Tilt::NONE);
@@ -779,11 +779,11 @@ pub fn launch_button(ui: &mut Ui, state: Launch, elapsed: Option<u64>) -> Respon
     let light = t.light();
     let stop = if state == Launch::Running { t.hover } else { 0.0 };
     let glass = mix(white(10 + (5.0 * light) as u8), fade(ALERT, 0.28), stop);
-    let fill = mix(glass, mix(SODIUM, SODIUM_HI, light), lit);
+    let fill = mix(glass, mix(accent(), accent_hi(), light), lit);
     depth::surface(p, r, 12.0, if live { t.level } else { 0.5 }, fill, Tilt::NONE);
     if lit > 0.0 {
         // A warm glow under the lit button.
-        p.add(egui::epaint::RectShape::filled(r.translate(vec2(0.0, 6.0)).shrink(10.0), corner(12.0), fade(SODIUM, 0.20 * lit * (0.6 + 0.4 * light))).with_blur_width(24.0));
+        p.add(egui::epaint::RectShape::filled(r.translate(vec2(0.0, 6.0)).shrink(10.0), corner(12.0), fade(accent(), 0.20 * lit * (0.6 + 0.4 * light))).with_blur_width(24.0));
     }
     let clip = p.with_clip_rect(r.intersect(ui.clip_rect()));
     let ink = |s: Launch| match s {
