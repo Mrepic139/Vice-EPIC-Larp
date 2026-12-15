@@ -195,6 +195,10 @@ pub struct Settings {
     /// Copy the game's saves into `save-backups` before every start (the
     /// newest ten kept). On by default.
     pub backup_saves: bool,
+    /// A second folder each save backup is copied to, best on another
+    /// drive (`crate::saves::set_mirror`): empty is none. A launcher
+    /// setting only.
+    pub backup_mirror: String,
     /// The launcher's own animations off (pages, figures and switches
     /// change at once). A launcher setting only: nothing is passed to the
     /// game. Off by default.
@@ -390,6 +394,7 @@ impl Default for Settings {
             frametimes_csv: false,
             card_times: false,
             backup_saves: true,
+            backup_mirror: String::new(),
             reduce_motion: false,
             look: Look::Glass,
             moving_background: true,
@@ -529,6 +534,7 @@ const KNOWN_KEYS: &[&str] = &[
     "autotune_seen",
     "autopilot_clean",
     "autopilot_fix",
+    "backup_mirror",
     "backup_saves",
     "card_times",
     "compile_threads",
@@ -652,6 +658,7 @@ impl Settings {
             };
             match key {
                 "game_dir" => s.game_dir = value.to_owned(),
+                "backup_mirror" => s.backup_mirror = value.trim().to_owned(),
                 "console" => choice(&mut s.console, CONSOLES),
                 "controls" => choice(&mut s.controls, CONTROLS),
                 "display_mode" => choice(&mut s.display_mode, DISPLAY_MODES),
@@ -817,6 +824,9 @@ impl Settings {
             let _ = writeln!(out, "{k}={v}");
         };
         put("game_dir", &self.game_dir);
+        if !self.backup_mirror.is_empty() {
+            put("backup_mirror", &self.backup_mirror);
+        }
         put("console", &self.console);
         put("controls", &self.controls);
         put("display_mode", &self.display_mode);
@@ -1158,6 +1168,7 @@ impl Settings {
             skip_intro: self.skip_intro,
             compile_threads: self.compile_threads.clone(),
             backup_saves: self.backup_saves,
+            backup_mirror: self.backup_mirror.clone(),
             minimize_while_playing: self.minimize_while_playing,
             mod_menu: false,
             ..Settings::default()

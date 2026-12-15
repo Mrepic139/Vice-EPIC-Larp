@@ -341,6 +341,7 @@ impl App {
         // What F10 changed of the shared graphics rows since the launcher
         // last saw them (a run started without it, a hand in the file).
         crate::f10rows::read_back_file(&mut settings, &paths);
+        crate::saves::set_mirror(config::clean_path(&settings.backup_mirror).map(std::path::PathBuf::from));
         let (card, refresh_hz) = gpu::detect();
         let ctx = cc.egui_ctx.clone();
         let wake: Wake = Arc::new(move || ctx.request_repaint());

@@ -10,9 +10,15 @@
 //! digits; `apps/larp/src/main.rs`). A backup goes beside them, in
 //! `<data>\<TITLEID>\save-backups\<yyyymmdd-hhmmss>\`. Only folders named like
 //! that are ever pruned, so nothing else in `save-backups` is touched.
+//!
+//! With a second folder chosen (`Settings::backup_mirror`, best on another
+//! drive), each backup made is copied there too, whole, as
+//! `<folder>\ViceLarp save backups\<TITLEID>\<yyyymmdd-hhmmss>\`, the newest
+//! kept the same way ([`mirror_backup`]).
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::config::Layout;
 
@@ -221,6 +227,76 @@ pub struct Done {
     pub folders: Vec<PathBuf>,
     /// Titles whose saves the newest backup holds already: not copied again.
     pub unchanged: usize,
+    /// Each copy made in the second folder, and why one could not be.
+    pub mirrored: Vec<PathBuf>,
+    pub mirror_failed: Option<String>,
+}
+
+/// The second folder backups are copied to (`Settings::backup_mirror`),
+/// none when off: set by the window as it reads or changes the setting.
+static MIRROR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// The folder the copies go in, inside the one chosen.
+pub const MIRROR_DIR: &str = "ViceLarp save backups";
+
+/// The second folder from now on (none: off). An empty or relative path
+/// is off.
+pub fn set_mirror(folder: Option<PathBuf>) {
+    let folder = folder.filter(|f| f.is_absolute());
+    *MIRROR.lock().unwrap_or_else(|e| e.into_inner()) = folder;
+}
+
+fn mirror_root() -> Option<PathBuf> {
+    MIRROR.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Why `folder` cannot hold the second copy of the backups of the saves
+/// in `data`: inside it (each backup would copy the copies), or the same
+/// folder. None when it can.
+pub fn mirror_refused(folder: &Path, data: &Path) -> Option<&'static str> {
+    if !folder.is_absolute() {
+        return Some("Choose a whole folder path, such as D:\\Backups");
+    }
+    let lower = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let (f, d) = (lower(folder), lower(data));
+    if f == d || f.starts_with(&format!("{d}\\")) {
+        return Some("That folder is inside the game's saves: choose one outside them, best on another drive");
+    }
+    None
+}
+
+/// The backup `made` (of the title `title`) copied into `<folder>\`[`MIRROR_DIR`]`\<title>\`
+/// under the same name (a `-N` one when that is taken), through a
+/// `.partial-` folder, marked as `kind`; then the newest `keep` there kept.
+/// The copy's folder.
+pub fn mirror_backup(folder: &Path, title: &str, made: &Path, kind: Kind, keep: usize) -> io::Result<PathBuf> {
+    let name = made
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| is_backup_name(n))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a backup folder"))?;
+    if !is_title_dir(title) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a title folder"));
+    }
+    let root = folder.join(MIRROR_DIR).join(title);
+    let mut dest = root.join(&name);
+    let mut n = 2;
+    while dest.exists() {
+        dest = root.join(format!("{name}-{n}"));
+        n += 1;
+    }
+    let tmp = root.join(format!(".partial-{name}"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let copied = copy_dir(made, &tmp)
+        .and_then(|_| std::fs::write(tmp.join(MARK), format!("kind={}\n", kind.word())))
+        .and_then(|()| std::fs::rename(&tmp, &dest));
+    if let Err(e) = copied {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(e);
+    }
+    let kept = dest.file_name().map(|n| n.to_string_lossy().into_owned());
+    let _ = prune_keeping(&root, keep, kept.as_deref());
+    Ok(dest)
 }
 
 impl Done {
@@ -248,6 +324,12 @@ impl Done {
                 self.pruned,
                 if self.pruned == 1 { "" } else { "s" }
             ));
+        }
+        if let Some(first) = self.mirrored.first().and_then(|p| p.parent()).and_then(Path::parent) {
+            s.push_str(&format!(". A second copy is in {}", first.display()));
+        }
+        if let Some(why) = &self.mirror_failed {
+            s.push_str(&format!(". The second copy could not be made: {why}"));
         }
         s
     }
@@ -277,6 +359,10 @@ pub fn backup_as(data: &Path, stamp: &str, keep: usize, kind: Kind) -> io::Resul
         done.bytes += one.bytes;
         done.pruned += one.pruned;
         done.folders.extend(one.folders);
+        done.mirrored.extend(one.mirrored);
+        if one.mirror_failed.is_some() {
+            done.mirror_failed = one.mirror_failed;
+        }
     }
     Ok(done)
 }
@@ -285,6 +371,11 @@ pub fn backup_as(data: &Path, stamp: &str, keep: usize, kind: Kind) -> io::Resul
 /// name when that one is taken), marked as `kind`, then the newest `keep`
 /// kept. Copied to a `.partial-` folder first and renamed once whole.
 pub fn backup_title(saves: &Path, stamp: &str, keep: usize, kind: Kind) -> io::Result<Done> {
+    backup_title_to(saves, stamp, keep, kind, mirror_root().as_deref())
+}
+
+/// [`backup_title`], with `mirror` as the second folder (none: no copy).
+fn backup_title_to(saves: &Path, stamp: &str, keep: usize, kind: Kind, mirror: Option<&Path>) -> io::Result<Done> {
     let parent = saves.parent().unwrap_or(saves);
     let root = parent.join("save-backups");
     let mut dest = root.join(stamp);
@@ -310,7 +401,18 @@ pub fn backup_title(saves: &Path, stamp: &str, keep: usize, kind: Kind) -> io::R
     // back gives it the oldest name).
     let made = dest.file_name().map(|n| n.to_string_lossy().into_owned());
     let pruned = prune_keeping(&root, keep, made.as_deref()).unwrap_or(0);
-    Ok(Done { titles: 1, files, bytes, pruned, folders: vec![dest], unchanged: 0 })
+    // The second copy: the backup stands whether or not it can be made.
+    let (mut mirrored, mut mirror_failed) = (Vec::new(), None);
+    let title = parent.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(folder) = mirror
+        && mirror_refused(folder, parent).is_none()
+    {
+        match mirror_backup(folder, &title, &dest, kind, keep) {
+            Ok(copy) => mirrored.push(copy),
+            Err(e) => mirror_failed = Some(format!("{} ({e})", folder.display())),
+        }
+    }
+    Ok(Done { titles: 1, files, bytes, pruned, folders: vec![dest], unchanged: 0, mirrored, mirror_failed })
 }
 
 /// Copies one file and returns its size as the copy has it.
@@ -393,6 +495,77 @@ pub fn prune_keeping(root: &Path, keep: usize, spare: Option<&str>) -> io::Resul
 pub(crate) fn backup_order(name: &str) -> (&str, u32) {
     let n = name.get(16..).and_then(|s| s.parse().ok()).unwrap_or(1);
     (&name[..15], n)
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("vicelarp-mirror-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_folder_inside_the_saves_is_refused() {
+        let data = Path::new(if cfg!(windows) { r"C:\Larp\data" } else { "/larp/data" });
+        let inside = data.join("00000001").join("x");
+        assert!(mirror_refused(&inside, data).is_some());
+        assert!(mirror_refused(data, data).is_some());
+        assert!(mirror_refused(Path::new("relative"), data).is_some());
+        let beside = data.parent().unwrap().join("data-copies");
+        assert_eq!(mirror_refused(&beside, data), None, "a name that only starts the same");
+        let other = Path::new(if cfg!(windows) { r"D:\Backups" } else { "/mnt/d/Backups" });
+        assert_eq!(mirror_refused(other, data), None);
+    }
+
+    #[test]
+    fn each_backup_is_copied_whole_to_the_second_folder_and_the_newest_kept() {
+        let base = scratch("copy");
+        let saves = base.join("data").join("4D5307E6").join("saves");
+        std::fs::create_dir_all(saves.join("slot")).unwrap();
+        std::fs::write(saves.join("slot").join("a.sav"), b"progress").unwrap();
+        let second = base.join("other-drive");
+        let stamps = ["20261215-100000", "20261215-110000", "20261215-120000"];
+        for stamp in stamps {
+            let done = backup_title_to(&saves, stamp, 2, Kind::Manual, Some(&second)).unwrap();
+            assert_eq!(done.mirror_failed, None);
+            assert_eq!(done.mirrored.len(), 1);
+            assert!(done.describe().contains("A second copy is in"), "{}", done.describe());
+        }
+        let root = second.join(MIRROR_DIR).join("4D5307E6");
+        let mut kept: Vec<String> =
+            std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        kept.sort();
+        assert_eq!(kept, ["20261215-110000", "20261215-120000"], "the newest two, no partial left");
+        let copy = root.join("20261215-120000");
+        assert_eq!(std::fs::read(copy.join("slot").join("a.sav")).unwrap(), b"progress");
+        assert_eq!(std::fs::read_to_string(copy.join(MARK)).unwrap(), "kind=manual\n");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_second_folder_that_fails_leaves_the_backup_made() {
+        let base = scratch("fail");
+        let saves = base.join("data").join("4D5307E6").join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("a.sav"), b"x").unwrap();
+        // A file where the folder should be: nothing can be made under it.
+        let blocked = base.join("blocked");
+        std::fs::write(&blocked, b"not a folder").unwrap();
+        let done = mirror_backup(&blocked, "4D5307E6", &saves, Kind::Manual, 40);
+        assert!(done.is_err(), "not a backup folder's name");
+        let made = backup_title_to(&saves, "20261215-130000", 40, Kind::Manual, Some(&blocked)).unwrap();
+        assert!(made.folders[0].join("a.sav").is_file(), "the backup stands");
+        assert!(made.mirrored.is_empty());
+        assert!(made.describe().contains("The second copy could not be made"), "{}", made.describe());
+        let failed = mirror_backup(&blocked, "4D5307E6", &made.folders[0], Kind::Manual, 40);
+        assert!(failed.is_err());
+        assert!(mirror_backup(&base, "not-hex", &made.folders[0], Kind::Manual, 40).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 #[cfg(test)]

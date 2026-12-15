@@ -1695,6 +1695,46 @@ impl App {
         (controls, kerosene)
     }
 
+    /// Glass: a second folder each save backup is copied to, best on
+    /// another drive (`crate::saves::set_mirror`).
+    fn backup_mirror_row(&mut self, ui: &mut egui::Ui, data: &std::path::Path) {
+        let mirror = config::clean_path(&self.settings.backup_mirror);
+        let about = match &mirror {
+            Some(m) => format!(
+                "Each backup is copied to {m}\\{} too, newest {} kept per game. Best on another drive: \
+                 one that fails then takes only one copy.",
+                crate::saves::MIRROR_DIR,
+                crate::saves::KEEP
+            ),
+            None => "Off. Copies each backup to a folder you choose too, best on another drive or a USB \
+                     stick: one drive that fails then takes only one copy."
+                .to_owned(),
+        };
+        setting(ui, "Second copy on another drive", &about, |ui| {
+            if mirror.is_some() && button(ui, None, "Stop", false, true).clicked() {
+                self.settings.backup_mirror.clear();
+                crate::saves::set_mirror(None);
+            }
+            let label = if mirror.is_some() { "Change…" } else { "Choose folder…" };
+            if button(ui, Some(Icon::Folder), label, false, true)
+                .on_hover_text("A folder outside the game's saves; ViceLarp makes its own folder inside it")
+                .clicked()
+                && let Some(dir) = pick_folder()
+            {
+                match crate::saves::mirror_refused(&dir, data) {
+                    Some(why) => {
+                        let ctx = ui.ctx().clone();
+                        self.toast(&ctx, Icon::Warn, WARN, why);
+                    }
+                    None => {
+                        self.settings.backup_mirror = dir.to_string_lossy().into_owned();
+                        crate::saves::set_mirror(Some(dir));
+                    }
+                }
+            }
+        });
+    }
+
     /// Windows' settings that bear on smooth play, read only, each with
     /// the Settings page that changes it (`crate::pccheck`).
     fn windows_check_card(&mut self, ui: &mut egui::Ui) {
@@ -1947,6 +1987,10 @@ impl App {
                     run::open(&folder);
                 }
             });
+            if super::glass::on() {
+                divider(ui);
+                self.backup_mirror_row(ui, &data);
+            }
             divider(ui);
             self.timeline_rows(ui, &data);
             divider(ui);

@@ -16,6 +16,9 @@
 - Tools, Windows check: hardware-accelerated GPU scheduling (AMD asks
   for it on with FSR frame generation) and how old the graphics driver
   is, with a link to the card maker's driver page. Read only.
+- Tools, Save backups: a second copy of each backup in a folder you
+  choose, best on another drive, so a dead disk does not take both.
+  The newest copies are kept, as with the first.
 [Better]
 - Alt-tabbed, the game draws at most 30 frames a second, so the card
   cools down and the rest of the PC stays quick. That time is left out
