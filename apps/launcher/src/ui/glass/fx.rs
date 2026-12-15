@@ -173,7 +173,7 @@ pub fn stretch(speed: f32) -> (f32, f32) {
 /// Within its travel: (1, 1).
 pub fn impact(at: f32) -> (f32, f32) {
     let past = (at - 1.0).max(-at).max(0.0);
-    let s = if past.is_finite() { (past * 2.2).min(0.25) } else { 0.0 };
+    let s = if past.is_finite() { (past * 1.8).min(0.2) } else { 0.0 };
     (1.0 - s, 1.0 + 0.35 * s)
 }
 
@@ -1079,12 +1079,18 @@ pub fn flash(ctx: &Context, id: Id) -> f32 {
     flash_at((anim::now(ctx) - b.since) as f32)
 }
 
-/// The flash `age` seconds after a choice: 1, easing out to 0 at [`FLASH`].
+/// The flash `age` seconds after a choice: up to 1 over its first 60 ms
+/// (so it lights where the control goes, not where it was), then easing
+/// out to 0 at [`FLASH`].
 pub fn flash_at(age: f32) -> f32 {
+    const RISE: f32 = 0.06;
     if !(0.0..FLASH).contains(&age) {
         return 0.0;
     }
-    let k = 1.0 - age / FLASH;
+    if age < RISE {
+        return age / RISE;
+    }
+    let k = 1.0 - (age - RISE) / (FLASH - RISE);
     k * k
 }
 
@@ -1376,7 +1382,7 @@ mod tests {
         let (w, h) = stretch(1.0e6);
         assert!(w <= 1.45 && h >= 0.86);
         assert_eq!(stretch(f32::NAN), (1.0, 1.0));
-        // A knob squashes only past either end, by at most a quarter.
+        // A knob squashes only past either end, by at most a fifth.
         assert_eq!(impact(0.0), (1.0, 1.0));
         assert_eq!(impact(0.5), (1.0, 1.0));
         assert_eq!(impact(1.0), (1.0, 1.0));
@@ -1384,15 +1390,18 @@ mod tests {
         assert!(w < 1.0 && h > 1.0, "{w} {h}");
         let (w2, h2) = impact(-0.08);
         assert!((w - w2).abs() < 1e-5 && (h - h2).abs() < 1e-5, "the same at either end");
-        assert_eq!(impact(9.0), (0.75, 1.0 + 0.35 * 0.25));
+        assert_eq!(impact(9.0), (0.8, 1.0 + 0.35 * 0.2));
         assert_eq!(impact(f32::NAN), (1.0, 1.0));
     }
 
     #[test]
     fn a_choice_flashes_once_and_settles() {
-        assert_eq!(flash_at(0.0), 1.0);
+        // Up quickly, then down, never past 1.
+        assert_eq!(flash_at(0.0), 0.0);
+        assert!(flash_at(0.03) > 0.0 && flash_at(0.03) < flash_at(0.06));
+        assert_eq!(flash_at(0.06), 1.0);
         let mut last = 1.0;
-        for i in 1..45 {
+        for i in 7..45 {
             let f = flash_at(i as f32 * 0.01);
             assert!(f < last && f > 0.0, "{f}");
             last = f;

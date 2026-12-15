@@ -196,6 +196,18 @@ pub fn segmented(ui: &mut Ui, id: &str, value: &mut String, options: &[(&str, &s
         let x = rect.left() + 2.0 + widths[..i].iter().sum::<f32>();
         Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(widths[i], rect.height() - 4.0))
     };
+    // The pick is taken first, so the thumb starts for it (and its flash
+    // lights where it goes) in the frame of the click.
+    let hits: [Option<Response>; 16] = std::array::from_fn(|i| {
+        options.get(i).map(|_| ui.interact(slot(i), base.with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand))
+    });
+    for (i, (v, _, _)) in options.iter().enumerate().take(16) {
+        if let Some(r) = hits[i].as_ref().filter(|r| r.clicked() && value.as_str() != *v) {
+            *value = (*v).to_owned();
+            response.mark_changed();
+            fx::burst(&ctx, base, rect, r.interact_pointer_pos().unwrap_or(slot(i).center()), 8.0, TIDE);
+        }
+    }
     let picked = options.iter().position(|o| o.0 == value.as_str());
     let mut span = None;
     if let Some(i) = picked {
@@ -210,16 +222,11 @@ pub fn segmented(ui: &mut Ui, id: &str, value: &mut String, options: &[(&str, &s
         p.add(fx::flare(thumb, 7.0, TIDE, f));
         span = Some((l, r));
     }
-    for (i, (v, words, _)) in options.iter().enumerate().take(16) {
+    for (i, (_, words, _)) in options.iter().enumerate().take(16) {
         let s = slot(i);
-        let r = ui.interact(s, base.with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let Some(r) = &hits[i] else { continue };
         let on = picked == Some(i);
-        if r.clicked() && !on {
-            *value = (*v).to_owned();
-            response.mark_changed();
-            fx::burst(&ctx, base, rect, r.interact_pointer_pos().unwrap_or(s.center()), 8.0, TIDE);
-        }
-        let t = touch::touch(ui, &r, !on, 0.0);
+        let t = touch::touch(ui, r, !on, 0.0);
         let face = pressed(s, &t);
         if t.hover > 0.01 && !on {
             p.rect_filled(face, corner(7.0), white((6.0 * t.hover) as u8));
@@ -229,7 +236,7 @@ pub fn segmented(ui: &mut Ui, id: &str, value: &mut String, options: &[(&str, &s
         let under = span.map_or(0.0, |(l, r)| ((r.min(s.right()) - l.max(s.left())) / s.width()).clamp(0.0, 1.0));
         let colour = mix(mix(TEXT_2, TEXT, t.hover), TEXT, under);
         p.text(face.center(), Align2::CENTER_CENTER, *words, font.clone(), colour);
-        focus_ring(ui, &r, s, 7.0);
+        focus_ring(ui, r, s, 7.0);
     }
     fx::sparks(&p, &ctx, base, rect);
     response
