@@ -145,3 +145,52 @@ mod tests {
         assert_eq!(page_of_key("nonsense"), Page::Play);
     }
 }
+
+/// Where screenshots of the game land: Windows' own captures (Win+Alt+
+/// PrtScn, the Game Bar) under the user's Videos, else Win+PrtScn's under
+/// Pictures; the captures folder when neither is there yet.
+pub fn screenshot_dir(profile: &std::path::Path, is_dir: impl Fn(&std::path::Path) -> bool) -> std::path::PathBuf {
+    let captures = profile.join("Videos").join("Captures");
+    let shots = profile.join("Pictures").join("Screenshots");
+    if is_dir(&captures) || !is_dir(&shots) { captures } else { shots }
+}
+
+impl App {
+    /// Glass's "Folders and cache" row on the Tools page: the game's folder
+    /// and where screenshots land, after the launcher's own folders.
+    pub(super) fn more_folder_buttons(&mut self, ui: &mut egui::Ui) {
+        if !glass::on() {
+            return;
+        }
+        let game = crate::config::clean_path(&self.settings.game_dir).map(std::path::PathBuf::from);
+        let shots = std::env::var_os("USERPROFILE").map(|p| screenshot_dir(std::path::Path::new(&p), std::path::Path::is_dir));
+        for (name, dir, create) in [("Game", game, false), ("Screenshots", shots, true)] {
+            let hover = dir.as_ref().map_or_else(|| "Not known on this PC yet".to_owned(), |d| d.display().to_string());
+            if super::widgets::button(ui, Some(Icon::Folder), name, false, dir.is_some()).on_hover_text(hover).clicked()
+                && let Some(dir) = dir
+            {
+                // Windows makes the captures folder at the first capture.
+                if create {
+                    let _ = std::fs::create_dir_all(&dir);
+                }
+                crate::run::open(&dir);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn screenshots_open_where_windows_keeps_them() {
+        let p = Path::new("/profile");
+        let captures = PathBuf::from("/profile/Videos/Captures");
+        let shots = PathBuf::from("/profile/Pictures/Screenshots");
+        assert_eq!(super::screenshot_dir(p, |d| d == captures), captures);
+        assert_eq!(super::screenshot_dir(p, |d| d == shots), shots);
+        assert_eq!(super::screenshot_dir(p, |_| true), captures);
+        assert_eq!(super::screenshot_dir(p, |_| false), captures);
+    }
+}

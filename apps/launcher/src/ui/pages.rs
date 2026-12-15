@@ -1824,6 +1824,8 @@ impl App {
                         run::open(&dir);
                     }
                 }
+                // Glass: the game's folder and the screenshots' too.
+                self.more_folder_buttons(ui);
             });
             ui.add_space(10.0);
             let size = match cache {
