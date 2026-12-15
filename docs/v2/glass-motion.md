@@ -105,8 +105,32 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 88 | Compare change tag: its figures count up from zero | a compare comes on show | STATE |
 | 89 | Compare: the switches that differ fade in after the tags | a compare comes on show | STATE |
 | 90 | Key chip (Controls' key bindings sheet): fill and rim brighten, sinks to 0.97 | hover, press | HOVER, PRESS |
+| 91 | Control light: a soft spotlight follows the pointer across the control, kept inside its rounded shape (buttons, switches, segments, drop-downs, chips, key chips, sidebar rows) | hover, pointer moves | HOVER in, then with the pointer |
+| 92 | Control sheen: one band of light sweeps across the face, once each time the pointer comes in (not on rows, which a pointer crosses by the dozen) | pointer comes in | 450 ms |
+| 93 | Ripple: a ring and a fill grow from the point pressed, inside the control's shape (from its centre on a key press) | press | 550 ms |
+| 94 | Spring back: let go, the control springs a little past its rest size and settles | release | 420 ms |
+| 95 | Lift: the control rises 1.5 px as its shadow grows; keyboard focus lifts and lights it the same | hover, keyboard focus | HOVER |
+| 96 | Glow: a soft halo in the control's colour comes up round it (a switch that is on, the segment thumb, an open drop-down, a primary button) | on, pick, open, hover | STATE, HOVER |
+| 97 | Sparks: 8 to 12 sparks in the control's colour burst out and fade (from a switch's thumb, the picked segment, the chosen drop-down value) | switch turned on, a pick, a value chosen | 500 ms |
+| 98 | Switch: the green fills behind the thumb as a wave with a lit crest, leaning into its travel | toggle | 340 ms |
+| 99 | Switch: the thumb squashes along its travel with its speed and lands a little past its end | toggle | 340 ms |
+| 100 | Segmented: the thumb glides like liquid, its front edge leading and the back following; it thins as it stretches, then settles | pick | 360 ms |
+| 101 | Segmented: the labels cross-fade as the thumb passes over them | pick | 360 ms |
+| 102 | Drop-down: the shown value rolls, the old one rising out as the new one rises in | value chosen | STATE |
+| 103 | Drop-down menu: the check by the picked item draws itself in | menu opens | STATE |
+| 104 | Drop-down field: Tide rim and glow come up while it is open | open / close | STATE |
+| 105 | Sidebar: the selected pill glides like liquid (front edge leading, thinning as it stretches) under a Tide halo | page change | 360 ms |
+| 106 | Row light: a dim Tide light follows the pointer along a grouped-list, icon, list or reading row | pointer moves | HOVER in, then with the pointer |
+| 107 | Sign chip: rises 1.5 px, its light follows the pointer, ripples when pressed | hover, press | HOVER, 550 ms |
+| 108 | Button: the "Copied" tick draws itself in (and back out) | click on a copy button | 160 ms |
 
-**Count: 90** distinct animations drawn by Glass.
+**Count: 108** distinct animations drawn by Glass.
+
+Rows 91 to 108 are the light and motion over the controls (`glass/fx.rs`).
+With Reduce motion there is no ripple, sparks, sheen, squash, lift or
+spring back and every change lands at once; the light (the top light,
+the rim, the spotlight under the pointer, the glow round what is on)
+stays, still.
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab
