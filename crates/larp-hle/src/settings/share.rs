@@ -21,7 +21,7 @@ use std::sync::Mutex;
 
 use larp_game::settings::{SETTINGS, When};
 
-use crate::modules::gameinput::mouse::{self, AutoCenterMode, ControlsImport, Profile};
+use crate::modules::gameinput::mouse::{self, AutoCenterMode, ControlsImport, PadLayout, Profile};
 
 use super::extra::{self, STARTS, Store};
 use super::{LAYER_KEYS, Pick, State, look, menu, parse as parse_choice, save};
@@ -109,8 +109,9 @@ pub(super) fn snapshot(s: &State) -> Vec<Entry> {
     out.push(entry(CONTROLS_SECTION, "vehicle_auto_center", mouse::vehicle_auto_center_mode().ini_value()));
     // `off`, not `0`: see `keyboard_driving_import`.
     out.push(entry(CONTROLS_SECTION, "keyboard_driving", if mouse::keyboard_driving_wanted() { "1" } else { "off" }));
-    // A preset profile is its name; only a custom layout lists its keys.
+    // A preset profile is its name; only a custom layout lists its target pad layout and keys.
     if profile == Profile::Custom {
+        out.push(entry(CONTROLS_SECTION, "pad_layout", mouse::pad_layout().as_str()));
         for key in mouse::CONTROLS
             .iter()
             .map(|m| m.key)
@@ -306,6 +307,10 @@ pub(super) fn plan(lines: &[Line]) -> Plan {
             CONTROLS_SECTION => match l.key.as_str() {
                 "profile" => match Profile::parse(&l.value) {
                     Some(p) => plan.controls.profile = Some(p),
+                    None => bad(&mut plan),
+                },
+                "pad_layout" => match PadLayout::parse(&l.value) {
+                    Some(layout) => plan.controls.pad_layout = Some(layout),
                     None => bad(&mut plan),
                 },
                 "enabled" => match flag(&l.value) {
@@ -873,6 +878,56 @@ mod tests {
             for key in ["map", "melee", "jump"] {
                 assert_eq!(keys.iter().filter(|k| *k == key).count(), 1, "{key}");
             }
+        });
+    }
+
+    #[test]
+    fn custom_backup_preserves_target_pad_layout_across_dual_rebind() {
+        super::super::look::tests::with_controls(b"profile = modern\n", |state, path| {
+            // Rebinding all sentinel keys from Modern PC keeps Classic pad layout live and on disk.
+            for (key, vk) in [
+                ("headlights", b'H'),
+                ("jump", b'C'),
+                ("sprint", b'D'),
+                ("crouch", b'V'),
+                ("reload", b'G'),
+            ] {
+                mouse::rebind_control(key, vk).unwrap();
+            }
+            assert_eq!(mouse::profile(), Profile::Custom);
+            assert_eq!(mouse::pad_layout(), PadLayout::Classic);
+            let saved = mouse::parse_ini_text(&std::fs::read_to_string(path).unwrap());
+            assert_eq!(saved.get("pad_layout").map(String::as_str), Some("classic"));
+
+            // Exporting and re-importing after switching to Classic restores Custom + Classic layout.
+            let text = render(&snapshot(state));
+            let planned = plan(&parse(&text).expect("export parses"));
+            assert!(planned.skipped.is_empty(), "{:?}", planned.skipped);
+            assert!(planned.ignored.is_empty(), "{:?}", planned.ignored);
+            assert_eq!(planned.controls.pad_layout, Some(PadLayout::Classic));
+
+            mouse::set_profile(Profile::Classic).unwrap();
+            assert_eq!(mouse::pad_layout(), PadLayout::Default);
+            assert!(!mouse::parse_ini_text(&std::fs::read_to_string(path).unwrap()).contains_key("pad_layout"));
+
+            mouse::import_controls(&planned.controls).unwrap();
+            assert_eq!(mouse::profile(), Profile::Custom);
+            assert_eq!(mouse::pad_layout(), PadLayout::Classic);
+
+            // Rebinding all sentinel keys from Classic PC keeps Default pad layout live and on disk.
+            mouse::set_profile(Profile::Classic).unwrap();
+            for (key, vk) in [
+                ("sprint", b'C'),
+                ("jump", b'D'),
+                ("crouch", b'V'),
+                ("reload", b'G'),
+            ] {
+                mouse::rebind_control(key, vk).unwrap();
+            }
+            assert_eq!(mouse::profile(), Profile::Custom);
+            assert_eq!(mouse::pad_layout(), PadLayout::Default);
+            let saved = mouse::parse_ini_text(&std::fs::read_to_string(path).unwrap());
+            assert_eq!(saved.get("pad_layout").map(String::as_str), Some("default"));
         });
     }
 

@@ -48,6 +48,9 @@ use std::time::{Duration, Instant};
 
 use blake3::hazmat::{ChainingValue, HasherExt, Mode, left_subtree_len, merge_subtrees_non_root, merge_subtrees_root};
 
+#[cfg(all(windows, target_arch = "x86_64"))]
+use crate::affinity;
+
 use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
 
@@ -208,8 +211,8 @@ impl Pending {
     /// finds the pipeline not queued. One the worker took from the
     /// background fill's lane (`fill`, [`Queue::pop`]) is created from its
     /// blob even when that is on disk ([`blob_only_choice`]).
-    fn make(&self, fill: bool) {
-        self.catch_make(|| self.make_inner(fill));
+    fn make(&self, fill: bool, worker_cpu: Option<usize>) {
+        self.catch_make(|| self.make_inner(fill, worker_cpu));
     }
 
     /// A translator panic must not kill a worker or leave WAITING permanently elevated.
@@ -229,7 +232,7 @@ impl Pending {
         tracing::error!(pipeline = %self.key, unavailable, "pipeline: making panicked");
     }
 
-    fn make_inner(&self, fill: bool) {
+    fn make_inner(&self, fill: bool, worker_cpu: Option<usize>) {
         if self.made.get().is_some() {
             return;
         }
@@ -253,16 +256,24 @@ impl Pending {
             done.notify_all();
             return;
         }
-        let host = || match &self.base {
-            None => HostPipeline::new(&self.shaders, self.graphics.as_deref(), false),
-            Some(base) => {
-                let made = HostPipeline::new(&self.shaders, base.graphics.as_deref(), true);
-                if let Some(p) = &made {
-                    tracing::debug!(shaders = ?self.shaders, pixel_stage_added = p.quad_stage, "quad mask variant: made");
-                    #[cfg(feature = "diagnostics")]
-                    crate::draw::quad_variant_made(p.quad_stage);
+        let host = || {
+            // A released manifest hit skips this closure. A draw can ask
+            // during lookup, so check urgency again just before host work.
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            let _affinity = worker_cpu.and_then(|cpu| {
+                affinity::pin(cpu, holding_input(), self.asked.load(Ordering::Relaxed))
+            });
+            match &self.base {
+                None => HostPipeline::new(&self.shaders, self.graphics.as_deref(), false),
+                Some(base) => {
+                    let made = HostPipeline::new(&self.shaders, base.graphics.as_deref(), true);
+                    if let Some(p) = &made {
+                        tracing::debug!(shaders = ?self.shaders, pixel_stage_added = p.quad_stage, "quad mask variant: made");
+                        #[cfg(feature = "diagnostics")]
+                        crate::draw::quad_variant_made(p.quad_stage);
+                    }
+                    made
                 }
-                made
             }
         };
         // A graphics pipeline nothing has asked for is made only for its
@@ -307,9 +318,21 @@ impl Pending {
         // names and is on disk, is passed over without being described
         // (`super::manifest`): no translation, no root signature. Not a
         // fill entry (`passes_over_blobs`).
-        let expected = if passes_over_blobs && !amd_skip { super::manifest::expected(&self.key) } else { None };
+        let graphics = self
+            .base
+            .as_ref()
+            .map_or(self.graphics.as_deref(), |base| base.graphics.as_deref());
+        let uses_rect_gs = graphics.is_some_and(|g| g.uses_rect_gs());
+        let manifest_mode = super::manifest::mode();
+        let scope_cell = std::cell::OnceCell::new();
+        let get_scope = || *scope_cell.get_or_init(|| super::manifest::entry_scope(&self.shaders, uses_rect_gs));
+        let expected = if passes_over_blobs && !amd_skip && manifest_mode != super::manifest::Mode::Off {
+            super::manifest::expected_with(&self.key, get_scope)
+        } else {
+            None
+        };
         let decision = super::manifest::warm_decision(
-            super::manifest::mode(),
+            manifest_mode,
             passes_over_blobs,
             expected.is_some(),
             expected.as_deref().is_some_and(super::blobs::on_disk),
@@ -331,7 +354,7 @@ impl Pending {
                     _ => true,
                 };
                 if made.is_some() || passed {
-                    super::manifest::note(&self.key, name, super::samplers::take_run_own());
+                    super::manifest::note_with(&self.key, get_scope, name, super::samplers::take_run_own());
                 } else if !checked {
                     super::manifest::forget(&self.key);
                 }
@@ -343,7 +366,7 @@ impl Pending {
                 let made = super::blobs::in_play(waited, host);
                 if made.is_some() {
                     let name = super::blobs::take_last_name();
-                    super::manifest::note(&self.key, name, super::samplers::take_run_own());
+                    super::manifest::note_with(&self.key, get_scope, name, super::samplers::take_run_own());
                 }
                 made
             },
@@ -2145,7 +2168,7 @@ fn claim(p: &Pending) -> bool {
 fn make_here(p: &Pending) {
     HERE_NOW.fetch_add(1, Ordering::Relaxed);
     waits().making(true);
-    p.make(false);
+    p.make(false, None);
     waits().making(false);
     HERE_NOW.fetch_sub(1, Ordering::Relaxed);
     MADE_HERE.fetch_add(1, Ordering::Relaxed);
@@ -3572,7 +3595,7 @@ fn start(p: &Arc<Pending>, priority: u8) {
     }
     if !workers() {
         if p.queue_state.swap(MAKING, Ordering::Relaxed) == NOT_QUEUED {
-            p.make(false);
+            p.make(false, None);
         }
         return;
     }
@@ -3604,11 +3627,11 @@ fn start(p: &Arc<Pending>, priority: u8) {
 /// by `hold_role`: its index among the workers [`workers`] started and their
 /// steady count; a replacement for one the compiler crashed under, [`lost`],
 /// makes anything); `None` when the worker is to end.
-fn next(worker: usize, hold_role: Option<(usize, usize)>) -> Option<(Arc<Pending>, bool, bool)> {
+fn next(worker: usize, hold_role: Option<HoldRole>) -> Option<(Arc<Pending>, bool, bool)> {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        let role = hold_role.map_or(Role::Any, |(index, steady)| {
-            role(index, steady, background_workers(), DRAWN_RELEASED.load(Ordering::Relaxed))
+        let role = hold_role.map_or(Role::Any, |r| {
+            role(r.index, r.steady, background_workers(), DRAWN_RELEASED.load(Ordering::Relaxed))
         });
         if role == Role::Leave {
             return None;
@@ -3790,8 +3813,15 @@ fn workers() -> bool {
         guard_start();
         let (steady, while_held) = worker_count();
         FILL_LIMIT.store((steady / 2).max(1), Ordering::Relaxed);
-        for i in 0..while_held {
-            running |= spawn_worker_slot(Some((i, steady)));
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        let plan = affinity::plan(while_held);
+        for index in 0..while_held {
+            running |= spawn_worker_slot(Some(HoldRole {
+                index,
+                steady,
+                #[cfg(all(windows, target_arch = "x86_64"))]
+                mask: plan.get(index).copied(),
+            }));
         }
         running
     })
@@ -4087,7 +4117,15 @@ fn spawn_worker() -> bool {
     spawn_worker_slot(None)
 }
 
-fn spawn_worker_slot(hold_role: Option<(usize, usize)>) -> bool {
+#[derive(Clone, Copy)]
+struct HoldRole {
+    index: usize,
+    steady: usize,
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    mask: Option<usize>,
+}
+
+fn spawn_worker_slot(hold_role: Option<HoldRole>) -> bool {
     let slot = NEXT_SLOT.fetch_add(1, Ordering::Relaxed);
     let mut builder = std::thread::Builder::new().name(format!("larp-pipelines-{slot}"));
     if let Some(stack) = worker_stack() {
@@ -4104,10 +4142,16 @@ fn spawn_worker_slot(hold_role: Option<(usize, usize)>) -> bool {
             (Some(lock), Some(mark)) => (lock, mark),
             _ => (&spare.0, &spare.1),
         };
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        let mask = hold_role
+            .and_then(|role| role.mask)
+            .filter(|_| affinity::unrestricted_thread());
+        #[cfg(not(all(windows, target_arch = "x86_64")))]
+        let mask = None;
         let mut raised: Option<Level> = None;
         loop {
-            if let Some((i, steady)) = hold_role
-                && leaves(i, steady, holding_input())
+            if let Some(role) = hold_role
+                && leaves(role.index, role.steady, holding_input())
             {
                 QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(slot);
                 WORKERS.fetch_sub(1, Ordering::Relaxed);
@@ -4147,7 +4191,7 @@ fn spawn_worker_slot(hold_role: Option<(usize, usize)>) -> bool {
                 // returns: `lost` accounts for what follows for it.
                 let _making = Making::new(&p.maker, worker_id(slot));
                 let _compile = Compile::begin(slot, &p, fill);
-                p.make(fill);
+                p.make(fill, mask);
             }
             BUSY.fetch_sub(1, Ordering::Relaxed);
             // Raised by a waiter: only the worker sets itself back, at its
@@ -5628,6 +5672,8 @@ mod tests {
             container: Default::default(),
             translated: OnceLock::new(),
             quad: OnceLock::new(),
+            rules_digest: OnceLock::new(),
+            replace_identity: OnceLock::new(),
             unreplaced: OnceLock::new(),
             unreplaced_quad: OnceLock::new(),
         });
@@ -5704,6 +5750,8 @@ mod tests {
             container: Default::default(),
             translated: OnceLock::new(),
             quad: OnceLock::new(),
+            rules_digest: OnceLock::new(),
+            replace_identity: OnceLock::new(),
             unreplaced: OnceLock::new(),
             unreplaced_quad: OnceLock::new(),
         })

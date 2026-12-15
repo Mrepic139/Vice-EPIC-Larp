@@ -47,7 +47,7 @@ pub fn identity() -> Result<Identity, String> {
     build.update(b"larp prep build 1");
     let exe = std::env::current_exe().and_then(std::fs::File::open).map_err(|e| format!("larp.exe cannot be read: {e}"))?;
     build.update_reader(exe).map_err(|e| format!("larp.exe cannot be read: {e}"))?;
-    build.update(&crate::shader_replace::identity());
+    build.update(&crate::shader_replace::whole_identity());
     let card = super::super::blobs::entries_dir()
         .and_then(|dir| dir.file_name())
         .map_or_else(|| "none".to_owned(), |name| name.to_string_lossy().into_owned());

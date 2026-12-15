@@ -2065,6 +2065,15 @@ struct Presenting {
     waiting: VecDeque<(Instant, Shown)>,
     /// The title's last present, and the time between its presents.
     last: Option<Instant>,
+    /// When a generated picture was last successfully shown.
+    #[cfg(feature = "diagnostics")]
+    last_generated_shown: Option<Instant>,
+    /// Whether the current gap in shown generated pictures has been logged.
+    #[cfg(feature = "diagnostics")]
+    generated_gap_reported: bool,
+    /// Whether the current long-present interval has been logged.
+    #[cfg(feature = "diagnostics")]
+    long_interval_reported: bool,
     interval: Duration,
     /// The last frame's camera, if the frame before this one was generated to.
     earlier: Option<View>,
@@ -2144,6 +2153,12 @@ impl Presenting {
             retiring: Vec::new(),
             waiting: VecDeque::new(),
             last: None,
+            #[cfg(feature = "diagnostics")]
+            last_generated_shown: None,
+            #[cfg(feature = "diagnostics")]
+            generated_gap_reported: false,
+            #[cfg(feature = "diagnostics")]
+            long_interval_reported: false,
             interval: Duration::from_micros(33_333),
             earlier: None,
             anew: true,
@@ -3216,6 +3231,10 @@ fn queue_shown(
     let now = Instant::now();
     if let Some(last) = p.last.replace(now) {
         p.step = now.duration_since(last);
+        #[cfg(feature = "diagnostics")]
+        if p.step <= Duration::from_millis(100) {
+            p.long_interval_reported = false;
+        }
         // Half the last step and half the one before: one long frame does
         // not double the next frame's steps.
         let step = clamp_step(p.step);
@@ -3863,11 +3882,21 @@ impl ShownMeter {
         let waits = self.made_after.len() as u32 + self.capped;
         let made = if waits == 0 {
             String::new()
+        } else if self.made_after.is_empty() {
+            // No wait completed within the cap, so there is no completion to
+            // median: reporting the empty percentile's 0 would read as the
+            // fastest window instead of the most capped one.
+            format!(
+                "; no first generated picture was made within the cap: {} of {waits} waits for it ended at the cap, \
+                 so there is no completion median",
+                self.capped
+            )
         } else {
             format!(
-                "; the first generated picture made {:.1} ms after the title's present (median), {} of {waits} waits for it \
+                "; the first generated picture made {:.1} ms after the title's present (median of {} completed waits), {} of {waits} waits for it \
                  ended at half a step, not made by then",
                 percentile(&mut self.made_after, 0.5),
+                self.made_after.len(),
                 self.capped
             )
         };
@@ -3930,7 +3959,31 @@ fn shown_meter_tells_uneven_pacing_from_even() {
     }
     let line = made.summary(ms(600)).unwrap();
     assert!(line.contains("median into a generated one 15.0 ms, into the title's 15.0 ms"), "{line}");
-    assert!(line.contains("made 14.0 ms after the title's present (median), 0 of 20 waits"), "{line}");
+    assert!(line.contains("made 14.0 ms after the title's present (median of 20 completed waits), 0 of 20 waits"), "{line}");
+    // Every wait ended at the cap: no completed wait behind a median, so the
+    // line says there is none instead of reporting 0.0 ms for it.
+    let mut all_capped = ShownMeter::new();
+    all_capped.since = t;
+    let mut at = t;
+    all_capped.shown(Shown::Kept, 0, at);
+    for _ in 0..2 {
+        all_capped.anchored(false, at, ms(24));
+        at += ms(50);
+        all_capped.shown(Shown::Kept, 0, at);
+    }
+    let line = all_capped.summary(ms(100)).unwrap();
+    assert!(line.contains("no completion median"), "{line}");
+    assert!(line.contains("2 of 2 waits for it ended at the cap"), "{line}");
+    assert!(!line.contains("made 0.0 ms"), "{line}");
+    // One completion behind the median, one wait at the cap: the line names both counts.
+    let mut mixed = ShownMeter::new();
+    mixed.since = t;
+    mixed.shown(Shown::Kept, 0, t);
+    mixed.anchored(true, t, ms(14));
+    mixed.anchored(false, t + ms(50), ms(24));
+    mixed.shown(Shown::Kept, 0, t + ms(100));
+    let line = mixed.summary(ms(100)).unwrap();
+    assert!(line.contains("made 14.0 ms after the title's present (median of 1 completed waits), 1 of 2 waits"), "{line}");
     // Nothing generated: no line.
     let mut off = ShownMeter::new();
     off.shown(Shown::Kept, 0, t + ms(16));
