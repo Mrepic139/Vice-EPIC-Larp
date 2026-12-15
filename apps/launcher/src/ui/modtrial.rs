@@ -236,6 +236,18 @@ impl App {
         trial::presence(&self.trial_mods_dir(), r)
     }
 
+    /// Each mod installed from the library: its name, its mod files as
+    /// they load (e.g. `x.asi`) and when it went in, for Autopilot for mods
+    /// (`ui/modwatch.rs`).
+    pub(super) fn trial_groups(&self) -> Vec<(String, Vec<String>, u64)> {
+        self.trial
+            .state
+            .mods
+            .iter()
+            .map(|r| (r.name.clone(), r.mod_files().map(|f| crate::modget::leaf(f).to_owned()).collect(), r.installed))
+            .collect()
+    }
+
     /// Each mod installed from the library: on, off, or gone (as not installed).
     pub(super) fn trial_installed(&self) -> Vec<crate::modlib::Installed> {
         use crate::modlib::Installed;
