@@ -27,6 +27,10 @@ const AT_START: &str = ".at-start";
 /// When [`LAST_GOOD`]'s run ended, a stamp, in a file beside its copies
 /// (not an `.ini`, so never put back).
 const WHEN_FILE: &str = "when.txt";
+/// The mods that were on when the start was kept, one name a line, beside
+/// its copies (not an `.ini`: never put back, a restore leaves mods as
+/// they are).
+const MODS_FILE: &str = "mods-on.txt";
 /// How long a run plays, at least, to count as a good one.
 pub const GOOD_RUN_SECS: u64 = 5 * 60;
 
@@ -202,7 +206,22 @@ pub fn keep_at_start(root: &Path) -> io::Result<()> {
     fs::create_dir_all(&base)?;
     let at = base.join(AT_START);
     let _ = fs::remove_dir_all(&at);
-    copy_into(root, &files, &at)
+    copy_into(root, &files, &at)?;
+    fs::write(at.join(MODS_FILE), mods_on(root).join("\n"))
+}
+
+/// The names of the mods that load now, as the Mods page lists them.
+fn mods_on(root: &Path) -> Vec<String> {
+    crate::modman::scan(root).into_iter().filter(|m| m.enabled).map(|m| m.display).collect()
+}
+
+/// The mods on `now` that were not on `then`, and the ones on then that
+/// are not now (names compared without case, as the loader does).
+pub fn mod_changes(then: &[String], now: &[String]) -> (Vec<String>, Vec<String>) {
+    let missing = |from: &[String], other: &[String]| -> Vec<String> {
+        from.iter().filter(|m| !other.iter().any(|o| o.eq_ignore_ascii_case(m))).cloned().collect()
+    };
+    (missing(now, then), missing(then, now))
 }
 
 /// A start whose settings are not to become the last good run's (the PC
@@ -355,12 +374,16 @@ pub struct Change {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SinceGood {
     pub settings: Vec<Change>,
+    /// Mods turned on (or added) since, and turned off (or taken away):
+    /// none known for a last good run kept before the list was.
+    pub mods_on: Vec<String>,
+    pub mods_off: Vec<String>,
     pub files: Vec<String>,
 }
 
 impl SinceGood {
     pub fn is_empty(&self) -> bool {
-        self.settings.is_empty() && self.files.is_empty()
+        self.settings.is_empty() && self.mods_on.is_empty() && self.mods_off.is_empty() && self.files.is_empty()
     }
 }
 
@@ -455,7 +478,14 @@ pub fn since_good(root: &Path, now: &crate::config::Settings) -> SinceGood {
         .filter(|rel| file_text(&good.join(rel)) != file_text(&root.join(rel)))
         .map(|rel| file_words(rel))
         .collect();
-    SinceGood { settings, files }
+    let (mods_on, mods_off) = match fs::read_to_string(good.join(MODS_FILE)) {
+        Ok(text) => {
+            let then: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
+            mod_changes(&then, &mods_on(root))
+        }
+        Err(_) => (Vec::new(), Vec::new()),
+    };
+    SinceGood { settings, mods_on, mods_off, files }
 }
 
 #[cfg(test)]
@@ -599,6 +629,9 @@ mod tests {
         // No good run yet: nothing to name.
         assert!(since_good(&root, &now(&root)).is_empty());
         put(&root, "launcher.ini", "frame_generation=2x\nframe_rate=144\nhdr=1\nplay_seconds=10\nlook=glass\n");
+        put(&root, "mods/Kerosene.asi", "mod");
+        put(&root, "mods/ViceHook.dll", "mod");
+        put(&root, "mods/Old.asi.off", "mod");
         keep_at_start(&root).unwrap();
         run_was_good(&root, "20261215-210500").unwrap();
         assert!(since_good(&root, &now(&root)).is_empty());
@@ -612,7 +645,11 @@ mod tests {
         put(&root, "mods/Kerosene/settings.ini", "key=F4\n");
         fs::remove_file(root.join("controls.ini")).unwrap();
         put(&root, "mods/Meritline/settings.ini", "on=1\n");
+        fs::rename(root.join("mods/Kerosene.asi"), root.join("mods/Kerosene.asi.off")).unwrap();
+        put(&root, "bin/mods/NewTrainer.dll", "mod");
         let since = since_good(&root, &now(&root));
+        assert_eq!(since.mods_on, ["NewTrainer.dll"]);
+        assert_eq!(since.mods_off, ["Kerosene.asi"]);
         let words: Vec<String> = since.settings.iter().map(|c| format!("{}: {} -> {}", c.what, c.was, c.now)).collect();
         assert_eq!(
             words,
@@ -627,7 +664,31 @@ mod tests {
         // Put back, nothing differs.
         restore(&root, LAST_GOOD, "20261216-120000").unwrap();
         fs::remove_dir_all(root.join("mods/Meritline")).unwrap();
+        // A restore leaves the mods as they are: turned back by hand here.
+        assert_eq!(since_good(&root, &now(&root)).mods_off, ["Kerosene.asi"]);
+        fs::rename(root.join("mods/Kerosene.asi.off"), root.join("mods/Kerosene.asi")).unwrap();
+        fs::remove_file(root.join("bin/mods/NewTrainer.dll")).unwrap();
         assert!(since_good(&root, &now(&root)).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mods_turned_on_and_off_are_told_apart_without_case() {
+        let v = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let (on, off) = mod_changes(&v(&["Kerosene.asi", "ViceHook.dll"]), &v(&["kerosene.ASI", "GG-Extras.asi"]));
+        assert_eq!((on, off), (v(&["GG-Extras.asi"]), v(&["ViceHook.dll"])));
+        assert_eq!(mod_changes(&[], &[]), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn a_last_good_run_kept_before_the_mods_list_names_no_mods() {
+        let root = larp_folder("nomods");
+        put(&root, "mods/Kerosene.asi", "mod");
+        keep_at_start(&root).unwrap();
+        run_was_good(&root, "20261215-210500").unwrap();
+        fs::remove_file(root.join(DIR).join(LAST_GOOD).join(MODS_FILE)).unwrap();
+        fs::remove_file(root.join("mods/Kerosene.asi")).unwrap();
+        assert!(since_good(&root, &crate::config::Settings::parse(&read(&root, "launcher.ini"))).is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 

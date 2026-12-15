@@ -674,8 +674,8 @@ const SINCE_GOOD_SHOWN: usize = 5;
 const SINCE_GOOD_FILES: usize = 4;
 
 /// "Changed since then" under "Your last good run": each setting that is
-/// not what that run started with (was, struck through, then now), then
-/// the other settings files that differ. After a crash, the cause is
+/// not what that run started with (was, struck through, then now), the
+/// mods turned on or off since, then the other settings files that differ. After a crash, the cause is
 /// most often in this list.
 fn since_good_lines(ui: &mut egui::Ui, since: &crate::setbackup::SinceGood) {
     use egui::RichText;
@@ -713,6 +713,12 @@ fn since_good_lines(ui: &mut egui::Ui, since: &crate::setbackup::SinceGood) {
             if more > 0 {
                 line(ui, format!("and {more} more {}", if more == 1 { "setting" } else { "settings" }), TEXT_3);
             }
+            if !since.mods_on.is_empty() {
+                line(ui, names_words("Mods on since then", &since.mods_on), TEXT_2);
+            }
+            if !since.mods_off.is_empty() {
+                line(ui, names_words("Mods off since then", &since.mods_off), TEXT_2);
+            }
             if !since.files.is_empty() {
                 line(ui, files_words(&since.files), TEXT_2);
             }
@@ -722,9 +728,13 @@ fn since_good_lines(ui: &mut egui::Ui, since: &crate::setbackup::SinceGood) {
 
 /// The other settings files that differ, named, the first few.
 pub fn files_words(files: &[String]) -> String {
-    let named = files.iter().take(SINCE_GOOD_FILES).cloned().collect::<Vec<_>>().join(", ");
-    let more = files.len().saturating_sub(SINCE_GOOD_FILES);
-    let lead = if files.len() == 1 { "Also differs" } else { "Also differ" };
+    names_words(if files.len() == 1 { "Also differs" } else { "Also differ" }, files)
+}
+
+/// `lead`, then the first few of `names` and how many more.
+pub fn names_words(lead: &str, names: &[String]) -> String {
+    let named = names.iter().take(SINCE_GOOD_FILES).cloned().collect::<Vec<_>>().join(", ");
+    let more = names.len().saturating_sub(SINCE_GOOD_FILES);
     if more > 0 { format!("{lead}: {named} and {more} more") } else { format!("{lead}: {named}") }
 }
 
@@ -843,6 +853,7 @@ mod close_tests {
         assert_eq!(files_words(&names(1)), "Also differs: f1.ini");
         assert_eq!(files_words(&names(2)), "Also differ: f1.ini, f2.ini");
         assert_eq!(files_words(&names(6)), "Also differ: f1.ini, f2.ini, f3.ini, f4.ini and 2 more");
+        assert_eq!(names_words("Mods on since then", &names(1)), "Mods on since then: f1.ini");
     }
 
     #[test]

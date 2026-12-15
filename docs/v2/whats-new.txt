@@ -12,9 +12,9 @@
 [New]
 - Tools, Settings backups: under "Your last good run", what is not as
   that run started: each setting by its row's name, then and now
-  ("Frame generation: 2x, now Off"), and the other settings files that
-  differ, such as controls.ini or a mod's own. After a crash, the cause
-  is most often in that list. Records, the launcher's looks and play
+  ("Frame generation: 2x, now Off"), the mods turned on or off since,
+  and the other settings files that differ, such as controls.ini or a
+  mod's own. After a crash, the cause is most often in that list. Records, the launcher's looks and play
   time are not counted as changes. Glass only.
 
 == 2026-12-15.7 | Your mods on the Mods page
