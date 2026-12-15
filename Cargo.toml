@@ -43,6 +43,8 @@ zlib-rs = { version = "0.6.8", default-features = false, features = ["std"] }
 # Pinned: libdeflate-sys 1.27 compiles C11 atomics MSVC takes only in C11 mode.
 libdeflater = "=1.26.1"
 libdeflate-sys = "=1.26.1"
+# BCPack decoding, AVX2 with a scalar fallback (MIT OR Apache-2.0).
+fast-bcpack = "=0.2.0"
 walkdir = "2.5.1"
 # Opus decoding for the console's audio decoder (BSD-3-Clause, pure Rust).
 opus-pure = "0.2.4"

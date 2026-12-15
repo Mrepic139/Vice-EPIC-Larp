@@ -590,6 +590,12 @@ fn early_due(queued: u64) -> bool {
     queued >= EARLY_BYTES
 }
 
+pub(crate) fn try_early(bytes: u64, send: impl FnOnce()) {
+    if early_due(bytes) {
+        send();
+    }
+}
+
 /// Since the last frame line: per [`Event`], copies queued and their bytes;
 /// then ranges refused (in the card's own memory) and their bytes; ranges
 /// dropped before the card buffer was made and their bytes; reads of title
@@ -1167,9 +1173,7 @@ pub fn written(address: usize, len: usize, event: Event) {
         // Made for a range that came out otherwise: dropped unlocked.
         drop(made.take());
         let Some((want, a)) = wanted else {
-            if early_due(QUEUED_BYTES.load(Ordering::Relaxed)) {
-                crate::host::heap_early();
-            }
+            try_early(QUEUED_BYTES.load(Ordering::Relaxed), crate::host::heap_early);
             return;
         };
         match want.make() {
@@ -2280,8 +2284,8 @@ fn drain_for_send(number: u64) -> Option<(Vec<Queued>, ID3D12Resource)> {
         }
         break (guard, held);
     };
-    QUEUED.store(!guard.pending_small.is_empty(), Ordering::Release);
     QUEUED_BYTES.store(0, Ordering::Relaxed);
+    QUEUED.store(!guard.pending_small.is_empty(), Ordering::Release);
     let out = if guard.queued.is_empty() {
         None
     } else {
