@@ -1,0 +1,190 @@
+//! "Send problems" without a token: `ProblemsLog.txt` and the entries
+//! waiting to be sent, stripped once more, in a zip saved in Downloads
+//! (`problems-<stamp>.zip`; `logs\` when there is no Downloads folder) for
+//! the player to drop into a chat. The token is never in it: it is not in
+//! `logs\`, and anything that reads as one is stripped.
+
+use std::path::{Path, PathBuf};
+
+use super::store;
+use crate::testpc::strip::{Private, strip_secrets};
+
+/// The zip's name for `now`.
+pub fn zip_name(now: u64) -> String {
+    format!("problems-{}.zip", crate::config::stamp(now))
+}
+
+/// The DOS time and date a zip keeps, from seconds since 1970 (UTC).
+fn dos_time(at: u64) -> (u16, u16) {
+    let stamp = crate::config::stamp(at);
+    let n = |r: std::ops::Range<usize>| {
+        stamp
+            .get(r)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(0)
+    };
+    let (year, month, day) = (n(0..4), n(4..6), n(6..8));
+    let (hour, minute, second) = (n(9..11), n(11..13), n(13..15));
+    let time = (hour << 11) | (minute << 5) | (second / 2);
+    let date = (year.saturating_sub(1980) << 9) | (month << 5) | day;
+    (time, date)
+}
+
+/// A zip of `files` (name, bytes), each deflated, dated `at`.
+pub fn zip(files: &[(String, Vec<u8>)], at: u64) -> Vec<u8> {
+    let (time, date) = dos_time(at);
+    let mut out = Vec::new();
+    let mut dir = Vec::new();
+    for (name, data) in files {
+        let packed = miniz_oxide::deflate::compress_to_vec(data, 6);
+        let crc = crate::crc32::of(&[data]);
+        let offset = out.len() as u32;
+        let name = name.as_bytes();
+        // UTF-8 names (flag bit 11), deflated (method 8).
+        let (flags, method) = (0x0800u16, 8u16);
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        for v in [20u16, flags, method, time, date] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [crc, packed.len() as u32, data.len() as u32] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [name.len() as u16, 0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(name);
+        out.extend_from_slice(&packed);
+
+        dir.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        for v in [20u16, 20, flags, method, time, date] {
+            dir.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [crc, packed.len() as u32, data.len() as u32] {
+            dir.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [name.len() as u16, 0, 0, 0, 0] {
+            dir.extend_from_slice(&v.to_le_bytes());
+        }
+        dir.extend_from_slice(&0u32.to_le_bytes());
+        dir.extend_from_slice(&offset.to_le_bytes());
+        dir.extend_from_slice(name);
+    }
+    let dir_at = out.len() as u32;
+    out.extend_from_slice(&dir);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    for v in [0u16, 0, files.len() as u16, files.len() as u16] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&(dir.len() as u32).to_le_bytes());
+    out.extend_from_slice(&dir_at.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+/// Saves the zip of what is in `logs` in `to` and gives its path; why not,
+/// in words.
+pub fn save(logs: &Path, to: &Path, private: &Private, secrets: &[&str], now: u64) -> Result<PathBuf, String> {
+    let clean = |bytes: Vec<u8>| {
+        strip_secrets(&String::from_utf8_lossy(&bytes), private, secrets).into_bytes()
+    };
+    let mut files = Vec::new();
+    if let Ok(log) = std::fs::read(logs.join(store::LOG_FILE)) {
+        files.push((store::LOG_FILE.to_owned(), clean(log)));
+    }
+    for item in store::queued(logs) {
+        if let Ok(text) = std::fs::read(&item.path) {
+            files.push((format!("{}/{}", store::QUEUE_DIR, item.name), clean(text)));
+        }
+    }
+    if files.is_empty() {
+        return Err("No problems are logged: there is nothing to send.".into());
+    }
+    let path = to.join(zip_name(now));
+    let written = std::fs::create_dir_all(to).and_then(|()| crate::config::write_replacing(&path, zip(&files, now)));
+    written.map_err(|e| {
+        strip_secrets(
+            &format!("The zip could not be saved in {} ({e}).", to.display()),
+            private,
+            secrets,
+        )
+    })?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::entry::tests::private;
+    use super::super::store::tests::scratch;
+    use super::super::{Kind, file_name};
+    use super::*;
+    use crate::update::zip::Zip;
+
+    #[test]
+    fn the_zip_reads_back_as_written() {
+        let dir = scratch("pack-zip");
+        let big = "line of a log\n".repeat(5000).into_bytes();
+        let files = vec![
+            ("ProblemsLog.txt".to_owned(), big.clone()),
+            (
+                "problems-queue/20261215-103100-crash-0a1b2c3d.txt".to_owned(),
+                b"entry".to_vec(),
+            ),
+            ("empty.txt".to_owned(), Vec::new()),
+        ];
+        let path = dir.join("x.zip");
+        std::fs::write(&path, zip(&files, 1_797_330_660)).unwrap();
+        let (mut z, entries) = Zip::open(&path).unwrap();
+        assert_eq!(entries.len(), 3);
+        for (e, (name, data)) in entries.iter().zip(&files) {
+            assert_eq!(&e.name, name);
+            assert_eq!(&z.read(e, 1 << 20).unwrap(), data);
+        }
+        assert!(entries[0].packed < big.len() as u64 / 10, "deflated");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dos_time_is_the_entrys_own() {
+        // 2026-12-15 10:31:00 UTC.
+        let (time, date) = dos_time(1_797_330_660);
+        assert_eq!((time >> 11, (time >> 5) & 63, (time & 31) * 2), (10, 31, 0));
+        assert_eq!(
+            ((date >> 9) + 1980, (date >> 5) & 15, date & 31),
+            (2026, 12, 15)
+        );
+    }
+
+    #[test]
+    fn send_problems_zips_the_log_and_the_queue_stripped_again() {
+        let logs = scratch("pack-save");
+        let secret = format!("{}{}", "ghp_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
+        let downloads = logs.join("Downloads");
+        assert!(
+            save(&logs, &downloads, &private(), &[&secret], 0).is_err(),
+            "nothing logged"
+        );
+        // Written by hand: an older launcher's entry, a token pasted in.
+        std::fs::write(logs.join(store::LOG_FILE), format!("Sam saw {secret}\r\n")).unwrap();
+        let name = file_name(1_797_330_660, Kind::Freeze, "0a1b2c3d");
+        store::enqueue(&logs, &name, r"froze in C:\Users\Sam\Games").unwrap();
+        let path = save(&logs, &downloads, &private(), &[&secret], 1_797_330_700).unwrap();
+        assert_eq!(path, downloads.join("problems-20261215-103140.zip"));
+        assert!(!crate::update::zip_name("problems-20261215-103140.zip"), "never taken for an update");
+        let (mut z, entries) = Zip::open(&path).unwrap();
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["ProblemsLog.txt", &format!("problems-queue/{name}")]
+        );
+        let all: String = entries
+            .iter()
+            .map(|e| String::from_utf8(z.read(e, 1 << 20).unwrap()).unwrap())
+            .collect();
+        assert!(!all.contains("Sam") && !all.contains(&secret), "{all}");
+        assert!(
+            all.contains("<user> saw <token>") && all.contains(r"froze in <user folder>\Games"),
+            "{all}"
+        );
+        let _ = std::fs::remove_dir_all(&logs);
+    }
+}

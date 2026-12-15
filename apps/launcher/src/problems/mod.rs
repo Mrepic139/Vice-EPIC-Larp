@@ -9,13 +9,27 @@
 //! did not see end, or when an update fails), and the queue is sent only
 //! while no game runs.
 //!
+//! * [`detect`]: what went wrong in a run, from how it ended and the files
+//!   it left.
 //! * [`entry`]: the entry's text.
+//! * [`record`]: an entry put together and kept, once a problem.
 //! * [`store`]: `ProblemsLog.txt`, the runs already looked at, and the
 //!   queue of entries waiting to be sent (`logs\problems-queue\`) and sent
 //!   (`logs\problems-sent\`).
+//! * [`token`]: the GitHub token, kept sealed outside the Larp folder.
+//! * [`upload`]: sending the queue to the problems repo; [`winhttp`] the
+//!   transport on Windows.
+//! * [`pack`]: the zip "Send problems" saves when no token is set.
 
+pub mod detect;
 pub mod entry;
+pub mod pack;
+pub mod record;
 pub mod store;
+pub mod token;
+pub mod upload;
+#[cfg(windows)]
+pub mod winhttp;
 
 /// What went wrong, as an entry's file name says it (the five words the
 /// problems repo's layout names).

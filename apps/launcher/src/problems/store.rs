@@ -195,6 +195,18 @@ pub fn sent(logs: &Path) -> Vec<Queued> {
     listed(&logs.join(SENT_DIR))
 }
 
+/// Puts `text` in the queue as `new` in place of the entry `old` (its name
+/// was taken in the repo).
+pub fn rename_queued(logs: &Path, old: &str, new: &str, text: &str) -> io::Result<()> {
+    let _w = writing();
+    if parse_file_name(new).is_none() || parse_file_name(old).is_none() {
+        return Err(io::Error::other(format!("{new} is not an entry's name")));
+    }
+    let dir = logs.join(QUEUE_DIR);
+    crate::config::write_replacing(&dir.join(new), crlf(text))?;
+    std::fs::remove_file(dir.join(old))
+}
+
 /// Moves a sent entry out of the queue into `problems-sent\`, where the
 /// newest [`SENT_KEPT`] stay.
 pub fn mark_sent(logs: &Path, name: &str) -> io::Result<()> {
@@ -215,7 +227,7 @@ pub fn mark_sent(logs: &Path, name: &str) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::entry::FOOT;
     use super::super::file_name;
     use super::*;
