@@ -24,6 +24,7 @@ use eframe::egui::{
 
 pub mod backdrop;
 pub mod depth;
+pub mod dock;
 pub mod fx;
 pub mod play;
 pub mod recolour;

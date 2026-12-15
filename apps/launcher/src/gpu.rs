@@ -139,7 +139,9 @@ pub fn detect() -> (Option<Card>, Option<u32>) {
 }
 
 /// The preview's stand-in: an RX 9070 XT on a 165 Hz display, or with
-/// `LARPCITY_PREVIEW_CARD=4gb` an RX 6500 XT (4 GB) on a 60 Hz one.
+/// `LARPCITY_PREVIEW_CARD=4gb` an RX 6500 XT (4 GB) on a 60 Hz one, or
+/// with `LARPCITY_PREVIEW_CARD=laptop` a laptop card with a long name on a
+/// 240 Hz one.
 #[cfg(not(windows))]
 pub fn detect() -> (Option<Card>, Option<u32>) {
     if std::env::var("LARPCITY_PREVIEW_CARD").as_deref() == Ok("4gb") {
@@ -151,6 +153,16 @@ pub fn detect() -> (Option<Card>, Option<u32>) {
             driver: Some(PREVIEW_DRIVER),
         };
         return (Some(card), Some(60));
+    }
+    if std::env::var("LARPCITY_PREVIEW_CARD").as_deref() == Ok("laptop") {
+        let card = Card {
+            name: "NVIDIA GeForce RTX 5090 D Laptop GPU".into(),
+            vendor: NVIDIA,
+            device: 0x2c58,
+            vram_mb: 24_463,
+            driver: Some(PREVIEW_DRIVER),
+        };
+        return (Some(card), Some(240));
     }
     let card = Card {
         name: "AMD Radeon RX 9070 XT".into(),

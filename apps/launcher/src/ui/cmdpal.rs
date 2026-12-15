@@ -16,7 +16,7 @@ use eframe::egui::{self, Align, Align2, Color32, Id, Key, Layout, Modifiers, Rec
 
 use super::theme::*;
 use super::widgets::{self, Icon};
-use super::{App, PAGES, Page, anim, glass};
+use super::{App, PAGES, Page, anim, glass, page_keys};
 use crate::motion;
 
 // ------------------------------------------------------------- the index ---
@@ -239,7 +239,8 @@ pub fn entries() -> Vec<Entry> {
     for (act, label, detail, keys) in ACTIONS {
         out.push(Entry { label: label.to_owned(), detail: detail.to_owned(), target: Target::Act(act), keys, also: "action".into() });
     }
-    for (page, _, name, keys) in PAGES {
+    for (page, _, name, _) in PAGES {
+        let keys = page_keys(page);
         out.push(Entry { label: name.to_owned(), detail: "Page".into(), target: Target::Page(page), keys, also: String::new() });
     }
     for r in rows() {
@@ -513,7 +514,7 @@ pub const SHORTCUTS: [(&str, &str); 12] = [
     ("Ctrl+K", "Search pages, settings and actions"),
     ("F1  or  Shift+/", "This list of shortcuts"),
     ("Ctrl+1", "Play page"),
-    ("Ctrl+2 … Ctrl+8", "Mods, Runs, Graphics, Controls, Tools, Language, About"),
+    ("Ctrl+2 … Ctrl+8", "The other pages, in the order they are listed"),
     ("Arrow keys", "Move along the pages; up and down in the search"),
     ("Enter", "Open the picked line of the search"),
     ("Tab  /  Shift+Tab", "Move between controls"),
