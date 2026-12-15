@@ -172,6 +172,25 @@ impl TrialView {
         w
     }
 
+    /// What is known of a mod's release now, for its sign
+    /// ([`crate::sandboxed::holds`]): the file GitHub's newest release
+    /// offers, once asked, and a download's SHA-256 (under review, or
+    /// installed).
+    pub(super) fn live<'a>(&'a self, e: &Entry) -> crate::sandboxed::Live<'a> {
+        let release = match self.releases.get(&e.repo.id) {
+            Some(Rel::Known(r)) => Some(modget::pick_release(r, e.repo.name()).and_then(|(rel, c)| {
+                let a = &rel.assets[c.pick?];
+                Some((rel.tag.as_str(), a.name.as_str(), a.digest.as_deref()))
+            })),
+            _ => None,
+        };
+        let downloaded = match &self.flow {
+            Flow::Review { id, prepared, .. } if *id == e.repo.id => Some(prepared.sha256.as_str()),
+            _ => self.record(e).map(|i| self.state.mods[i].sha256.as_str()),
+        };
+        crate::sandboxed::Live { release, downloaded }
+    }
+
     pub(super) fn known(&self, e: &Entry) -> lib::Known {
         lib::Known {
             installed: self.record(e).is_some(),

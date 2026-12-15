@@ -80,6 +80,7 @@ mod update;
 // that uses them; the mod library reads every variant.
 #[allow(dead_code)]
 mod vetted;
+mod sandboxed;
 mod welcome;
 mod whatsnew;
 

@@ -180,6 +180,9 @@ struct Row<'a> {
     license: &'a str,
     needs: Needs,
     vetted: Option<&'static Vetted>,
+    /// Its sign, and the sign's tooltip.
+    sign: lib::Sign,
+    sign_tip: String,
     url: Option<String>,
     /// The Info panel's key: the repository's id, or one made of the name.
     info: u64,
@@ -193,7 +196,8 @@ fn shelf_key(name: &str) -> u64 {
 }
 
 impl<'a> Row<'a> {
-    fn of(e: &'a Entry) -> Self {
+    fn of(e: &'a Entry, live: crate::sandboxed::Live) -> Self {
+        let sign = lib::sign(e, live);
         Self {
             key: Id::unique(("modlib-row", e.repo.id)),
             name: e.repo.name(),
@@ -204,6 +208,8 @@ impl<'a> Row<'a> {
             license: e.repo.license_words(),
             needs: e.needs,
             vetted: e.vetted,
+            sign_tip: lib::sign_tip(e, sign),
+            sign,
             url: Some(e.repo.url()),
             info: e.repo.id,
             repo: (!e.tested()).then_some(e.repo.full_name.as_str()),
@@ -215,7 +221,7 @@ impl<'a> Row<'a> {
     fn shelf(v: &'static Vetted, found: Option<&'a Entry>) -> Self {
         let owner = v.repo.split_once('/').map_or("ViceLarp", |(o, _)| o);
         let mut row = match found {
-            Some(e) => Row::of(e),
+            Some(e) => Row::of(e, crate::sandboxed::Live::default()),
             None => Row {
                 key: Id::unique(("modlib-shelf", v.name)),
                 name: v.name,
@@ -226,6 +232,8 @@ impl<'a> Row<'a> {
                 license: v.license,
                 needs: Needs::of_vetted(v.needs),
                 vetted: Some(v),
+                sign: lib::Sign::Tested,
+                sign_tip: String::new(),
                 url: (!v.repo.is_empty()).then(|| lib::repo_url(v.repo)),
                 info: shelf_key(v.name),
                 repo: None,
@@ -237,6 +245,8 @@ impl<'a> Row<'a> {
         row.about = v.what;
         row.license = v.license;
         row.vetted = Some(v);
+        row.sign = lib::Sign::Tested;
+        row.sign_tip = lib::tested_tip(v);
         row
     }
 }
@@ -546,7 +556,7 @@ impl App {
             }
             for i in shown {
                 let e = self.modlib.entries[i].clone();
-                let row = Row::of(&e);
+                let row = Row::of(&e, self.trial.live(&e));
                 let state = e.vetted.map(|v| RowState::of(v, &mods, &root, busy, getting.as_deref()));
                 let smart = self.trial_smart(&e);
                 let open = panel(ui.ctx(), open_now, closing, row.info);
@@ -934,6 +944,33 @@ fn paint_sign(p: &egui::Painter, at: egui::Pos2, tested: bool) -> Rect {
     rect
 }
 
+/// A copy-sandbox scan's sign at `at` (its left middle), in the sign's
+/// column: short words, as the full ones do not fit it (the tooltip has
+/// them); its rect.
+fn paint_scan_sign(p: &egui::Painter, at: egui::Pos2, v: crate::sandboxed::Verdict) -> Rect {
+    use crate::sandboxed::Verdict;
+    let (word, ink, edge) = match v {
+        Verdict::Checked => ("Checked", TEXT, ACCENT.gamma_multiply(0.6)),
+        Verdict::Warning(_) => ("Warning", TEXT, WARN.gamma_multiply(0.7)),
+        Verdict::NothingToInstall => ("No install", WEAK, EDGE),
+        Verdict::Tool | Verdict::NotTested(_) => ("Tool", WEAK, EDGE),
+        Verdict::NeedsFile => ("Needs file", TEXT, ACCENT.gamma_multiply(0.6)),
+    };
+    let galley = p.layout_job(caps_job(word, display_strong(9.5), ink));
+    let rect = Rect::from_min_size(pos2(at.x, at.y - 10.0), vec2(galley.size().x + 26.0, 20.0));
+    let mark = pos2(rect.left() + 10.0, rect.center().y);
+    p.rect_stroke(rect, 2.0, Stroke::new(1.0, edge), StrokeKind::Inside);
+    match v {
+        Verdict::Checked => paint_icon(p, Icon::Check, mark, 11.0, ACCENT),
+        Verdict::Warning(_) => paint_icon(p, Icon::Warn, mark, 11.0, WARN),
+        Verdict::NothingToInstall | Verdict::Tool | Verdict::NeedsFile | Verdict::NotTested(_) => {
+            p.circle_filled(mark, 2.5, WEAK);
+        }
+    }
+    p.galley(pos2(rect.left() + 19.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+    rect
+}
+
 /// One line of `text` from `at`, cut with "…" at `width`.
 fn line(
     p: &egui::Painter,
@@ -1058,17 +1095,13 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, smart: &Sma
     );
 
     // The sign, and exactly what it means.
-    let sign = paint_sign(
-        &p,
-        pos2(rect.left(), rect.top() + 24.0),
-        row.vetted.is_some(),
-    );
-    let tip = match row.vetted {
-        Some(v) => lib::tested_tip(v),
-        None => lib::NOT_TESTED_TIP.to_owned(),
+    let sign = match row.sign {
+        lib::Sign::Tested => paint_sign(&p, pos2(rect.left(), rect.top() + 24.0), true),
+        lib::Sign::NotTested => paint_sign(&p, pos2(rect.left(), rect.top() + 24.0), false),
+        lib::Sign::Scanned(v) => paint_scan_sign(&p, pos2(rect.left(), rect.top() + 24.0), v),
     };
     ui.interact(sign, row.key.with("sign"), Sense::hover())
-        .on_hover_text(tip);
+        .on_hover_text(row.sign_tip.as_str());
 
     let (todo, used_from) = actions(ui, row, state, smart, info_open, rect.right(), rect.top() + 9.0, true);
     let used = rect.right() - used_from;
