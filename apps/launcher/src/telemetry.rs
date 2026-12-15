@@ -254,7 +254,8 @@ impl Sampler {
         *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    pub fn reading(&self) -> bool {
+    #[cfg(test)]
+    fn reading(&self) -> bool {
         self.running.load(Ordering::Acquire)
     }
 }

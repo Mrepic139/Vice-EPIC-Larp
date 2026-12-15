@@ -327,7 +327,7 @@ pub fn targets(p: Profile, m: &Machine) -> Vec<(Field, &'static str)> {
         Profile::Competitive => ("performance", "off", cap_at_most(hz), false),
         Profile::FrameGen => ("quality", "2x", cap_at_most(hz), true),
         // 40 divides a 120 or 240 Hz display's frames evenly; 30 the rest.
-        Profile::Quiet => ("balanced", "off", if hz % 40 == 0 { "40" } else { "30" }, true),
+        Profile::Quiet => ("balanced", "off", if hz.is_multiple_of(40) { "40" } else { "30" }, true),
         Profile::Potato | Profile::Custom => return Vec::new(),
     };
     let mut out = vec![(Field::Upscaler, m.upscaler()), (Field::UpscalerScale, scale)];
