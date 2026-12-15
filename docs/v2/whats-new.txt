@@ -8,6 +8,31 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-15.3 | A living window, Leonida Menu, mod signs
+[New]
+- Glass: the window's background is alive. Aurora, a neon grid and the
+  city's lights follow the time of day and lean with the pointer.
+- Glass sidebar: a glass dock that slides between pages and casts its
+  shadow on the page, with a tip in its free room.
+- Play: a dashboard with your play time in 3D, lit by the sun or the
+  night, with Resume and your recent runs.
+- Welcome back: a short reel with your name, lit by the window's
+  lights, and a tip each time.
+- Tools > Problems: one zip of your logs with your name, paths and
+  email taken out, ready to send.
+- Mods: each library mod carries a sign from a scan in a copy sandbox:
+  Checked, Warning, Tool, Nothing to install or Not tested. Point at
+  the sign for what was found.
+- Leonida Menu (its own DLL in mods): opens on Pause, not F4, so it
+  never clashes with Kerosene or the overlay. Numpad 7, 1 and 5 (Num
+  Lock on) stand in for Home, End and F2. Its menu text still says F4.
+[Fixed]
+- A black screen on some world loads (upstream fix).
+[Faster]
+- The game starts faster (upstream fix).
+- A check the renderer makes many times a frame no longer slows down
+  as more threads make it.
+
 == 2026-12-15.2 | Glass on every page, aim assist tuning
 [New]
 - Every page in the Glass look now has grouped rows with icons and
