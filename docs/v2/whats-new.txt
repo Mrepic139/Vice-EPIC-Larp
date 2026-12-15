@@ -8,6 +8,21 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-15.2 | Glass on every page, aim assist tuning
+[New]
+- Every page in the Glass look now has grouped rows with icons and
+  status chips: Mods, Runs, Graphics, Controls, Tools, Language, About.
+- Runs: compare two runs side by side, with the change in each figure
+  and the switches that differed.
+- Tools > This PC: a small live graph beside each reading.
+- F9 > Weapons: separate sliders for aim slowdown, aim pull and assist
+  range, live as you move them.
+- F9 > Weapons: "Go to aim test range" to try aim assist on still
+  targets, and "Leave test range" to go back where you were.
+[Better]
+- The updater is now tested with real ViceLarp builds: your settings,
+  saves, cache, logs and mods stay exactly as they were.
+
 == 2026-12-15.1 | A new look: Glass
 [New]
 - Glass: a new look with a sidebar, grouped settings and a night
