@@ -30,7 +30,7 @@ use eframe::egui::{
     Vec2, epaint::RectShape, pos2, vec2,
 };
 
-use super::super::{App, PAGES, Page, anim, markpaint, tabdots, widgets as classic};
+use super::super::{App, PAGES, Page, anim, markpaint, page_keys, tabdots, widgets as classic};
 use super::depth;
 use super::shell;
 use super::tokens::*;
@@ -1237,7 +1237,8 @@ impl App {
         let run_unread = newest_run.is_some_and(|n| Some(n) > d.runs_seen);
         let mut go = None;
         for (i, (page, _)) in rows.iter().enumerate() {
-            let Some((_, _, name, keys)) = PAGES.iter().find(|q| q.0 == *page) else { continue };
+            let Some((_, _, name, _)) = PAGES.iter().find(|q| q.0 == *page) else { continue };
+            let keys = page_keys(*page);
             let response = &responses[i];
             let selected = i == picked;
             let glyph = Glyph::of(*page);
@@ -1903,19 +1904,26 @@ mod tests {
     }
 
     #[test]
-    fn each_rows_key_chip_names_the_key_that_opens_it() {
-        // Ctrl and a number opens `PAGES[number - 1]` (`App::shortcuts`);
-        // the chip in each row reads that row's entry: they agree.
-        for (i, (_, _, _, keys)) in PAGES.iter().enumerate() {
-            assert_eq!(*keys, format!("Ctrl+{}", i + 1));
-        }
+    fn ctrl_and_a_number_opens_the_nth_page_down_the_dock() {
+        use super::super::super::{key_order, page_keys_in};
+        // Glass: the sidebar's order, top to bottom, is the keys' order, and
+        // each row's chip names the key that opens it.
         let (rows, _) = shell::nav_layout();
-        let chip = |page: Page| PAGES.iter().find(|q| q.0 == page).map(|q| q.3);
-        assert_eq!(chip(rows[3].0), Some("Ctrl+4"));
-        assert!(rows[3].0 == Page::Graphics);
-        for (page, _) in rows {
-            let n = PAGES.iter().position(|q| q.0 == page).unwrap() + 1;
-            assert_eq!(chip(page), Some(format!("Ctrl+{n}").as_str()));
+        assert_eq!(key_order(true), rows.map(|r| r.0));
+        for (i, (page, _)) in rows.iter().enumerate() {
+            assert_eq!(page_keys_in(*page, true), format!("Ctrl+{}", i + 1));
+        }
+        assert!(
+            key_order(true)
+                == [Page::Play, Page::Mods, Page::Runs, Page::Graphics, Page::Controls, Page::Language, Page::Tools, Page::About]
+        );
+        assert_eq!(page_keys_in(Page::Graphics, true), "Ctrl+4");
+        assert_eq!(page_keys_in(Page::Language, true), "Ctrl+6");
+        assert_eq!(page_keys_in(Page::Tools, true), "Ctrl+7");
+        // Classic: its tabs' order, which its tooltips already name.
+        for (i, (page, _, _, keys)) in PAGES.iter().enumerate() {
+            assert_eq!(key_order(false)[i], *page);
+            assert_eq!(page_keys_in(*page, false), *keys);
         }
     }
 

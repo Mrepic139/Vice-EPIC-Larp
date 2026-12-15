@@ -79,6 +79,8 @@ enum Page {
     About,
 }
 
+/// The pages: each with its icon, its name and its key in Classic, whose
+/// tabs are in this order ([`page_keys`] gives the key in either look).
 const PAGES: [(Page, Icon, &str, &str); 8] = [
     (Page::Play, Icon::Play, "Play", "Ctrl+1"),
     (Page::Mods, Icon::Spark, "Mods", "Ctrl+2"),
@@ -89,6 +91,24 @@ const PAGES: [(Page, Icon, &str, &str); 8] = [
     (Page::Language, Icon::Globe, "Language", "Ctrl+7"),
     (Page::About, Icon::Info, "About", "Ctrl+8"),
 ];
+
+/// The pages in the order the look on show lists them: Glass's sidebar
+/// (its groups) or Classic's tabs. Ctrl and a number opens the page at
+/// that place, so the Nth page listed is Ctrl+N.
+fn key_order(glass: bool) -> [Page; 8] {
+    if glass { glass::shell::nav_layout().0.map(|r| r.0) } else { PAGES.map(|p| p.0) }
+}
+
+/// The key that opens `page` in the look on show (`glass` or not).
+fn page_keys_in(page: Page, glass: bool) -> &'static str {
+    const KEYS: [&str; 8] = ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8"];
+    key_order(glass).iter().position(|p| *p == page).map_or("", |i| KEYS[i])
+}
+
+/// The key that opens `page` now.
+fn page_keys(page: Page) -> &'static str {
+    page_keys_in(page, glass::on())
+}
 
 /// What the latest start was: a normal Play, safe mode, or a round of the
 /// mod hunt. Neither of the last two keeps anything of its run (play time,
@@ -1313,7 +1333,7 @@ impl App {
         .enumerate()
         {
             if pressed(ctx, Modifiers::COMMAND, key) {
-                self.go(PAGES[i].0, ctx);
+                self.go(key_order(glass::on())[i], ctx);
             }
         }
         if pressed(ctx, Modifiers::NONE, Key::F5) || pressed(ctx, Modifiers::COMMAND, Key::Enter) {
