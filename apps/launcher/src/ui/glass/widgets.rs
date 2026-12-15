@@ -14,6 +14,7 @@ use super::super::anim;
 use super::super::theme::{self, Tween};
 use super::super::widgets::{self as classic, Icon, Launch, NoticeTone};
 use super::depth::{self, Tilt};
+use super::fx;
 use super::tokens::*;
 use super::touch::{self, Touch};
 use crate::config::{self, Choice};
@@ -24,9 +25,9 @@ fn spring_to(ctx: &egui::Context, id: Id, target: f32, secs: f32) -> f32 {
     classic::glide_with(ctx, id, target, secs, motion::spring)
 }
 
-/// `rect` as drawn for `t`: lifted by its level and scaled by its press.
+/// `rect` as drawn for `t`: raised by its hover, scaled by its press.
 fn pressed(rect: Rect, t: &Touch) -> Rect {
-    theme::scaled(rect, t.scale)
+    theme::scaled(rect, t.scale).translate(t.lift)
 }
 
 // ------------------------------------------------------------- feedback ---
@@ -91,7 +92,9 @@ pub fn label_job(text: &str, font: FontId, colour: Color32) -> LayoutJob {
 // ------------------------------------------------------------- controls ---
 
 /// An iOS switch: Signal green when on, a white thumb that slides on the
-/// spring, grows 2 px under the pointer and stretches while pressed.
+/// spring, grows 2 px under the pointer and stretches while pressed. As it
+/// travels the thumb squashes and stretches and the green runs in behind
+/// it like a wave (`fx`); turned on, it sends out a few sparks.
 pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     let (rect, mut response) = ui.allocate_exact_size(vec2(51.0, 31.0), Sense::click());
     if response.clicked() {
@@ -99,32 +102,58 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
         response.mark_changed();
     }
     let ctx = ui.ctx().clone();
-    let knob = spring_to(&ctx, response.id.with("g-knob"), if *on { 1.0 } else { 0.0 }, STATE);
-    let lit = spring_to(&ctx, response.id.with("g-lit"), if *on { 1.0 } else { 0.0 }, STATE);
+    let (knob, speed) = fx::travel(&ctx, response.id.with("g-knob"), if *on { 1.0 } else { 0.0 });
+    // The green chases the thumb: behind it on the way on, ahead of it on
+    // the way off, so the wave shows beside it.
+    let k = knob.clamp(0.0, 1.0);
+    let lit = if *on { k.powf(1.7) } else { k.powf(0.6) };
     let t = touch::touch(ui, &response, true, 1.0);
+    let reduced = anim::reduced(&ctx);
+    let r = rect.translate(t.lift);
+    let d = 27.0 + 2.0 * t.hover * (1.0 - t.press);
+    let stretch = if reduced { 0.0 } else { 6.0 * t.press };
+    let inset = (r.height() - d) / 2.0;
+    let travel = r.width() - 2.0 * inset - d - stretch;
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
-        let track = mix(white(16 + (6.0 * t.light()) as u8), SIGNAL, lit);
-        p.rect_filled(rect, corner(pill(rect.height())), track);
-        depth::surface(p, rect, pill(rect.height()), 0.0, Color32::TRANSPARENT, Tilt::NONE);
-        let d = 27.0 + 2.0 * t.hover * (1.0 - t.press);
-        let stretch = if anim::reduced(&ctx) { 0.0 } else { 6.0 * t.press };
-        let inset = (rect.height() - d) / 2.0;
-        let travel = rect.width() - 2.0 * inset - d - stretch;
-        let x = rect.left() + inset + travel * knob;
-        let thumb = Rect::from_min_size(pos2(x, rect.center().y - d / 2.0), vec2(d + stretch, d));
-        let e = elevation(1.4 + 0.6 * t.hover);
-        let mut shapes = Vec::with_capacity(4);
-        depth::shadow(&mut shapes, thumb, pill(d), &e, egui::Vec2::ZERO);
+        let radius = pill(r.height());
+        let mut shapes = Vec::with_capacity(9);
+        fx::halo(&mut shapes, r, radius, SIGNAL, lit);
+        shapes.push(Shape::rect_filled(r, corner(radius), white(16 + (6.0 * t.light()) as u8)));
+        shapes.push(Shape::mesh(fx::wave(r, lit, speed, SIGNAL)));
+        depth::surface_shapes(&mut shapes, r, radius, 0.0, Color32::TRANSPARENT, Tilt::NONE);
+        shapes.push(Shape::mesh(fx::over(r, radius, t.hover, &t.fx, SIGNAL, 1.0)));
+        // The thumb, squashed along its travel by its speed.
+        let (sx, sy) = if reduced { (1.0, 1.0) } else { fx::stretch(speed * travel) };
+        let centre = pos2(r.left() + inset + (d + stretch) / 2.0 + travel * knob, r.center().y);
+        let thumb = Rect::from_center_size(centre, vec2((d + stretch) * sx, d * sy));
+        let room = r.shrink(1.0);
+        let thumb = thumb.translate(vec2((room.left() - thumb.left()).max(0.0) + (room.right() - thumb.right()).min(0.0), 0.0));
+        shapes.push(Shape::mesh(fx::ball_shadow(thumb, t.hover * (1.0 - t.press))));
+        shapes.push(Shape::rect_filled(thumb, corner(pill(thumb.height())), Color32::WHITE));
+        shapes.push(Shape::mesh(fx::ball(thumb)));
         p.add(Shape::Vec(shapes));
-        p.rect_filled(thumb, corner(pill(d)), Color32::WHITE);
+        fx::sparks(p, &ctx, response.id, r);
+    }
+    // The sparks wait a frame for the switch to stay on, so one whose page
+    // takes the click back (Potato mode asks first) sends none.
+    let owed = response.id.with("g-owed");
+    if ctx.data_mut(|d| d.remove_temp::<bool>(owed)).is_some() && *on {
+        let end = pos2(rect.right() - inset - d / 2.0, rect.center().y);
+        fx::burst(&ctx, response.id, rect, end, d / 2.0, SIGNAL);
+    }
+    if response.changed() && *on {
+        ctx.data_mut(|d| d.insert_temp(owed, true));
+        ctx.request_repaint();
     }
     focus_ring(ui, &response, rect, pill(rect.height()));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// An iOS segmented control: a glass track, a lighter thumb that slides to
-/// the pick on the spring, a tint on the segment under the pointer.
+/// An iOS segmented control: a glass track, a lighter thumb that glides to
+/// the pick like liquid (its front edge leading, stretching toward the
+/// pick and settling) with a Tide halo, a tint and a light on the segment
+/// under the pointer; a pick sends out a few sparks.
 pub fn segmented(ui: &mut Ui, id: &str, value: &mut String, options: &[(&str, &str, Option<Icon>)]) -> Response {
     let font = strong(13.5);
     let pad = 16.0;
@@ -145,12 +174,14 @@ pub fn segmented(ui: &mut Ui, id: &str, value: &mut String, options: &[(&str, &s
         Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(widths[i], rect.height() - 4.0))
     };
     let picked = options.iter().position(|o| o.0 == value.as_str());
+    let mut span = None;
     if let Some(i) = picked {
         let s = slot(i);
-        let l = spring_to(&ctx, base.with("l"), s.left(), STATE);
-        let r = spring_to(&ctx, base.with("r"), s.right(), STATE);
-        let thumb = Rect::from_x_y_ranges(l..=r, s.y_range());
-        depth::surface(&p, thumb, 7.0, 1.0, Color32::from_rgb(0x4A, 0x45, 0x63), Tilt::NONE);
+        let (l, r) = fx::glide(&ctx, base.with("g-glide"), s.left(), s.right());
+        let thumb = Rect::from_x_y_ranges(l..=r, s.y_range()).shrink2(vec2(0.0, fx::squash(r - l, s.width()) / 2.0));
+        let lit = fx::Lit { radius: 7.0, level: 1.0, fill: Color32::from_rgb(0x4A, 0x45, 0x63), tint: TIDE, glow: 0.5, hover: 0.0 };
+        fx::surface(&p, thumb, lit, &fx::Live::NONE);
+        span = Some((l, r));
     }
     for (i, (v, words, _)) in options.iter().enumerate().take(16) {
         let s = slot(i);
@@ -159,15 +190,21 @@ pub fn segmented(ui: &mut Ui, id: &str, value: &mut String, options: &[(&str, &s
         if r.clicked() && !on {
             *value = (*v).to_owned();
             response.mark_changed();
+            fx::burst(&ctx, base, rect, r.interact_pointer_pos().unwrap_or(s.center()), 8.0, TIDE);
         }
         let t = touch::touch(ui, &r, !on, 0.0);
+        let face = pressed(s, &t);
         if t.hover > 0.01 && !on {
-            p.rect_filled(theme::scaled(s, t.scale), corner(7.0), white((6.0 * t.hover) as u8));
+            p.rect_filled(face, corner(7.0), white((6.0 * t.hover) as u8));
         }
-        let colour = if on { TEXT } else { mix(TEXT_2, TEXT, t.hover) };
-        p.text(s.center(), Align2::CENTER_CENTER, *words, font.clone(), colour);
+        fx::spot(&p, face, 7.0, &t.fx, TIDE);
+        // The words brighten as the thumb comes over them.
+        let under = span.map_or(0.0, |(l, r)| ((r.min(s.right()) - l.max(s.left())) / s.width()).clamp(0.0, 1.0));
+        let colour = mix(mix(TEXT_2, TEXT, t.hover), TEXT, under);
+        p.text(face.center(), Align2::CENTER_CENTER, *words, font.clone(), colour);
         focus_ring(ui, &r, s, 7.0);
     }
+    fx::sparks(&p, &ctx, base, rect);
     response
 }
 
@@ -187,25 +224,52 @@ pub fn chevron_icon(id: Id) -> impl FnOnce(&Ui, Rect, &egui::style::WidgetVisual
     }
 }
 
-/// A drop-down: a glass field whose list opens as a floating glass menu,
-/// scaling in from the field on the spring.
+/// A drop-down: a lit glass field whose list opens as a floating glass
+/// menu, scaling in from the field on the spring, a check drawing itself
+/// in by the value picked. The field is drawn here, not by egui, so it can
+/// rise under the pointer with its words and chevron; a new value rolls
+/// in and sends out a few sparks.
 pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[Choice], width: f32) -> Response {
     let before = value.clone();
     let open = Id::unique(("g-combo-open", id));
     let mut layer = None;
+    let fill = ui.visuals().widgets.inactive.bg_fill;
+    let icon_at = open.with("g-icon");
+    // egui's own frame and words are kept clear; the field is painted below.
+    let style = ui.style().clone();
+    let w = &mut ui.visuals_mut().widgets;
+    for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        clear_frame(v);
+    }
+    let check = open.with("g-check");
+    let shown = config::label(choices, value);
     let inner = egui::ComboBox::from_id_salt(id)
         .width(width)
         .height(360.0)
-        .selected_text(RichText::new(config::label(choices, value)).color(TEXT))
-        .icon(chevron_icon(open))
+        .selected_text(RichText::new(shown.as_str()).color(Color32::TRANSPARENT))
+        .icon(move |ui, rect, _, _| {
+            ui.ctx().data_mut(|d| d.insert_temp(icon_at, rect));
+        })
         .show_ui(ui, |ui| {
             layer = Some(ui.layer_id());
+            let drawn = fx::drawn_in(ui.ctx(), check, true, STATE);
             for (v, words) in choices {
-                ui.selectable_value(value, (*v).to_owned(), *words);
+                let r = ui.selectable_value(value, (*v).to_owned(), *words);
+                if value.as_str() == *v {
+                    let words_w = ui.painter().layout_no_wrap((*words).to_owned(), egui::TextStyle::Body.resolve(ui.style()), TEXT).size().x;
+                    if r.rect.width() - words_w - 2.0 * ui.spacing().button_padding.x >= 22.0 {
+                        let c = pos2(r.rect.right() - 14.0, r.rect.center().y);
+                        fx::tick(ui.painter(), fx::check_mark(c, 10.0), drawn, Stroke::new(1.8, TIDE));
+                    }
+                }
             }
         });
+    ui.set_style(style);
     let mut r = inner.response;
     let ctx = ui.ctx().clone();
+    if inner.inner.is_none() {
+        fx::drawn_in(&ctx, check, false, STATE);
+    }
     let t = spring_to(&ctx, open.with("t"), if inner.inner.is_some() { 1.0 } else { 0.0 }, STATE);
     if inner.inner.is_none() {
         // Closed: the next opening starts from the field again.
@@ -221,19 +285,61 @@ pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[Choice], widt
             * TSTransform::from_translation(-anchor.to_vec2());
         ctx.transform_layer_shapes(layer, to);
     }
+    let opened = spring_to(&ctx, open.with("g-glow"), if inner.inner.is_some() { 1.0 } else { 0.0 }, STATE);
+    // Under the pointer the field rises, its rim brightens and a soft light
+    // comes up inside it and follows the pointer, as every other control's
+    // does; open, it glows in Tide.
+    let t = touch::touch(ui, &r, true, 1.0);
+    let field = pressed(r.rect, &t);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let pad = ui.spacing().button_padding;
+    let words = if *value != before { config::label(choices, value) } else { shown };
+    if ui.is_rect_visible(r.rect) {
+        let p = ui.painter();
+        let lit = fx::Lit { radius: R_CONTROL, level: t.level, fill, tint: TIDE, glow: 0.6 * opened, hover: t.light() };
+        fx::surface(p, field, lit, &t.fx);
+        let rim = white((10.0 + 14.0 * t.hover) as u8);
+        p.rect_stroke(field, corner(R_CONTROL), Stroke::new(1.0, mix(rim, fade(TIDE, 0.7), opened)), StrokeKind::Inside);
+        let icon = ctx.data(|d| d.get_temp::<Rect>(icon_at)).unwrap_or_else(|| {
+            let w = ui.spacing().icon_width;
+            Rect::from_center_size(pos2(r.rect.right() - pad.x - w / 2.0, r.rect.center().y), vec2(w, w))
+        });
+        let icon = Rect::from_center_size(field.center() + (icon.center() - r.rect.center()) * t.scale, icon.size());
+        let text = Rect::from_min_max(
+            pos2(field.left() + pad.x, field.top()),
+            pos2(icon.left() - ui.spacing().icon_spacing, field.bottom()),
+        );
+        fx::rolled(p, text, field, &words, fx::roll(&ctx, open, &words), font, TEXT);
+        chevron_icon(open)(ui, icon, &ui.visuals().widgets.inactive, inner.inner.is_some());
+    }
     if *value != before {
         r.mark_changed();
+        let g = ui.painter().layout_no_wrap(words, egui::TextStyle::Body.resolve(ui.style()), TEXT);
+        let at = pos2(r.rect.left() + pad.x + (g.size().x / 2.0).min(r.rect.width() / 3.0), r.rect.center().y);
+        fx::burst(&ctx, r.id, r.rect, at, g.size().y / 2.0, TIDE);
     }
-    // Under the pointer the field's rim brightens and a soft light comes up
-    // inside it, as every other control's does.
-    let t = touch::touch(ui, &r, true, 1.0);
-    if t.hover > 0.01 {
-        let p = ui.painter();
-        p.rect_filled(r.rect, corner(R_CONTROL), white((4.0 * t.light()) as u8));
-        p.rect_stroke(r.rect, corner(R_CONTROL), Stroke::new(1.0, white((14.0 * t.hover) as u8)), StrokeKind::Inside);
-    }
+    fx::sparks(ui.painter(), &ctx, r.id, field);
     focus_ring(ui, &r, r.rect, R_CONTROL);
     r
+}
+
+/// A frame egui would draw, made clear (the field is drawn by hand).
+fn clear_frame(w: &mut egui::style::WidgetVisuals) {
+    w.bg_fill = Color32::TRANSPARENT;
+    w.weak_bg_fill = Color32::TRANSPARENT;
+    w.bg_stroke = Stroke::NONE;
+}
+
+/// The light over a drop-down egui draws itself (the performance profile,
+/// the run to compare with): the light from above, the lip, the spotlight
+/// and a sheen as the pointer comes in, a ripple when pressed.
+pub fn field_light(ui: &Ui, response: &Response) {
+    let ctx = ui.ctx();
+    let hover = spring_to(ctx, response.id.with("g-field"), if response.hovered() { 1.0 } else { 0.0 }, HOVER);
+    let live = fx::track(ui, response.id.with("g-field-fx"), response, true, hover, 1.0);
+    if ui.is_rect_visible(response.rect) {
+        ui.painter().add(Shape::mesh(fx::over(response.rect, R_CONTROL, hover, &live, TIDE, 1.0)));
+    }
 }
 
 /// A line with a chevron that opens what is under it: the chevron turns
@@ -277,9 +383,10 @@ pub fn hover_row<R>(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, a
     let inner = ui.scope(add);
     let rect = inner.response.rect.expand2(vec2(GROUP_PAD - 6.0, 6.0));
     let over = ui.rect_contains_pointer(rect) && ui.is_enabled();
-    let t = spring_to(ui.ctx(), ui.make_persistent_id(("g-row", salt)), if over { 1.0 } else { 0.0 }, HOVER);
+    let id = ui.make_persistent_id(("g-row", salt));
+    let t = spring_to(ui.ctx(), id, if over { 1.0 } else { 0.0 }, HOVER);
     if t > 0.01 {
-        ui.painter().set(wash, Shape::rect_filled(rect, corner(R_CONTROL), white((5.0 * t).round() as u8)));
+        ui.painter().set(wash, fx::row_wash(ui, id, rect, t));
     }
     inner.inner
 }
@@ -481,6 +588,7 @@ pub fn chip(ui: &mut Ui, text: &str, colour: Color32, status: bool) -> Response 
         };
         p.rect_filled(rect, corner(pill(rect.height())), fill);
         p.rect_stroke(rect, corner(pill(rect.height())), Stroke::new(1.0, rim), StrokeKind::Inside);
+        fx::chip(ui, p, &response, rect, t, tint);
         if status {
             let c = pos2(rect.left() + 12.0, rect.center().y);
             p.circle_filled(c, 3.5 + 0.5 * t, theme::lerp_colour(super::tokens::recolour(colour), Color32::WHITE, 0.15 * t));
@@ -497,6 +605,7 @@ pub fn keycap(ui: &mut Ui, key: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
     let p = ui.painter();
     depth::surface(p, rect, 6.0, 1.0, white(10), Tilt::NONE);
+    p.add(Shape::mesh(fx::gloss(rect, 6.0, 0.0)));
     p.galley(rect.center() - galley.size() / 2.0, galley, TEXT);
 }
 
@@ -670,7 +779,11 @@ pub fn button(
             (true, true) => (mix(SODIUM, SODIUM_HI, light), SODIUM_INK),
             (true, false) => (white((9.0 + 6.0 * light) as u8), TEXT),
         };
-        depth::surface(p, r, R_CONTROL, t.level, fill, Tilt::NONE);
+        // Lit glass (a primary one glows in its own colour), with the
+        // spotlight, sheen and ripple over it.
+        let glow = if primary && enabled { 0.3 + 0.7 * light } else { 0.0 };
+        let tint = if primary { fill } else { Color32::WHITE };
+        fx::surface(p, r, fx::Lit { radius: R_CONTROL, level: t.level, fill, tint, glow, hover: light }, &t.fx);
         if enabled && light > 0.0 {
             // The rim brightens.
             p.rect_stroke(r, corner(R_CONTROL), Stroke::new(1.0, white((10.0 * light) as u8)), StrokeKind::Inside);
@@ -689,7 +802,7 @@ pub fn button(
             let c = pos2(left + 5.0, r.center().y + lift);
             let ink = if primary { SODIUM_INK } else { SIGNAL };
             let tick = Stroke::new(1.8, fade(ink, turned));
-            p.line(vec![c + vec2(-4.0, 0.0), c + vec2(-1.2, 3.0), c + vec2(4.5, -3.5)], tick);
+            fx::tick(p, [c + vec2(-4.0, 0.0), c + vec2(-1.2, 3.0), c + vec2(4.5, -3.5)], turned, tick);
             p.galley_with_override_text_color(pos2(left + 16.0, r.center().y - done.size().y / 2.0 + lift), done.clone(), fade(ink, turned));
         }
         if opens {
@@ -714,7 +827,8 @@ pub fn danger_button(ui: &mut Ui, text: &str) -> Response {
     if ui.is_rect_visible(rect) {
         let r = pressed(rect, &t);
         let p = ui.painter();
-        depth::surface(p, r, R_CONTROL, t.level, fade(ALERT, 0.12 + 0.14 * t.light()), Tilt::NONE);
+        let fill = fade(ALERT, 0.12 + 0.14 * t.light());
+        fx::surface(p, r, fx::Lit { radius: R_CONTROL, level: t.level, fill, tint: ALERT, glow: 0.0, hover: t.light() }, &t.fx);
         p.galley_with_override_text_color(r.center() - galley.size() / 2.0, galley, mix(ALERT, TEXT, 0.3 * t.light()));
     }
     focus_ring(ui, &response, rect, R_CONTROL);
@@ -786,6 +900,9 @@ pub fn launch_button(ui: &mut Ui, state: Launch, elapsed: Option<u64>) -> Respon
         // A warm glow under the lit button.
         p.add(egui::epaint::RectShape::filled(r.translate(vec2(0.0, 6.0)).shrink(10.0), corner(12.0), fade(SODIUM, 0.20 * lit * (0.6 + 0.4 * light))).with_blur_width(24.0));
     }
+    // The light over it: from above, the lip, and under the pointer the
+    // spotlight, a sheen, a ripple.
+    p.add(Shape::mesh(fx::over(r, 12.0, light, &t.fx, fill, 1.0)));
     let clip = p.with_clip_rect(r.intersect(ui.clip_rect()));
     let ink = |s: Launch| match s {
         Launch::NotReady => TEXT_3,
@@ -951,7 +1068,7 @@ pub fn icon_row(
     let over = ui.rect_contains_pointer(lit);
     let t = spring_to(ui.ctx(), id.with("wash"), if over { 1.0 } else { 0.0 }, HOVER);
     if t > 0.01 {
-        ui.painter().set(wash, Shape::rect_filled(lit, corner(R_CONTROL), white((5.0 * t).round() as u8)));
+        ui.painter().set(wash, fx::row_wash(ui, id, lit, t));
     }
     if !more {
         return inner.response;
