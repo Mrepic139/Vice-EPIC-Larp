@@ -12,7 +12,7 @@ Timing tokens (`glass/tokens.rs`): HOVER 150 ms, PRESS 120 ms, STATE
 motion every duration is 0 and nothing moves or scales (tilt, nudges,
 press scale and the page turn are off); state changes still show at once
 by colour and shadow. At rest nothing animates: 0 frames are drawn. The
-one exception is the backdrop (rows 91 to 102, `glass/backdrop.rs`),
+one exception is the backdrop (rows 110 to 121, `glass/backdrop.rs`),
 which moves only while all of these hold: the window is in front and not
 minimized, the game is not running, Reduce motion is off and Moving
 background (Tools, `moving_background=on`) is on. Then it draws 30 frames
@@ -112,20 +112,46 @@ runs its lights are out and only its sky is drawn.
 | 88 | Compare change tag: its figures count up from zero | a compare comes on show | STATE |
 | 89 | Compare: the switches that differ fade in after the tags | a compare comes on show | STATE |
 | 90 | Key chip (Controls' key bindings sheet): fill and rim brighten, sinks to 0.97 | hover, press | HOVER, PRESS |
-| 91 | Backdrop: five blooms of light drift, swell and change shape | the backdrop moving | paths of 15 to 37 s, breaths of 6 to 10 s, shapes of 9 to 15 s |
-| 92 | Backdrop: two aurora curtains wave high up | the backdrop moving | continuous |
-| 93 | Backdrop: stars twinkle | the backdrop moving (night, sunrise, dusk; not in rain) | continuous |
-| 94 | Backdrop: the far city's lights twinkle | the backdrop moving | continuous |
-| 95 | Backdrop: rays from the horizon's glow sweep and breathe | the backdrop moving | sweep 26 s, breath 7 s |
-| 96 | Backdrop: haze at three depths drifts, each at its own speed | the backdrop moving | continuous |
-| 97 | Backdrop: the grid floor runs toward the viewer | the backdrop moving | a row every 1.6 s |
-| 98 | Backdrop: the sky and the sun shimmer in the floor | the backdrop moving | continuous |
-| 99 | Backdrop: soft bokeh discs rise and breathe | the backdrop moving | continuous |
-| 100 | Backdrop: rain streaks fall | the backdrop moving, a rainy day | continuous |
-| 101 | Backdrop: each layer shifts up to 20 px against the pointer, the nearer ones more, each on its own spring | pointer moves, the backdrop moving | critically damped spring |
-| 102 | Backdrop: the blooms move a little and their hue turns | page change | 600 ms; at once while the backdrop is still |
+| 91 | Control light: a soft spotlight follows the pointer across the control, kept inside its rounded shape (buttons, switches, segments, drop-downs, chips, key chips) | hover, pointer moves | HOVER in, then with the pointer |
+| 92 | Control sheen: one band of light sweeps across the face, once each time the pointer comes in (not on rows, which a pointer crosses by the dozen) | pointer comes in | 550 ms |
+| 93 | Ripple: a fill and a bright ring grow from the point pressed out to the whole control, inside its shape (from its centre on a key press) | press | 620 ms |
+| 94 | Spring back: let go, the control springs a little past its rest size and settles | release | 420 ms |
+| 95 | Lift: the control rises 1.5 px as its shadow grows; keyboard focus lifts and lights it the same | hover, keyboard focus | HOVER |
+| 96 | Glow: a soft halo in the control's colour comes up round it (a switch that is on, the segment thumb, an open drop-down, a primary button) | on, pick, open, hover | STATE, HOVER |
+| 97 | Sparks: 12 to 16 sparks in the control's colour, each with a short light trail, fly out past the control's edge and fade (from a switch's thumb, the picked segment, the chosen drop-down value) | switch turned on, a pick, a value chosen | 600 ms |
+| 98 | Switch: the green fills behind the thumb as a wave with a lit crest, leaning into its travel | toggle | 480 ms |
+| 99 | Switch: the thumb stretches along its travel with its speed (up to 1.45 times its width) and lands past its end | toggle | 480 ms |
+| 100 | Segmented: the thumb glides like liquid, its front edge leading and the back following; it thins as it stretches, then settles | pick | 360 ms |
+| 101 | Segmented: the labels cross-fade as the thumb passes over them | pick | 360 ms |
+| 102 | Drop-down: the shown value rolls, the old one rising out as the new one rises in | value chosen | STATE |
+| 103 | Drop-down menu: the check by the picked item draws itself in | menu opens | STATE |
+| 104 | Drop-down field: Tide rim and glow come up while it is open | open / close | STATE |
+| 105 | Row light: a soft Tide spotlight follows the pointer along a grouped-list, icon, list or reading row | pointer moves | HOVER in, then with the pointer |
+| 106 | Sign chip: rises 1.5 px, its light follows the pointer, ripples when pressed | hover, press | HOVER, 620 ms |
+| 107 | Button: the "Copied" tick draws itself in (and back out) | click on a copy button | 160 ms |
+| 108 | Choice flash: a bright bloom of the control's colour spreads out under it as its face flashes, settling to its steady glow (a switch turned on, a segment picked, a value chosen) | a choice | 450 ms |
+| 109 | Switch: the thumb squashes against the end it lands on (narrower and taller) and springs back round | toggle | 480 ms |
+| 110 | Backdrop: five blooms of light drift, swell and change shape | the backdrop moving | paths of 15 to 37 s, breaths of 6 to 10 s, shapes of 9 to 15 s |
+| 111 | Backdrop: two aurora curtains wave high up | the backdrop moving | continuous |
+| 112 | Backdrop: stars twinkle | the backdrop moving (night, sunrise, dusk; not in rain) | continuous |
+| 113 | Backdrop: the far city's lights twinkle | the backdrop moving | continuous |
+| 114 | Backdrop: rays from the horizon's glow sweep and breathe | the backdrop moving | sweep 26 s, breath 7 s |
+| 115 | Backdrop: haze at three depths drifts, each at its own speed | the backdrop moving | continuous |
+| 116 | Backdrop: the grid floor runs toward the viewer | the backdrop moving | a row every 1.6 s |
+| 117 | Backdrop: the sky and the sun shimmer in the floor | the backdrop moving | continuous |
+| 118 | Backdrop: soft bokeh discs rise and breathe | the backdrop moving | continuous |
+| 119 | Backdrop: rain streaks fall | the backdrop moving, a rainy day | continuous |
+| 120 | Backdrop: each layer shifts up to 20 px against the pointer, the nearer ones more, each on its own spring | pointer moves, the backdrop moving | critically damped spring |
+| 121 | Backdrop: the blooms move a little and their hue turns | page change | 600 ms; at once while the backdrop is still |
 
-**Count: 102** distinct animations drawn by Glass.
+**Count: 121** distinct animations drawn by Glass.
+
+Rows 91 to 109 are the light and motion over the controls (`glass/fx.rs`).
+With Reduce motion there is no ripple, sparks, flash, sheen, squash, lift
+or spring back and every change lands at once; the light (the top light,
+the rim, the spotlight under the pointer, the glow round what is on)
+stays, still. Rows 110 to 121 are the moving backdrop behind the window
+(`glass/backdrop.rs`).
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab
