@@ -1,12 +1,14 @@
-//! The Mods page: the mod library ([`crate::modlib`]). Its head says how
-//! many mods GitHub's search found and when, with Refresh; then the shelf
-//! of mods ViceLarp checked itself, which install, switch and reinstall
-//! from here; then every other mod, found by search, category, order and
-//! "Tested only", each with its sign and a link to its page.
+//! The Mods page: the mod library ([`crate::modlib`]). Its head counts the
+//! mods checked, installed and on; then the shelf of mods ViceLarp checked
+//! itself, which install, switch and reinstall from here; then, in a
+//! section of its own with Refresh, every other mod GitHub's search found,
+//! by search, category, order and "Tested only", each with its sign and a
+//! link to its page.
 //!
 //! Every row is a card of its own: name and owner, what it is, when it
-//! was last updated, its special warning (`crate::modwarn`), and Download
-//! (or its switch, Update and Remove once it is in), Info and GitHub. Info
+//! was last updated, its special warning (`crate::modwarn`), and its
+//! actions in fixed slots that line up from row to row: a spare (Remove,
+//! Forget, Stop), the switch, Install (Download, Update), Info and GitHub. Info
 //! unfolds a panel under the row. A tested mod installs as before, pinned
 //! and built by ViceLarp; any other installs on trial (`ui/modtrial.rs`).
 //!
@@ -24,8 +26,8 @@ use eframe::egui::{
 use super::pages::progress;
 use super::theme::*;
 use super::widgets::{
-    self, Icon, bad_line, button, caps_job, focus_ring, icon_line, ok_line, paint_icon, toggle,
-    warn_line,
+    self, Icon, bad_line, button, button_wide, caps_job, focus_ring, icon_line, ok_line, paint_icon,
+    toggle, warn_line,
 };
 use super::modtrial::{self, Smart};
 use super::{App, anim};
@@ -40,7 +42,7 @@ use crate::vetted::{self, Source, Vetted};
 /// A row of the list, and of the shelf.
 const ROW_H: f32 = 92.0;
 /// The column the sign sits in, at a row's left.
-const SIGN_W: f32 = 124.0;
+const SIGN_W: f32 = 104.0;
 
 /// The library as the page shows it, and its refresh.
 #[derive(Default)]
@@ -305,7 +307,7 @@ impl App {
         if self.settings.mod_menu && !self.mods_scanned {
             self.refresh_mods();
         }
-        self.library_head(ui, &mut todo);
+        self.library_head(ui);
         self.shelf(ui, &mut todo);
         self.library_list(ui, &mut todo);
         if let Some(d) = todo {
@@ -313,65 +315,12 @@ impl App {
         }
     }
 
-    /// The page's head: how many mods, from when, and Refresh.
-    fn library_head(&mut self, ui: &mut egui::Ui, todo: &mut Option<Do>) {
-        let now = fmt::now();
-        let n = self.modlib.entries.len();
-        let tested = vetted::VETTED.len();
-        let title = if n > 0 {
-            format!("{} mods from GitHub", fmt::count(n as u64))
-        } else {
-            "The mod library".to_owned()
-        };
-        let sub = match self.modlib.written {
-            Some(t) if n > 0 => format!(
-                "Updated {}. {tested} are checked by ViceLarp; any other installs on trial, with a checkpoint of your saves.",
-                fmt::ago(t, now)
-            ),
-            Some(_) => "The last search found no mods. Refresh to ask GitHub again.".to_owned(),
-            None => "Nothing here yet: Refresh asks GitHub's public search for larp mods, \
-                     with no account (about three minutes)."
-                .to_owned(),
-        };
-        let status = self.modlib.status();
-
-        anim::entering(ui, |ui, _| {
-            let width = ui.available_width();
-            let wide = width >= 760.0;
-            let left_w = if wide { width * 0.64 } else { width };
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_ui_with_layout(vec2(left_w, 0.0), Layout::top_down(Align::Min), |ui| {
-                    ui.set_width(left_w);
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.add(
-                        Label::new(RichText::new(title).font(display_light(46.0)).color(TEXT))
-                            .wrap(),
-                    );
-                    ui.add(Label::new(RichText::new(sub).size(14.5).color(SOFT)).wrap());
-                });
-                let gap = if wide { width * 0.05 } else { 0.0 };
-                if wide {
-                    ui.add_space(gap);
-                    let right_w = width - left_w - gap;
-                    ui.allocate_ui_with_layout(
-                        vec2(right_w, 0.0),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            ui.set_width(right_w);
-                            ui.add_space(22.0);
-                            refresh_block(ui, &status, right_w, todo);
-                        },
-                    );
-                }
-            });
-            if !wide {
-                ui.add_space(10.0);
-                let w = ui.available_width().min(420.0);
-                refresh_block(ui, &status, w, todo);
-            }
-        });
-        ui.add_space(40.0);
+    /// The page's head: the mods, and how many are installed and on.
+    fn library_head(&mut self, ui: &mut egui::Ui) {
+        let shelf = lib::tally(vetted::VETTED.iter().map(|v| lib::installed(&lib::files_of(v, &self.mods))));
+        let library = lib::tally(self.trial_installed());
+        let sub = lib::head_words(vetted::VETTED.len(), shelf.0 + library.0, shelf.1 + library.1);
+        super::pages::header(ui, "Mods", &sub);
     }
 
     /// The shelf: every mod V2 checked, found by the search or not.
@@ -393,27 +342,17 @@ impl App {
                     RichText::new(format!("{} mods", shelf.len()))
                         .size(12.5)
                         .color(WEAK),
-                );
+                )
+                .on_hover_text("Read and built by ViceLarp itself. Info says exactly what was checked.");
             },
             |ui| {
-                ui.add(
-                    Label::new(
-                        RichText::new(
-                            "Read and built by ViceLarp itself. Info says exactly what was checked.",
-                        )
-                        .size(13.0)
-                        .color(SOFT),
-                    )
-                    .wrap(),
-                );
                 if !mod_menu {
-                    ui.add_space(4.0);
                     warn_line(
                         ui,
                         "Mods are off: Mod Menu (GG Engine) on the Play page is the switch that loads them.",
                     );
+                    ui.add_space(8.0);
                 }
-                ui.add_space(8.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for &(v, at) in &shelf {
                     let found = at.map(|i| &entries[i]);
@@ -445,26 +384,34 @@ impl App {
         let total = self.modlib.entries.len();
         let counts = lib::counts(&self.modlib.entries);
         let refreshing = self.modlib.busy();
+        let status = self.modlib.status();
+        let written = self.modlib.written;
         let (open_now, closing) = (self.trial.open, self.trial.closing);
         // The rows in view, worked out below, then drawn with what the app knows of each.
         let mut view: Option<(usize, usize, f32, f32)> = None;
         self.modlib.update_shown(&self.trial);
         let lib_state = &mut self.modlib;
+        let mut refresh = false;
         section(
             ui,
-            "Library",
+            "More mods from GitHub",
             |ui| {
-                ui.label(
-                    RichText::new(format!("{total} mods"))
-                        .size(12.5)
-                        .color(WEAK),
-                );
+                refresh = refresh_button(ui, &status, total == 0);
+                if total > 0 {
+                    ui.label(
+                        RichText::new(format!("{total} mods"))
+                            .size(12.5)
+                            .color(WEAK),
+                    );
+                }
             },
             |ui| {
+                refresh_status(ui, &status, written, total);
                 if total == 0 {
-                    empty_state(ui, refreshing, todo);
+                    empty_state(ui, refreshing);
                     return;
                 }
+                ui.add_space(4.0);
                 // Category, then search, order and "Tested only".
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -564,6 +511,9 @@ impl App {
                 view = Some(lib::rows_in_view(clip.top() - top, clip.bottom() - top, shown_n, ROW_H, &extras));
             },
         );
+        if refresh {
+            *todo = Some(Do::Refresh);
+        }
         let Some((first, last, above, below)) = view else {
             return;
         };
@@ -688,19 +638,24 @@ impl App {
     }
 }
 
-/// Refresh, and how the refresh goes or went.
-fn refresh_block(ui: &mut egui::Ui, status: &lib::Status, width: f32, todo: &mut Option<Do>) {
-    ui.spacing_mut().item_spacing.y = 8.0;
-    if button(ui, None, "Refresh", false, !status.busy)
-        .on_hover_text(format!(
+/// Refresh, at the library section's head; whether it was pressed. The
+/// accent while there is no library yet.
+fn refresh_button(ui: &mut egui::Ui, status: &lib::Status, first: bool) -> bool {
+    let tip = if status.busy {
+        "Asking GitHub now".to_owned()
+    } else {
+        format!(
             "Ask GitHub's public search again: {} searches, {} seconds apart, no account",
             lib::QUERIES.len(),
             lib::GAP_SECS
-        ))
-        .clicked()
-    {
-        *todo = Some(Do::Refresh);
-    }
+        )
+    };
+    button(ui, None, "Refresh", first, !status.busy).on_hover_text(tip).clicked()
+}
+
+/// How the refresh goes or went, or when the library is from.
+fn refresh_status(ui: &mut egui::Ui, status: &lib::Status, written: Option<u64>, total: usize) {
+    ui.spacing_mut().item_spacing.y = 8.0;
     if status.busy {
         let words = if status.of > 0 {
             format!("Asking GitHub… {}/{}", status.step, status.of)
@@ -719,7 +674,7 @@ fn refresh_block(ui: &mut egui::Ui, status: &lib::Status, width: f32, todo: &mut
             ui.label(RichText::new(words).size(12.5).color(SOFT));
         });
         if let Some(pct) = (status.step.saturating_sub(1) * 100).checked_div(status.of) {
-            progress(ui, width.min(320.0), pct);
+            progress(ui, ui.available_width().min(320.0), pct);
         }
         return;
     }
@@ -737,29 +692,38 @@ fn refresh_block(ui: &mut egui::Ui, status: &lib::Status, width: f32, todo: &mut
             );
         }
         Some(Outcome::Failed(e)) => bad_line(ui, &format!("Couldn't ask GitHub: {e}.")),
-        None => {
-            ui.label(
-                RichText::new("Asked again by itself when a day old.")
-                    .size(12.0)
+        None => match written {
+            Some(t) if total > 0 => {
+                ui.label(
+                    RichText::new(format!(
+                        "Found by GitHub's search {}, asked again when a day old. Any of them installs on trial, with a checkpoint of your saves.",
+                        fmt::ago(t, fmt::now())
+                    ))
+                    .size(12.5)
                     .color(WEAK),
-            );
-        }
+                );
+            }
+            Some(_) => {
+                ui.label(
+                    RichText::new("The last search found no mods.")
+                        .size(12.5)
+                        .color(WEAK),
+                );
+            }
+            None => {}
+        },
     }
 }
 
-/// No cache, nothing found: what Refresh does, and the button.
-fn empty_state(ui: &mut egui::Ui, refreshing: bool, todo: &mut Option<Do>) {
+/// No cache, nothing found: what Refresh does.
+fn empty_state(ui: &mut egui::Ui, refreshing: bool) {
     let text = if refreshing {
-        "Asking GitHub now: the list fills in when the searches are done."
+        "The list fills in when the searches are done."
     } else {
-        "No copy of the library on this computer yet. Refresh asks GitHub's public search \
-         for larp mods, with no account and nothing about you, and keeps the answer for a day."
+        "Not asked yet. Refresh asks GitHub's public search for larp mods (no account, nothing \
+         about you, about three minutes) and keeps the answer for a day."
     };
     ui.add(Label::new(RichText::new(text).size(13.0).color(SOFT)).wrap());
-    ui.add_space(6.0);
-    if !refreshing && button(ui, None, "Refresh", true, true).clicked() {
-        *todo = Some(Do::Refresh);
-    }
 }
 
 /// A numbered section across the whole column: a hairline, its number and
@@ -874,7 +838,7 @@ impl RowState {
                 let title = format!("Get {}", f.label());
                 let now = getting == Some(title.as_str());
                 (
-                    busy.then(|| "Wait for the game or the tool under way to finish".to_owned()),
+                    lib::install_blocked(true, busy, None),
                     format!(
                         "Downloads {} as ViceLarp checked it ({}), into mods\\",
                         v.name, v.commit
@@ -892,8 +856,7 @@ impl RowState {
                         .replace('/', "\\")
                 };
                 (
-                    missing
-                        .map(|p| format!("Not in this copy of ViceLarp: {} is missing", rel(p))),
+                    lib::install_blocked(false, busy, missing.map(|p| rel(p)).as_deref()),
                     format!(
                         "Copies {} into mods\\",
                         srcs.iter().map(|p| rel(p)).collect::<Vec<_>>().join(", ")
@@ -918,9 +881,9 @@ fn paint_sign(p: &egui::Painter, at: egui::Pos2, tested: bool) -> Rect {
     } else {
         ("Not tested", WEAK)
     };
-    let galley = p.layout_job(caps_job(word, display_strong(10.5), ink));
-    let rect = Rect::from_min_size(pos2(at.x, at.y - 11.0), vec2(galley.size().x + 32.0, 22.0));
-    let mark = pos2(rect.left() + 12.0, rect.center().y);
+    let galley = p.layout_job(caps_job(word, display_strong(9.5), ink));
+    let rect = Rect::from_min_size(pos2(at.x, at.y - 10.0), vec2(galley.size().x + 26.0, 20.0));
+    let mark = pos2(rect.left() + 10.0, rect.center().y);
     if tested {
         p.rect_filled(rect, 2.0, GOOD.gamma_multiply(0.10));
         p.rect_stroke(
@@ -935,7 +898,7 @@ fn paint_sign(p: &egui::Painter, at: egui::Pos2, tested: bool) -> Rect {
         p.circle_stroke(mark, 3.5, Stroke::new(1.3, ACCENT.gamma_multiply(0.8)));
     }
     p.galley(
-        pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0),
+        pos2(rect.left() + 19.0, rect.center().y - galley.size().y / 2.0),
         galley,
         ink,
     );
@@ -1076,133 +1039,140 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, smart: &Sma
     ui.interact(sign, row.key.with("sign"), Sense::hover())
         .on_hover_text(tip);
 
-    // What can be done, from the right: GitHub, Info, then the mod itself.
-    let actions_rect = Rect::from_min_max(
-        pos2(rect.right() - 470.0, rect.top() + 9.0),
-        pos2(rect.right(), rect.top() + 39.0),
-    );
-    let mut actions_ui = ui.new_child(
-        UiBuilder::new()
-            .id_salt(row.key.with("actions"))
-            .max_rect(actions_rect)
-            .layout(Layout::right_to_left(Align::Center)),
-    );
-    actions_ui.spacing_mut().item_spacing.x = 8.0;
-    if let Some(url) = &row.url
-        && button(&mut actions_ui, Some(Icon::Folder), "GitHub", false, true)
-            .on_hover_text(url.as_str())
-            .clicked()
-    {
-        todo = Some(Do::Open(url.clone()));
+    // What can be done, in fixed slots so every row's buttons line up: a
+    // spare (Remove, Forget, Stop), the switch, Install, Info, GitHub.
+    let slots = slot_rects(rect.right(), rect.top() + 9.0);
+    let slot = |ui: &mut egui::Ui, at: usize, name: &str| {
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .id_salt(row.key.with(("slot", name)))
+                .max_rect(slots[at])
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        child.spacing_mut().item_spacing.x = 8.0;
+        child
+    };
+    let mut used_from = rect.right();
+    let mut mark = |r: Rect| used_from = used_from.min(r.left());
+    if let Some(url) = &row.url {
+        let mut s = slot(ui, GITHUB, "github");
+        let r = button_wide(&mut s, Some(Icon::Folder), "GitHub", false, true, SLOTS[GITHUB]).on_hover_text(url.as_str());
+        mark(r.rect);
+        if r.clicked() {
+            todo = Some(Do::Open(url.clone()));
+        }
     }
-    if button(&mut actions_ui, None, if info_open { "Close info" } else { "Info" }, false, true)
-        .on_hover_text("Everything known about it, and what it needs on this PC")
-        .clicked()
     {
-        todo = Some(Do::Info(row.info, row.repo.map(str::to_owned)));
+        let mut s = slot(ui, INFO, "info");
+        let r = button_wide(&mut s, None, if info_open { "Close info" } else { "Info" }, false, true, SLOTS[INFO])
+            .on_hover_text("Everything known about it, and what it needs on this PC");
+        mark(r.rect);
+        if r.clicked() {
+            todo = Some(Do::Info(row.info, row.repo.map(str::to_owned)));
+        }
     }
-    if let (Some(v), Some(s)) = (row.vetted, state) {
-        for a in &s.actions {
+    if let (Some(v), Some(st)) = (row.vetted, state) {
+        for a in &st.actions {
             match *a {
                 Action::Install | Action::Reinstall => {
                     let first = *a == Action::Install;
-                    let words = match (s.getting, first) {
+                    let words = match (st.getting, first) {
                         (true, _) => "Installing…",
                         (false, true) => "Install",
                         (false, false) => "Reinstall",
                     };
-                    let r = button(
-                        &mut actions_ui,
-                        None,
-                        words,
-                        first,
-                        s.blocked.is_none() && !s.getting,
-                    );
-                    let r = r.on_hover_text(s.blocked.as_deref().unwrap_or(s.install_tip.as_str()));
+                    let free = st.blocked.is_none() && !st.getting;
+                    let mut s = slot(ui, INSTALL, "install");
+                    let r = button_wide(&mut s, None, words, first, free, SLOTS[INSTALL]);
+                    let tip = match (&st.blocked, st.getting) {
+                        (Some(why), _) => why.as_str(),
+                        (None, true) => "Downloading it now",
+                        (None, false) => st.install_tip.as_str(),
+                    };
+                    let r = r.on_hover_text(tip);
+                    mark(r.rect);
                     if r.clicked() {
                         todo = Some(Do::Install(v));
                     }
                 }
                 Action::Switch(target) => {
                     let mut on = !target;
-                    actions_ui.add_space(4.0);
-                    if toggle(&mut actions_ui, &mut on)
-                        .on_hover_text(if on {
-                            "On: its files are in mods\\. Switch off to keep them as .off"
-                        } else {
-                            "Off: its files are kept as .off. Switch on to load it again"
-                        })
-                        .changed()
-                    {
+                    let mut s = slot(ui, SWITCH, "switch");
+                    if switch(&mut s, &mut on, &mut mark) {
                         todo = Some(Do::Switch(v, on));
                     }
-                    actions_ui.label(
-                        RichText::new(if on { "On" } else { "Off" })
-                            .size(12.5)
-                            .color(if on { TEXT } else { WEAK }),
-                    );
                 }
                 Action::OpenPage | Action::CopyLink => {}
             }
         }
     } else if let Some(repo) = row.repo {
         let id = row.info;
-        let free = smart.blocked.is_none();
-        let why = smart.blocked.as_deref().unwrap_or("");
+        let why = smart.blocked.as_deref();
         if let Some(words) = &smart.busy {
-            if words.starts_with("Downloading") && button(&mut actions_ui, None, "Stop", false, true).clicked() {
-                todo = Some(Do::CancelDownload);
+            if words.starts_with("Downloading") {
+                let mut s = slot(ui, INSTALL, "install");
+                let r = button_wide(&mut s, None, "Stop", false, true, SLOTS[INSTALL])
+                    .on_hover_text("Stop the download; nothing is installed");
+                mark(r.rect);
+                if r.clicked() {
+                    todo = Some(Do::CancelDownload);
+                }
             }
-            actions_ui.label(RichText::new(words).size(12.5).color(SOFT));
+            // The words take the spare and the switch's room.
+            let mut s = ui.new_child(
+                UiBuilder::new()
+                    .id_salt(row.key.with("busy"))
+                    .max_rect(slots[SPARE].union(slots[SWITCH]))
+                    .layout(Layout::right_to_left(Align::Center)),
+            );
+            mark(s.label(RichText::new(words).size(12.5).color(SOFT)).rect);
         } else if let Some((on, tag, _)) = &smart.installed {
-            if button(&mut actions_ui, None, "Remove", false, true)
-                .on_hover_text("Moves its files to mods-removed\\ beside the launcher: nothing is deleted")
-                .clicked()
-            {
+            let mut s = slot(ui, SPARE, "spare");
+            let r = button_wide(&mut s, None, "Remove", false, true, SLOTS[SPARE])
+                .on_hover_text("Moves its files to mods-removed\\ beside the launcher: nothing is deleted");
+            mark(r.rect);
+            if r.clicked() {
                 todo = Some(Do::RemoveMod(id));
-            }
-            if let Some(newer) = &smart.update
-                && button(&mut actions_ui, None, "Update", true, free)
-                    .on_hover_text(format!("{tag} is installed; {newer} is out. It goes on trial again, with a new checkpoint"))
-                    .on_disabled_hover_text(why)
-                    .clicked()
-            {
-                todo = Some(Do::Download(id, repo.to_owned()));
             }
             let mut now = *on;
-            actions_ui.add_space(4.0);
-            if toggle(&mut actions_ui, &mut now)
-                .on_hover_text(if *on {
-                    "On: its files are in mods\\. Switch off to keep them as .off"
-                } else {
-                    "Off: its files are kept as .off. Switch on to load it again"
-                })
-                .changed()
-            {
+            let mut s = slot(ui, SWITCH, "switch");
+            if switch(&mut s, &mut now, &mut mark) {
                 todo = Some(Do::SwitchMod(id, now));
             }
-            actions_ui.label(RichText::new(if *on { "On" } else { "Off" }).size(12.5).color(if *on { TEXT } else { WEAK }));
-        } else {
-            if smart.gone
-                && button(&mut actions_ui, None, "Forget", false, true)
-                    .on_hover_text("Its files are gone from mods\\: take it off the launcher's list")
-                    .clicked()
-            {
-                todo = Some(Do::RemoveMod(id));
+            if let Some(newer) = &smart.update {
+                let mut s = slot(ui, INSTALL, "install");
+                let r = button_wide(&mut s, None, "Update", true, why.is_none(), SLOTS[INSTALL]);
+                let r = r.on_hover_text(why.map_or_else(
+                    || format!("{tag} is installed; {newer} is out. It goes on trial again, with a new checkpoint"),
+                    str::to_owned,
+                ));
+                mark(r.rect);
+                if r.clicked() {
+                    todo = Some(Do::Download(id, repo.to_owned()));
+                }
             }
-            if button(&mut actions_ui, None, "Download", true, free)
-                .on_hover_text(
-                    "Asks GitHub for its newest release and downloads it into a quarantine folder. \
-                     Nothing is installed before you have seen what it is and confirmed",
-                )
-                .on_disabled_hover_text(why)
-                .clicked()
-            {
+        } else {
+            if smart.gone {
+                let mut s = slot(ui, SPARE, "spare");
+                let r = button_wide(&mut s, None, "Forget", false, true, SLOTS[SPARE])
+                    .on_hover_text("Its files are gone from mods\\: take it off the launcher's list");
+                mark(r.rect);
+                if r.clicked() {
+                    todo = Some(Do::RemoveMod(id));
+                }
+            }
+            let mut s = slot(ui, INSTALL, "install");
+            let r = button_wide(&mut s, None, "Download", true, why.is_none(), SLOTS[INSTALL]).on_hover_text(why.unwrap_or(
+                "Asks GitHub for its newest release and downloads it into a quarantine folder. \
+                 Nothing is installed before you have seen what it is and confirmed",
+            ));
+            mark(r.rect);
+            if r.clicked() {
                 todo = Some(Do::Download(id, repo.to_owned()));
             }
         }
     }
-    let used = actions_ui.min_rect().width();
+    let used = rect.right() - used_from;
 
     // The words, between the sign and the buttons.
     let x = rect.left() + SIGN_W;
@@ -1285,6 +1255,41 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, smart: &Sma
         line(&p, pos2(right + 12.0, y + 1.0), &format!("★ {}", fmt::count(u64::from(stars))), regular(12.0), WEAK, 80.0);
     }
     todo
+}
+
+/// The action column's slots, left to right: a spare (Remove, Forget,
+/// Stop), the on/off switch, Install, Info and GitHub, each its width.
+const SLOTS: [f32; 5] = [84.0, 74.0, 104.0, 94.0, 92.0];
+const SPARE: usize = 0;
+const SWITCH: usize = 1;
+const INSTALL: usize = 2;
+const INFO: usize = 3;
+const GITHUB: usize = 4;
+const SLOT_GAP: f32 = 8.0;
+
+/// The slots' rects, the last ending at `right`, 30 high from `top`.
+fn slot_rects(right: f32, top: f32) -> [Rect; 5] {
+    let mut out = [Rect::NOTHING; 5];
+    let mut x = right;
+    for i in (0..SLOTS.len()).rev() {
+        out[i] = Rect::from_min_max(pos2(x - SLOTS[i], top), pos2(x, top + 30.0));
+        x -= SLOTS[i] + SLOT_GAP;
+    }
+    out
+}
+
+/// The on/off switch with its word, at the right of its slot; whether it
+/// was flipped. `mark` is told where it is.
+fn switch(ui: &mut egui::Ui, on: &mut bool, mark: &mut impl FnMut(Rect)) -> bool {
+    let was = *on;
+    let r = toggle(ui, on).on_hover_text(if was {
+        "On: its files are in mods\\. Switch off to keep them as .off"
+    } else {
+        "Off: its files are kept as .off. Switch on to load it again"
+    });
+    let word = ui.label(RichText::new(if *on { "On" } else { "Off" }).size(12.5).color(if *on { TEXT } else { WEAK }));
+    mark(r.rect.union(word.rect));
+    r.changed()
 }
 
 /// The "needs" chip at `at` (its left middle): what the mod needs besides

@@ -1103,13 +1103,25 @@ pub fn button(
     primary: bool,
     enabled: bool,
 ) -> Response {
-    button_with(ui, icon, text, primary, enabled, false)
+    button_with(ui, icon, text, primary, enabled, false, 0.0)
+}
+
+/// A [`button`] at least `width` wide, for a column of them that lines up.
+pub fn button_wide(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    text: &str,
+    primary: bool,
+    enabled: bool,
+    width: f32,
+) -> Response {
+    button_with(ui, icon, text, primary, enabled, false, width)
 }
 
 /// A button that copies: once clicked its words turn over to a tick and
 /// "Copied" for a moment, in place, then back. The caller copies.
 pub fn copy_button(ui: &mut Ui, text: &str, primary: bool, enabled: bool) -> Response {
-    button_with(ui, None, text, primary, enabled, true)
+    button_with(ui, None, text, primary, enabled, true, 0.0)
 }
 
 /// How long "Copied" stays on a copy button.
@@ -1156,6 +1168,7 @@ fn button_with(
     primary: bool,
     enabled: bool,
     copies: bool,
+    min_w: f32,
 ) -> Response {
     let font = semibold(13.0);
     let galley = ui
@@ -1165,7 +1178,7 @@ fn button_with(
     let opens = matches!(icon, Some(Icon::Folder | Icon::Log));
     // Wide enough for either label, so the row beside it never jumps.
     let words = done.as_ref().map_or(galley.size().x, |d| galley.size().x.max(d.size().x + 16.0));
-    let w = words + 28.0 + if opens { 14.0 } else { 0.0 };
+    let w = (words + 28.0 + if opens { 14.0 } else { 0.0 }).max(min_w);
     let sense = if enabled {
         Sense::click()
     } else {
