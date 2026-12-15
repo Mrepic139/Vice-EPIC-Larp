@@ -13,6 +13,9 @@
 - Tools, Updates: Go back. Puts back the build before this one (the
   zip kept in updates\), checked like an update, in two clicks. Your
   cache, saves and settings stay as they are.
+- Tools, Windows check: hardware-accelerated GPU scheduling (AMD asks
+  for it on with FSR frame generation) and how old the graphics driver
+  is, with a link to the card maker's driver page. Read only.
 [Fixed]
 - Sound decoding moved off the game's own audio thread, which held it
   up and is heard as crackling while driving. Decoding now runs on its

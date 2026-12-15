@@ -1705,13 +1705,23 @@ impl App {
                 ui.label(RichText::new("Reading Windows' settings…").size(12.5).color(WEAK));
                 return;
             };
-            for (i, item) in readings.items().iter().enumerate() {
+            // Glass adds hardware scheduling and the card's driver; Classic
+            // keeps its three rows.
+            let mut items = readings.items();
+            if super::glass::on() {
+                items.extend(readings.more_items(self.card.as_ref(), crate::fmt::now().cast_signed() / 86_400));
+            }
+            for (i, item) in items.iter().enumerate() {
                 if i > 0 {
                     divider(ui);
                 }
                 setting(ui, item.name, &item.about, |ui| {
                     if button(ui, None, "Open", false, true)
-                        .on_hover_text("Opens this in Windows Settings")
+                        .on_hover_text(if item.open.starts_with("https:") {
+                            "Opens the card maker's driver page in your browser"
+                        } else {
+                            "Opens this in Windows Settings"
+                        })
                         .clicked()
                     {
                         crate::pccheck::open_settings(item.open);
@@ -1726,11 +1736,7 @@ impl App {
             }
             divider(ui);
             ui.horizontal(|ui| {
-                let looks = readings
-                    .items()
-                    .iter()
-                    .filter(|i| i.verdict == crate::pccheck::Verdict::Look)
-                    .count();
+                let looks = items.iter().filter(|i| i.verdict == crate::pccheck::Verdict::Look).count();
                 let summary = match looks {
                     0 => "Nothing here holds the game back. The launcher only reads these.".to_owned(),
                     1 => "One setting to look at. The launcher only reads these: Open takes you there.".to_owned(),

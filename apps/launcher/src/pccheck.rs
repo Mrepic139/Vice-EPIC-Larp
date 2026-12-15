@@ -59,6 +59,61 @@ pub struct Readings {
     pub plan: Option<(String, String)>,
     pub cpu: Option<String>,
     pub logical: usize,
+    /// `HwSchMode`: 2 hardware-accelerated GPU scheduling on, 1 off; none
+    /// when Windows never wrote it (the driver's own default).
+    pub hags: Option<u32>,
+    /// The display drivers Windows has installed.
+    pub drivers: Vec<Driver>,
+}
+
+/// Where Windows keeps hardware scheduling's switch.
+const GRAPHICS_DRIVERS: &str = r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
+
+/// Where Windows keeps each display adapter's driver: a numbered key
+/// (`0000`, `0001`, ...) for each adapter it has set up.
+const DISPLAY_CLASS: &str = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+
+/// The driver's age past which the check asks for a look (six months).
+pub const DRIVER_OLD_DAYS: i64 = 183;
+
+/// A display driver Windows has installed, as its class key names it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Driver {
+    /// `DriverDesc`: the card's name (`AMD Radeon RX 9070 XT`).
+    pub desc: String,
+    /// `DriverVersion`: `32.0.21025.10016`, as DXGI gives it.
+    pub version: String,
+    /// `DriverDate`: `3-20-2025`, month first.
+    pub date: Option<String>,
+    /// `RadeonSoftwareVersion`: AMD's own number for the package (`25.3.1`).
+    pub radeon: Option<String>,
+}
+
+/// `DriverDate` (`3-20-2025`, month, day, year, as Windows writes it) in
+/// days since 1970; none when it is not a date.
+pub fn driver_day(date: &str) -> Option<i64> {
+    let mut parts = date.trim().split('-').map(|p| p.trim().parse::<i64>().ok());
+    let (m, d, y) = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) || !(1990..=2200).contains(&y) {
+        return None;
+    }
+    Some(crate::played::days_from_civil(y, m, d))
+}
+
+/// The display drivers in the class key, in its order.
+fn drivers() -> Vec<Driver> {
+    (0..32)
+        .filter_map(|i| {
+            let key = format!(r"{DISPLAY_CLASS}\{i:04}");
+            let read = |name| sys::text(sys::Hive::Machine, &key, name).map(|v| v.trim().to_owned());
+            Some(Driver {
+                desc: read("DriverDesc")?,
+                version: read("DriverVersion")?,
+                date: read("DriverDate"),
+                radeon: read("RadeonSoftwareVersion").filter(|v| !v.is_empty()),
+            })
+        })
+        .collect()
 }
 
 impl Readings {
@@ -72,6 +127,13 @@ impl Readings {
             plan: Some((BALANCED.into(), "Balanced".into())),
             cpu: Some("AMD Ryzen 7 9700X 8-Core Processor".into()),
             logical: 16,
+            hags: Some(1),
+            drivers: vec![Driver {
+                desc: "AMD Radeon RX 9070 XT".into(),
+                version: "32.0.21025.10016".into(),
+                date: Some("3-20-2025".into()),
+                radeon: Some("25.3.1".into()),
+            }],
         };
         #[cfg_attr(all(feature = "preview", not(windows)), allow(unreachable_code))]
         Self {
@@ -84,7 +146,115 @@ impl Readings {
             plan: active_plan(),
             cpu: cpu_name(),
             logical: logical(),
+            hags: sys::dword(sys::Hive::Machine, GRAPHICS_DRIVERS, "HwSchMode"),
+            drivers: drivers(),
         }
+    }
+
+    /// The driver of the card named `name` whose driver DXGI gave as
+    /// `version`: the one of that version (AMD's one package serves its
+    /// cards and Ryzen graphics alike), else the one of that name.
+    pub fn driver_of(&self, name: &str, version: Option<&str>) -> Option<&Driver> {
+        version
+            .and_then(|v| self.drivers.iter().find(|d| d.version == v))
+            .or_else(|| self.drivers.iter().find(|d| d.desc.trim().eq_ignore_ascii_case(name.trim())))
+    }
+
+    /// The rows Glass adds after [`Readings::items`]: hardware scheduling,
+    /// and the driver of `card` (none without one) against `today`, in
+    /// days since 1970.
+    pub fn more_items(&self, card: Option<&crate::gpu::Card>, today: i64) -> Vec<Item> {
+        let mut items = Vec::new();
+        let vendor = card.map(|c| c.vendor);
+        let (state, verdict, about) = match self.hags {
+            Some(2) => (
+                "On".to_owned(),
+                Verdict::Good,
+                "The graphics card schedules its own work. AMD asks for this with FSR frame generation on Windows 11.".to_owned(),
+            ),
+            Some(_) => (
+                "Off".to_owned(),
+                Verdict::Look,
+                match vendor {
+                    Some(crate::gpu::NVIDIA) => "Off: NVIDIA's DLSS frame generation needs it on. Turning it on takes a restart.",
+                    _ => "Off: AMD asks for it on with FSR frame generation on Windows 11. Turning it on takes a restart.",
+                }
+                .to_owned(),
+            ),
+            None => (
+                "Not set".to_owned(),
+                Verdict::Unknown,
+                "Windows has no choice saved for it, so the driver's own default holds. Open shows which.".to_owned(),
+            ),
+        };
+        items.push(Item {
+            name: "Hardware-accelerated GPU scheduling",
+            state,
+            verdict,
+            about,
+            open: "ms-settings:display-advancedgraphics",
+        });
+        let Some(card) = card else { return items };
+        let open = match card.vendor {
+            crate::gpu::AMD => "https://www.amd.com/en/support/download/drivers.html",
+            crate::gpu::NVIDIA => "https://www.nvidia.com/en-us/drivers/",
+            crate::gpu::INTEL => "https://www.intel.com/content/www/us/en/download-center/home.html",
+            _ => "ms-settings:windowsupdate",
+        };
+        let version = card.driver_text();
+        let item = match self.driver_of(&card.name, version.as_deref()) {
+            Some(driver) => {
+                let shown = driver.radeon.clone().unwrap_or_else(|| driver.version.clone());
+                let named = match &driver.radeon {
+                    Some(v) => format!("Adrenalin {v}"),
+                    None => format!("Driver {}", driver.version),
+                };
+                match driver.date.as_deref().and_then(driver_day) {
+                    Some(day) => {
+                        let secs = |d: i64| u64::try_from(d.max(0) * 86_400).unwrap_or(0);
+                        let when = format!(
+                            "{}, from {} ({})",
+                            named,
+                            crate::fmt::date(secs(day)),
+                            crate::fmt::ago(secs(day).max(1), secs(today))
+                        );
+                        if today - day > DRIVER_OLD_DAYS {
+                            Item {
+                                name: "Graphics driver",
+                                state: shown,
+                                verdict: Verdict::Look,
+                                about: format!("{when}. Over six months old: newer drivers carry fixes for new games and for FSR. Open goes to the card maker's driver page."),
+                                open,
+                            }
+                        } else {
+                            Item {
+                                name: "Graphics driver",
+                                state: shown,
+                                verdict: Verdict::Good,
+                                about: format!("{when}. Recent enough."),
+                                open,
+                            }
+                        }
+                    }
+                    None => Item {
+                        name: "Graphics driver",
+                        state: shown,
+                        verdict: Verdict::Unknown,
+                        about: format!("{named}. Windows did not say when it was made."),
+                        open,
+                    },
+                }
+            }
+            None => Item {
+                name: "Graphics driver",
+                state: "Not known".into(),
+                verdict: Verdict::Unknown,
+                about: "Windows did not say which driver the card has.".into(),
+                open,
+            },
+        };
+        items.push(item);
+        items
     }
 
     /// A Ryzen with 3D V-Cache on one of two dies: AMD's V-Cache driver
@@ -552,6 +722,95 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn radeon(vendor: u32, driver: Option<u64>) -> crate::gpu::Card {
+        crate::gpu::Card {
+            name: "AMD Radeon RX 9070 XT".into(),
+            vendor,
+            device: 0x7550,
+            vram_mb: 16_304,
+            driver,
+        }
+    }
+
+    /// 32.0.21025.10016 in DXGI's four 16-bit parts.
+    const DXGI_32_0_21025_10016: u64 = (32 << 48) | (21_025 << 16) | 10_016;
+
+    fn installed() -> Vec<Driver> {
+        vec![
+            Driver {
+                desc: "AMD Radeon(TM) Graphics".into(),
+                version: "31.0.24027.1012".into(),
+                date: Some("1-10-2024".into()),
+                radeon: None,
+            },
+            Driver {
+                desc: "AMD Radeon RX 9070 XT".into(),
+                version: "32.0.21025.10016".into(),
+                date: Some("3-20-2025".into()),
+                radeon: Some("25.3.1".into()),
+            },
+        ]
+    }
+
+    #[test]
+    fn driver_dates_are_read_month_first() {
+        assert_eq!(driver_day("3-20-2025"), Some(crate::played::days_from_civil(2025, 3, 20)));
+        assert_eq!(driver_day(" 12-1-2024 "), Some(crate::played::days_from_civil(2024, 12, 1)));
+        for bad in ["", "20-3-2025", "3-20", "3-20-2025-1", "a-b-c", "3-32-2025", "0-1-2025", "3-20-1900"] {
+            assert_eq!(driver_day(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_cards_driver_is_found_by_version_then_name() {
+        let pc = Readings { drivers: installed(), ..Readings::default() };
+        assert_eq!(pc.driver_of("whatever", Some("32.0.21025.10016")).map(|d| d.radeon.as_deref()), Some(Some("25.3.1")));
+        assert_eq!(pc.driver_of("AMD Radeon RX 9070 XT ", None).map(|d| d.version.as_str()), Some("32.0.21025.10016"));
+        assert_eq!(pc.driver_of("amd radeon(tm) graphics", Some("1.2.3.4")).map(|d| d.version.as_str()), Some("31.0.24027.1012"));
+        assert!(pc.driver_of("NVIDIA GeForce RTX 4070", Some("1.2.3.4")).is_none());
+    }
+
+    #[test]
+    fn scheduling_and_driver_rows_say_what_to_look_at() {
+        let card = radeon(crate::gpu::AMD, Some(DXGI_32_0_21025_10016));
+        assert_eq!(card.driver_text().as_deref(), Some("32.0.21025.10016"));
+        let made = crate::played::days_from_civil(2025, 3, 20);
+        let pc = |hags| Readings { hags, drivers: installed(), ..Readings::default() };
+
+        let rows = pc(Some(2)).more_items(Some(&card), made + 30);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].state.as_str(), rows[0].verdict), ("On", Verdict::Good));
+        assert_eq!(rows[0].open, "ms-settings:display-advancedgraphics");
+        assert_eq!((rows[1].state.as_str(), rows[1].verdict), ("25.3.1", Verdict::Good));
+        assert!(rows[1].about.starts_with("Adrenalin 25.3.1, from 20 Mar 2025"), "{}", rows[1].about);
+        assert!(rows[1].open.starts_with("https://www.amd.com/"));
+
+        let rows = pc(Some(1)).more_items(Some(&card), made + DRIVER_OLD_DAYS + 1);
+        assert_eq!((rows[0].state.as_str(), rows[0].verdict), ("Off", Verdict::Look));
+        assert!(rows[0].about.contains("FSR frame generation"));
+        assert_eq!(rows[1].verdict, Verdict::Look);
+        assert!(rows[1].about.contains("Over six months old"), "{}", rows[1].about);
+        // Exactly six months is still recent.
+        assert_eq!(pc(Some(2)).more_items(Some(&card), made + DRIVER_OLD_DAYS)[1].verdict, Verdict::Good);
+
+        let nvidia = crate::gpu::Card { name: "NVIDIA GeForce RTX 4070".into(), vendor: crate::gpu::NVIDIA, ..radeon(0, None) };
+        let rows = pc(Some(1)).more_items(Some(&nvidia), made);
+        assert!(rows[0].about.contains("DLSS frame generation"));
+        assert_eq!((rows[1].state.as_str(), rows[1].verdict), ("Not known", Verdict::Unknown));
+        assert!(rows[1].open.starts_with("https://www.nvidia.com/"));
+
+        // Not written: the driver's default, not a fault.
+        let rows = pc(None).more_items(None, made);
+        assert_eq!(rows.len(), 1, "no card, no driver row");
+        assert_eq!((rows[0].state.as_str(), rows[0].verdict), ("Not set", Verdict::Unknown));
+
+        // A driver without a date: named, not judged.
+        let mut undated = pc(Some(2));
+        undated.drivers[1].date = None;
+        let rows = undated.more_items(Some(&card), made);
+        assert_eq!((rows[1].verdict, rows[1].about.as_str()), (Verdict::Unknown, "Adrenalin 25.3.1. Windows did not say when it was made."));
+    }
 
     #[test]
     fn windows_is_named_by_its_build() {
