@@ -149,7 +149,7 @@ impl UpdatesView {
 }
 
 /// The running build in a line: its version, commit and day.
-fn this_build(running: Option<&Stamp>) -> String {
+pub(super) fn this_build(running: Option<&Stamp>) -> String {
     match running {
         Some(s) => format!(
             "{}  ·  {}  ·  {}",
@@ -219,6 +219,26 @@ impl App {
         if self.settings.github_updates != "off" && github::due(self.settings.github_checked, fmt::now()) {
             self.check_github(false);
         }
+    }
+
+    /// The updater's job going now, in words for the close question (None:
+    /// none, or one past the point where the window waits by itself).
+    pub(super) fn update_job_words(&self) -> Option<&'static str> {
+        if self.updates.job.is_some() {
+            Some("An update is being installed")
+        } else if self.updates.fetching.is_some() {
+            Some("A new build is downloading")
+        } else if self.repairing() {
+            Some("ViceLarp's files are being checked")
+        } else {
+            None
+        }
+    }
+
+    /// Check GitHub from the command palette, as the Tools page's button.
+    pub(super) fn palette_check_github(&mut self) {
+        self.updates.fetch_failed = None;
+        self.check_github(true);
     }
 
     /// Reads GitHub's newest build on a thread; `asked`: a click, whose
@@ -616,6 +636,22 @@ impl App {
             return Some((c.clone(), c.relation(running)));
         }
         self.newest_found().map(|c| (c.clone(), Relation::Newer))
+    }
+
+    /// A file dropped on the window: read as "Choose a zip…" reads one (a
+    /// file that is not a ViceLarp zip gets the updater's own answer on
+    /// the Updates card). False while the updater is busy.
+    pub(super) fn drop_zip(&mut self, path: std::path::PathBuf) -> bool {
+        if self.updates.job.is_some() || self.updates.installed_now.is_some() || self.updates.choosing.is_some() {
+            return false;
+        }
+        self.updates.chosen = None;
+        self.updates.failed = None;
+        self.updates.armed = None;
+        self.updates.choosing = Pending::spawn("update-read", self.wake.clone(), move || {
+            update::candidate(&path).map_err(|e| e.to_string())
+        });
+        true
     }
 
     /// "Choose a zip…": the picker, then the zip's build.txt read on a thread.

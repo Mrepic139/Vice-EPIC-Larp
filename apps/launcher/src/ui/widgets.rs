@@ -843,6 +843,19 @@ const ROW_WASH: Color32 = Color32::from_rgba_premultiplied(0x17, 0x16, 0x15, 0xB
 /// right, centred on the text. Comes in with its page, and lifts out of it
 /// under the pointer (`hover_row`).
 pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut Ui)) {
+    // Left out by Glass's search on the Graphics page (`cmdpal`).
+    if super::cmdpal::filter_out(ui.ctx(), title, about) {
+        return;
+    }
+    let top = ui.cursor().min.y;
+    setting_row(ui, title, about, control);
+    // The row the command palette asked for (`cmdpal`).
+    super::cmdpal::found_row(ui, title, top);
+    // The row acted on, for Glass's Undo note (`undo`).
+    super::undo::touched_row(ui, title, top);
+}
+
+fn setting_row(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut Ui)) {
     if glass::on() {
         return glass::widgets::setting(ui, title, about, control);
     }
@@ -891,6 +904,9 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
 
 /// A hairline between settings, drawn in from the left with its page.
 pub fn divider(ui: &mut Ui) {
+    if super::cmdpal::filtering(ui.ctx()) {
+        return;
+    }
     if glass::on() {
         return glass::widgets::divider(ui);
     }
@@ -930,7 +946,15 @@ pub fn card_with(
     trailing: impl FnOnce(&mut Ui),
     add: impl FnOnce(&mut Ui),
 ) {
+    if super::cmdpal::section_hidden(ui.ctx(), title) {
+        return;
+    }
     if glass::on() {
+        // Graphics: "Reset" by a section's name (`undo`).
+        let trailing = |ui: &mut Ui| {
+            trailing(ui);
+            super::undo::reset_button(ui, title);
+        };
         return glass::widgets::card_with(ui, title, trailing, add);
     }
     anim::entering(ui, |ui, t| {

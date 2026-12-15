@@ -189,6 +189,10 @@ pub struct Game {
     /// Lines came since the window was last woken for them: the run's loop
     /// wakes it a few times a second at most, not once a line.
     fresh: std::sync::atomic::AtomicBool,
+    /// The window is in front to show those lines. Minimized, or behind
+    /// the game, it is not: the lines wait and the window sleeps (a change
+    /// of phase wakes it all the same).
+    watching: std::sync::atomic::AtomicBool,
 }
 
 impl Default for Game {
@@ -201,6 +205,7 @@ impl Default for Game {
             child: Mutex::new(None),
             stop: Mutex::new(false),
             fresh: std::sync::atomic::AtomicBool::new(false),
+            watching: std::sync::atomic::AtomicBool::new(true),
         }
     }
 }
@@ -237,6 +242,18 @@ impl Game {
             lines.pop_front();
         }
         lines.push_back(line);
+    }
+
+    /// Whether the window is in front to show the run's lines (each frame).
+    pub fn set_watching(&self, on: bool) {
+        self.watching.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether the run's loop wakes the window for lines now: some came,
+    /// and the window is in front to show them. Lines that came while it
+    /// was not wait for it, so it catches up once it is.
+    fn wake_for_lines(&self) -> bool {
+        self.watching.load(std::sync::atomic::Ordering::Relaxed) && self.fresh.swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether the Stop button ended the last run.
@@ -502,7 +519,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake:
             }
         }
         ticks += 1;
-        if game.fresh.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        if game.wake_for_lines() {
             wake();
         }
         phone.tick();
@@ -851,6 +868,26 @@ pub fn empty_dir(dir: &Path) -> (usize, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_sleeps_through_lines_it_is_not_in_front_for() {
+        let game = Game::default();
+        let line = |g: &Game| g.fresh.store(true, std::sync::atomic::Ordering::Relaxed);
+        // In front: a wake for new lines, once.
+        line(&game);
+        assert!(game.wake_for_lines());
+        assert!(!game.wake_for_lines());
+        // Minimized or behind the game: none, however many lines come.
+        game.set_watching(false);
+        line(&game);
+        line(&game);
+        assert!(!game.wake_for_lines());
+        assert!(!game.wake_for_lines());
+        // Back in front: one wake for what came meanwhile.
+        game.set_watching(true);
+        assert!(game.wake_for_lines());
+        assert!(!game.wake_for_lines());
+    }
 
     /// The line `larp_core::frametimes`'s own test holds: change both
     /// together.

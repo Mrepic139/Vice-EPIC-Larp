@@ -142,6 +142,16 @@ pub fn dim(ctx: &egui::Context, e: &Entry) -> f32 {
     1.0 - 0.72 * anim::toward(ctx, Id::unique(("guide-dim", e.opt)), faded, motion::MOVE)
 }
 
+/// Closes the sign panel that is open, if one is (Escape's); whether one
+/// was.
+pub fn close(ctx: &egui::Context) -> bool {
+    let open = ctx.data(|d| d.get_temp::<Option<Opt>>(open_id())).flatten().is_some();
+    if open {
+        ctx.data_mut(|d| d.insert_temp(open_id(), None::<Opt>));
+    }
+    open
+}
+
 fn is_open(ctx: &egui::Context, opt: Opt) -> bool {
     ctx.data(|d| d.get_temp::<Option<Opt>>(open_id())).flatten() == Some(opt)
 }
