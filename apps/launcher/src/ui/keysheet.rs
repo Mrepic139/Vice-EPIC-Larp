@@ -204,11 +204,6 @@ impl App {
         ctx.request_repaint();
     }
 
-    /// Whether the sheet is waiting for a key.
-    pub(super) fn keys_capturing(&self) -> bool {
-        self.keysheet.open.as_ref().is_some_and(|o| o.capture.is_some())
-    }
-
     /// The sheet, over everything else (Glass only).
     pub(super) fn keys_sheet(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "preview")]

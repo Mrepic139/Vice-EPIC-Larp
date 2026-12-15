@@ -802,10 +802,6 @@ const KEPT_KEYS: &[(u8, &str, Option<Out>)] = &[
     (0xDD, "mouse sensitivity (])", None),
 ];
 
-pub fn action(name: &str) -> Option<&'static Action> {
-    ACTIONS.iter().find(|a| a.name == name)
-}
-
 /// The rows of `group`, in order.
 pub fn rows(group: Group) -> impl Iterator<Item = &'static Action> {
     ACTIONS.iter().filter(move |a| a.group == Some(group))
@@ -1098,7 +1094,7 @@ mod tests {
     #[test]
     fn a_change_from_classic_pc_writes_all_of_classic_pc_as_custom() {
         let text = "; my notes\n[controls]\nsensitivity = 1.5\n";
-        let want = with(classic(), "sprint", &[b'J']);
+        let want = with(classic(), "sprint", b"J");
         let out = write(text, &want).unwrap().unwrap();
         assert!(out.starts_with("; my notes\n[controls]\nsensitivity = 1.5\n"), "{out}");
         assert!(out.contains("profile = custom"));
@@ -1143,7 +1139,7 @@ mod tests {
     #[test]
     fn a_change_from_modern_pc_names_only_what_differs() {
         let text = "profile = modern\nsensitivity = 3\n";
-        let want = with(modern(), "enter_vehicle", &[b'G']);
+        let want = with(modern(), "enter_vehicle", b"G");
         let out = write(text, &want).unwrap().unwrap();
         assert_eq!(out, "profile = custom\nsensitivity = 3\nenter_vehicle = G\n");
         assert_eq!(keys_of(&out), want);
@@ -1179,7 +1175,7 @@ mod tests {
         // A wheel key takes its key over only at the wheel: G walks on foot
         // and sounds the horn at the wheel (Classic PC), but W as the horn
         // leaves no gas.
-        let keys = with(classic(), "horn", &[b'W']);
+        let keys = with(classic(), "horn", b"W");
         let c = conflicts(&keys);
         assert_eq!(c["horn"], vec!["Move forward / gas"]);
         assert_eq!(c["move_up"], vec!["Horn"]);
@@ -1188,10 +1184,10 @@ mod tests {
         assert!(!conflicts(&with(classic(), "sprint", &[0x0D])).contains_key("sprint"));
         // The hotkeys and larp's 1 to 4.
         assert_eq!(conflicts(&with(classic(), "sprint", &[0x79]))["sprint"], vec!["the settings menu (F10)"]);
-        assert_eq!(conflicts(&with(classic(), "sprint", &[b'2']))["sprint"], vec!["D-pad down (2)"]);
-        assert!(!conflicts(&with(classic(), "dpad_down", &[b'2'])).contains_key("dpad_down"));
+        assert_eq!(conflicts(&with(classic(), "sprint", b"2"))["sprint"], vec!["D-pad down (2)"]);
+        assert!(!conflicts(&with(classic(), "dpad_down", b"2")).contains_key("dpad_down"));
         // A hidden binding still counts (J is the right stick in Modern PC).
-        assert_eq!(conflicts(&with(modern(), "sprint", &[b'J']))["sprint"], vec!["Right stick left"]);
+        assert_eq!(conflicts(&with(modern(), "sprint", b"J"))["sprint"], vec!["Right stick left"]);
     }
 
     #[test]
@@ -1226,7 +1222,7 @@ mod tests {
         let path = dir.join("controls.ini");
         let old = "; mine\nsensitivity = 1.4\n";
         std::fs::write(&path, old).unwrap();
-        let want = with(classic(), "jump", &[b'V']);
+        let want = with(classic(), "jump", b"V");
         let saved = save(&path, &want).unwrap().expect("written");
         assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), old);
         let text = std::fs::read_to_string(&path).unwrap();
@@ -1248,7 +1244,7 @@ mod tests {
     fn a_save_with_no_file_makes_one_and_undo_takes_it_away() {
         let dir = temp("new");
         let path = dir.join("controls.ini");
-        let want = with(classic(), "horn", &[b'N']);
+        let want = with(classic(), "horn", b"N");
         let saved = save(&path, &want).unwrap().unwrap();
         assert_eq!(saved.before, None);
         assert!(!backup_path(&path).exists(), "nothing to back up");
@@ -1272,7 +1268,7 @@ mod tests {
         let dir = temp("refused");
         let path = dir.join("controls.ini");
         std::fs::create_dir_all(&path).unwrap();
-        assert!(save(&path, &with(classic(), "jump", &[b'V'])).is_err());
+        assert!(save(&path, &with(classic(), "jump", b"V")).is_err());
         assert!(path.is_dir());
         let _ = std::fs::remove_dir_all(&dir);
     }
