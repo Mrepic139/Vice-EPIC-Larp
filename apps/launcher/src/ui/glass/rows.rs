@@ -93,7 +93,7 @@ pub fn list_row(
 ) -> Response {
     let width = ui.available_width();
     let id = ui.make_persistent_id(("g-list-row", salt));
-    let h = if detail.is_empty() { ROW_MIN_H } else { 52.0 };
+    let h = if detail.is_empty() { dense(ROW_MIN_H, 36.0) } else { dense(52.0, 44.0) };
     let wash = ui.painter().add(Shape::Noop);
     let sense = if more { Sense::click() } else { Sense::hover() };
     let (rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
@@ -187,7 +187,7 @@ pub fn wrap_row(
     set_inset(ui.ctx(), LEAD);
     let words = ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.set_min_height(ROW_MIN_H - 8.0);
+        ui.set_min_height(dense(ROW_MIN_H, 36.0) - 8.0);
         ui.add_space(LEAD);
         ui.allocate_ui_with_layout(vec2(width - LEAD - 8.0, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;

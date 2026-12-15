@@ -6,6 +6,7 @@
 
 mod anim;
 mod autopilot;
+mod cmdpal;
 mod fgrow;
 mod firstrun;
 mod language;
@@ -26,6 +27,9 @@ mod phonemap;
 mod potato;
 mod profiles;
 mod prepcard;
+mod qol;
+mod history;
+mod undo;
 mod runspage;
 mod savebanner;
 mod sharecard;
@@ -63,7 +67,7 @@ use crate::runs;
 use theme::*;
 use widgets::{Icon, Launch, PlayState};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Play,
     Mods,
@@ -248,6 +252,8 @@ pub struct App {
     keysheet: keysheet::KeySheet,
     /// Autopilot for mods: the mods of each run, and its card (`modwatch`).
     modwatch: modwatch::ModWatchView,
+    /// The palette, the shortcut sheet and the other conveniences (`qol`).
+    qol: qol::Qol,
 }
 
 /// What the bar at the foot says and offers (`App::bar_state`).
@@ -427,7 +433,10 @@ impl App {
             this_pc: thispc::ThisPcView::default(),
             keysheet: keysheet::KeySheet::default(),
             modwatch: modwatch::ModWatchView::default(),
+            qol: qol::Qol::default(),
         };
+        // The page the last start ended on.
+        app.qol_at_start();
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),
             app.paths.logs(),
@@ -1232,7 +1241,7 @@ impl App {
         }
         if running {
             // The play time on the status line.
-            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            qol::play_clock(ctx);
         }
         self.last_phase = phase;
     }
@@ -1377,7 +1386,8 @@ impl App {
             return;
         }
         if let (Some(outer), Some(inner)) = (outer, inner) {
-            self.window_now = Some([outer.min.x, outer.min.y, inner.width(), inner.height()]);
+            let r = [outer.min.x, outer.min.y, inner.width(), inner.height()];
+            self.window_now = Some(qol::screen_points(r, ctx.zoom_factor()));
         }
     }
 }
@@ -1414,6 +1424,7 @@ impl eframe::App for App {
         self.keys_capture(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
+        self.qol_track(&ctx);
         self.sync_presence();
         // The run reads these two switches as they are now, so one flipped
         // while the game is being started is not undone by the settings
@@ -1514,6 +1525,11 @@ impl eframe::App for App {
         {
             self.whatsnew_act(&ctx, act);
         }
+        self.cmdpal_frame(&ctx);
+        self.drop_frame(&ctx);
+        self.close_frame(&ctx);
+        self.undo_frame(&ctx);
+        self.escape_frame(&ctx);
         self.paint_toasts(&ctx);
         self.save_if_changed(&ctx);
         if self.look_shown == config::Look::Glass {
@@ -1534,6 +1550,7 @@ impl eframe::App for App {
             return;
         }
         // The window's place, and a change typed a moment ago.
+        self.qol_on_exit();
         self.keep_window();
         self.save_now();
     }
@@ -1788,7 +1805,7 @@ impl App {
         };
         if matches!(phase, Phase::Running { .. }) {
             // The play time on the status line.
-            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            qol::play_clock(ctx);
         }
         let hunt_words = self
             .hunt_round_words()
