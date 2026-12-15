@@ -1502,6 +1502,7 @@ impl eframe::App for App {
             self.whatsnew_act(&ctx, act);
         }
         self.cmdpal_frame(&ctx);
+        self.drop_frame(&ctx);
         self.paint_toasts(&ctx);
         self.save_if_changed(&ctx);
         if self.look_shown == config::Look::Glass {

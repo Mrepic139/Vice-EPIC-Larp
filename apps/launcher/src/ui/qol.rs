@@ -12,6 +12,8 @@ pub struct Qol {
     pub graphics_query: String,
     /// Whether the window is maximized, as last seen (None: not told yet).
     pub maximized: Option<bool>,
+    /// The preview's one drop (`LARPCITY_PREVIEW_DROP`) is made.
+    pub preview_dropped: bool,
 }
 
 use eframe::egui::{self, vec2};
@@ -192,5 +194,97 @@ mod folder_tests {
         assert_eq!(super::screenshot_dir(p, |d| d == shots), shots);
         assert_eq!(super::screenshot_dir(p, |_| true), captures);
         assert_eq!(super::screenshot_dir(p, |_| false), captures);
+    }
+}
+
+/// The file to take from a drop: the first one with a path (a drop of
+/// several takes the first).
+pub fn dropped_path(paths: &[Option<std::path::PathBuf>]) -> Option<std::path::PathBuf> {
+    paths.iter().flatten().next().cloned()
+}
+
+impl App {
+    /// Files dragged over the window: a note over everything saying what a
+    /// drop does; a file dropped: read as the Tools page's "Choose a zip…"
+    /// reads one, and the Tools page opened on its answer.
+    pub(super) fn drop_frame(&mut self, ctx: &egui::Context) {
+        #[allow(unused_mut)]
+        let (mut hovering, mut dropped) = ctx.input(|i| {
+            (!i.raw.hovered_files.is_empty(), dropped_path(&i.raw.dropped_files.iter().map(|f| Some(f.path()).filter(|p| !p.as_os_str().is_empty()).map(std::path::Path::to_path_buf)).collect::<Vec<_>>()))
+        });
+        // The preview, for screenshots: `LARPCITY_PREVIEW_DROP=hover` shows
+        // the note, a path drops that file once, a few seconds in.
+        #[cfg(feature = "preview")]
+        match std::env::var("LARPCITY_PREVIEW_DROP").ok() {
+            Some(v) if v == "hover" => hovering = true,
+            Some(v) if !self.qol.preview_dropped && ctx.input(|i| i.time) > 3.0 => {
+                self.qol.preview_dropped = true;
+                dropped = Some(std::path::PathBuf::from(v));
+            }
+            Some(_) if !self.qol.preview_dropped => ctx.request_repaint_after(std::time::Duration::from_millis(500)),
+            _ => {}
+        }
+        if let Some(path) = dropped {
+            if self.drop_zip(path) {
+                self.go(Page::Tools, ctx);
+                self.toast(ctx, Icon::Disk, super::theme::GOOD, "Reading the zip: its install offer is on the Tools page");
+            } else {
+                self.toast(ctx, Icon::Info, super::theme::WEAK, "One moment: the updater is busy (Tools page)");
+            }
+            return;
+        }
+        if !hovering {
+            return;
+        }
+        let g = glass::on();
+        let screen = ctx.content_rect();
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("qol-drop")));
+        let (dim, edge, ink, sub, radius) = if g {
+            (glass::tokens::DIM, glass::tokens::TIDE, glass::tokens::TEXT, glass::tokens::TEXT_2, glass::tokens::R_SHEET)
+        } else {
+            (egui::Color32::from_black_alpha(170), super::theme::ACCENT, super::theme::TEXT, super::theme::SOFT, 4.0)
+        };
+        p.rect_filled(screen, 0.0, dim);
+        let card = egui::Rect::from_center_size(screen.center(), vec2(460.0_f32.min(screen.width() - 48.0), 150.0));
+        p.rect(card, radius, if g { egui::Color32::from_rgb(0x1A, 0x16, 0x2C) } else { super::theme::PANEL }, egui::Stroke::new(2.0, edge), egui::StrokeKind::Inside);
+        super::widgets::paint_icon(&p, Icon::Disk, card.center() - vec2(0.0, 36.0), 26.0, edge);
+        let font = |size: f32, strong: bool| match (g, strong) {
+            (true, true) => glass::tokens::strong(size),
+            (true, false) => glass::tokens::body(size),
+            (false, true) => super::theme::semibold(size),
+            (false, false) => super::theme::regular(size),
+        };
+        p.text(card.center() + vec2(0.0, 6.0), egui::Align2::CENTER_CENTER, "Drop a ViceLarp zip to install it", font(17.0, true), ink);
+        p.text(
+            card.center() + vec2(0.0, 32.0),
+            egui::Align2::CENTER_CENTER,
+            "It is checked first; the install offer opens on the Tools page.",
+            font(13.0, false),
+            sub,
+        );
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_drop_takes_its_first_file_with_a_path() {
+        assert_eq!(super::dropped_path(&[]), None);
+        assert_eq!(super::dropped_path(&[None]), None);
+        let a = PathBuf::from("ViceLarp-1a2b3c4d.zip");
+        assert_eq!(super::dropped_path(&[None, Some(a.clone()), Some(PathBuf::from("b.zip"))]), Some(a));
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_package_gets_the_updaters_own_answer() {
+        let dir = std::env::temp_dir().join(format!("qol-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = dir.join("notes.txt");
+        std::fs::write(&text, b"not a zip").unwrap();
+        let why = crate::update::candidate(&text).map(|_| ()).unwrap_err().to_string();
+        assert!(why.contains("Nothing was changed"), "{why}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

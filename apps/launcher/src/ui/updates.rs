@@ -624,6 +624,22 @@ impl App {
         self.newest_found().map(|c| (c.clone(), Relation::Newer))
     }
 
+    /// A file dropped on the window: read as "Choose a zip…" reads one (a
+    /// file that is not a ViceLarp zip gets the updater's own answer on
+    /// the Updates card). False while the updater is busy.
+    pub(super) fn drop_zip(&mut self, path: std::path::PathBuf) -> bool {
+        if self.updates.job.is_some() || self.updates.installed_now.is_some() || self.updates.choosing.is_some() {
+            return false;
+        }
+        self.updates.chosen = None;
+        self.updates.failed = None;
+        self.updates.armed = None;
+        self.updates.choosing = Pending::spawn("update-read", self.wake.clone(), move || {
+            update::candidate(&path).map_err(|e| e.to_string())
+        });
+        true
+    }
+
     /// "Choose a zip…": the picker, then the zip's build.txt read on a thread.
     fn choose_zip(&mut self) {
         let start = self.updates.look.as_ref().and_then(|l| l.downloads.clone());
