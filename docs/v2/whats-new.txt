@@ -23,6 +23,9 @@
   not cut off at the bottom of its row.
 - Runs: "Learn next" shows its whole sentence, and the costs card has a
   subtitle like the others.
+- Play: the Ready list's Shaders row says "Not checked yet" in full
+  (the whole line on hover). Graphics: the FSR note under Upscaler lines
+  up with the row's words.
 [Better]
 - Play: the hero's day figures say "Since" and "First run", short
   enough to fit.
