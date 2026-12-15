@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 /// captured directly by `translation_settings()` / `Parts`).
 const NON_DESCRIPTOR_MODULES: &[(&str, &str)] = &[
     ("affinity", "runtime CPU placement of background pipeline workers"),
+    ("amdgen", "AMD card generation by PCI device id, for the RX 9000 leave-out list and the driver-age log; a host query, not PSO descriptions"),
     ("askwhy", "stall diagnostics and GPU hang wait reporting"),
     ("barriers", "runtime resource state transition emission on command lists"),
     ("bufobj", "buffer allocation and GPU address placement, not PSO descriptions"),

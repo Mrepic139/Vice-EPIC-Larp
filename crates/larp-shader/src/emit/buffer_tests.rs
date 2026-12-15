@@ -4682,7 +4682,11 @@ pub(super) mod gpu {
                 }
             }
         }
-        assert!(!by_mode.is_empty(), "no SM 6.6 device");
+        // As `run_on_capable_backends`: with no SM 6.6 device the codes
+        // above are still checked, the results are not.
+        if by_mode.is_empty() {
+            eprintln!("no SM 6.6 device; skipped");
+        }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
@@ -4763,7 +4767,13 @@ pub(super) mod gpu {
                 }
             }
         }
-        assert!(ran > 0, "no SM 6.6 device");
+        // As `run_on_capable_backends`: with no AMD card and no WARP device
+        // (a WARP request Wine answers with its one adapter is refused,
+        // `Host::warp_adapter`), the forms above are still checked to be
+        // shorter, their results are not.
+        if ran == 0 {
+            eprintln!("no SM 6.6 AMD or WARP device; skipped");
+        }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
