@@ -978,7 +978,7 @@ impl Context {
             list: list.as_raw(),
             render: f.render,
             jitter: f.jitter,
-            vectors_scale: f.vectors_scale.map(|v| if v == 0.0 { 1.0 } else { v }),
+            vectors_scale: f.vectors_scale.map(|v| if v == 0.0 || !v.is_finite() { 1.0 } else { v }),
             frame_ms: f.frame_ms,
             reset: f.reset,
             near: f.planes[0],

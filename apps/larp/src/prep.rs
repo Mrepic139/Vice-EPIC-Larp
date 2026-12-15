@@ -64,7 +64,7 @@ pub fn run(exe: &Path, options: Options) -> Result<()> {
     ));
     let shaders = cfg.cache_subdir("shaders")?;
     larp_hle::modules::d3d12x::use_shader_cache(shaders, crate::run::pipelines_dir(&cfg, &settings)?);
-    larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
+    crate::open_shader_replacements()?;
 
     let identity = match prep::identity() {
         Ok(identity) => identity,

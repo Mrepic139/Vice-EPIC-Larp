@@ -56,14 +56,8 @@ pub(crate) fn of_container(stage: &str, container: &[u8]) -> bool {
     matches!(stage, "compute" | "pixel") && program_name(container).is_some_and(in_chain)
 }
 
-/// On unless the value is an off word (`0`, `off`, `false`, `no`; case,
-/// surrounding blanks and quotes ignored).
 fn enabled_by_default(value: Option<&OsStr>) -> bool {
-    let Some(value) = value.and_then(OsStr::to_str) else {
-        return true;
-    };
-    let word = value.trim().trim_matches(|c| c == '"' || c == '\'').trim().to_ascii_lowercase();
-    !matches!(word.as_str(), "0" | "off" | "false" | "no")
+    larp_core::switch::asked_in("LARP_CULL_FIRST", value).unwrap_or(true)
 }
 
 /// Whether the culling-chain guard is active (on by default).
