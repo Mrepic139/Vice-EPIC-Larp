@@ -221,31 +221,38 @@ pub fn wrap_row(
     ui.interact(rect, id, Sense::hover())
 }
 
-/// A group with nothing in it yet: its icon in a 40 px squircle, one line
-/// in primary text, a footnote under it, and an action at the right.
-/// Whether the action was pressed.
+/// A group with nothing in it yet: its icon in the rows' 28 px tile, one
+/// line in primary text, a footnote under it, and an action at the right.
+/// Its words start where every other row's do ([`LEAD`]), so it lines up
+/// with the rows around it. Whether the action was pressed.
 pub fn empty_state(ui: &mut Ui, icon: Icon, line: &str, footnote: &str, action: Option<(&str, bool, bool)>) -> bool {
     let mut pressed = false;
-    ui.horizontal(|ui| {
-        ui.set_min_height(64.0);
-        ui.spacing_mut().item_spacing.x = 14.0;
-        let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-        squircle(ui.painter(), r, TIDE);
-        classic::paint_icon(ui.painter(), icon, r.center(), 19.0, TIDE);
-        let room = ui.available_width() - if action.is_some() { 180.0 } else { 0.0 };
-        ui.allocate_ui_with_layout(vec2(room.max(160.0), 40.0), Layout::top_down(Align::Min), |ui| {
+    set_inset(ui.ctx(), LEAD);
+    let width = ui.available_width();
+    let action_w = if action.is_some() { 180.0 } else { 0.0 };
+    let top = ui.cursor().min;
+    let words = ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.set_min_height(dense(52.0, 44.0) - 8.0);
+        ui.add_space(LEAD);
+        let room = (width - LEAD - action_w).max(160.0);
+        ui.allocate_ui_with_layout(vec2(room, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.add(Label::new(RichText::new(line).font(strong(BODY)).color(TEXT)).truncate());
             if !footnote.is_empty() {
                 ui.add(Label::new(RichText::new(footnote).font(body(FOOTNOTE)).color(TEXT_2)).wrap());
             }
         });
-        if let Some((words, primary, enabled)) = action {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                pressed = super::widgets::button(ui, None, words, primary, enabled, false, 0.0).clicked();
-            });
-        }
     });
+    let h = words.response.rect.height();
+    let tile = Rect::from_center_size(pos2(top.x + 14.0, top.y + h.min(64.0) / 2.0), vec2(28.0, 28.0));
+    icon_tile(ui.painter(), tile, icon, TIDE);
+    if let Some((label, primary, enabled)) = action {
+        let at = Rect::from_min_max(pos2(top.x + width - action_w, top.y), pos2(top.x + width, top.y + h));
+        ui.scope_builder(UiBuilder::new().max_rect(at).layout(Layout::right_to_left(Align::Center)), |ui| {
+            pressed = super::widgets::button(ui, None, label, primary, enabled, false, 0.0).clicked();
+        });
+    }
     pressed
 }
 

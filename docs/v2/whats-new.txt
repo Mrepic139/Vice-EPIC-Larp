@@ -16,6 +16,10 @@
 - Mods, Your mods (Glass): Kerosene, GG Extras and Installed mods are
   rows too, each with its button at the right (Reinstall, Add GG
   Extras, Rescan, Open folder) and one line on what is in and on.
+[Fixed]
+- Glass: a list with nothing in it yet (No run kept yet, Nothing
+  learned yet, Time one run, No stutter map) lines up with the rows
+  beside it, and its last line is no longer cut off at the bottom.
 
 == 2026-12-15.8 | What changed since your last good run
 [New]
