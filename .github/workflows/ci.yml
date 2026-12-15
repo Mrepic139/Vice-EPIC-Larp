@@ -110,6 +110,8 @@ jobs:
           print('Supply-chain and Trojan-Source security guard passed.')
           PY
       - name: Test anti-malware comment guard
+        # The fork does not carry upstream's comment-moderation workflow.
+        if: hashFiles('.github/workflows/anti-malware-comments.yml') != ''
         run: |
           node <<'JS'
           const assert = require('node:assert/strict');
