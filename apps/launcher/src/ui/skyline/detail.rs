@@ -68,6 +68,70 @@ pub struct Dash {
     pub neon: bool,
 }
 
+/// The colours a palm is drawn in: a silhouette by night, in colour by
+/// day.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ink {
+    pub trunk: Color32,
+    pub spine: Color32,
+    pub leaf: Color32,
+    pub tip: Color32,
+}
+
+impl Ink {
+    pub fn one(c: Color32) -> Self {
+        Ink { trunk: c, spine: c, leaf: c, tip: c }
+    }
+
+    pub fn of(pal: &Palette) -> Self {
+        match pal.palm_colour {
+            Some([trunk, spine, leaf]) => {
+                let leaf = rgb(leaf);
+                Ink { trunk: rgb(trunk), spine: rgb(spine), leaf, tip: lerp_colour(leaf, Color32::from_rgb(0xD8, 0xF0, 0x9C), 0.45) }
+            }
+            None => Self::one(rgb(pal.palm)),
+        }
+    }
+}
+
+/// The pastels the towers take by day: peach, mint, sky blue, sand,
+/// lilac, coral.
+const PASTELS: [Color32; 6] = [
+    Color32::from_rgb(0xFF, 0xC9, 0xA8),
+    Color32::from_rgb(0xA8, 0xEC, 0xCC),
+    Color32::from_rgb(0xA6, 0xD8, 0xFF),
+    Color32::from_rgb(0xF6, 0xE4, 0xB4),
+    Color32::from_rgb(0xD4, 0xC2, 0xF4),
+    Color32::from_rgb(0xFF, 0xB0, 0xB0),
+];
+
+/// Tower `t`'s colours from its layer's `(top, foot)`: by day each takes
+/// a pastel of its own (the far ones less, in the haze).
+pub fn pastel((top, foot): (Color32, Color32), t: &scene::Tower, pal: &Palette) -> (Color32, Color32) {
+    if pal.pastel <= 0.0 {
+        return (top, foot);
+    }
+    let pick = ((t.left * 7.0 + t.top * 13.0).abs() as usize + t.layer) % PASTELS.len();
+    let k = pal.pastel * if t.layer == FAR { 0.4 } else { 1.0 };
+    let c = PASTELS[pick];
+    (lerp_colour(top, c, k), lerp_colour(foot, c, k * 0.85))
+}
+
+/// The face of tower `t` toward the sun (at `sun_x`), lit warm: by day
+/// most, a little at dawn and dusk.
+pub(super) fn sunlit(pen: &mut Pen, t: &scene::Tower, face: f32, sun_x: f32, horizon: f32, pal: &Palette) {
+    if pal.sunlit <= 0.0 {
+        return;
+    }
+    let lit = if (t.left + t.right) * 0.5 < sun_x {
+        Rect::from_min_max(pos2(t.right - face, t.top), pos2(t.right, horizon + 3.0))
+    } else {
+        Rect::from_min_max(pos2(t.left, t.top), pos2(t.left + face, horizon + 3.0))
+    };
+    let warm = Color32::from_rgb(0xFF, 0xF2, 0xD8);
+    pen.rect(lit, additive(warm, 0.16 * pal.sunlit), additive(warm, 0.06 * pal.sunlit));
+}
+
 /// A bright star.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bright {
@@ -84,6 +148,8 @@ pub struct Extras {
     pub signs: Vec<Sign>,
     pub dashes: Vec<Dash>,
     pub bright: Vec<Bright>,
+    /// The sun's glints all over the water by day.
+    pub sparkles: Vec<Dash>,
 }
 
 /// How lit the window grids and the towers' light on the water are under
@@ -291,6 +357,25 @@ pub fn extras(s: &Scene) -> Extras {
         }
     }
 
+    // The sun's glints on the water, thicker toward its path.
+    while out.sparkles.len() < 160 {
+        let y = rng.range(horizon + 2.0, promenade - 3.0);
+        let near = rng.chance(0.45);
+        let x = if near { s.sun.0 + rng.range(-1.0, 1.0) * s.sun.2 * 1.6 } else { rng.range(-reach, w + reach) };
+        let fade = 1.0 - (y - horizon) / (promenade - horizon);
+        out.sparkles.push(Dash {
+            layer: scene::SKY,
+            x,
+            y,
+            half_w: rng.range(1.2, 4.5) * (1.4 - fade * 0.6),
+            thick: rng.range(0.8, 1.4),
+            colour: Color32::from_rgb(0xFF, 0xFF, 0xF4),
+            level: rng.range(0.35, 0.8) * if near { 1.0 } else { 0.6 },
+            phase: rng.range(0.0, std::f32::consts::TAU),
+            neon: false,
+        });
+    }
+
     // A few bright stars, none near the moon.
     while out.bright.len() < 9 {
         let (x, y) = (rng.range(-reach, w + reach), rng.range(h * 0.06, horizon - h * 0.32));
@@ -344,8 +429,16 @@ fn group(pen: &Pen, groups: &mut Vec<Group>, first: u32, order: Option<f32>, wav
     groups.push(Group { first, count: pen.mesh.vertices.len() as u32 - first, order, wave });
 }
 
-/// The bright stars (in the sky's layer).
+/// The bright stars by night and the sun's glints on the water by day (in
+/// the sky's layer).
 pub(super) fn stars(pen: &mut Pen, groups: &mut Vec<Group>, x: &Extras, pal: &Palette) {
+    if pal.sunlit >= 1.0 {
+        for d in &x.sparkles {
+            let first = pen.mesh.vertices.len() as u32;
+            dash(pen, d.x, d.y, d.half_w, d.thick, additive(d.colour, d.level));
+            group(pen, groups, first, None, Wave::Twinkle(d.phase));
+        }
+    }
     if pal.stars <= 0.0 {
         return;
     }
@@ -360,6 +453,17 @@ pub(super) fn stars(pen: &mut Pen, groups: &mut Vec<Group>, x: &Extras, pal: &Pa
 
 /// The window grids and the neon of `layer`'s towers.
 pub(super) fn windows(pen: &mut Pen, groups: &mut Vec<Group>, x: &Extras, layer: usize, pal: &Palette) {
+    if pal.pastel > 0.0 {
+        // By day the grid is glass: a little darker than the face.
+        let glass = Color32::from_rgb(0x2C, 0x4C, 0x6C);
+        let first = pen.mesh.vertices.len() as u32;
+        for win in x.windows.iter().filter(|w| w.layer == layer) {
+            quad(pen, win.rect, alpha(glass, 0.3 * pal.pastel), alpha(glass, 0.18 * pal.pastel));
+        }
+        if pen.mesh.vertices.len() as u32 > first {
+            group(pen, groups, first, None, Wave::Steady);
+        }
+    }
     let k = night(pal) * pal.window_level;
     if k > 0.0 {
         for win in x.windows.iter().filter(|w| w.layer == layer) {
@@ -418,7 +522,7 @@ pub(super) fn palms(pen: &mut Pen, s: &Scene, pal: &Palette) {
         let shift = (1.0, -0.9);
         lit.foot = (lit.foot.0 + shift.0, lit.foot.1 + shift.1);
         lit.crown = (lit.crown.0 + shift.0, lit.crown.1 + shift.1);
-        super::palm(pen, &lit, s.h, rim);
+        super::palm(pen, &lit, s.h, Ink::one(rim));
     }
 }
 
@@ -479,14 +583,18 @@ pub(super) fn sky_moving(pen: &mut Pen, g: &Geometry, clock: f32, sky: Place) {
     }
 }
 
-/// What moves over the city, placed by `mid`: a helicopter over the bay,
-/// its light on the water by night.
+/// What moves over the city, placed by `mid`: from dusk to dawn, a
+/// helicopter over the bay, its searchlight on the water.
 pub(super) fn city_moving(pen: &mut Pen, g: &Geometry, clock: f32, mid: Place) {
     let (w, h, horizon) = (g.w, g.h, g.horizon);
     let at = |x: f32, y: f32| pos2(x * mid.s + mid.d.x, y * mid.s + mid.d.y);
     let heli = (w * (0.5 + 0.06 * (clock * 0.11).sin()), h * (0.2 + 0.025 * (clock * 0.22).sin()));
     let k = city(&g.pal);
-    if k > 0.0 {
+    // By day it is a speck against the sky: it flies from dusk to dawn.
+    if k <= 0.0 {
+        return;
+    }
+    {
         let spot = (heli.0 + w * 0.03 * (clock * 0.29).sin(), horizon + h * 0.09);
         let light = Color32::from_rgb(0xE8, 0xF0, 0xFF);
         beam(&mut *pen.mesh, at(heli.0, heli.1 + 1.0), at(spot.0, spot.1), h * 0.04 * mid.s, additive(light, 0.11 * k), 0.35);

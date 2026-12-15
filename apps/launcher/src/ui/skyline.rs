@@ -87,7 +87,14 @@ pub struct Palette {
     tower: [([u8; 3], [u8; 3]); LAYERS],
     ground: [u8; 3],
     palm: [u8; 3],
+    /// The palms in colour by day (their bark, their fronds' spines and
+    /// leaves); none: a silhouette in `palm`.
+    palm_colour: Option<[[u8; 3]; 3]>,
     edge: [u8; 3],
+    /// How far the towers take their own pastel (peach, mint, sky blue...),
+    /// and how strongly the sun lights the faces toward it.
+    pastel: f32,
+    sunlit: f32,
     /// Stars' brightness (0: none drawn).
     stars: f32,
     /// The sun: moved up by this share of the height, its size, its colour
@@ -158,7 +165,10 @@ const NIGHT: Palette = Palette {
     ],
     ground: [0x08, 0x06, 0x10],
     palm: [0x07, 0x05, 0x0E],
+    palm_colour: None,
     edge: [0x2C, 0x1C, 0x46],
+    pastel: 0.0,
+    sunlit: 0.0,
     stars: 1.0,
     sun_lift: 0.0,
     sun_haze: 0.85,
@@ -211,7 +221,10 @@ const DAWN: Palette = Palette {
     ],
     ground: [0x0C, 0x09, 0x14],
     palm: [0x0B, 0x08, 0x13],
+    palm_colour: None,
     edge: [0x4A, 0x32, 0x52],
+    pastel: 0.0,
+    sunlit: 0.5,
     stars: 0.25,
     sun_lift: -0.09,
     sun_haze: 0.85,
@@ -238,57 +251,62 @@ const DAWN: Palette = Palette {
     caption_shade: 0.7,
 };
 
-/// Day: a soft blue haze, a small pale sun high up, the towers lit grey-
-/// blue and most windows dark.
+/// Day: a bright, sunny coast. A clear sky from azure overhead to pale
+/// turquoise at the water line, a crisp white-gold sun, towers in their own
+/// pastels lit on the side toward it, turquoise water full of glints, and
+/// the palms in colour.
 const DAY: Palette = Palette {
     sky: [
-        (-0.9, [0x1C, 0x34, 0x5E]),
-        (0.0, [0x26, 0x42, 0x70]),
-        (0.28, [0x40, 0x60, 0x8E]),
-        (0.47, [0x66, 0x84, 0xAA]),
-        (0.58, [0x86, 0x9E, 0xBC]),
-        (scene::HORIZON, [0xA8, 0xB8, 0xCC]),
+        (-0.9, [0x10, 0x5C, 0xC0]),
+        (0.0, [0x1C, 0x78, 0xD4]),
+        (0.28, [0x2E, 0x9A, 0xE4]),
+        (0.47, [0x4C, 0xBE, 0xEC]),
+        (0.58, [0x7A, 0xD8, 0xEE]),
+        (scene::HORIZON, [0xB4, 0xF0, 0xEC]),
     ],
     sea: [
-        (scene::HORIZON, [0x6C, 0x86, 0xA4]),
-        (scene::HORIZON + 0.06, [0x40, 0x5A, 0x7C]),
-        (0.86, [0x1E, 0x2A, 0x44]),
-        (0.93, [0x0E, 0x12, 0x20]),
+        (scene::HORIZON, [0x52, 0xC8, 0xD2]),
+        (scene::HORIZON + 0.06, [0x24, 0x9E, 0xBC]),
+        (0.86, [0x10, 0x5E, 0x82]),
+        (0.93, [0x08, 0x2E, 0x4A]),
     ],
     tower: [
         ([0; 3], [0; 3]),
-        ([0x6C, 0x80, 0x9E], [0x8C, 0x9E, 0xB6]),
-        ([0x3A, 0x4A, 0x66], [0x4C, 0x5C, 0x78]),
-        ([0x24, 0x2C, 0x42], [0x2C, 0x36, 0x4C]),
+        ([0xB4, 0xD8, 0xEA], [0xC8, 0xE6, 0xEE]),
+        ([0xEC, 0xE4, 0xE0], [0xD6, 0xCE, 0xD0]),
+        ([0xD8, 0xD0, 0xD4], [0xBE, 0xB6, 0xC0]),
         ([0; 3], [0; 3]),
     ],
-    ground: [0x0E, 0x12, 0x1E],
-    palm: [0x0E, 0x11, 0x1C],
-    edge: [0x3A, 0x48, 0x60],
+    ground: [0x16, 0x2A, 0x3A],
+    palm: [0x2E, 0x5E, 0x44],
+    palm_colour: Some([[0x9C, 0x7C, 0x60], [0x2A, 0x78, 0x4C], [0x46, 0xB0, 0x6C]]),
+    edge: [0x7C, 0xC8, 0xD8],
+    pastel: 0.62,
+    sunlit: 1.0,
     stars: 0.0,
     sun_lift: 0.3,
     sun_haze: 0.0,
-    sun_size: 0.5,
-    sun_top: [0xFF, 0xF8, 0xE8],
-    sun_low: [0xFF, 0xEC, 0xC8],
-    sun_alpha: 0.9,
-    sun_glow: [([0xE8, 0xF0, 0xFF], 0.14), ([0xFF, 0xF4, 0xDC], 0.14)],
-    horizon: [([0xC8, 0xD8, 0xF0], 0.08), ([0xF0, 0xF0, 0xF0], 0.12)],
-    clouds: ([0xFF, 0xFF, 0xFF], 0.1),
+    sun_size: 0.46,
+    sun_top: [0xFF, 0xFF, 0xF4],
+    sun_low: [0xFF, 0xEC, 0xA8],
+    sun_alpha: 1.0,
+    sun_glow: [([0xFF, 0xF0, 0xC0], 0.34), ([0xFF, 0xFF, 0xFF], 0.3)],
+    horizon: [([0xFF, 0xFF, 0xFF], 0.1), ([0xE8, 0xFF, 0xF8], 0.18)],
+    clouds: ([0xFF, 0xFF, 0xFF], 0.2),
     city_glow: 0.0,
     windows: 0.07,
     window_level: 0.55,
-    shade: 0.7,
-    rim: ([0xF0, 0xF4, 0xFF], 0.7),
-    haze: 1.3,
+    shade: 0.9,
+    rim: ([0xFF, 0xF6, 0xE0], 1.2),
+    haze: 0.7,
     lamps: 0.0,
-    shore: 0.08,
-    cars: 0.35,
-    sun_path: (Some([0xF4, 0xF6, 0xFF]), 0.45),
-    glints: 0.15,
-    ripple: ([0xD8, 0xE4, 0xF4], 0.07),
+    shore: 0.1,
+    cars: 0.45,
+    sun_path: (Some([0xFF, 0xFF, 0xF0]), 0.85),
+    glints: 0.3,
+    ripple: ([0xE8, 0xFF, 0xFF], 0.1),
     rain: ([0xE8, 0xEE, 0xF6], 0.3),
-    caption_shade: 0.74,
+    caption_shade: 0.8,
 };
 
 /// Sunset: the sun sinking on the water line, the sky afire, the city
@@ -317,7 +335,10 @@ const DUSK: Palette = Palette {
     ],
     ground: [0x09, 0x06, 0x11],
     palm: [0x08, 0x05, 0x0F],
+    palm_colour: None,
     edge: [0x3C, 0x20, 0x4A],
+    pastel: 0.0,
+    sunlit: 0.35,
     stars: 0.35,
     sun_lift: -0.06,
     sun_haze: 0.85,
@@ -374,6 +395,8 @@ pub fn palette(sky: Sky) -> Palette {
         }
         p.stars = 0.0;
         p.sun_alpha = 0.0;
+        p.pastel *= 0.45;
+        p.sunlit = 0.0;
         p.sun_glow[0].1 *= 0.3;
         p.sun_glow[1].1 *= 0.3;
         p.horizon[0].1 *= 0.5;
@@ -692,11 +715,12 @@ fn build(scene: &Scene, extras: &detail::Extras, ppp: f32, pal: &Palette) -> [La
         let layer = &mut layers[l];
         let mut pen = Pen { mesh: &mut layer.base, feather };
         let (top_c, foot_c) = (rgb(pal.tower[l].0), rgb(pal.tower[l].1));
-        let shade = |y: f32| lerp_colour(top_c, foot_c, ((y - horizon * 0.45) / (horizon * 0.55)).max(0.0).powf(1.6));
         if l == FAR {
             bridge(&mut pen, scene, top_c);
         }
         for t in scene.towers.iter().filter(|t| t.layer == l) {
+            let (top_c, foot_c) = detail::pastel((top_c, foot_c), t, pal);
+            let shade = |y: f32| lerp_colour(top_c, foot_c, ((y - horizon * 0.45) / (horizon * 0.55)).max(0.0).powf(1.6));
             let foot = horizon + 3.0;
             let (left, right, top) = (t.left, t.right, t.top);
             let width = right - left;
@@ -742,6 +766,7 @@ fn build(scene: &Scene, extras: &detail::Extras, ppp: f32, pal: &Palette) -> [La
                     Rect::from_min_max(pos2(right - face, top), pos2(right, horizon + 3.0))
                 };
                 pen.rect(shaded, alpha(BAY_NIGHT, 0.35 * pal.shade), alpha(BAY_NIGHT, 0.2 * pal.shade));
+                detail::sunlit(&mut pen, t, face, scene.sun.0, horizon, pal);
             }
             if l != FAR {
                 let toward = if (left + right) * 0.5 < scene.sun.0 { right - 1.0 } else { left };
@@ -828,7 +853,7 @@ fn build(scene: &Scene, extras: &detail::Extras, ppp: f32, pal: &Palette) -> [La
         let mut pen = Pen { mesh: &mut layer.base, feather };
         detail::palms(&mut pen, scene, pal);
         for p in &scene.palms {
-            palm(&mut pen, p, h, rgb(pal.palm));
+            palm(&mut pen, p, h, detail::Ink::of(pal));
         }
         let top = scene.promenade;
         pen.rect(Rect::from_min_max(pos2(-reach, top), pos2(w + reach, h * 3.0)), rgb(pal.ground), rgb(pal.ground));
@@ -870,7 +895,8 @@ fn bridge(pen: &mut Pen, scene: &Scene, colour: Color32) {
     cable(pen, t1, pos2(b.right, b.deck), b.height * 0.25);
 }
 
-fn palm(pen: &mut Pen, p: &scene::Palm, h: f32, colour: Color32) {
+fn palm(pen: &mut Pen, p: &scene::Palm, h: f32, ink: detail::Ink) {
+    let colour = ink.trunk;
     let foot = pos2(p.foot.0, p.foot.1);
     let crown = pos2(p.crown.0, p.crown.1);
     let bend = pos2(foot.x + (crown.x - foot.x) * 0.1, (foot.y + crown.y) * 0.5);
@@ -891,7 +917,7 @@ fn palm(pen: &mut Pen, p: &scene::Palm, h: f32, colour: Color32) {
             crown + vec2(a.cos() * r, a.sin() * r * 0.8)
         })
         .collect();
-    pen.poly(&knot, &|_| colour);
+    pen.poly(&knot, &|_| ink.spine);
     for f in &p.fronds {
         let a = f.angle.to_radians();
         let dir = vec2(a.cos(), a.sin());
@@ -914,7 +940,7 @@ fn palm(pen: &mut Pen, p: &scene::Palm, h: f32, colour: Color32) {
                 (q, h * (0.003 + 0.007 * (std::f32::consts::PI * t.powf(0.7)).sin()) * (1.0 - 0.7 * t))
             })
             .collect();
-        pen.ribbon(&rib, colour);
+        pen.ribbon(&rib, ink.spine);
         // Leaflets down both sides, longest in the middle, swept toward the
         // tip and hanging.
         for i in 1..STEPS {
@@ -927,9 +953,11 @@ fn palm(pen: &mut Pen, p: &scene::Palm, h: f32, colour: Color32) {
                 let d = (normal * side * 0.5 + along * 0.45 + vec2(0.0, 0.8)).normalized();
                 // Thin enough to need no soft edge: a plain triangle.
                 let across = vec2(-d.y, d.x) * h * 0.0035;
-                let base = pen.vertex(q - across, colour);
-                pen.vertex(q + across, colour);
-                pen.vertex(q + d * leaf, colour);
+                // Lighter toward the tips, in the sun.
+                let tip = lerp_colour(ink.leaf, ink.tip, t);
+                let base = pen.vertex(q - across, ink.leaf);
+                pen.vertex(q + across, ink.leaf);
+                pen.vertex(q + d * leaf, tip);
                 pen.mesh.add_triangle(base, base + 1, base + 2);
             }
         }

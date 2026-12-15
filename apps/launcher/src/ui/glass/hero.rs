@@ -50,7 +50,7 @@ pub const PANEL_ALPHA: f32 = 0.84;
 /// page's secondary text, for the scene's light behind.
 pub const SOFT: Color32 = Color32::from_rgb(0xCB, 0xC6, 0xDD);
 /// The shade under the words at the hero's top: its darkest.
-pub const TOP_SHADE: f32 = 0.56;
+pub const TOP_SHADE: f32 = 0.6;
 /// The buttons' glass under their words (as opaque as the panels).
 pub const BUTTON_ALPHA: f32 = 0.72;
 /// How far the panels float with the pointer (points), in front of the
@@ -214,17 +214,32 @@ fn panel(p: &egui::Painter, rect: Rect, shadow: egui::Vec2, glint: Option<(f32, 
 
 /// The shade under the words at the hero's top left: dark under them,
 /// clear by the panels and to the right.
-fn top_shade(p: &egui::Painter, rect: Rect, warp: super::super::skyline::tilt::Warp) {
+fn top_shade(p: &egui::Painter, rect: Rect, warp: super::super::skyline::tilt::Warp, words_right: f32) {
     let area = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + PANEL_TOP + 24.0));
-    let w = rect.width().max(1.0);
-    let mut mesh = rounded_grid(area, super::super::skyline::RADIUS, 12, &|q| {
+    let mut mesh = rounded_grid(area, super::super::skyline::RADIUS, 16, &|q| {
         let down = shade_at(q.y - rect.top());
-        let across = 1.0 - (((q.x - rect.left()) / w - 0.5) / 0.3).clamp(0.0, 1.0);
+        // Whole under the words (and a margin), then gone over 160 points:
+        // the sky past them (the sun by day) keeps its light.
+        let across = 1.0 - ((q.x - words_right - SHADE_MARGIN) / 160.0).clamp(0.0, 1.0);
         Color32::from_rgba_premultiplied(0, 0, 0, (255.0 * TOP_SHADE * down * across) as u8)
     });
     // Tilted with the scene under it, so its corner stays the hero's.
     warp.mesh(&mut mesh);
     p.add(Shape::mesh(mesh));
+}
+
+/// How far past the words at the top the shade stays whole.
+pub const SHADE_MARGIN: f32 = 32.0;
+
+/// Where the words at the hero's top end: the wider of the title and the
+/// line under it, or a progress bar's width while one shows (as
+/// `play::glass_hero` lays them out, 28 points in).
+fn words_right(ui: &Ui, rect: Rect, title: &str, detail: &str, bar: bool) -> f32 {
+    let p = ui.painter();
+    let t = p.layout_no_wrap(title.to_owned(), strong(TITLE), TEXT).size().x;
+    let d = p.layout_no_wrap(detail.to_owned(), body(FOOTNOTE), TEXT).size().x;
+    let wide = t.max(d).max(if bar { 420.0 } else { 0.0 }).max(160.0);
+    (rect.left() + 28.0 + wide).min(rect.right() - 28.0)
 }
 
 /// The top shade's strength `y` points under the hero's top: whole under
@@ -451,7 +466,9 @@ impl App {
         };
 
         let p = ui.painter().clone();
-        top_shade(&p, rect, self.welcome.skyline.warp());
+        let (title, detail) = self.hero_words();
+        let bar = self.moving_percent().is_some() || (self.detect_busy() && !self.game_ok());
+        top_shade(&p, rect, self.welcome.skyline.warp(), words_right(ui, rect, &title, &detail, bar));
         let s = slots(rect);
         let lift = float(self.welcome.skyline.pull());
         let shadow = -lift / PANEL_SHIFT[0] * SHADOW_SHIFT;
@@ -475,8 +492,12 @@ impl App {
         let today = crate::played::words(crate::played::played(&tally.as_runs(&self.settings.runs, offset), now, offset));
         time_panel(&tp, time, (total, sessions, &tally, now, offset), today.as_deref(), age);
         if total > 0 {
-            ui.interact(time, id.with("time-hover"), Sense::hover())
-                .on_hover_text(format!("{} played through ViceLarp, counted at the end of each run", playstats::hm(total)));
+            // Over the figure, its note shows above it: never on a button.
+            let figure = Rect::from_min_max(pos2(time.left() + 16.0, time.top() + 44.0), pos2(time.right() - 16.0, time.top() + 150.0));
+            let response = ui.interact(figure, id.with("time-hover"), Sense::hover());
+            let mut tip = egui::Tooltip::for_enabled(&response);
+            tip.popup = tip.popup.align(egui::RectAlign::TOP_START).align_alternatives(&[egui::RectAlign::TOP_END]);
+            tip.show(|ui| ui.label(format!("{} played through ViceLarp, counted at the end of each run", playstats::hm(total))));
         }
 
         // The facts.
@@ -538,24 +559,24 @@ fn time_panel(p: &egui::Painter, r: Rect, (total, sessions, tally, now, offset):
     let left = r.left() + pad;
     p.text(pos2(left, r.top() + 18.0), Align2::LEFT_TOP, "Time played", strong(FOOTNOTE), SOFT);
     let today = crate::played::day(now, offset);
-    if sessions == 0 && total == 0 {
+    let empty = sessions == 0 && total == 0;
+    if empty {
+        // Nothing played yet: what will show, and the week's empty marks.
         p.text(pos2(left, r.top() + 44.0), Align2::LEFT_TOP, "No play yet", display(34.0), TEXT);
         let g = p.layout(playstats::total_caption(0, 0, offset), body(FOOTNOTE), SOFT, r.width() - 2.0 * pad);
         p.galley(pos2(left, r.top() + 92.0), g, SOFT);
-        let g = p.layout("Your last seven days show here once you have played.".to_owned(), body(FOOTNOTE), SOFT, r.width() - 2.0 * pad);
-        p.galley(pos2(left, r.bottom() - pad - g.size().y), g, SOFT);
-        return;
-    }
-    let shown = (total as f64 * f64::from(count(age))).round() as u64;
-    big_time(p, pos2(left - 2.0, r.top() + 102.0), shown, 1.0);
-    p.text(pos2(left, r.top() + 112.0), Align2::LEFT_TOP, playstats::total_caption(sessions, tally.first_played, offset), body(FOOTNOTE), SOFT);
-    if let Some(words) = today_words {
-        classic::paint_icon(p, Icon::Clock, pos2(left + 6.0, r.top() + 140.0), 12.0, SOFT);
-        p.text(pos2(left + 18.0, r.top() + 140.0), Align2::LEFT_CENTER, words, body(CAPTION), SOFT);
+    } else {
+        let shown = (total as f64 * f64::from(count(age))).round() as u64;
+        big_time(p, pos2(left - 2.0, r.top() + 102.0), shown, 1.0);
+        p.text(pos2(left, r.top() + 112.0), Align2::LEFT_TOP, playstats::total_caption(sessions, tally.first_played, offset), body(FOOTNOTE), SOFT);
+        if let Some(words) = today_words {
+            classic::paint_icon(p, Icon::Clock, pos2(left + 6.0, r.top() + 140.0), 12.0, SOFT);
+            p.text(pos2(left + 18.0, r.top() + 140.0), Align2::LEFT_CENTER, words, body(CAPTION), SOFT);
+        }
     }
 
     // The last seven days.
-    let strip = tally.strip(today, offset);
+    let strip = if empty { [None; playstats::STRIP_DAYS] } else { tally.strip(today, offset) };
     let area = Rect::from_min_max(pos2(left, r.bottom() - pad - 84.0), pos2(r.right() - pad, r.bottom() - pad));
     p.line_segment([pos2(area.left(), area.top() - 12.0), pos2(area.right(), area.top() - 12.0)], Stroke::new(1.0, white(9)));
     let week_w = 120.0;
@@ -597,8 +618,13 @@ fn time_panel(p: &egui::Painter, r: Rect, (total, sessions, tally, now, offset):
             }
         }
     }
-    let week = tally.week(today);
     let wx = area.right();
+    if empty {
+        let g = p.layout("Each day you play fills its bar here.".to_owned(), body(CAPTION), SOFT, week_w - 8.0);
+        p.galley(pos2(wx - g.size().x, area.top() + 4.0), g, SOFT);
+        return;
+    }
+    let week = tally.week(today);
     p.text(pos2(wx, area.top() + 4.0), Align2::RIGHT_TOP, "Last 7 days", strong(CAPTION), SOFT);
     let shown = (week as f64 * f64::from(count(age - 0.2))).round() as u64;
     p.text(pos2(wx, area.top() + 22.0), Align2::RIGHT_TOP, playstats::hm(shown), display(24.0), TEXT);
