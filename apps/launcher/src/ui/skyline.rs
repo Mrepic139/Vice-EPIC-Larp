@@ -76,17 +76,18 @@ fn hue_colour(hue: Hue) -> Color32 {
 
 /// How the scene is coloured for one sky: the gradients, the towers, the
 /// sun, how many windows are lit and how bright the lights are. Night is
-/// the hero's first look, as it was; the others are set against it.
+/// the hero's first look, as it was; the others are set against it. Glass's
+/// backdrop (`glass::backdrop`) takes its colours from here too.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
-    sky: [(f32, [u8; 3]); 6],
+    pub(super) sky: [(f32, [u8; 3]); 6],
     sea: [(f32, [u8; 3]); 4],
     tower: [([u8; 3], [u8; 3]); LAYERS],
     ground: [u8; 3],
     palm: [u8; 3],
     edge: [u8; 3],
     /// Stars' brightness (0: none drawn).
-    stars: f32,
+    pub(super) stars: f32,
     /// The sun: moved up by this share of the height, its size, its colour
     /// at the top and at the water line, how solid (0: behind cloud), and
     /// how thick the thin haze across it is.
@@ -98,14 +99,14 @@ pub struct Palette {
     sun_alpha: f32,
     /// The two glows round the sun, and the two along the water line:
     /// colour and strength.
-    sun_glow: [([u8; 3], f32); 2],
-    horizon: [([u8; 3], f32); 2],
+    pub(super) sun_glow: [([u8; 3], f32); 2],
+    pub(super) horizon: [([u8; 3], f32); 2],
     /// The long thin clouds high up.
     clouds: ([u8; 3], f32),
     /// The city's own glow over downtown.
     city_glow: f32,
     /// The share of windows lit, and how bright they read.
-    windows: f32,
+    pub(super) windows: f32,
     window_level: f32,
     /// The towers' sides: the one away from the sun in shade, the edge
     /// toward it lit.
@@ -124,7 +125,7 @@ pub struct Palette {
     /// The ripple bands drifting on the bay.
     ripple: ([u8; 3], f32),
     /// The rain's streaks and rings, and how strong.
-    rain: ([u8; 3], f32),
+    pub(super) rain: ([u8; 3], f32),
     /// How dark the shade under the hero's words gets at its foot.
     pub caption_shade: f32,
 }

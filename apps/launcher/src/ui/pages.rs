@@ -2014,6 +2014,17 @@ impl App {
                     toggle(ui, &mut self.settings.reduce_motion);
                 },
             );
+            if super::glass::on() {
+                divider(ui);
+                setting(
+                    ui,
+                    "Moving background",
+                    "Glass's backdrop drifts and follows the pointer while this window is in front. Still while you play.",
+                    |ui| {
+                        toggle(ui, &mut self.settings.moving_background);
+                    },
+                );
+            }
             divider(ui);
             self.look_row(ui);
             divider(ui);

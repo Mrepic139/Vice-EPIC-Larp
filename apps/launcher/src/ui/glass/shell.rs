@@ -10,6 +10,7 @@ use eframe::egui::{
 };
 
 use super::super::{App, Bar, PAGES, Page, anim, markpaint, tabdots, widgets as classic};
+use super::backdrop;
 use super::depth::{self, Tilt};
 use super::tokens::*;
 use super::touch;
@@ -69,6 +70,10 @@ fn title(page: Page) -> &'static str {
 impl App {
     /// The whole window in Glass, once a frame.
     pub(in crate::ui) fn glass_frame(&mut self, ui: &mut Ui) {
+        // The backdrop under the whole window, the sidebar's place too,
+        // painted once the page is drawn (it shades round the hero and
+        // under the page's text); the bar lets some of it through.
+        let back = backdrop::Slots::reserve(ui.painter());
         egui::Panel::left("g-sidebar")
             .exact_size(SIDEBAR_W)
             .resizable(false)
@@ -78,11 +83,15 @@ impl App {
         egui::Panel::bottom("g-play-bar")
             .exact_size(PLAY_BAR_H)
             .resizable(false)
-            .frame(egui::Frame::new().fill(BAY_NIGHT).inner_margin(Margin::symmetric(GUTTER as i8, 0)))
+            .frame(
+                egui::Frame::new()
+                    .fill(backdrop::glass(BAY_NIGHT, backdrop::BAR_SHOWS))
+                    .inner_margin(Margin::symmetric(GUTTER as i8, 0)),
+            )
             .show(ui, |ui| self.glass_play_bar(ui));
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BAY_NIGHT).inner_margin(Margin::ZERO))
+            .frame(egui::Frame::new().inner_margin(Margin::ZERO))
             .show(ui, |ui| {
                 let panel = ui.max_rect();
                 let held = self.welcome.holds_page();
@@ -129,6 +138,26 @@ impl App {
                     });
                 self.top_bar_glass(ui, panel, out.state.clamped_offset().y, title(page));
             });
+        self.paint_backdrop(ui, &back);
+    }
+
+    /// The backdrop into its places: under the sky the skyline shows, round
+    /// the hero if it was drawn, still unless it may move.
+    fn paint_backdrop(&mut self, ui: &Ui, back: &backdrop::Slots) {
+        let ctx = ui.ctx();
+        self.welcome.skyline.read_clock(ctx);
+        let inputs = backdrop::Inputs {
+            sidebar: SIDEBAR_W,
+            bar: PLAY_BAR_H,
+            page: PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0),
+            sky: self.welcome.skyline.sky(),
+            hero: self.welcome.skyline.hero_rect(ctx),
+            game_running: self.game.phase().busy(),
+            reduce_motion: self.settings.reduce_motion,
+            moving: self.settings.moving_background,
+            shown: anim::page_fade(ctx),
+        };
+        backdrop::paint(ctx, ui.painter(), back, inputs);
     }
 
     /// The sidebar: the mark and name, the pages, and at the foot the card

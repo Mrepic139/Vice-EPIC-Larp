@@ -11,7 +11,14 @@ Timing tokens (`glass/tokens.rs`): HOVER 150 ms, PRESS 120 ms, STATE
 280 ms, SHEET 420 ms, all on `motion::spring` unless said. With Reduce
 motion every duration is 0 and nothing moves or scales (tilt, nudges,
 press scale and the page turn are off); state changes still show at once
-by colour and shadow. At rest nothing animates: 0 frames are drawn.
+by colour and shadow. At rest nothing animates: 0 frames are drawn. The
+one exception is the backdrop (rows 110 to 121, `glass/backdrop.rs`),
+which moves only while all of these hold: the window is in front and not
+minimized, the game is not running, Reduce motion is off and Moving
+background (Tools, `moving_background=on`) is on. Then it draws 30 frames
+a second, 10 once the pointer and the keys have rested 20 s. With any of
+them off it is one still picture and 0 frames are drawn; while the game
+runs its lights are out and only its sky is drawn.
 
 | # | Animation | Trigger | Duration |
 |---|-----------|---------|----------|
@@ -124,14 +131,27 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 107 | Button: the "Copied" tick draws itself in (and back out) | click on a copy button | 160 ms |
 | 108 | Choice flash: a bright bloom of the control's colour spreads out under it as its face flashes, settling to its steady glow (a switch turned on, a segment picked, a value chosen) | a choice | 450 ms |
 | 109 | Switch: the thumb squashes against the end it lands on (narrower and taller) and springs back round | toggle | 480 ms |
+| 110 | Backdrop: five blooms of light drift, swell and change shape | the backdrop moving | paths of 15 to 37 s, breaths of 6 to 10 s, shapes of 9 to 15 s |
+| 111 | Backdrop: two aurora curtains wave high up | the backdrop moving | continuous |
+| 112 | Backdrop: stars twinkle | the backdrop moving (night, sunrise, dusk; not in rain) | continuous |
+| 113 | Backdrop: the far city's lights twinkle | the backdrop moving | continuous |
+| 114 | Backdrop: rays from the horizon's glow sweep and breathe | the backdrop moving | sweep 26 s, breath 7 s |
+| 115 | Backdrop: haze at three depths drifts, each at its own speed | the backdrop moving | continuous |
+| 116 | Backdrop: the grid floor runs toward the viewer | the backdrop moving | a row every 1.6 s |
+| 117 | Backdrop: the sky and the sun shimmer in the floor | the backdrop moving | continuous |
+| 118 | Backdrop: soft bokeh discs rise and breathe | the backdrop moving | continuous |
+| 119 | Backdrop: rain streaks fall | the backdrop moving, a rainy day | continuous |
+| 120 | Backdrop: each layer shifts up to 20 px against the pointer, the nearer ones more, each on its own spring | pointer moves, the backdrop moving | critically damped spring |
+| 121 | Backdrop: the blooms move a little and their hue turns | page change | 600 ms; at once while the backdrop is still |
 
-**Count: 109** distinct animations drawn by Glass.
+**Count: 121** distinct animations drawn by Glass.
 
 Rows 91 to 109 are the light and motion over the controls (`glass/fx.rs`).
 With Reduce motion there is no ripple, sparks, flash, sheen, squash, lift
 or spring back and every change lands at once; the light (the top light,
 the rim, the spotlight under the pointer, the glow round what is on)
-stays, still.
+stays, still. Rows 110 to 121 are the moving backdrop behind the window
+(`glass/backdrop.rs`).
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab
