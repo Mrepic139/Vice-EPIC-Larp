@@ -38,7 +38,7 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, Mesh, Painter, Pos2, Rect, Shape, Vec2, layers::ShapeIdx, pos2, vec2};
 
 use super::super::{qol, skyline};
-use super::tokens::{self, BAY_NIGHT};
+use super::tokens;
 use crate::motion;
 use crate::skyline_scene::{self as scene, Phase, Rng, Sky};
 
@@ -1497,11 +1497,6 @@ impl Backdrop {
             built = true;
         }
         built
-    }
-
-    /// The meshes, back to front.
-    pub fn meshes(&self) -> &[Arc<Mesh>; LAYERS] {
-        &self.meshes
     }
 
     /// Layer `i` as it is drawn this frame: none when it is empty, or

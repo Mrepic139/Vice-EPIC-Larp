@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::glass::tokens::{TEXT, TEXT_2, TEXT_3, TIDE};
+use crate::ui::glass::tokens::{BAY_NIGHT, TEXT, TEXT_2, TEXT_3, TIDE};
 
 const SKIES: [Sky; 8] = [
     Sky { phase: Phase::Night, rain: false },
@@ -233,7 +233,7 @@ fn every_colour_is_glass_s_own_and_passes_the_recolouring_unchanged() {
         let i = Inputs { hero: Some(Rect::from_min_size(pos2(300.0, 100.0), vec2(900.0, 320.0))), ..inputs(sky) };
         b.tick(tick(n as f64 * 7.0, true, Some(pos2(100.0, 700.0))), &i);
         b.build(window(1280.0, 800.0), n as f64 * 7.0, &i, &[Cover::Text(Rect::from_min_size(pos2(300.0, 500.0), vec2(200.0, 18.0)))]);
-        for m in b.meshes() {
+        for m in &b.meshes {
             for v in &m.vertices {
                 assert_eq!(tokens::recolour(v.color), v.color, "{sky:?} {:?}", v.color);
             }
@@ -367,7 +367,7 @@ fn the_buffers_stay_bounded_and_are_kept_from_frame_to_frame() {
                     let n = f * 7 % (COVERS + 40);
                     let covered: Vec<Cover> = (0..n.min(COVERS)).map(|k| Cover::Text(Rect::from_min_size(pos2(k as f32, 9.0), vec2(40.0, 14.0)))).collect();
                     b.build(window(w, h), now, &Inputs { page: f % 8, ..i }, &covered);
-                    for (k, m) in b.meshes().iter().enumerate() {
+                    for (k, m) in b.meshes.iter().enumerate() {
                         assert!(m.is_valid(), "{k}");
                         assert!(m.vertices.len() <= caps[k], "{k}: {} > {}", m.vertices.len(), caps[k]);
                         seen[k] = seen[k].max(m.vertices.len());
@@ -376,7 +376,7 @@ fn the_buffers_stay_bounded_and_are_kept_from_frame_to_frame() {
                         }
                     }
                 }
-                kept = std::array::from_fn(|k| b.meshes()[k].vertices.capacity());
+                kept = std::array::from_fn(|k| b.meshes[k].vertices.capacity());
             }
             assert!(seen[1] > 0 && seen[3] > 0 && seen[5] > 0 && seen[6] > 0);
             assert!(seen[4] > DISCS * 20);
@@ -421,16 +421,16 @@ fn it_builds_only_what_changed() {
     assert!(!b.build(w, 20.0, &i, &[]), "back as it was");
     assert_eq!(std::array::from_fn(|k| b.shown(k).is_some()), lit);
     // The hero scrolled: only its shade.
-    let field_ptr = Arc::as_ptr(&b.meshes()[1]);
+    let field_ptr = Arc::as_ptr(&b.meshes[1]);
     let hero = Inputs { hero: Some(Rect::from_min_size(pos2(300.0, 90.0), vec2(900.0, 320.0))), ..i };
     assert!(b.build(w, 10.0, &hero, &[]));
-    assert_eq!(Arc::as_ptr(&b.meshes()[1]), field_ptr);
-    assert!(!b.meshes()[5].is_empty());
+    assert_eq!(Arc::as_ptr(&b.meshes[1]), field_ptr);
+    assert!(!b.meshes[5].is_empty());
     // The page's text moved (a scroll): only the cover under it.
     let text = [Cover::Text(Rect::from_min_size(pos2(300.0, 200.0), vec2(120.0, 18.0)))];
     assert!(b.build(w, 10.0, &hero, &text));
-    assert_eq!(Arc::as_ptr(&b.meshes()[1]), field_ptr);
-    assert!(!b.meshes()[6].is_empty());
+    assert_eq!(Arc::as_ptr(&b.meshes[1]), field_ptr);
+    assert!(!b.meshes[6].is_empty());
     assert!(!b.build(w, 10.0, &hero, &text));
     // Moving: built each frame.
     b.tick(tick(10.0, true, None), &hero);
