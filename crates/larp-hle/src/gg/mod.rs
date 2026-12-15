@@ -1077,7 +1077,7 @@ fn open_from_other() {
 /// what is under the pointer, a left click takes it, the wheel moves the
 /// highlight. Nothing for a closed menu.
 #[cfg(windows)]
-pub fn window_message(hwnd: windows_sys::Win32::Foundation::HWND, message: u32, wparam: usize, lparam: isize) {
+pub(crate) fn window_message(hwnd: windows_sys::Win32::Foundation::HWND, message: u32, wparam: usize, lparam: isize) {
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
     let menu = if is_open() {
         0
