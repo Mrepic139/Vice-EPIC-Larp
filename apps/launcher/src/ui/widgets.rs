@@ -15,6 +15,7 @@ use eframe::egui::{
 };
 
 use super::anim;
+use super::glass;
 use super::theme::{self, *};
 use crate::config::{self, Choice};
 use crate::motion;
@@ -348,6 +349,9 @@ pub fn paint_icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, colour: Col
 /// `text` in spaced capitals: labels over figures, section names, the
 /// page names, the Play button.
 pub fn caps_job(text: &str, font: FontId, colour: Color32) -> LayoutJob {
+    if glass::on() {
+        return glass::widgets::label_job(text, font, colour);
+    }
     let spacing = (font.size * 0.11).max(0.8);
     let mut job = LayoutJob::default();
     job.append(
@@ -378,7 +382,7 @@ pub fn paint_caps(
     colour: Color32,
 ) -> Rect {
     let font = display_strong(size);
-    let spacing = (size * 0.11).max(0.8);
+    let spacing = if glass::on() { 0.0 } else { (size * 0.11).max(0.8) };
     let galley = p.layout_job(caps_job(text, font, colour));
     // The spacing after the last letter is not part of the word.
     let rect = align.anchor_size(pos, galley.size() - vec2(spacing, 0.0));
@@ -523,6 +527,9 @@ pub fn readout(
 /// The accent ring around a control with the keyboard's focus, drawn in as
 /// it gains it.
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
+    if glass::on() {
+        return glass::widgets::focus_ring(ui, response, rect, radius.max(glass::tokens::R_CONTROL));
+    }
     let t = anim::toward(
         ui.ctx(),
         response.id.with("focus-ring"),
@@ -563,6 +570,9 @@ fn touch(ui: &Ui, response: &Response, live: bool) -> (f32, f32) {
 /// An on/off switch: a square knob that slides (with a little overshoot)
 /// along a track that takes the accent when on.
 pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
+    if glass::on() {
+        return glass::widgets::toggle(ui, on);
+    }
     let (rect, mut response) = ui.allocate_exact_size(vec2(44.0, 22.0), Sense::click());
     if response.clicked() {
         *on = !*on;
@@ -608,6 +618,9 @@ pub fn segmented(
     value: &mut String,
     options: &[(&str, &str, Option<Icon>)],
 ) -> Response {
+    if glass::on() {
+        return glass::widgets::segmented(ui, id, value, options);
+    }
     let font = semibold(13.0);
     let pad = 16.0;
     let widths: Vec<f32> = options
@@ -687,6 +700,9 @@ pub fn segmented(
 /// A thin chevron for drop-downs, turning over as the list opens.
 pub fn chevron_icon(id: Id) -> impl FnOnce(&Ui, Rect, &egui::style::WidgetVisuals, bool) + 'static {
     move |ui, rect, visuals, open| {
+        if glass::on() {
+            return glass::widgets::chevron_icon(id)(ui, rect, visuals, open);
+        }
         let t = anim::toward(ui.ctx(), id.with("chevron"), open, motion::QUICK);
         let c = rect.center();
         let w = rect.width().min(9.0);
@@ -723,6 +739,9 @@ pub fn unfold(ui: &Ui, open: Id, index: usize) -> f32 {
 /// closed until clicked, and kept open or closed for this session only
 /// (egui's memory, not launcher.ini). Whether it is open.
 pub fn disclosure(ui: &mut Ui, id: Id, text: &str) -> bool {
+    if glass::on() {
+        return glass::widgets::disclosure(ui, id, text);
+    }
     let mut open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let galley = ui.painter().layout_no_wrap(text.to_owned(), semibold(13.0), SOFT);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 24.0), Sense::click());
@@ -765,6 +784,9 @@ pub fn combo(
     choices: &[Choice],
     width: f32,
 ) -> Response {
+    if glass::on() {
+        return glass::widgets::combo(ui, id, value, choices, width);
+    }
     let before = value.clone();
     let open = Id::unique(("combo-open", id));
     let inner = egui::ComboBox::from_id_salt(id)
@@ -800,6 +822,9 @@ const WASH_PAD: egui::Vec2 = vec2(12.0, 6.0);
 /// look for every row that uses it; nothing moves, so what is in the row
 /// stays where the eye left it.
 pub fn hover_row<R>(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if glass::on() {
+        return glass::widgets::hover_row(ui, salt, add);
+    }
     let wash = ui.painter().add(Shape::Noop);
     let inner = ui.scope(add);
     let rect = inner.response.rect.expand2(WASH_PAD);
@@ -818,6 +843,9 @@ const ROW_WASH: Color32 = Color32::from_rgba_premultiplied(0x17, 0x16, 0x15, 0xB
 /// right, centred on the text. Comes in with its page, and lifts out of it
 /// under the pointer (`hover_row`).
 pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut Ui)) {
+    if glass::on() {
+        return glass::widgets::setting(ui, title, about, control);
+    }
     // Its sign for this PC, if it is an option with guidance (`guideui`).
     let guidance = super::guideui::find(ui.ctx(), title);
     let solid = guidance.as_ref().map_or(1.0, |g| super::guideui::dim(ui.ctx(), g));
@@ -863,6 +891,9 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
 
 /// A hairline between settings, drawn in from the left with its page.
 pub fn divider(ui: &mut Ui) {
+    if glass::on() {
+        return glass::widgets::divider(ui);
+    }
     ui.add_space(9.0);
     let t = anim::enter(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
@@ -899,6 +930,9 @@ pub fn card_with(
     trailing: impl FnOnce(&mut Ui),
     add: impl FnOnce(&mut Ui),
 ) {
+    if glass::on() {
+        return glass::widgets::card_with(ui, title, trailing, add);
+    }
     anim::entering(ui, |ui, t| {
         let full = ui.available_width();
         let top = ui.cursor().top();
@@ -949,6 +983,10 @@ pub fn card_with(
 
 /// A status lamp: a small square in `colour`.
 pub fn lamp(p: &egui::Painter, c: Pos2, colour: Color32) {
+    if glass::on() {
+        p.circle_filled(c, 3.5, colour);
+        return;
+    }
     p.rect_filled(Rect::from_center_size(c, vec2(6.0, 6.0)), 1.0, colour);
 }
 
@@ -960,6 +998,9 @@ fn is_status(colour: Color32) -> bool {
 /// `colour` when it is a status (green, red, the accent), plain otherwise.
 pub fn chip(ui: &mut Ui, text: &str, colour: Color32) -> Response {
     let status = is_status(colour);
+    if glass::on() {
+        return glass::widgets::chip(ui, text, colour, status);
+    }
     let ink = if status { TEXT } else { WEAK };
     let galley = ui
         .painter()
@@ -995,6 +1036,9 @@ pub fn glass_chip(ui: &mut Ui, icon: Option<Icon>, text: &str) {
 
 /// A key on a keyboard, for shortcuts.
 pub fn keycap(ui: &mut Ui, key: &str) {
+    if glass::on() {
+        return glass::widgets::keycap(ui, key);
+    }
     let galley = ui
         .painter()
         .layout_job(caps_job(key, display_strong(11.0), TEXT));
@@ -1024,6 +1068,9 @@ pub fn keycap(ui: &mut Ui, key: &str) {
 /// (The icon and colour are no longer drawn.)
 pub fn stat(ui: &mut Ui, width: f32, icon: Icon, colour: Color32, value: &str, caption: &str) {
     let _ = (icon, colour);
+    if glass::on() {
+        return glass::widgets::stat(ui, width, value, caption);
+    }
     let (rect, response) = ui.allocate_exact_size(vec2(width, 60.0), Sense::hover());
     let shown = anim::figure(ui.ctx(), response.id.with("figure"), value);
     if !ui.is_rect_visible(rect) {
@@ -1119,6 +1166,9 @@ fn status_line(ui: &mut Ui, icon: Icon, colour: Color32, text: &str) {
 /// drawn.)
 pub fn callout(ui: &mut Ui, icon: Icon, colour: Color32, text: &str) {
     let _ = icon;
+    if glass::on() {
+        return glass::widgets::callout(ui, colour, text);
+    }
     let id = ui.scope_id().with(("callout", text));
     let t = anim::reveal(ui.ctx(), id, motion::MOVE);
     ui.scope(|ui| {
@@ -1185,7 +1235,7 @@ const COPIED_SECS: f64 = 1.4;
 
 /// How far a copy button has turned to "Copied", 0 to 1: in quickly after
 /// the click, held, then back.
-fn copied(ui: &Ui, response: &Response) -> f32 {
+pub(super) fn copied(ui: &Ui, response: &Response) -> f32 {
     let ctx = ui.ctx();
     let id = response.id.with("copied");
     let now = anim::now(ctx);
@@ -1226,6 +1276,9 @@ fn button_with(
     copies: bool,
     min_w: f32,
 ) -> Response {
+    if glass::on() {
+        return glass::widgets::button(ui, icon, text, primary, enabled, copies, min_w);
+    }
     let font = semibold(13.0);
     let galley = ui
         .painter()
@@ -1547,6 +1600,9 @@ pub fn notice_with(
     title: &str,
     add: impl FnOnce(&mut Ui),
 ) {
+    if glass::on() {
+        return glass::widgets::notice_with(ui, id, tone, tag, title, add);
+    }
     let ctx = ui.ctx().clone();
     let id = Id::unique(("notice", id));
     let now = anim::now(&ctx);
@@ -1703,6 +1759,9 @@ pub fn run_clock(secs: u64) -> String {
 }
 
 fn launch_button_timed(ui: &mut Ui, state: Launch, elapsed: Option<u64>) -> Response {
+    if glass::on() {
+        return glass::widgets::launch_button(ui, state, elapsed);
+    }
     let sense = if state.live() {
         Sense::click()
     } else {

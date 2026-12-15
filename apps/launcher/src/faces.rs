@@ -92,9 +92,79 @@ pub fn launcher_faces() -> Vec<Face> {
     ]
 }
 
+/// Glass's text, regular and semibold, and its large titles
+/// (`ui::glass::install_fonts`).
+pub const GLASS_TEXT: &str = "glass-text";
+pub const GLASS_TEXT_SEMIBOLD: &str = "glass-text-semibold";
+pub const GLASS_DISPLAY: &str = "glass-display";
+
+/// A face cut from a variable font at a point on its axes (`wght`, `opsz`;
+/// a static file ignores them).
+pub struct VarFace {
+    pub name: &'static str,
+    pub files: Vec<(PathBuf, Vec<([u8; 4], f32)>)>,
+}
+
+/// The faces the Glass look adds: Segoe UI Variable (one variable file,
+/// `SegUIVar.ttf`) at its Text optical size for text and its Display size
+/// for large titles; then Segoe UI; then, in the preview, Inter and Inter
+/// Display.
+pub fn glass_faces() -> Vec<VarFace> {
+    let windows = windows_fonts();
+    let var = |wght: f32, opsz: f32| {
+        (
+            windows.join("SegUIVar.ttf"),
+            vec![(*b"wght", wght), (*b"opsz", opsz)],
+        )
+    };
+    let win = |name: &str| (windows.join(name), Vec::new());
+    let inter = |name: &str| {
+        (
+            PathBuf::from("/usr/share/fonts/opentype/inter").join(name),
+            Vec::new(),
+        )
+    };
+    vec![
+        VarFace {
+            name: GLASS_TEXT,
+            files: vec![var(400.0, 10.5), win("segoeui.ttf"), inter("Inter-Regular.otf")],
+        },
+        VarFace {
+            name: GLASS_TEXT_SEMIBOLD,
+            files: vec![var(600.0, 10.5), win("seguisb.ttf"), inter("Inter-SemiBold.otf")],
+        },
+        VarFace {
+            name: GLASS_DISPLAY,
+            files: vec![
+                var(600.0, 36.0),
+                win("seguisb.ttf"),
+                inter("InterDisplay-SemiBold.otf"),
+            ],
+        },
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_reads_segoe_ui_variable_first_then_segoe_ui() {
+        let faces = glass_faces();
+        assert_eq!(faces.len(), 3);
+        for face in &faces {
+            let (first, coords) = &face.files[0];
+            assert!(first.starts_with(windows_fonts()), "{}", face.name);
+            assert!(first.ends_with("SegUIVar.ttf"));
+            assert!(coords.iter().any(|(tag, _)| tag == b"opsz"));
+            let (second, none) = &face.files[1];
+            assert!(second.starts_with(windows_fonts()) && none.is_empty());
+        }
+        // Display's optical size for titles, Text's for the rest.
+        let opsz = |f: &VarFace| f.files[0].1.iter().find(|(t, _)| t == b"opsz").map(|(_, v)| *v);
+        assert_eq!(opsz(&faces[0]), Some(10.5));
+        assert_eq!(opsz(&faces[2]), Some(36.0));
+    }
 
     #[test]
     fn every_face_has_a_windows_file_first() {

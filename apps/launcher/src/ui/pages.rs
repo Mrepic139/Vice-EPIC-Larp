@@ -2103,6 +2103,12 @@ impl App {
 
 /// A page's title, large and light, and what the page is for.
 pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
+    if super::glass::on() {
+        // Glass: the large title is the window's (`glass::shell`).
+        ui.add(egui::Label::new(RichText::new(sub).size(15.0).color(SOFT)).wrap());
+        ui.add_space(20.0);
+        return;
+    }
     anim::entering(ui, |ui, _| {
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.add(egui::Label::new(
