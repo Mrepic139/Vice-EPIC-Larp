@@ -728,7 +728,16 @@ fn font_list(ui: &mut egui::Ui, choice: usize, can: bool, samples: &[TextureHand
             let text_w = (width * 0.34).clamp(170.0, 260.0);
             let image_w = (width - text_w - 52.0).max(0.0);
             let scale = sample.map_or(0.0, |t| (image_w / t.resolution_vec2().x).min(0.9));
-            let height = sample.map_or(58.0, |t| (t.resolution_vec2().y * scale + 18.0).max(64.0));
+            let mut height = sample.map_or(58.0, |t| (t.resolution_vec2().y * scale + 18.0).max(64.0));
+            // Glass: with no sample beside it (the pack not in yet), the
+            // line about the font takes the row's width, and the row is as
+            // tall as that line needs, so none of it runs past the row.
+            let wide = sample.is_none() && super::glass::on();
+            let about_w = if wide { width - 56.0 } else { text_w - 40.0 };
+            let about = ui.painter().layout((*about).to_owned(), egui::FontId::proportional(12.0), WEAK, about_w);
+            if wide {
+                height = height.max(33.0 + about.rect.height() + 12.0);
+            }
             let sense = if can { Sense::click() } else { Sense::hover() };
             let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
             if !ui.is_rect_visible(rect) {
@@ -758,7 +767,6 @@ fn font_list(ui: &mut egui::Ui, choice: usize, can: bool, samples: &[TextureHand
             let ink = if can { TEXT } else { WEAK };
             let title = p.layout_no_wrap((*name).to_owned(), semibold(14.0), ink);
             p.galley(pos2(rect.left() + 36.0, rect.top() + 13.0), title, ink);
-            let about = p.layout((*about).to_owned(), egui::FontId::proportional(12.0), WEAK, text_w - 40.0);
             p.galley(pos2(rect.left() + 36.0, rect.top() + 33.0), about, WEAK);
             if let Some(texture) = sample {
                 let size = texture.resolution_vec2() * scale;
