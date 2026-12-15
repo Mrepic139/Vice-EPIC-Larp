@@ -109,6 +109,9 @@ impl App {
         if !minimized && let Some(m) = maximized {
             self.qol.maximized = Some(m);
         }
+        // The game's lines wake the window only while it is in front.
+        let focused = ctx.input(|i| i.focused);
+        self.game.set_watching(in_front(minimized, focused));
         // Glass's accent, as picked (read by its widgets as they paint).
         glass::tokens::set_accent(self.settings.prefs.accent_index());
         glass::tokens::set_compact(self.settings.prefs.compact);
@@ -186,6 +189,28 @@ impl App {
     }
 }
 
+/// Whether the window is in front to be looked at: not minimized, and
+/// focused (behind the game while it runs, it is not).
+pub fn in_front(minimized: bool, focused: bool) -> bool {
+    !minimized && focused
+}
+
+/// The wait to the next tick of the play time while the game runs: a
+/// second while the window is in front; none at all otherwise, so the
+/// launcher sleeps behind the game (minimized, or on another screen) and
+/// the next look at it catches the time up.
+pub fn clock_tick(minimized: bool, focused: bool) -> Option<std::time::Duration> {
+    in_front(minimized, focused).then_some(std::time::Duration::from_secs(1))
+}
+
+/// [`clock_tick`] for this window, asked for.
+pub fn play_clock(ctx: &egui::Context) {
+    let (minimized, focused) = ctx.input(|i| (i.viewport().minimized.unwrap_or(false), i.focused));
+    if let Some(after) = clock_tick(minimized, focused) {
+        ctx.request_repaint_after(after);
+    }
+}
+
 /// The smallest window every page is laid out for, in the screen's points
 /// (the window's own minimum, `main.rs`).
 const ROOM: egui::Vec2 = egui::vec2(960.0, 640.0);
@@ -212,6 +237,19 @@ pub fn screen_points(r: [f32; 4], zoom: f32) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn while_the_game_runs_the_launcher_ticks_only_in_front() {
+        use std::time::Duration;
+        // (minimized, focused): in front, a tick a second for the clock.
+        assert_eq!(clock_tick(false, true), Some(Duration::from_secs(1)));
+        // Minimized ("Minimize while playing"), or behind the game: no
+        // timer at all.
+        assert_eq!(clock_tick(true, false), None);
+        assert_eq!(clock_tick(true, true), None);
+        assert_eq!(clock_tick(false, false), None);
+        assert!(in_front(false, true) && !in_front(true, true) && !in_front(false, false));
+    }
 
     #[test]
     fn a_larger_text_size_stops_where_the_window_has_no_more_room() {

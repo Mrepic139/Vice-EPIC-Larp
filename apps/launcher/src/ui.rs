@@ -1221,7 +1221,7 @@ impl App {
         }
         if running {
             // The play time on the status line.
-            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            qol::play_clock(ctx);
         }
         self.last_phase = phase;
     }
@@ -1779,7 +1779,7 @@ impl App {
         };
         if matches!(phase, Phase::Running { .. }) {
             // The play time on the status line.
-            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            qol::play_clock(ctx);
         }
         let hunt_words = self
             .hunt_round_words()
