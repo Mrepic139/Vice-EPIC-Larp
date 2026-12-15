@@ -200,8 +200,7 @@ impl App {
             ui,
             "Runs",
             &format!(
-                "The last {} runs, kept when the game closes: the latest beside another, the switches that \
-                 changed between them, and where the frame time goes.",
+                "Your last {} runs, kept when the game closes: compare two, what changed, where frame time goes.",
                 runs::KEPT
             ),
         );
@@ -501,9 +500,8 @@ impl App {
                     ui.add(
                         Label::new(
                             RichText::new(
-                                "Turn on \"Where frame time goes (one run)\" and play: when the game closes, the \
-                                 card's time by kind of work shows here as bars, the heaviest first, with a word \
-                                 on what each is. It costs a few fps for that run and turns itself off after.",
+                                "Time one run: when the game closes, the card's time by kind of work shows here, \
+                                 heaviest first. Costs a few fps for that run, then turns itself off.",
                             )
                             .size(13.0)
                             .color(SOFT),

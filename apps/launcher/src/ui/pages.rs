@@ -1108,7 +1108,7 @@ impl App {
         header(
             ui,
             "Graphics",
-            "The frame-rate cap, upscaler, render size and frame generation start with what you pick here, and F10 can change them while you play: what you change there shows here afterwards. Rows marked \"needs a restart\" apply at the next start.",
+            "What the game starts with; F10 changes it while you play, and that shows here after. \"Needs a restart\" rows apply at the next start.",
         );
 
         super::guideui::filter(ui);

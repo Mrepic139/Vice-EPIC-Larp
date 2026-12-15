@@ -719,6 +719,39 @@ pub fn unfold(ui: &Ui, open: Id, index: usize) -> f32 {
     motion::ease_out(t)
 }
 
+/// A line of words with a chevron that opens and closes what is under it:
+/// closed until clicked, and kept open or closed for this session only
+/// (egui's memory, not launcher.ini). Whether it is open.
+pub fn disclosure(ui: &mut Ui, id: Id, text: &str) -> bool {
+    let mut open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), semibold(13.0), SOFT);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 24.0), Sense::click());
+    if response.clicked() {
+        open = !open;
+        ui.ctx().data_mut(|d| d.insert_temp(id, open));
+    }
+    let turn = anim::toward(ui.ctx(), id.with("turn"), open, motion::QUICK);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let ink = if response.hovered() { TEXT } else { SOFT };
+        // Pointing right when closed, down when open.
+        let a = turn * std::f32::consts::FRAC_PI_2;
+        let (sin, cos) = a.sin_cos();
+        let c = pos2(rect.left() + 5.0, rect.center().y);
+        let points = [vec2(-2.0, -4.0), vec2(2.0, 0.0), vec2(-2.0, 4.0)]
+            .map(|v| c + vec2(v.x * cos - v.y * sin, v.x * sin + v.y * cos));
+        p.line(points.to_vec(), Stroke::new(1.4, ink));
+        p.galley_with_override_text_color(
+            pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            ink,
+        );
+    }
+    focus_ring(ui, &response, rect, 2.0);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    open
+}
+
 /// The drop-down `open` closed: the next opening unfolds again.
 pub fn folded(ui: &Ui, open: Id) {
     ui.ctx().data_mut(|d| d.remove::<f64>(open));
