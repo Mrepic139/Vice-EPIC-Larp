@@ -76,6 +76,8 @@
         "controls.bind.left_stick_drag.label": "Arrastre de puzle: stick izquierdo (mantener)",
         "controls.bind.look_behind.about": "Pulsa el stick derecho para mirar hacia atrás. El botón central del ratón también lo hace si no tiene otra asignación.",
         "controls.bind.look_behind.label": "Mirar atrás (RS)",
+        "controls.bind.map.about": "Abre el mapa (pulsa View). Mientras no haya nada asignado aquí, la M de Modern PC abre el menú de pausa.",
+        "controls.bind.map.label": "Mapa",
         "controls.bind.menu.about": "Abrir el menú de pausa.",
         "controls.bind.menu.label": "Pausa / Menú (Start)",
         "controls.bind.move_down.about": "Retrocede a pie. En un vehículo, frena o da marcha atrás solo con la conducción por teclado activada (sección Vehículo). De lo contrario, usa el botón derecho del ratón.",

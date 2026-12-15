@@ -75,6 +75,8 @@
         "controls.bind.left_stick_drag.label": "Bulmaca sürükleme: sol çubuk (basılı tut)",
         "controls.bind.look_behind.about": "Arkaya bakmak için sağ çubuğa basın. Atanmamış orta fare düğmesi de aynı işlevi görür.",
         "controls.bind.look_behind.label": "Arkaya bak (RS)",
+        "controls.bind.map.about": "Haritayı açar (View'a basar). Buraya bir şey atanmadıkça Modern PC'de M duraklatma menüsünü açar.",
+        "controls.bind.map.label": "Harita",
         "controls.bind.menu.about": "Duraklatma menüsünü açar.",
         "controls.bind.menu.label": "Duraklat / Menü (Start)",
         "controls.bind.move_down.about": "Yürürken geri gider. Klavyeyle sürüş açıksa araçta fren yapar veya geri gider (Araç bölümü), aksi hâlde sağ fare düğmesini kullanın.",

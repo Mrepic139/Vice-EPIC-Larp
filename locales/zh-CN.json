@@ -78,6 +78,8 @@
         "controls.bind.left_stick_drag.label": "解谜拖动：左摇杆（按住）",
         "controls.bind.look_behind.about": "按下右摇杆向后看。未另行绑定的鼠标中键也会触发。",
         "controls.bind.look_behind.label": "向后看 (RS)",
+        "controls.bind.map.about": "打开地图（按 View）。此处未绑定时，Modern PC 的 M 改为打开暂停菜单。",
+        "controls.bind.map.label": "地图",
         "controls.bind.menu.about": "打开暂停菜单。",
         "controls.bind.menu.label": "暂停 / 菜单 (Start)",
         "controls.bind.move_down.about": "步行后退。开启「键盘驾驶」后可在车内刹车或倒车，否则用鼠标右键。",

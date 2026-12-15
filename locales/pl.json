@@ -74,6 +74,8 @@
         "controls.bind.left_stick_drag.label": "Przeciąganie zagadki: lewy drążek (przytrzymaj)",
         "controls.bind.look_behind.about": "Wciśnij prawy drążek, by spojrzeć za siebie. Nieprzypisany środkowy przycisk myszy też to robi.",
         "controls.bind.look_behind.label": "Spójrz za siebie (RS)",
+        "controls.bind.map.about": "Otwiera mapę (naciska View). Dopóki nic tu nie przypisano, klawisz M w Modern PC otwiera menu pauzy.",
+        "controls.bind.map.label": "Mapa",
         "controls.bind.menu.about": "Otwiera menu pauzy.",
         "controls.bind.menu.label": "Pauza / Menu (Start)",
         "controls.bind.move_down.about": "Ruch do tyłu pieszo. W pojeździe hamuje lub cofa przy włączonym sterowaniu klawiaturą (sekcja Pojazd), w przeciwnym razie użyj PPM.",

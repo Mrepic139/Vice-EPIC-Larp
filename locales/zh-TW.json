@@ -77,6 +77,8 @@
         "controls.bind.left_stick_drag.label": "解謎拖曳：左搖桿（按住）",
         "controls.bind.look_behind.about": "按下右搖桿向後看。未另行綁定的滑鼠中鍵也會觸發。",
         "controls.bind.look_behind.label": "向後看 (RS)",
+        "controls.bind.map.about": "開啟地圖（按 View）。此處未綁定時，Modern PC 的 M 改為開啟暫停選單。",
+        "controls.bind.map.label": "地圖",
         "controls.bind.menu.about": "開啟暫停選單。",
         "controls.bind.menu.label": "暫停 / 選單 (Start)",
         "controls.bind.move_down.about": "步行後退。開啟「鍵盤駕駛」後可在車內煞車或倒車，否則用滑鼠右鍵。",

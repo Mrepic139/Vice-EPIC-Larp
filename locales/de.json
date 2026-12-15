@@ -78,6 +78,8 @@
         "controls.bind.left_stick_drag.label": "Rätselziehen: linker Stick (halten)",
         "controls.bind.look_behind.about": "Rechten Stick drücken, um nach hinten zu sehen. Ein unbelegter mittlerer Mausklick löst dieselbe Eingabe aus.",
         "controls.bind.look_behind.label": "Zurückschauen (RS)",
+        "controls.bind.map.about": "Öffnet die Karte (drückt View). Solange hier nichts belegt ist, öffnet M in Modern PC stattdessen das Pausenmenü.",
+        "controls.bind.map.label": "Karte",
         "controls.bind.menu.about": "Pausenmenü öffnen.",
         "controls.bind.menu.label": "Pause / Menü (Start)",
         "controls.bind.move_down.about": "Zu Fuß rückwärts gehen. Im Fahrzeug nur mit aktivierter Tastatursteuerung bremsen oder rückwärts fahren (Bereich Fahrzeug), sonst mit der rechten Maustaste.",

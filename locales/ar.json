@@ -91,6 +91,8 @@
         "controls.bind.left_stick_drag.label": "Puzzle drag: left stick (hold)",
         "controls.bind.look_behind.about": "Right stick click: look behind you. An unassigned middle click also sends this input.",
         "controls.bind.look_behind.label": "Look behind (RS)",
+        "controls.bind.map.about": "Opens the map (presses View). While nothing is bound here, Modern PC's M opens the pause menu instead.",
+        "controls.bind.map.label": "Map",
         "controls.bind.menu.about": "Open the pause menu.",
         "controls.bind.menu.label": "Pause / Menu (Start)",
         "controls.bind.move_down.about": "Move backward on foot. Brake/reverse in a vehicle only with Keyboard driving on (Vehicle section); otherwise RMB.",

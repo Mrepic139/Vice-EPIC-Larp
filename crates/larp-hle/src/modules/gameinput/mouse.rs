@@ -2560,11 +2560,15 @@ fn apply_own_layout(raw_text: &mut String, entries: &mut HashMap<String, String>
             *raw_text = upsert_ini_key(raw_text, name, &[], value);
         }
     }
+    // The pad layout is the kept layout's too (none named: the default), not the preset's.
+    entries.remove("pad_layout");
+    *raw_text = remove_ini_keys(raw_text, &["pad_layout"]);
     if let Some(layout) = kept.get("pad_layout").filter(|v| PadLayout::parse(v).is_some()) {
         entries.insert("pad_layout".to_owned(), layout.clone());
         *raw_text = upsert_ini_key(raw_text, "pad_layout", &[], layout);
     }
-    apply_profile_to(raw_text, entries, Profile::Custom);
+    entries.insert("profile".to_owned(), Profile::Custom.as_str().to_owned());
+    *raw_text = upsert_ini_key(raw_text, "profile", &[], Profile::Custom.as_str());
 }
 
 /// Switches to profile `p` and saves `controls.ini`. A Custom layout is kept
@@ -2577,13 +2581,15 @@ pub(crate) fn set_profile(p: Profile) -> Result<PathBuf, String> {
         None
     };
     mutate_and_save(|s| {
-        if p == Profile::Custom {
-            let layout = s.profile.pad_layout().unwrap_or(s.bindings.pad_layout);
-            preserve_pad_layout(&mut s.raw_text, &mut s.entries, layout);
-        }
         match &kept {
             Some(kept) => apply_own_layout(&mut s.raw_text, &mut s.entries, kept),
-            None => apply_profile_to(&mut s.raw_text, &mut s.entries, p),
+            None => {
+                if p == Profile::Custom {
+                    let layout = s.profile.pad_layout().unwrap_or(s.bindings.pad_layout);
+                    preserve_pad_layout(&mut s.raw_text, &mut s.entries, layout);
+                }
+                apply_profile_to(&mut s.raw_text, &mut s.entries, p);
+            }
         }
         s.profile = p;
     })

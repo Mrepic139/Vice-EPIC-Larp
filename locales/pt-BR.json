@@ -74,6 +74,8 @@
         "controls.bind.left_stick_drag.label": "Arrastar de quebra-cabeça: analógico esquerdo (segurar)",
         "controls.bind.look_behind.about": "Pressione o analógico direito para olhar para trás. O botão do meio do mouse também faz isso se estiver sem atribuição.",
         "controls.bind.look_behind.label": "Olhar para trás (RS)",
+        "controls.bind.map.about": "Abre o mapa (pressiona View). Enquanto nada estiver atribuído aqui, o M do Modern PC abre o menu de pausa.",
+        "controls.bind.map.label": "Mapa",
         "controls.bind.menu.about": "Abre o menu de pausa.",
         "controls.bind.menu.label": "Pausa / Menu (Start)",
         "controls.bind.move_down.about": "Recua a pé. No veículo, freia ou dá ré com a condução pelo teclado ativada (seção Veículo). Caso contrário, use o botão direito do mouse.",

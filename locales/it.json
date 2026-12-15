@@ -75,6 +75,8 @@
         "controls.bind.left_stick_drag.label": "Enigma: stick sinistro (tieni)",
         "controls.bind.look_behind.about": "Premi lo stick destro per guardare indietro. Anche il pulsante centrale del mouse lo fa se non è già assegnato.",
         "controls.bind.look_behind.label": "Guarda indietro (RS)",
+        "controls.bind.map.about": "Apre la mappa (preme View). Finché qui non è assegnato nulla, il tasto M di Modern PC apre il menu di pausa.",
+        "controls.bind.map.label": "Mappa",
         "controls.bind.menu.about": "Apre il menu di pausa.",
         "controls.bind.menu.label": "Pausa / Menu (Start)",
         "controls.bind.move_down.about": "Indietreggia a piedi. In veicolo frena o va in retromarcia con la guida da tastiera attiva (sezione Veicolo). Altrimenti usa il tasto destro del mouse.",

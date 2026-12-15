@@ -77,6 +77,8 @@
         "controls.bind.left_stick_drag.label": "Перетаскивание: левый стик (удерж.)",
         "controls.bind.look_behind.about": "Нажмите правый стик, чтобы посмотреть назад. Неназначенная средняя кнопка мыши делает то же самое.",
         "controls.bind.look_behind.label": "Посмотреть назад (RS)",
+        "controls.bind.map.about": "Открывает карту (нажимает View). Пока здесь ничего не назначено, M в Modern PC открывает меню паузы.",
+        "controls.bind.map.label": "Карта",
         "controls.bind.menu.about": "Открывает меню паузы.",
         "controls.bind.menu.label": "Пауза / меню (Start)",
         "controls.bind.move_down.about": "Движение назад пешком. В транспорте тормозит или даёт задний ход при включённом управлении с клавиатуры (раздел «Транспорт»), иначе используйте ПКМ.",

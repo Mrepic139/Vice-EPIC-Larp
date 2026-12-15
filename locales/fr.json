@@ -78,6 +78,8 @@
         "controls.bind.left_stick_drag.label": "Glisser de puzzle : stick gauche (maintenir)",
         "controls.bind.look_behind.about": "Enfoncer le stick droit pour regarder derrière soi. Un clic du milieu non affecté produit aussi cette action.",
         "controls.bind.look_behind.label": "Regarder derrière (RS)",
+        "controls.bind.map.about": "Ouvre la carte (appuie sur View). Tant que rien n'est attribué ici, la touche M de Modern PC ouvre le menu pause.",
+        "controls.bind.map.label": "Carte",
         "controls.bind.menu.about": "Ouvre le menu pause.",
         "controls.bind.menu.label": "Pause / Menu (Start)",
         "controls.bind.move_down.about": "Recule à pied. En véhicule, freine ou passe en marche arrière si la conduite au clavier est activée (section Véhicule). Sinon, utilise le clic droit.",
