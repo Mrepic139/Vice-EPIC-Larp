@@ -184,6 +184,15 @@ static FOLDER: OnceLock<Result<HashMap<(ReplacementHash, &'static str), File>, S
 static REPLACED: AtomicU64 = AtomicU64::new(0);
 static REFUSED: AtomicU64 = AtomicU64::new(0);
 static UNTRANSLATED: AtomicU64 = AtomicU64::new(0);
+/// Active replacements that cannot be used with the wide descriptor heap
+/// (called from `descriptor::host` when probing the view limit).
+pub(super) fn missing_wide_variants() -> usize {
+    FOLDER
+        .get()
+        .and_then(|folder| folder.as_ref().ok())
+        .map_or(0, |files| files.values().filter(|file| file.wide.is_none()).count())
+}
+
 /// Programs replaced without a translation (an interface from the layout and the file).
 static WITHOUT: AtomicU64 = AtomicU64::new(0);
 
@@ -306,7 +315,7 @@ fn entry(hash: &str, stage: &str) -> Option<&'static File> {
 /// The build of a replacement for the host's view heap. Every 1M-slot build
 /// has the portable heap's null, title-end and heap-view slots built in, so on
 /// the wide heap (`LARP_VIEW_HEAP=uncapped`) only a `heap-2097152` build is
-/// usable: without one the program is the translation's, as on `main`.
+/// usable: without one the program is the translation's.
 fn pick_heap_variant<'a>(hash: &str, stage: &str, file: &'a File) -> Option<&'a File> {
     if larp_shader::emit::view_heap_limit() == (1 << 21) - 1 {
         if file.wide.is_none() {

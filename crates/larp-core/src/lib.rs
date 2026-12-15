@@ -4,6 +4,7 @@
 //! * [`policy`]: the runtime half of rule #1, refusing to write
 //!   game-derived data into the source tree.
 //! * [`logging`]: one tracing setup for all binaries.
+//! * [`out`]: console lines that do not panic when they cannot be written.
 //! * [`runinfo`]: facts about the run that the log's summaries repeat.
 //! * [`pacing`]: the frame rate asked for (`LARP_FRAME_RATE`), one parser.
 //! * [`uifont`]: the font library V2's own text is drawn in, and its keys.
@@ -16,6 +17,7 @@
 //! * [`hitches`]: why a frame was long, one record a hitch (`logs\freezes.txt`).
 //! * [`png`]: a small PNG writer (screenshots, captures).
 //! * [`modqueue`]: mod changes asked for in the game, for the launcher to make.
+//! * [`wine`]: whether the process runs under Wine.
 
 pub mod bench;
 pub mod config;
@@ -28,6 +30,7 @@ pub mod logging;
 pub mod menufile;
 pub mod modqueue;
 pub mod pacing;
+pub mod out;
 pub mod pad;
 pub mod png;
 pub mod policy;
@@ -36,6 +39,7 @@ pub mod runinfo;
 pub mod switch;
 pub mod textdraw;
 pub mod uifont;
+pub mod wine;
 
 pub use config::Config;
 pub use policy::{PolicyError, ensure_outside_repo};

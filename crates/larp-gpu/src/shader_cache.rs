@@ -73,10 +73,12 @@ fn build() -> &'static [u8; 32] {
         hash.update(&larp_shader::emit::view_title_limit().to_le_bytes());
         // And whether the host runs waves of 32 (wave64 programs are made
         // for them then), whether AMD BVH atomic fences are active, and the
-        // switches whose default differs under Wine (`LARP_LOOP_EXIT`,
-        // `LARP_JOIN_EDGES`): their names in `SWITCHES` below see only what
-        // the environment says. And the NVIDIA float forms (`LARP_HOST_FLOAT`),
-        // which are 0 on any other host.
+        // switches whose default depends on the host (`LARP_HEAP_FIRST_LANE`,
+        // `LARP_COHERENT_VIEWS`, `LARP_LOOP_EXIT`, `LARP_JOIN_EDGES`) as this
+        // host takes them, and `LARP_DEFER_DISCARDS` as read: their names in
+        // `SWITCHES` below see only what the environment says. And the
+        // NVIDIA float forms (`LARP_HOST_FLOAT`), which are 0 on any other
+        // host.
         hash.update(&[
             u8::from(larp_shader::emit::host_uses_wave32()),
             u8::from(larp_shader::emit::bvh_fences_enabled()),
@@ -84,6 +86,9 @@ fn build() -> &'static [u8; 32] {
             u8::from(larp_shader::emit::coherent_views_enabled()),
             u8::from(larp_shader::emit::loop_exit()),
             u8::from(larp_shader::emit::join_edges()),
+            u8::from(larp_shader::emit::defer_pixel_discards()),
+            // Whether functions return from one block (under Wine).
+            u8::from(larp_shader::emit::single_return()),
         ]);
         hash.update(&larp_shader::emit::host_float_bits().to_le_bytes());
         // And whether the host is NVIDIA's, whose graphics stages read user
@@ -103,6 +108,9 @@ fn build() -> &'static [u8; 32] {
         // So are the switches a translation reads: without them here a
         // run with a translator switch set is served the translations an
         // earlier run of the same executable cached with the switch unset.
+        // This hashes their raw text only. A switch read with
+        // `larp_core::switch`'s words also has its resolved value hashed
+        // above, because those words are not among the translator's sources.
         for name in larp_shader::SWITCHES {
             hash.update(name.as_bytes());
             hash.update(b"=");

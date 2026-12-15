@@ -18,10 +18,12 @@ jobs:
   hygiene:
     name: Hygiene, LF Scripts & Binary Guard
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # Every tracked file under linux/ (tests included) and docs/linux.md.
       - name: Check Linux files (pure LF) and shell scripts (bash -n)
@@ -59,6 +61,9 @@ jobs:
           print('All locales/*.json files are valid JSON.')
           "
           fi
+
+      - name: Test Linux release ZIP permission helper
+        run: python3 tools/release/test_fix_linux_zip_permissions.py
 
       - name: Block committed binaries and archives in PRs
         if: github.event_name == 'pull_request'
@@ -110,6 +115,9 @@ jobs:
           print('Supply-chain and Trojan-Source security guard passed.')
           PY
 
+      - name: Test PR guardrail cache classification
+        run: node --test .github/tests/pr-guardrails-cache.test.cjs
+
   # Shellcheck and the test suites of the Linux scripts. The tests run the
   # scripts against stand-ins (Steam, Proton, Nix, xset, D-Bus): no GPU, game
   # or network needed. Skipped when the branch has no linux/ folder.
@@ -160,6 +168,7 @@ jobs:
     name: Windows Build & Tests
     needs: hygiene
     runs-on: windows-latest
+    timeout-minutes: 45
     env:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
@@ -167,6 +176,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Detect docs/locales-only PR (fast path)
         id: filter
@@ -186,9 +196,9 @@ jobs:
             echo "code_changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install stable Rust toolchain
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
         if: steps.filter.outputs.code_changed == 'true'
-        uses: dtolnay/rust-toolchain@stable
+        run: rustup toolchain install
 
       - name: Cache Cargo dependencies
         if: steps.filter.outputs.code_changed == 'true'
@@ -198,15 +208,15 @@ jobs:
 
       - name: Run workspace unit tests (includes PSO blob scoping regression)
         if: steps.filter.outputs.code_changed == 'true'
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
 
       - name: Check diagnostics feature build
         if: steps.filter.outputs.code_changed == 'true'
-        run: cargo check --workspace --features diagnostics
+        run: cargo check --locked --workspace --features diagnostics
 
       - name: Run shader tests with diagnostics
         if: steps.filter.outputs.code_changed == 'true'
-        run: cargo test -p larp-shader --features diagnostics
+        run: cargo test --locked -p larp-shader --features diagnostics
 
       # The build's stamp: its commit and that commit's time, which ViceLarp's
       # updater compares to tell a newer package from an older one.
@@ -221,7 +231,7 @@ jobs:
         if: steps.filter.outputs.code_changed == 'true'
         env:
           LARP_BUILD: 2.0.0-amd
-        run: cargo build --release -p larp -p larpcity-launcher
+        run: cargo build --locked --release -p larp -p larpcity-launcher
 
       # GG Extras, LarpCity's Kerosene addon: built with MSVC like Kerosene
       # itself; shipped in extras\ (not mods\), so it loads only once added.

@@ -114,6 +114,8 @@ mod own_bits;
 mod rect;
 mod sampler;
 mod shader;
+#[cfg(all(test, windows))]
+mod tail_tests;
 mod threading;
 pub mod validator;
 mod wave;
@@ -121,6 +123,7 @@ mod wave;
 use crate::dxbc::{Container, FourCC};
 use crate::native::{HwStage, NativeProgram, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
+use larp_core::wine::on_wine;
 
 pub use sampler::StaticSampler;
 pub use lower::{
@@ -132,7 +135,7 @@ pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
     SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_ZERO,
-    USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
+    USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_single_return, set_view_heap_limit, set_view_title_limit, single_return, view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 
@@ -178,35 +181,28 @@ pub fn loop_report() -> bool {
     })
 }
 
-/// Whether this process runs under Wine (ntdll exports `wine_get_version`), as `larp-gpu`'s
-/// `host::on_wine` tells: the default of the translator switches measured on Windows only.
-fn on_wine() -> bool {
-    static WINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *WINE.get_or_init(|| {
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
-            // SAFETY: plain lookups in ntdll, always loaded.
-            unsafe {
-                let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
-                !ntdll.is_null() && GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_some()
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            false
-        }
-    })
+/// Whether the translator switches made for AMD's Windows driver alone are on by default
+/// on native Windows: `LARP_LOOP_EXIT` and `LARP_JOIN_EDGES` (every vendor),
+/// `LARP_HEAP_FIRST_LANE` and `LARP_NO_LIVE_QUADS` (AMD cards). On in this build: they
+/// were measured on AMD's Windows driver (RX 7900 XT, RX 9070 XT), where the AMD fixes
+/// need them. Each switch still turns off when asked to (`0`) and on when asked for (`1`,
+/// `all`). Under Wine they are off by default either way. `larp-gpu`'s compiler guard
+/// (`LARP_COMPILER_GUARD`) and its AMD worker cap follow it too, and so do these
+/// switches' rows in `docs/environment-variables.md`.
+pub const WINDOWS_AMD_DEFAULTS: bool = true;
+
+/// A translator switch that is on by default on Windows where [`WINDOWS_AMD_DEFAULTS`] says
+/// so, and off under Wine (vkd3d-proton): an on word (`1`) turns it on, an off word (`0`)
+/// off, and anything else (or unset) leaves the default, as [`larp_core::switch::asked`]
+/// reads them.
+fn windows_switch(name: &str) -> bool {
+    windows_switch_for(name, std::env::var_os(name).as_deref(), on_wine())
 }
 
-/// A translator switch that is on by default on Windows and off under Wine (vkd3d-proton):
-/// `1` turns it on, `0` off, anything else (or unset) leaves the default.
-fn windows_switch(name: &str) -> bool {
-    match std::env::var(name).ok().as_deref().map(str::trim) {
-        Some("1") => true,
-        Some("0") => false,
-        _ => !on_wine(),
-    }
+/// [`windows_switch`] of a value already read, under Wine or not; `name` is
+/// only for the warning.
+fn windows_switch_for(name: &str, value: Option<&std::ffi::OsStr>, on_wine: bool) -> bool {
+    larp_core::switch::asked_in(name, value).unwrap_or(WINDOWS_AMD_DEFAULTS && !on_wine)
 }
 
 /// `LARP_LOOP_EXIT`: a loop whose back edge is a block of its own (a latch reached from one
@@ -216,8 +212,9 @@ fn windows_switch(name: &str) -> bool {
 /// loop made AMD's compiler keep the values of the whole program live through its loops
 /// (CS_Gather_Classified_19: 256 VGPRs and spills, 144 without). A lane stopped by the limit
 /// then goes on after the loop (a pixel lane is no longer discarded there). On by default on
-/// Windows (measured on an RX 7900 XT), off under Wine (never measured under vkd3d-proton);
-/// `0` / `1` say otherwise. Part of the translation: the shader cache keys on it
+/// Windows where [`WINDOWS_AMD_DEFAULTS`] says so (measured on an RX 7900 XT), off under Wine
+/// (never measured under vkd3d-proton); `0` / `1` say otherwise. Part of the
+/// translation: the shader cache keys on it
 /// ([`crate::SWITCHES`], and its value as this host takes it). Ported from cool_fox 6becc5fc2.
 pub fn loop_exit() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -228,8 +225,9 @@ pub fn loop_exit() -> bool {
 /// ([`bitcode::Module::skip_empty_edges`]), so that a loop whose exits all lead to one join
 /// has one exit block, as DXC's code has, not one empty block per exit, which the AMD
 /// compiler joined behind per-lane flags (CS 8cb27ccf 144 -> 72 VGPRs, 57724872 96 -> 45).
-/// Exact: no instruction moves. On by default on Windows (measured on an RX 7900 XT), off
-/// under Wine (never measured under vkd3d-proton); `0` / `1` say otherwise. Part of the
+/// Exact: no instruction moves. On by default on Windows where [`WINDOWS_AMD_DEFAULTS`] says
+/// so (measured on an RX 7900 XT), off under Wine (never measured under vkd3d-proton);
+/// `0` / `1` say otherwise. Part of the
 /// translation: the shader cache keys on it ([`crate::SWITCHES`], and its value as this host
 /// takes it). Ported from cool_fox 1e316adbe.
 pub fn join_edges() -> bool {
@@ -304,17 +302,12 @@ pub const SHADER_OPT_SELECTS: u32 = bitcode::opt::SELECTS;
 
 /// Whether pixel-shader discard calls are deferred to a unified exit block.
 /// This is an opt-in workaround for an AMD RDNA 2 DXIL compiler miscompile;
-/// it leaves translations unchanged unless LARP_DEFER_DISCARDS=1.
+/// it leaves translations unchanged unless `LARP_DEFER_DISCARDS` is on
+/// ([`larp_core::switch::on`]). Part of the translation: the shader cache
+/// keys on its value as read.
 pub fn defer_pixel_discards() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var("LARP_DEFER_DISCARDS").is_ok_and(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "on"
-            )
-        })
-    })
+    *ENABLED.get_or_init(|| larp_core::switch::on("LARP_DEFER_DISCARDS"))
 }
 
 /// `LARP_SHADER_OPT`'s passes as given (decimal or `0x` hex, of
@@ -659,10 +652,12 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
     // A host whose widest waves are 64 lanes (AMD RDNA) runs waves of 32 too: a program
     // that does not translate for 64 lanes is translated once more with the forms for 32
     // lanes, the ones tested on NVIDIA. Every program that translates stays as it was.
-    if matches!(first, Err(ShaderError::Unsupported { .. })) && lower::host_runs_wave64() && !host_uses_wave32() {
-        if let Ok(shader) = lower::with_forced_wave32(|| translate_for_host(container)) {
-            return Ok(shader);
-        }
+    if matches!(first, Err(ShaderError::Unsupported { .. }))
+        && lower::host_runs_wave64()
+        && !host_uses_wave32()
+        && let Ok(shader) = lower::with_forced_wave32(|| translate_for_host(container))
+    {
+        return Ok(shader);
     }
     first
 }
@@ -784,8 +779,8 @@ pub fn differs_by_diagnostics(container: &[u8]) -> bool {
 /// alpha-tested surface can differ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum NoLiveQuads {
-    /// Not set, or not readable: every such program on an AMD host under Windows, none on another
-    /// (nor under Wine, [`live_quads_host`]).
+    /// Not set, or not readable: every such program on an AMD host under Windows where
+    /// [`WINDOWS_AMD_DEFAULTS`] says so, none on another (nor under Wine, [`live_quads_host`]).
     ByHost,
     /// `0`, `off`, `none`, `false`, `no`.
     None,
@@ -795,9 +790,16 @@ enum NoLiveQuads {
     Named(Vec<u64>),
 }
 
-/// The words for every program and for none, as `LARP_NO_LIVE_QUADS` takes them (case aside).
-const NO_LIVE_QUADS_ALL: [&str; 5] = ["1", "on", "all", "true", "yes"];
-const NO_LIVE_QUADS_NONE: [&str; 5] = ["0", "off", "none", "false", "no"];
+/// Whether `word` names every program for `LARP_NO_LIVE_QUADS`: `all` or an on word
+/// ([`larp_core::switch::on_off`]), case and spaces aside.
+fn names_all(word: &str) -> bool {
+    word.trim().eq_ignore_ascii_case("all") || larp_core::switch::on_off(word) == Some(true)
+}
+
+/// Whether `word` names no program for `LARP_NO_LIVE_QUADS`: `none` or an off word.
+fn names_none(word: &str) -> bool {
+    word.trim().eq_ignore_ascii_case("none") || larp_core::switch::on_off(word) == Some(false)
+}
 
 #[cfg(test)]
 fn parse_no_live_quads(value: Option<&str>) -> NoLiveQuads {
@@ -808,14 +810,13 @@ fn parse_no_live_quads(value: Option<&str>) -> NoLiveQuads {
 /// program hash and no word for every program, as written (for the log, [`no_live_quads_unread`]).
 fn read_no_live_quads(value: Option<&str>) -> (NoLiveQuads, Vec<String>) {
     let v = value.map(str::trim).unwrap_or_default();
-    let word = v.to_ascii_lowercase();
-    if word.is_empty() {
+    if v.is_empty() {
         return (NoLiveQuads::ByHost, Vec::new());
     }
-    if NO_LIVE_QUADS_NONE.contains(&word.as_str()) {
+    if names_none(v) {
         return (NoLiveQuads::None, Vec::new());
     }
-    if NO_LIVE_QUADS_ALL.contains(&word.as_str()) {
+    if names_all(v) {
         return (NoLiveQuads::All, Vec::new());
     }
     let hash = |h: &str| {
@@ -824,7 +825,7 @@ fn read_no_live_quads(value: Option<&str>) -> (NoLiveQuads, Vec<String>) {
     };
     let (mut named, mut unread, mut all) = (Vec::new(), Vec::new(), false);
     for entry in v.split(',').map(str::trim).filter(|h| !h.is_empty()) {
-        if NO_LIVE_QUADS_ALL.contains(&entry.to_ascii_lowercase().as_str()) {
+        if names_all(entry) {
             all = true;
         } else if let Some(h) = hash(entry) {
             named.push(h);
@@ -899,7 +900,12 @@ pub fn no_live_quads_key() -> Option<String> {
 /// quad partners of killed lanes undefined derivatives (rainbow glass and lamps on an RX 9070 XT
 /// under Proton). As `LARP_LOOP_EXIT` and `LARP_JOIN_EDGES`, measured on Windows only.
 fn live_quads_host() -> bool {
-    lower::host_is_amd() && !on_wine()
+    live_quads_host_for(lower::host_is_amd(), on_wine())
+}
+
+/// [`live_quads_host`] of a host by its vendor, under Wine or not.
+fn live_quads_host_for(is_amd: bool, on_wine: bool) -> bool {
+    WINDOWS_AMD_DEFAULTS && is_amd && !on_wine
 }
 
 /// [`translate`] with every pixel program's killed lanes leaving at the kill, whatever
@@ -1873,6 +1879,56 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod windows_amd_default_tests {
+    /// [`super::windows_switch_for`] of a value given as text.
+    fn windows_switch_for(value: Option<&str>, on_wine: bool) -> bool {
+        super::windows_switch_for("A_SWITCH", value.map(std::ffi::OsStr::new), on_wine)
+    }
+
+    /// The translator switches take `larp_core::switch`'s words: an on word
+    /// turns one on; an off word turns it off; an empty or another value
+    /// leaves this build's default (on outside Wine, off under it).
+    #[test]
+    fn translator_switches_read_the_switch_words() {
+        for on in ["1", "on", "true", "yes", " ON ", "Yes", "1\r\n"] {
+            assert!(windows_switch_for(Some(on), true), "{on:?}");
+        }
+        for off in ["0", "off", "False", " no "] {
+            assert!(!windows_switch_for(Some(off), false), "{off:?}");
+        }
+        for value in ["", "  ", "2", "maybe"] {
+            assert!(windows_switch_for(Some(value), false), "{value:?}");
+            assert!(!windows_switch_for(Some(value), true), "{value:?}");
+        }
+    }
+
+    /// AMD's native-Windows translator defaults are on in this build (the AMD
+    /// fixes need them): an unset switch is on off Wine, an AMD host under
+    /// Windows takes `LARP_NO_LIVE_QUADS` and `LARP_HEAP_FIRST_LANE` by default,
+    /// and under Wine every one stays off unless asked for.
+    #[test]
+    fn amd_windows_defaults_are_on() {
+        assert!(super::WINDOWS_AMD_DEFAULTS);
+        // Native Windows (not Wine), an AMD card, nothing set: on.
+        assert!(windows_switch_for(None, false));
+        assert!(windows_switch_for(Some(" "), false));
+        assert!(super::live_quads_host_for(true, false));
+        assert!(super::lower::heap_first_lane_default(true, false, None));
+        // Not on another vendor's card.
+        assert!(!super::live_quads_host_for(false, false));
+        assert!(!super::lower::heap_first_lane_default(false, false, None));
+        // `0` turns each off; `1` still turns it on under Wine.
+        assert!(!windows_switch_for(Some("0"), false));
+        assert!(!super::lower::heap_first_lane_default(true, false, Some(false)));
+        assert!(windows_switch_for(Some(" 1 "), true));
+        // Under Wine, off by default as before.
+        assert!(!windows_switch_for(None, true));
+        assert!(!super::live_quads_host_for(true, true));
+        assert!(!super::lower::heap_first_lane_default(true, true, None));
+    }
 }
 
 #[cfg(test)]

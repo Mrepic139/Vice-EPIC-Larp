@@ -1870,6 +1870,51 @@ impl Module {
         self.blocks[block].term
     }
 
+    /// Every block that returns branches to one block that returns, as DXC
+    /// writes a function. The structurizer of dxil-spirv before November 2026
+    /// (in vkd3d-proton before 3.2, so in Proton 11.0) found no merge point
+    /// for a loop with one exit that returns and another that goes on to code
+    /// also reached from outside the loop, and wrote SPIR-V that leaves the
+    /// loop by neither its merge nor its continue; RADV crashed reading it.
+    /// Exact: a return takes no value here. Nothing when fewer than two
+    /// blocks return. A module has one function with a body (`main`), whose
+    /// blocks are all of `blocks`; every other function is a declaration.
+    pub fn single_return(&mut self) {
+        debug_assert!(
+            self.funcs.iter().filter(|f| f.body).count() <= 1,
+            "single_return: the blocks of a module belong to its one defined function"
+        );
+        let returning: Vec<usize> = (0..self.blocks.len())
+            .filter(|&b| matches!(self.blocks[b].term, Some(Term::Ret)))
+            .collect();
+        if returning.len() < 2 {
+            return;
+        }
+        let ret = self.new_block();
+        self.blocks[ret].term = Some(Term::Ret);
+        for b in returning {
+            self.blocks[b].term = Some(Term::Br(ret));
+        }
+    }
+
+    /// The exits of a finished program: a pixel program's discards moved to
+    /// one exit block ([`Self::unify_pixel_discards`], with
+    /// `defer_discards`), then every return sent to one block
+    /// ([`Self::single_return`], with `single_return`). In that order: the
+    /// first acts only while two or more blocks return, which the second
+    /// ends. Returns the discard calls moved.
+    pub fn join_exits(&mut self, defer_discards: bool, single_return: bool) -> usize {
+        let moved = if defer_discards {
+            self.unify_pixel_discards()
+        } else {
+            0
+        };
+        if single_return {
+            self.single_return();
+        }
+        moved
+    }
+
     pub fn md_str(&mut self, s: &str) -> Md {
         self.mds.push(MdDef::Str(s.into()));
         Md(self.mds.len() as u32 - 1)
@@ -1924,7 +1969,7 @@ impl Module {
         successors(self.blocks[b].term)
     }
 
-    /// `LARP_JOIN_EDGES` (on by default on Windows, `super::join_edges`): a block with no phi
+    /// `LARP_JOIN_EDGES` (off unless asked for, `super::join_edges`): a block with no phi
     /// and no instruction that only jumps on (the lowering gives every forward edge into a
     /// join a block of its own, for what it computes on that edge, and most stay empty) is
     /// left out: the block before it goes straight on and the target's phis name that block.
@@ -2913,6 +2958,27 @@ mod tests {
     }
 
     #[test]
+    fn single_return_sends_every_return_to_one_block() {
+        let mut m = Module::default();
+        let entry = m.new_block();
+        let left = m.new_block();
+        let right = m.new_block();
+        let c = m.bool(true);
+        m.terminate(entry, Term::CondBr(c, left, right));
+        m.terminate(left, Term::Ret);
+        m.terminate(right, Term::Ret);
+        m.single_return();
+        assert_eq!(m.blocks.len(), 4);
+        assert!(matches!(m.term(3), Some(Term::Ret)));
+        assert!(matches!(m.term(left), Some(Term::Br(3))));
+        assert!(matches!(m.term(right), Some(Term::Br(3))));
+        assert!(matches!(m.term(entry), Some(Term::CondBr(_, l, r)) if l == left && r == right));
+        // One return: nothing changes.
+        m.single_return();
+        assert_eq!(m.blocks.len(), 4);
+    }
+
+    #[test]
     fn primitive_type_cache_preserves_insertion_order_and_single_latches() {
         let mut m = Module::default();
         let f = m.float();
@@ -3227,6 +3293,35 @@ mod pixel_discard_tests {
         assert!(!module.write().is_empty());
     }
 
+    /// Two returning blocks, the first discarding: (module, that block).
+    fn two_returns_one_discarding() -> (Module, usize) {
+        let (mut module, discard) = module_with_discard();
+        let entry = module.new_block();
+        let early = module.new_block();
+        let late = module.new_block();
+        let opcode = module.i32(82);
+        let zero = module.i32(0);
+        let condition = module.cmp(entry, pred::EQ, zero, zero);
+        module.terminate(entry, Term::CondBr(condition, early, late));
+        module.call(early, discard, vec![opcode, condition]);
+        module.terminate(early, Term::Ret);
+        module.terminate(late, Term::Ret);
+        (module, early)
+    }
+
+    #[test]
+    fn discards_are_deferred_where_every_return_is_joined_too() {
+        let (mut module, early) = two_returns_one_discarding();
+        assert_eq!(module.join_exits(true, true), 1);
+        assert!(module.blocks[early].body.is_empty());
+        assert_eq!(reachable_returns(&module).len(), 1);
+        // Control: without the discards' pass only the returns are joined.
+        let (mut plain, early) = two_returns_one_discarding();
+        assert_eq!(plain.join_exits(false, true), 0);
+        assert_eq!(plain.blocks[early].body.len(), 1);
+        assert_eq!(reachable_returns(&plain).len(), 1);
+    }
+
     #[test]
     fn one_return_is_left_unchanged() {
         let (mut module, discard) = module_with_discard();
@@ -3326,7 +3421,7 @@ pub(crate) struct RayQuerySim {
 #[cfg(test)]
 impl Module {
     /// Evaluates a straight-line SSA `i1` expression emitted in tests (covering constants,
-    /// bitcasts, bitwise `And`, `OLE`/`OGT`/`ORD`/`IULT` compares, selects, and
+    /// bitcasts, bitwise `And`/`Or`, `OLE`/`OGT`/`ORD`/`EQ`/`IULT`/`IULE`/`SLE` compares, selects, and
     /// `dx.op.binary.f32` `FMax`).
     pub(crate) fn eval_i1(&self, value: V) -> bool {
         fn eval_u32(m: &Module, v: V) -> u32 {
@@ -3339,11 +3434,15 @@ impl Module {
                 V::Inst(i) => match &m.insts[i as usize].op {
                     Op::Cast(Cast::Bitcast, inner) => eval_u32(m, *inner),
                     Op::Bin(Bin::And, a, b) => eval_u32(m, *a) & eval_u32(m, *b),
+                    Op::Bin(Bin::Or, a, b) => eval_u32(m, *a) | eval_u32(m, *b),
                     Op::Cmp(p, a, b) => {
                         let (lhs, rhs) = (eval_u32(m, *a), eval_u32(m, *b));
                         let (fl, fr) = (f32::from_bits(lhs), f32::from_bits(rhs));
                         let ok = match *p {
+                            pred::EQ => lhs == rhs,
                             pred::IULT => lhs < rhs,
+                            pred::IULE => lhs <= rhs,
+                            pred::SLE => (lhs as i32) <= (rhs as i32),
                             pred::OLE => fl <= fr,
                             pred::OGT => fl > fr,
                             pred::ORD => !fl.is_nan() && !fr.is_nan(),
@@ -3477,6 +3576,7 @@ impl Module {
                         let r = match *op {
                             Bin::Add => lhs.wrapping_add(rhs),
                             Bin::And => lhs & rhs,
+                            Bin::Or => lhs | rhs,
                             other => panic!("exec_ray_query_cfg: unexpected binop {other:?}"),
                         };
                         Some(r)
@@ -3485,7 +3585,9 @@ impl Module {
                         let (lhs, rhs) = (resolve(&env, *a), resolve(&env, *b));
                         let ok = match *p {
                             pred::IULT => lhs < rhs,
+                            pred::IULE => lhs <= rhs,
                             pred::SLT => (lhs as i32) < (rhs as i32),
+                            pred::SLE => (lhs as i32) <= (rhs as i32),
                             pred::EQ => lhs == rhs,
                             pred::NE => lhs != rhs,
                             pred::OLE => f32::from_bits(lhs) <= f32::from_bits(rhs),

@@ -14,9 +14,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 zlib-rs.workspace = true
 
-# `textdraw`: lines of V2's text drawn with GDI.
+# `textdraw`: lines of V2's text drawn with GDI; the ntdll lookup that tells
+# Wine (`wine::on_wine`).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader"] }
 
 [features]
 # Lets `LARP_LOG` enable debug and trace output.
