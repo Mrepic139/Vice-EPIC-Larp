@@ -19,6 +19,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+mod leonida;
+
 /// Non-system `winmm.dll` proxy loaded beside `larp.exe` by [`load_winmm`].
 static WINMM_PROXY: OnceLock<PathBuf> = OnceLock::new();
 
@@ -473,6 +475,22 @@ pub fn load_mods() {
             // A mod written for GG Engine gets the menu's interface now.
             if larp_hle::gg::init_mod(&dll) {
                 eprintln!("Mod {name} registered with GG Engine.");
+            }
+            // Leonida Menu's keys clash with Kerosene's and the overlay's:
+            // its own reads are moved to free keys (`mods/leonida.rs`).
+            #[cfg(windows)]
+            if leonida::is_leonida(&dll) {
+                match leonida::move_keys(&dll) {
+                    Ok(()) => {
+                        let line = leonida::moved_line();
+                        tracing::info!(mod_name = %name, "{line}");
+                        eprintln!("{line}.");
+                    }
+                    Err(why) => {
+                        tracing::warn!(mod_name = %name, why, "Leonida menu: keys not moved; F4 also opens it");
+                        eprintln!("Leonida menu: keys not moved ({why}); F4 also opens it.");
+                    }
+                }
             }
         }
         ModEvent::Failed(dll, code) => {

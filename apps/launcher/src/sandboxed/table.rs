@@ -1663,7 +1663,7 @@ pub const SANDBOXED: &[Sandboxed] = &[
         kind: Kind::Native,
         verdict: Verdict::NeedsFile,
         needs: Some(Needs::DropIn),
-        result: "Steps: get LeonidaLoader_v0.6.elf from AlexZero's Discord; run Install-LeonidaPC.exe from its GitHub Releases next to larp.exe (it puts leonida-v06.dll in mods\\ and its data in mods\\leonida-v06\\); then Play. Its source has no licence, so ViceLarp cannot bring it or build it. Keys: F4 opens it, which is Kerosene's ghost key; while it is open it reads the arrows, Enter, Backspace, PgUp/PgDn, Home/End, Ins/Del and F2, so Home and End also reach Kerosene's clean mode and noclip, and F2 the overlay. ViceLarp does not move its keys.",
+        result: "Steps: get LeonidaLoader_v0.6.elf from AlexZero's Discord; run Install-LeonidaPC.exe from its GitHub Releases next to larp.exe (it puts leonida-v06.dll in mods\\ and its data in mods\\leonida-v06\\); then Play. Its source has no licence, so ViceLarp cannot bring it or build it. Keys: F4 opens it, which is Kerosene's ghost key; while it is open it reads the arrows, Enter, Backspace, PgUp/PgDn, Home/End, Ins/Del and F2, so Home and End also reach Kerosene's clean mode and noclip, and F2 the overlay. ViceLarp moves them for its DLL alone: Pause opens it, and Numpad 7, 1 and 5 (Num Lock on) stand in for Home, End and F2; the menu's own text still says F4.",
     },
     Sandboxed {
         github_id: 1_477_052_253,
