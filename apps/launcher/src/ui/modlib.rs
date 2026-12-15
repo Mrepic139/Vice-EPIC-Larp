@@ -39,6 +39,8 @@ use crate::ready;
 use crate::run::Wake;
 use crate::vetted::{self, Source, Vetted};
 
+mod glassview;
+
 /// A row of the list, and of the shelf.
 const ROW_H: f32 = 92.0;
 /// The column the sign sits in, at a row's left.
@@ -319,6 +321,9 @@ impl App {
     fn library_head(&mut self, ui: &mut egui::Ui) {
         let shelf = lib::tally(vetted::VETTED.iter().map(|v| lib::installed(&lib::files_of(v, &self.mods))));
         let library = lib::tally(self.trial_installed());
+        if super::glass::on() {
+            return glassview::head(ui, vetted::VETTED.len(), shelf.0 + library.0, shelf.1 + library.1);
+        }
         let sub = lib::head_words(vetted::VETTED.len(), shelf.0 + library.0, shelf.1 + library.1);
         super::pages::header(ui, "Mods", &sub);
     }
@@ -392,11 +397,15 @@ impl App {
         self.modlib.update_shown(&self.trial);
         let lib_state = &mut self.modlib;
         let mut refresh = false;
+        let mut refresh_empty = false;
         section(
             ui,
             "More mods from GitHub",
             |ui| {
-                refresh = refresh_button(ui, &status, total == 0);
+                // In Glass the empty list has Refresh in its own place.
+                if !(super::glass::on() && total == 0) {
+                    refresh = refresh_button(ui, &status, total == 0);
+                }
                 if total > 0 {
                     ui.label(
                         RichText::new(format!("{total} mods"))
@@ -406,6 +415,10 @@ impl App {
                 }
             },
             |ui| {
+                if total == 0 && super::glass::on() {
+                    refresh_empty = glassview::empty(ui, &status, refreshing);
+                    return;
+                }
                 refresh_status(ui, &status, written, total);
                 if total == 0 {
                     empty_state(ui, refreshing);
@@ -497,7 +510,7 @@ impl App {
 
                 // Only the rows in view are drawn; the space of the others
                 // is kept. An open Info panel makes its row taller.
-                let top = ui.cursor().top();
+                let top = ui.cursor().top() + if super::glass::on() { glassview::LIST_SHIFT } else { 0.0 };
                 let clip = ui.clip_rect();
                 let extras: Vec<(usize, f32)> = [open_now, closing]
                     .into_iter()
@@ -511,7 +524,7 @@ impl App {
                 view = Some(lib::rows_in_view(clip.top() - top, clip.bottom() - top, shown_n, ROW_H, &extras));
             },
         );
-        if refresh {
+        if refresh || refresh_empty {
             *todo = Some(Do::Refresh);
         }
         let Some((first, last, above, below)) = view else {
@@ -520,32 +533,42 @@ impl App {
         // Outside the section's closure: each row asks the app what it knows.
         let shown: Vec<usize> = self.modlib.shown[first..last.max(first)].to_vec();
         ui.spacing_mut().item_spacing.y = 0.0;
+        let glass = super::glass::on();
         // The section left its 40 of space under the filters: the rows sit in it.
-        ui.add_space(-40.0);
-        if above > 0.0 {
-            ui.add_space(above);
-        }
-        for i in shown {
-            let e = self.modlib.entries[i].clone();
-            let row = Row::of(&e);
-            let state = e.vetted.map(|v| RowState::of(v, &mods, &root, busy, getting.as_deref()));
-            let smart = self.trial_smart(&e);
-            let open = panel(ui.ctx(), open_now, closing, row.info);
-            if let Some(d) = paint_row(ui, &row, state.as_ref(), &smart, open_now == Some(row.info)) {
-                *todo = Some(d);
+        // (In Glass, its gap: the rows are a list of their own just under.)
+        ui.add_space(if glass { 8.0 - super::glass::widgets::SECTION_GAP } else { -40.0 });
+        let rows = |ui: &mut egui::Ui| {
+            if above > 0.0 {
+                ui.add_space(above);
             }
-            if open > 0.0 {
-                let lines = self.trial_info(&e);
-                let url = row.url.clone();
-                let again = (!e.tested() && smart.busy.is_none()).then(|| (e.repo.id, e.repo.full_name.clone()));
-                modtrial::info_panel(ui, row.info, open, &lines, |ui| info_buttons(ui, url.as_deref(), again, todo));
+            for i in shown {
+                let e = self.modlib.entries[i].clone();
+                let row = Row::of(&e);
+                let state = e.vetted.map(|v| RowState::of(v, &mods, &root, busy, getting.as_deref()));
+                let smart = self.trial_smart(&e);
+                let open = panel(ui.ctx(), open_now, closing, row.info);
+                if let Some(d) = paint_row(ui, &row, state.as_ref(), &smart, open_now == Some(row.info)) {
+                    *todo = Some(d);
+                }
+                if open > 0.0 {
+                    let lines = self.trial_info(&e);
+                    let url = row.url.clone();
+                    let again = (!e.tested() && smart.busy.is_none()).then(|| (e.repo.id, e.repo.full_name.clone()));
+                    modtrial::info_panel(ui, row.info, open, &lines, |ui| info_buttons(ui, url.as_deref(), again, todo));
+                }
             }
+            if below > 0.0 {
+                ui.add_space(below);
+            }
+        };
+        if glass {
+            glassview::list(ui, rows);
+            ui.add_space(super::glass::widgets::SECTION_GAP);
+        } else {
+            rows(ui);
+            rule_below(ui);
+            ui.add_space(40.0);
         }
-        if below > 0.0 {
-            ui.add_space(below);
-        }
-        rule_below(ui);
-        ui.add_space(40.0);
     }
 
     /// Does what a row asked for.
@@ -1016,12 +1039,14 @@ fn paint_tag(p: &egui::Painter, at: egui::Pos2, word: &str, ink: Color32, edge: 
 /// updated, its warning and what it needs; at the right Download (or its
 /// switch, Update and Remove), Info and GitHub.
 fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, smart: &Smart, info_open: bool) -> Option<Do> {
+    if super::glass::on() {
+        return glassview::paint_row(ui, row, state, smart, info_open);
+    }
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return None;
     }
-    let mut todo = None;
     let p = ui.painter().clone();
     p.rect_filled(
         Rect::from_min_size(rect.min, vec2(width, 1.0)),
@@ -1042,153 +1067,7 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, smart: &Sma
     ui.interact(sign, row.key.with("sign"), Sense::hover())
         .on_hover_text(tip);
 
-    // What can be done, in fixed slots so every row's buttons line up: a
-    // spare (Remove, Forget, Stop), the switch, Install, Info, GitHub.
-    let slots = slot_rects(rect.right(), rect.top() + 9.0);
-    let slot = |ui: &mut egui::Ui, at: usize, name: &str| {
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .id_salt(row.key.with(("slot", name)))
-                .max_rect(slots[at])
-                .layout(Layout::right_to_left(Align::Center)),
-        );
-        child.spacing_mut().item_spacing.x = 8.0;
-        child
-    };
-    let mut used_from = rect.right();
-    let mut mark = |r: Rect| used_from = used_from.min(r.left());
-    if let Some(url) = &row.url {
-        let mut s = slot(ui, GITHUB, "github");
-        let r = button_wide(&mut s, Some(Icon::Folder), "GitHub", false, true, SLOTS[GITHUB]).on_hover_text(url.as_str());
-        mark(r.rect);
-        if r.clicked() {
-            todo = Some(Do::Open(url.clone()));
-        }
-    }
-    {
-        let mut s = slot(ui, INFO, "info");
-        let r = button_wide(&mut s, None, if info_open { "Close info" } else { "Info" }, false, true, SLOTS[INFO])
-            .on_hover_text("Everything known about it, and what it needs on this PC");
-        mark(r.rect);
-        if r.clicked() {
-            todo = Some(Do::Info(row.info, row.repo.map(str::to_owned)));
-        }
-    }
-    if let (Some(v), Some(st)) = (row.vetted, state) {
-        for a in &st.actions {
-            match *a {
-                Action::Install | Action::Reinstall => {
-                    let first = *a == Action::Install;
-                    let words = match (st.getting, first) {
-                        (true, _) => "Installing…",
-                        (false, true) => "Install",
-                        (false, false) => "Reinstall",
-                    };
-                    let free = st.blocked.is_none() && !st.getting;
-                    let mut s = slot(ui, INSTALL, "install");
-                    let r = button_wide(&mut s, None, words, first, free, SLOTS[INSTALL]);
-                    let tip = match (&st.blocked, st.getting) {
-                        (Some((_, why)), _) => why.as_str(),
-                        (None, true) => "Downloading it now",
-                        (None, false) => st.install_tip.as_str(),
-                    };
-                    let r = r.on_hover_text(tip);
-                    mark(r.rect);
-                    if r.clicked() {
-                        todo = Some(Do::Install(v));
-                    }
-                    // Why not, readable without a hover: beside the switch,
-                    // or beside the button when there is none.
-                    if let (Some((word, why)), false) = (&st.blocked, st.getting) {
-                        let switched = st.actions.iter().any(|a| matches!(a, Action::Switch(_)));
-                        let room = if switched { slots[SPARE] } else { slots[SPARE].union(slots[SWITCH]) };
-                        let mut s = ui.new_child(
-                            UiBuilder::new()
-                                .id_salt(row.key.with("why"))
-                                .max_rect(room)
-                                .layout(Layout::right_to_left(Align::Center)),
-                        );
-                        let w = s.label(RichText::new(*word).size(12.0).color(WEAK)).on_hover_text(why.as_str());
-                        mark(w.rect);
-                    }
-                }
-                Action::Switch(target) => {
-                    let mut on = !target;
-                    let mut s = slot(ui, SWITCH, "switch");
-                    if switch(&mut s, &mut on, &mut mark) {
-                        todo = Some(Do::Switch(v, on));
-                    }
-                }
-                Action::OpenPage | Action::CopyLink => {}
-            }
-        }
-    } else if let Some(repo) = row.repo {
-        let id = row.info;
-        let why = smart.blocked.as_deref();
-        if let Some(words) = &smart.busy {
-            if words.starts_with("Downloading") {
-                let mut s = slot(ui, INSTALL, "install");
-                let r = button_wide(&mut s, None, "Stop", false, true, SLOTS[INSTALL])
-                    .on_hover_text("Stop the download; nothing is installed");
-                mark(r.rect);
-                if r.clicked() {
-                    todo = Some(Do::CancelDownload);
-                }
-            }
-            // The words take the spare and the switch's room.
-            let mut s = ui.new_child(
-                UiBuilder::new()
-                    .id_salt(row.key.with("busy"))
-                    .max_rect(slots[SPARE].union(slots[SWITCH]))
-                    .layout(Layout::right_to_left(Align::Center)),
-            );
-            mark(s.label(RichText::new(words).size(12.5).color(SOFT)).rect);
-        } else if let Some((on, tag, _)) = &smart.installed {
-            let mut s = slot(ui, SPARE, "spare");
-            let r = button_wide(&mut s, None, "Remove", false, true, SLOTS[SPARE])
-                .on_hover_text("Moves its files to mods-removed\\ beside the launcher: nothing is deleted");
-            mark(r.rect);
-            if r.clicked() {
-                todo = Some(Do::RemoveMod(id));
-            }
-            let mut now = *on;
-            let mut s = slot(ui, SWITCH, "switch");
-            if switch(&mut s, &mut now, &mut mark) {
-                todo = Some(Do::SwitchMod(id, now));
-            }
-            if let Some(newer) = &smart.update {
-                let mut s = slot(ui, INSTALL, "install");
-                let r = button_wide(&mut s, None, "Update", true, why.is_none(), SLOTS[INSTALL]);
-                let r = r.on_hover_text(why.map_or_else(
-                    || format!("{tag} is installed; {newer} is out. It goes on trial again, with a new checkpoint"),
-                    str::to_owned,
-                ));
-                mark(r.rect);
-                if r.clicked() {
-                    todo = Some(Do::Download(id, repo.to_owned()));
-                }
-            }
-        } else {
-            if smart.gone {
-                let mut s = slot(ui, SPARE, "spare");
-                let r = button_wide(&mut s, None, "Forget", false, true, SLOTS[SPARE])
-                    .on_hover_text("Its files are gone from mods\\: take it off the launcher's list");
-                mark(r.rect);
-                if r.clicked() {
-                    todo = Some(Do::RemoveMod(id));
-                }
-            }
-            let mut s = slot(ui, INSTALL, "install");
-            let r = button_wide(&mut s, None, "Download", true, why.is_none(), SLOTS[INSTALL]).on_hover_text(why.unwrap_or(
-                "Asks GitHub for its newest release and downloads it into a quarantine folder. \
-                 Nothing is installed before you have seen what it is and confirmed",
-            ));
-            mark(r.rect);
-            if r.clicked() {
-                todo = Some(Do::Download(id, repo.to_owned()));
-            }
-        }
-    }
+    let (todo, used_from) = actions(ui, row, state, smart, info_open, rect.right(), rect.top() + 9.0, true);
     let used = rect.right() - used_from;
 
     // The words, between the sign and the buttons.
@@ -1274,6 +1153,174 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, smart: &Sma
     todo
 }
 
+/// What can be done for a row, in fixed slots so every row's buttons line
+/// up, the last ending at `right`, from `top`: a spare (Remove, Forget,
+/// Stop), the switch, Install, Info and GitHub. `why_beside`: why Install
+/// can't be pressed is said beside it (Glass says it in a chip instead).
+/// What was asked for, and where the leftmost of them starts.
+#[allow(clippy::too_many_arguments)]
+fn actions(
+    ui: &mut egui::Ui,
+    row: &Row,
+    state: Option<&RowState>,
+    smart: &Smart,
+    info_open: bool,
+    right: f32,
+    top: f32,
+    why_beside: bool,
+) -> (Option<Do>, f32) {
+    // What can be done, in fixed slots so every row's buttons line up: a
+    // spare (Remove, Forget, Stop), the switch, Install, Info, GitHub.
+    let slots = slot_rects(right, top);
+    let mut todo = None;
+    let slot = |ui: &mut egui::Ui, at: usize, name: &str| {
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .id_salt(row.key.with(("slot", name)))
+                .max_rect(slots[at])
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        child.spacing_mut().item_spacing.x = 8.0;
+        child
+    };
+    let mut used_from = right;
+    let mut mark = |r: Rect| used_from = used_from.min(r.left());
+    if let Some(url) = &row.url {
+        let mut s = slot(ui, GITHUB, "github");
+        let r = button_wide(&mut s, Some(Icon::Folder), "GitHub", false, true, SLOTS[GITHUB]).on_hover_text(url.as_str());
+        mark(r.rect);
+        if r.clicked() {
+            todo = Some(Do::Open(url.clone()));
+        }
+    }
+    {
+        let mut s = slot(ui, INFO, "info");
+        let r = button_wide(&mut s, None, if info_open { "Close info" } else { "Info" }, false, true, SLOTS[INFO])
+            .on_hover_text("Everything known about it, and what it needs on this PC");
+        mark(r.rect);
+        if r.clicked() {
+            todo = Some(Do::Info(row.info, row.repo.map(str::to_owned)));
+        }
+    }
+    if let (Some(v), Some(st)) = (row.vetted, state) {
+        for a in &st.actions {
+            match *a {
+                Action::Install | Action::Reinstall => {
+                    let first = *a == Action::Install;
+                    let words = match (st.getting, first) {
+                        (true, _) => "Installing…",
+                        (false, true) => "Install",
+                        (false, false) => "Reinstall",
+                    };
+                    let free = st.blocked.is_none() && !st.getting;
+                    let mut s = slot(ui, INSTALL, "install");
+                    let r = button_wide(&mut s, None, words, first, free, SLOTS[INSTALL]);
+                    let tip = match (&st.blocked, st.getting) {
+                        (Some((_, why)), _) => why.as_str(),
+                        (None, true) => "Downloading it now",
+                        (None, false) => st.install_tip.as_str(),
+                    };
+                    let r = r.on_hover_text(tip);
+                    mark(r.rect);
+                    if r.clicked() {
+                        todo = Some(Do::Install(v));
+                    }
+                    // Why not, readable without a hover: beside the switch,
+                    // or beside the button when there is none.
+                    if let (Some((word, why)), false, true) = (&st.blocked, st.getting, why_beside) {
+                        let switched = st.actions.iter().any(|a| matches!(a, Action::Switch(_)));
+                        let room = if switched { slots[SPARE] } else { slots[SPARE].union(slots[SWITCH]) };
+                        let mut s = ui.new_child(
+                            UiBuilder::new()
+                                .id_salt(row.key.with("why"))
+                                .max_rect(room)
+                                .layout(Layout::right_to_left(Align::Center)),
+                        );
+                        let w = s.label(RichText::new(*word).size(12.0).color(WEAK)).on_hover_text(why.as_str());
+                        mark(w.rect);
+                    }
+                }
+                Action::Switch(target) => {
+                    let mut on = !target;
+                    let mut s = slot(ui, SWITCH, "switch");
+                    if switch(&mut s, &mut on, &mut mark) {
+                        todo = Some(Do::Switch(v, on));
+                    }
+                }
+                Action::OpenPage | Action::CopyLink => {}
+            }
+        }
+    } else if let Some(repo) = row.repo {
+        let id = row.info;
+        let why = smart.blocked.as_deref();
+        if let Some(words) = &smart.busy {
+            if words.starts_with("Downloading") {
+                let mut s = slot(ui, INSTALL, "install");
+                let r = button_wide(&mut s, None, "Stop", false, true, SLOTS[INSTALL])
+                    .on_hover_text("Stop the download; nothing is installed");
+                mark(r.rect);
+                if r.clicked() {
+                    todo = Some(Do::CancelDownload);
+                }
+            }
+            // The words take the spare and the switch's room.
+            let mut s = ui.new_child(
+                UiBuilder::new()
+                    .id_salt(row.key.with("busy"))
+                    .max_rect(slots[SPARE].union(slots[SWITCH]))
+                    .layout(Layout::right_to_left(Align::Center)),
+            );
+            mark(s.label(RichText::new(words).size(12.5).color(SOFT)).rect);
+        } else if let Some((on, tag, _)) = &smart.installed {
+            let mut s = slot(ui, SPARE, "spare");
+            let r = button_wide(&mut s, None, "Remove", false, true, SLOTS[SPARE])
+                .on_hover_text("Moves its files to mods-removed\\ beside the launcher: nothing is deleted");
+            mark(r.rect);
+            if r.clicked() {
+                todo = Some(Do::RemoveMod(id));
+            }
+            let mut now = *on;
+            let mut s = slot(ui, SWITCH, "switch");
+            if switch(&mut s, &mut now, &mut mark) {
+                todo = Some(Do::SwitchMod(id, now));
+            }
+            if let Some(newer) = &smart.update {
+                let mut s = slot(ui, INSTALL, "install");
+                let r = button_wide(&mut s, None, "Update", true, why.is_none(), SLOTS[INSTALL]);
+                let r = r.on_hover_text(why.map_or_else(
+                    || format!("{tag} is installed; {newer} is out. It goes on trial again, with a new checkpoint"),
+                    str::to_owned,
+                ));
+                mark(r.rect);
+                if r.clicked() {
+                    todo = Some(Do::Download(id, repo.to_owned()));
+                }
+            }
+        } else {
+            if smart.gone {
+                let mut s = slot(ui, SPARE, "spare");
+                let r = button_wide(&mut s, None, "Forget", false, true, SLOTS[SPARE])
+                    .on_hover_text("Its files are gone from mods\\: take it off the launcher's list");
+                mark(r.rect);
+                if r.clicked() {
+                    todo = Some(Do::RemoveMod(id));
+                }
+            }
+            let mut s = slot(ui, INSTALL, "install");
+            // (Glass keeps Sodium for one button in view: the list's are glass.)
+            let r = button_wide(&mut s, None, "Download", !super::glass::on(), why.is_none(), SLOTS[INSTALL]).on_hover_text(why.unwrap_or(
+                "Asks GitHub for its newest release and downloads it into a quarantine folder. \
+                 Nothing is installed before you have seen what it is and confirmed",
+            ));
+            mark(r.rect);
+            if r.clicked() {
+                todo = Some(Do::Download(id, repo.to_owned()));
+            }
+        }
+    }
+    (todo, used_from)
+}
+
 /// The action column's slots, left to right: a spare (Remove, Forget,
 /// Stop), the on/off switch, Install, Info and GitHub, each its width.
 const SLOTS: [f32; 5] = [84.0, 74.0, 104.0, 94.0, 92.0];
@@ -1327,6 +1374,9 @@ fn paint_needs(p: &egui::Painter, at: egui::Pos2, needs: Needs) -> Rect {
 
 /// The hairline under a list's last row.
 fn rule_below(ui: &mut egui::Ui) {
+    if super::glass::on() {
+        return;
+    }
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, HAIRLINE);
 }

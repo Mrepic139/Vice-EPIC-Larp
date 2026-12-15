@@ -1361,6 +1361,24 @@ pub fn head_words(checked: usize, installed: usize, on: usize) -> String {
     }
 }
 
+/// The Mods page's head in Glass, as counts: each a figure and its words
+/// (`head_words` in pieces). Nothing installed says so instead of a count.
+pub fn head_counts(checked: usize, installed: usize, on: usize) -> Vec<(String, &'static str)> {
+    let mut out = vec![(checked.to_string(), "checked by ViceLarp")];
+    match (installed, on) {
+        (0, _) => out.push((String::new(), "None installed yet")),
+        (n, on) => {
+            out.push((n.to_string(), "installed"));
+            out.push(match on {
+                o if o == n => ("All".to_owned(), "on"),
+                0 => ("All".to_owned(), "off"),
+                o => (o.to_string(), "on"),
+            });
+        }
+    }
+    out
+}
+
 /// Where a zip-carried tested mod's files are: `extras\` or `extras\mods\`
 /// under the Larp folder. `None` for a download.
 pub fn extras_sources(v: &Vetted, root: &Path) -> Option<Vec<PathBuf>> {
@@ -1623,6 +1641,15 @@ mod tests {
         let (word, why) = install_blocked(false, false, Some("extras\\MissionSkipper.asi")).unwrap_or_default();
         assert_eq!(word, "File missing");
         assert!(why.starts_with("extras\\MissionSkipper.asi is not in this copy of ViceLarp"), "{why}");
+    }
+
+    #[test]
+    fn the_glass_head_counts_the_same_as_its_line() {
+        let words = |v: Vec<(String, &str)>| v.into_iter().map(|(f, w)| format!("{f} {w}").trim().to_owned()).collect::<Vec<_>>();
+        assert_eq!(words(head_counts(5, 0, 0)), ["5 checked by ViceLarp", "None installed yet"]);
+        assert_eq!(words(head_counts(5, 2, 2)), ["5 checked by ViceLarp", "2 installed", "All on"]);
+        assert_eq!(words(head_counts(5, 2, 0)), ["5 checked by ViceLarp", "2 installed", "All off"]);
+        assert_eq!(words(head_counts(5, 3, 2)), ["5 checked by ViceLarp", "3 installed", "2 on"]);
     }
 
     #[test]

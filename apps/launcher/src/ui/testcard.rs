@@ -417,12 +417,65 @@ impl App {
         }
     }
 
+    /// The card before a test in Glass: one row with the benchmark and its
+    /// Sodium button, then how it works under a hairline.
+    fn glass_test_idle(&self, ui: &mut egui::Ui) -> Option<Act> {
+        use super::glass::{rows, tokens as g};
+        let ready = self.ready() && !self.game.phase().busy();
+        let mut clicked = false;
+        rows::list_row(
+            ui,
+            "pc-test",
+            Icon::Gauge,
+            g::TIDE,
+            "Run the in-game benchmark once",
+            "Closing the game writes one report to send, personal details taken out.",
+            false,
+            |ui| {
+                clicked = button(ui, Some(Icon::Play), "Test my PC", true, ready)
+                    .on_hover_text(if ready {
+                        "Prepares the shaders if they need it, then starts the game for the test"
+                    } else if self.game.phase().busy() {
+                        "Not while the game runs"
+                    } else {
+                        "Pick the game folder first (Play page)"
+                    })
+                    .clicked();
+            },
+        );
+        let menu_on = self.test_menu_on();
+        if !menu_on {
+            warn_line(ui, testpc::MENU_OFF);
+        }
+        rows::hairline(ui, rows::LEAD);
+        ui.horizontal(|ui| {
+            ui.add_space(rows::LEAD - 6.0);
+            ui.vertical(|ui| {
+                if widgets::disclosure(ui, egui::Id::unique("pc-test-how"), "How it works") {
+                    ui.add_space(2.0);
+                    icon_line(ui, Icon::Info, "The game starts with \"Where frame time goes\" on for this run alone.", SOFT);
+                    icon_line(ui, Icon::Bolt, PREPARED_FIRST, SOFT);
+                    if menu_on {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("In the game").font(g::strong(g::FOOTNOTE)).color(g::TEXT));
+                        let (key, chord) = self.test_key();
+                        steps(ui, &testpc::steps(&key, chord));
+                    }
+                }
+            });
+        });
+        clicked.then_some(Act::Start)
+    }
+
     /// The card before a test, or after one stopped: what it does, and the
     /// button.
     fn test_idle(&self, ui: &mut egui::Ui, state: &State) -> Option<Act> {
         if let State::Stopped(why) = state {
             warn_line(ui, why);
             ui.add_space(4.0);
+        }
+        if super::glass::on() {
+            return self.glass_test_idle(ui);
         }
         ui.add(
             Label::new(

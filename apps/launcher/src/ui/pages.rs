@@ -1394,6 +1394,10 @@ impl App {
             "Keyboard and mouse, or a controller with matching button prompts.",
         );
         card(ui, Icon::Pad, "Play with", |ui| {
+            if super::glass::on() {
+                self.glass_play_with(ui);
+                return;
+            }
             segmented(
                 ui,
                 "controls",
@@ -1475,6 +1479,10 @@ impl App {
         let launcher_driving = (self.settings.controls == "kbm").then_some(self.settings.keyboard_driving);
         let reference = keyref::reference(controls_ini.as_deref(), launcher_driving);
         card(ui, Icon::Keyboard, "Playing", |ui| {
+            if super::glass::on() {
+                glass_playing_keys(ui, &reference);
+                return;
+            }
             let source = if reference.from_file {
                 format!("{} keys from controls.ini, as the game reads it at start.", reference.layout.name())
             } else {
@@ -1537,15 +1545,104 @@ impl App {
             row(&["[", "]"], "Mouse sensitivity down and up");
             row(&["Alt", "Enter"], "Fullscreen on and off");
             row(&["View", "Menu"], "Settings menu on a controller");
-            for (keys, what, tip) in &rows {
+            let glass = super::glass::on();
+            if glass {
+                ui.spacing_mut().item_spacing.y = 0.0;
+            }
+            for (i, (keys, what, tip)) in rows.iter().enumerate() {
                 // "[" and "]" are one each way; the rest are pressed together.
                 let sep = if keys.first().is_some_and(|k| k == "[") { keyref::Sep::Pair } else { keyref::Sep::Chord };
-                let r = key_row(ui, keys, sep, what, 150.0);
+                let r = if glass {
+                    if i > 0 {
+                        super::glass::rows::hairline(ui, 0.0);
+                    }
+                    glass_key_row(ui, keys, sep, what, 150.0, None)
+                } else {
+                    key_row(ui, keys, sep, what, 150.0)
+                };
                 if let Some(tip) = tip {
                     r.on_hover_text(tip.as_str());
                 }
             }
         });
+    }
+
+    /// Glass's Play with group: the choice as a row with what it means, the
+    /// choice's own switches, and the key bindings' file.
+    fn glass_play_with(&mut self, ui: &mut egui::Ui) {
+        use super::glass::{rows, tokens};
+        let mode = match self.settings.controls.as_str() {
+            "kbm" => "Mouse look and driving keys, set below.",
+            "playstation" => "DualSense or DualShock 4, its triggers set below.",
+            "xbox" => "Pure controller mode: the mouse cursor stays free.",
+            _ => "F10 → Controls decides; keyboard and mouse until a controller is used.",
+        };
+        let controls = &mut self.settings.controls;
+        rows::list_row(ui, "play-with", Icon::Pad, tokens::TIDE, "Play with", mode, false, |ui| {
+            segmented(
+                ui,
+                "controls",
+                controls,
+                &[
+                    ("", "F10 decides", None),
+                    ("kbm", "Keyboard + mouse", Some(Icon::Keyboard)),
+                    ("xbox", "Xbox", Some(Icon::Pad)),
+                    ("playstation", "PlayStation", Some(Icon::Pad)),
+                ],
+            );
+        });
+        match self.settings.controls.as_str() {
+            "kbm" => {
+                divider(ui);
+                setting(ui, "Direct mouse camera", "1:1 mouse look, no stick emulation.", |ui| {
+                    toggle(ui, &mut self.settings.direct_mouse);
+                });
+                divider(ui);
+                setting(ui, "Keyboard driving", "W/S gas and brake, A/D steer.", |ui| {
+                    toggle(ui, &mut self.settings.keyboard_driving);
+                });
+                divider(ui);
+                setting(
+                    ui,
+                    "Vehicle camera re-centers",
+                    "The camera swings back behind the car by itself (F8 cycles in game).",
+                    |ui| {
+                        toggle(ui, &mut self.settings.vehicle_auto_center);
+                    },
+                );
+            }
+            "playstation" => {
+                divider(ui);
+                setting(
+                    ui,
+                    "Adaptive triggers and light bar",
+                    "DualSense and DualShock 4 over USB or Bluetooth; no DS4Windows needed.",
+                    |ui| {
+                        toggle(ui, &mut self.settings.adaptive_triggers);
+                    },
+                );
+            }
+            _ => {}
+        }
+        divider(ui);
+        let ini = self.paths.root.join("controls.ini");
+        rows::list_row(
+            ui,
+            "key-bindings",
+            Icon::Keyboard,
+            tokens::TIDE,
+            "Key bindings",
+            "controls.ini, as the game reads it at start.",
+            false,
+            |ui| {
+                if button(ui, Some(Icon::Log), "Edit key bindings", false, true)
+                    .on_hover_text(ini.display().to_string())
+                    .clicked()
+                {
+                    run::edit(&ini);
+                }
+            },
+        );
     }
 
     /// `controls.ini` and Kerosene's `settings.ini` as they are now, read
@@ -2032,6 +2129,24 @@ impl App {
             .into_iter()
             .enumerate()
             {
+                if super::glass::on() {
+                    use super::glass::{rows, tokens};
+                    if i > 0 {
+                        rows::hairline(ui, rows::LEAD);
+                    }
+                    let icon = [Icon::Chip, Icon::Display, Icon::Gauge, Icon::Bolt, Icon::Tools, Icon::Play][i.min(5)];
+                    rows::wrap_row(
+                        ui,
+                        ("adds", i),
+                        icon,
+                        tokens::TIDE,
+                        |ui| {
+                            ui.label(RichText::new(title).font(tokens::body(tokens::BODY)).color(tokens::TEXT));
+                        },
+                        line,
+                    );
+                    continue;
+                }
                 if i > 0 {
                     divider(ui);
                 }
@@ -2051,7 +2166,7 @@ impl App {
             }
         });
         card(ui, Icon::Info, "Credits and license", |ui| {
-            for (who, what, url) in [
+            for (i, (who, what, url)) in [
                 (
                     "LarpCity",
                     "the compatibility layer ViceLarp is built on, and its contributors",
@@ -2082,11 +2197,56 @@ impl App {
                     "enable/disable, rescan, open-folder and trust notes adapted from VI-Launcher (MPL-2.0), AmericasLauncher (GPL-3.0), Ignition, VISE and Kerosene (MIT)",
                     "https://github.com/letilav0/VISE",
                 ),
-            ] {
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if super::glass::on() {
+                    use super::glass::{rows, tokens};
+                    if i > 0 {
+                        rows::hairline(ui, rows::LEAD);
+                    }
+                    // A line of its own here, so it starts with a capital.
+                    let mut letters = what.chars();
+                    let what = letters.next().map(|c| c.to_uppercase().chain(letters).collect::<String>()).unwrap_or_default();
+                    let what = what.as_str();
+                    rows::wrap_row(
+                        ui,
+                        ("credit", i),
+                        Icon::Globe,
+                        tokens::TIDE,
+                        |ui| {
+                            widgets::link(ui, RichText::new(who).font(tokens::body(tokens::BODY)), url);
+                        },
+                        what,
+                    );
+                    continue;
+                }
                 ui.horizontal_wrapped(|ui| {
                     widgets::link(ui, RichText::new(who).font(semibold(14.0)), url);
                     ui.label(RichText::new(format!("— {what}")).color(SOFT));
                 });
+            }
+            if super::glass::on() {
+                use super::glass::{rows, tokens};
+                rows::hairline(ui, rows::LEAD);
+                rows::list_row(
+                    ui,
+                    "license",
+                    Icon::Info,
+                    tokens::TEXT_2,
+                    "GPL-3.0-or-later",
+                    "Not affiliated with or endorsed by the game's publisher, AMD or NVIDIA. You need your own copy of the game.",
+                    false,
+                    |ui| {
+                        ui.label(
+                            RichText::new(format!("Launcher {}", crate::VERSION))
+                                .font(mono(12.0))
+                                .color(tokens::TEXT_2),
+                        );
+                    },
+                );
+                return;
             }
             ui.add_space(6.0);
             ui.label(
@@ -2137,9 +2297,18 @@ impl App {
 /// A page's title, large and light, and what the page is for.
 pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
     if super::glass::on() {
-        // Glass: the large title is the window's (`glass::shell`).
-        ui.add(egui::Label::new(RichText::new(sub).size(15.0).color(SOFT)).wrap());
-        ui.add_space(20.0);
+        // Glass: the large title is the window's (`glass::shell`); under it
+        // one line in secondary text (whole on hover), then the sections.
+        glass_subtitle(ui, |ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(sub)
+                        .font(super::glass::tokens::body(super::glass::tokens::BODY))
+                        .color(super::glass::tokens::TEXT_2),
+                )
+                .truncate(),
+            );
+        });
         return;
     }
     anim::entering(ui, |ui, _| {
@@ -2150,6 +2319,14 @@ pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
         ui.add(egui::Label::new(RichText::new(sub).size(14.5).color(SOFT)).wrap());
     });
     ui.add_space(36.0);
+}
+
+/// The line under a page's large title in Glass (what `add` puts there),
+/// close under the title, and the space before the first section.
+pub(super) fn glass_subtitle(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(-12.0);
+    add(ui);
+    ui.add_space(super::glass::tokens::RHYTHM);
 }
 
 /// The one button that deletes: red words in a red hairline, filling a
@@ -2231,30 +2408,117 @@ pub(super) fn progress(ui: &mut egui::Ui, width: f32, pct: u32) {
 fn key_row(ui: &mut egui::Ui, keys: &[String], sep: keyref::Sep, what: &str, keys_w: f32) -> egui::Response {
     ui.horizontal(|ui| {
         ui.set_min_height(30.0);
-        // The keys in a column of their own, so the words line up.
-        ui.allocate_ui_with_layout(
-            vec2(keys_w, 26.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.set_min_width(keys_w);
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for (i, key) in keys.iter().enumerate() {
-                    let between = match sep {
-                        keyref::Sep::Set => "",
-                        keyref::Sep::Or => "or",
-                        keyref::Sep::Pair => "/",
-                        keyref::Sep::Chord => "+",
-                    };
-                    if i > 0 && !between.is_empty() {
-                        ui.label(RichText::new(between).size(12.0).color(WEAK));
-                    }
-                    keycap(ui, key);
-                }
-            },
-        );
+        key_caps(ui, keys, sep, keys_w);
         ui.label(RichText::new(what).color(SOFT));
     })
     .response
+}
+
+/// A row's key caps in a column `keys_w` wide, so the words after them
+/// line up.
+fn key_caps(ui: &mut egui::Ui, keys: &[String], sep: keyref::Sep, keys_w: f32) {
+    ui.allocate_ui_with_layout(
+        vec2(keys_w, 26.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_width(keys_w);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (i, key) in keys.iter().enumerate() {
+                let between = match sep {
+                    keyref::Sep::Set => "",
+                    keyref::Sep::Or => "or",
+                    keyref::Sep::Pair => "/",
+                    keyref::Sep::Chord => "+",
+                };
+                if i > 0 && !between.is_empty() {
+                    ui.label(RichText::new(between).size(12.0).color(WEAK));
+                }
+                keycap(ui, key);
+            }
+        },
+    );
+}
+
+/// Glass's key row: the caps, then what they do in primary text, lit
+/// under the pointer within its column (`col`, when the list is split in
+/// two) or to the group's edges.
+fn glass_key_row(
+    ui: &mut egui::Ui,
+    keys: &[String],
+    sep: keyref::Sep,
+    what: &str,
+    keys_w: f32,
+    col: Option<usize>,
+) -> egui::Response {
+    use super::glass::tokens::{GROUP_PAD, HOVER, R_CONTROL, TEXT, body, corner, white};
+    let id = ui.make_persistent_id(("g-key-row", what, col));
+    let wash = ui.painter().add(egui::Shape::Noop);
+    let width = ui.available_width();
+    let row = ui.horizontal(|ui| {
+        ui.set_min_width(width);
+        ui.set_min_height(34.0);
+        key_caps(ui, keys, sep, keys_w);
+        ui.add(egui::Label::new(RichText::new(what).font(body(14.0)).color(TEXT)).truncate());
+    });
+    let rect = row.response.rect;
+    let lit = match col {
+        Some(_) => rect.expand2(vec2(8.0, 0.0)),
+        None => rect.expand2(vec2(GROUP_PAD - 6.0, 0.0)),
+    };
+    let over = ui.rect_contains_pointer(lit) && ui.is_enabled();
+    let t = widgets::glide_with(ui.ctx(), id, if over { 1.0 } else { 0.0 }, HOVER, crate::motion::spring);
+    if t > 0.01 {
+        ui.painter().set(wash, egui::Shape::rect_filled(lit, corner(R_CONTROL), white((5.0 * t).round() as u8)));
+    }
+    ui.interact(rect, id.with("hover"), Sense::hover())
+}
+
+/// Glass's Playing group: where the keys come from as a row, then on foot
+/// and at the wheel side by side, each row lit under the pointer and
+/// parted by hairlines.
+fn glass_playing_keys(ui: &mut egui::Ui, reference: &keyref::Reference) {
+    use super::glass::{rows, tokens};
+    let (title, detail) = if reference.from_file {
+        (
+            format!("{} keys", reference.layout.name()),
+            "From controls.ini, as the game reads it at start. F10 → Controls changes them.",
+        )
+    } else {
+        (
+            "Classic PC keys".to_owned(),
+            "The defaults: there is no controls.ini yet. F10 → Controls changes them.",
+        )
+    };
+    rows::list_row(ui, "keys-source", Icon::Keyboard, tokens::TIDE, &title, detail, false, |_| {});
+    rows::hairline(ui, 0.0);
+    ui.add_space(10.0);
+    let width = ui.available_width();
+    let gap = 32.0;
+    let col = ((width - gap) / 2.0).max(240.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (i, (title, lines)) in [("On foot", &reference.on_foot), ("At the wheel", &reference.driving)]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 {
+                ui.add_space(gap);
+            }
+            ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(col);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new(title).font(tokens::strong(tokens::FOOTNOTE)).color(tokens::TEXT_2));
+                ui.add_space(6.0);
+                for (n, line) in lines.iter().enumerate() {
+                    if n > 0 {
+                        let (r, _) = ui.allocate_exact_size(vec2(col, 1.0), Sense::hover());
+                        ui.painter().rect_filled(r, 0.0, tokens::SEPARATOR);
+                    }
+                    glass_key_row(ui, &line.keys, line.sep, line.action, 128.0, Some(i));
+                }
+            });
+        }
+    });
 }
 
 /// What a Get it button downloads, for its hover.

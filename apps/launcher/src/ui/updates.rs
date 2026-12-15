@@ -25,6 +25,7 @@ use eframe::egui::{self, RichText, ViewportCommand};
 use super::App;
 use super::pages::progress;
 use super::theme::*;
+use super::glass::rows::Tone;
 use super::widgets::{
     self, Icon, bad_line, button, card_with, chip, combo, divider, setting, warn_line,
 };
@@ -633,6 +634,9 @@ impl App {
 
     /// The Updates card.
     pub(super) fn updates_card(&mut self, ui: &mut egui::Ui) {
+        if super::glass::on() {
+            return self.glass_updates_card(ui);
+        }
         let running = update::running();
         let now = ui.input(|i| i.time);
         let ctx = ui.ctx().clone();
@@ -859,6 +863,32 @@ impl App {
             progress(ui, ui.available_width(), pct);
             return false;
         }
+        let (line, offer) = self.github_line(running);
+        let mut get = None;
+        setting(ui, "On GitHub", &line, |ui| {
+            if let Some(r) = &offer {
+                let label = format!("Download {}", update::short(&r.build.commit));
+                let tip = if idle {
+                    format!("{} from {}, checked by size and SHA-256", r.megabytes(), r.page)
+                } else {
+                    "Not while an update is installed or waits for a restart".to_owned()
+                };
+                if button(ui, None, &label, accent, idle).on_hover_text(tip).clicked()
+                {
+                    get = Some(r.clone());
+                }
+            }
+        });
+        if let Some(r) = get {
+            self.fetch_release(r);
+        }
+        accent && offer.is_some()
+    }
+
+    /// What the GitHub row says while nothing downloads: its line, and the
+    /// build there to offer for download, if any.
+    fn github_line(&self, running: Option<&Stamp>) -> (String, Option<Release>) {
+        let u = &self.updates;
         let line = if u.checking.is_some() {
             "Checking…".to_owned()
         } else {
@@ -901,25 +931,254 @@ impl App {
             }
             _ => None,
         };
-        let mut get = None;
-        setting(ui, "On GitHub", &line, |ui| {
-            if let Some(r) = &offer {
-                let label = format!("Download {}", update::short(&r.build.commit));
-                let tip = if idle {
-                    format!("{} from {}, checked by size and SHA-256", r.megabytes(), r.page)
-                } else {
-                    "Not while an update is installed or waits for a restart".to_owned()
+        (line, offer)
+    }
+}
+
+/// What a Glass row of the Updates card asked for, done once it is drawn.
+enum UpdateAct {
+    Install(Candidate),
+    Arm(PathBuf),
+    Choose,
+    Look,
+    Check,
+    Download(Release),
+}
+
+/// The chip on the GitHub row in Glass: how the newest build there stands
+/// to this one. `github`: nothing read yet, or what was read (its relation
+/// to this build and whether its zip is here already).
+fn github_chip(checking: bool, github: Option<Result<(Relation, bool), ()>>) -> Option<(&'static str, Tone)> {
+    if checking {
+        return Some(("Checking", Tone::Plain));
+    }
+    Some(match github? {
+        Err(()) => ("Not reachable", Tone::Bad),
+        Ok((Relation::Newer, true)) => ("Downloaded", Tone::Good),
+        Ok((Relation::Newer, false)) => ("Newer build", Tone::Warn),
+        Ok((Relation::Same | Relation::Older, _)) => ("Up to date", Tone::Good),
+        Ok((Relation::Unknown, _)) => ("Not compared", Tone::Plain),
+    })
+}
+
+impl App {
+    /// The Updates card in Glass: a row for each fact (this build, the
+    /// newest zip, GitHub), each with what acts on it at its right, one
+    /// Sodium button in the section; the switch for new builds and Repair
+    /// install under them; what updating does as the list's footnote.
+    fn glass_updates_card(&mut self, ui: &mut egui::Ui) {
+        use super::glass::{rows, tokens as g, widgets as gw};
+        let running = update::running();
+        let now = ui.input(|i| i.time);
+        let ctx = ui.ctx().clone();
+        let job = self.updates.job.as_ref().map(|j| (j.candidate.short().to_owned(), j.progress.now()));
+        let target = self.update_target(running.as_ref());
+        let ready = self.newer_update().is_some()
+            || matches!(&self.updates.chosen, Some(Ok(c)) if c.relation(running.as_ref()) == Relation::Newer);
+        let blocked = self.update_blocked();
+        let installed_now = self.updates.installed_now.clone();
+        let repairing = self.repairing();
+        let idle = job.is_none() && installed_now.is_none();
+        let mut act: Option<UpdateAct> = None;
+        super::glass::play::land(ui, "Updates");
+        super::anim::entering(ui, |ui, _| {
+            gw::section_head(ui, "Updates", gw::subtitle("Updates"), |ui| {
+                if job.is_some() {
+                    chip(ui, "Installing", WARN);
+                } else if repairing {
+                    chip(ui, "Repairing", WARN);
+                } else if installed_now.is_some() {
+                    chip(ui, "Restart", WARN);
+                } else if ready {
+                    chip(ui, "Update ready", WARN);
+                } else if running.is_none() {
+                    chip(ui, "Local build", WEAK);
+                }
+            });
+            gw::group(ui, |ui| {
+                // This build: its version at the right.
+                rows::list_row(ui, "upd-build", Icon::Chip, g::TIDE, "This build", "", false, |ui| {
+                    ui.label(RichText::new(this_build(running.as_ref())).font(g::body(g::BODY)).color(g::TEXT_2));
+                });
+                divider(ui);
+
+                // The zip: Install (the section's Sodium when it is newer),
+                // and the two ways to find another.
+                let (title, line) = self.found_row(running.as_ref());
+                let choosing = self.updates.choosing.is_some();
+                let looking = self.updates.looking.is_some();
+                let armed_path = self.updates.armed.clone();
+                rows::list_row(ui, "upd-zip", Icon::Disk, g::TIDE, title, &line, false, |ui| {
+                    if let Some((c, relation)) = &target {
+                        let armed = armed_path.as_ref().is_some_and(|(path, at)| *path == c.path && now - at < ARM_SECS);
+                        let label = if armed {
+                            format!("Install {} now? This closes ViceLarp and restarts it", c.short())
+                        } else {
+                            "Install update…".to_owned()
+                        };
+                        let primary = armed || *relation == Relation::Newer;
+                        let why_not = install_why_not(job.is_some(), installed_now.is_some(), blocked);
+                        let clicked = button(ui, None, &label, primary, why_not.is_none())
+                            .on_hover_text(match (why_not, armed) {
+                                (Some(why), _) => why,
+                                (None, true) => "Click again to install it now",
+                                (None, false) => "Checks every file, swaps them in, and restarts ViceLarp",
+                            })
+                            .clicked();
+                        if clicked && armed {
+                            act = Some(UpdateAct::Install(c.clone()));
+                        } else if clicked {
+                            act = Some(UpdateAct::Arm(c.path.clone()));
+                        }
+                    }
+                    if button(ui, None, "Choose a zip…", false, idle && !choosing)
+                        .on_hover_text("Pick a ViceLarp zip anywhere on this PC")
+                        .clicked()
+                    {
+                        act = Some(UpdateAct::Choose);
+                    }
+                    if button(ui, None, "Look again", false, idle && !looking)
+                        .on_hover_text("Looks in Downloads, on the Desktop and in the Larp folder again")
+                        .clicked()
+                    {
+                        act = Some(UpdateAct::Look);
+                    }
+                });
+                divider(ui);
+
+                // GitHub: its newest build, Check GitHub, and Download when
+                // there is a newer one not here yet.
+                let github_accent = match &self.updates.fetching {
+                    Some(f) => {
+                        let (got, size) = (github::downloaded(&f.release, &self.paths.root), f.release.zip.size);
+                        let short = update::short(&f.release.build.commit);
+                        let words = format!("Downloading {short}: {} of {}", fmt::bytes(got.min(size)), fmt::bytes(size));
+                        rows::list_row(ui, "upd-github", Icon::Globe, g::TIDE, "On GitHub", &words, false, |ui| {
+                            rows::icon_chip(ui, None, "Downloading", rows::Tone::Tide);
+                        });
+                        let pct = (got.min(size) * 100).checked_div(size).unwrap_or(0) as u32;
+                        progress(ui, ui.available_width(), pct);
+                        false
+                    }
+                    None => {
+                        let (line, offer) = self.github_line(running.as_ref());
+                        let checking = self.updates.checking.is_some();
+                        let read = self.updates.github.as_ref().map(|r| match r {
+                            Ok(r) => Ok((update::relation(running.as_ref(), &r.build.commit, r.build.time), self.have_zip(&r.build.commit))),
+                            Err(_) => Err(()),
+                        });
+                        let accent = !ready && offer.is_some();
+                        rows::list_row(ui, "upd-github", Icon::Globe, g::TIDE, "On GitHub", &line, false, |ui| {
+                            if let Some(r) = &offer {
+                                let label = format!("Download {}", update::short(&r.build.commit));
+                                let tip = if idle {
+                                    format!("{} from {}, checked by size and SHA-256", r.megabytes(), r.page)
+                                } else {
+                                    "Not while an update is installed or waits for a restart".to_owned()
+                                };
+                                if button(ui, None, &label, !ready, idle).on_hover_text(tip).clicked() {
+                                    act = Some(UpdateAct::Download(r.clone()));
+                                }
+                            }
+                            if button(ui, None, "Check GitHub", false, idle && !checking && self.updates.fetching.is_none())
+                                .on_hover_text(format!("Reads the newest build on github.com/{}", github::REPO))
+                                .clicked()
+                            {
+                                act = Some(UpdateAct::Check);
+                            }
+                            if let Some((words, tone)) = github_chip(checking, read) {
+                                rows::icon_chip(ui, None, words, tone);
+                            }
+                        });
+                        accent
+                    }
                 };
-                if button(ui, None, &label, accent, idle).on_hover_text(tip).clicked()
-                {
-                    get = Some(r.clone());
+
+                // An install going, and what went wrong.
+                if let Some((short, (stage, done, total))) = &job {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(format!("{}: {short}", stage.label())).font(g::strong(g::BODY)).color(g::TEXT));
+                    if *total > 0 {
+                        progress(ui, ui.available_width(), (done * 100 / total) as u32);
+                        ui.label(
+                            RichText::new(format!("{} of {} files", fmt::count(*done as u64), fmt::count(*total as u64)))
+                                .font(g::body(g::FOOTNOTE))
+                                .color(g::TEXT_2),
+                        );
+                    } else {
+                        widgets::scan_line(ui, ui.available_width());
+                    }
+                }
+                if let Some(Err(why)) = &self.updates.chosen {
+                    bad_line(ui, why);
+                }
+                if let Some(why) = &self.updates.failed {
+                    bad_line(ui, why);
+                }
+                if let Some(why) = &self.updates.fetch_failed {
+                    bad_line(ui, &format!("Not downloaded from GitHub: {why}"));
+                }
+                if let Some(short) = &installed_now {
+                    warn_line(ui, &format!("{short} is installed: start ViceLarp.exe again to use it."));
+                } else if let (Some(why), Some(_), None) = (blocked, &target, &job) {
+                    warn_line(ui, why);
+                }
+                divider(ui);
+                setting(
+                    ui,
+                    "New builds on GitHub",
+                    "Checked at start, once an hour at most; a newer build is downloaded into updates\\ and \
+                     checked first. Nothing is installed without your click.",
+                    |ui| {
+                        combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, COMBO_W);
+                    },
+                );
+                divider(ui);
+                self.repair_rows(ui, !ready && !github_accent);
+            });
+            // What updating does, under the list.
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.add_space(gw::GROUP_FOOT_INSET);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "Installs a newer ViceLarp from GitHub or a zip. Every file is checked first and swapped \
+                             in with the game closed; if one can't be, all are put back. Your cache, saves and \
+                             settings are never touched.",
+                        )
+                        .font(g::body(g::FOOTNOTE))
+                        .color(g::TEXT_3),
+                    )
+                    .wrap(),
+                );
+            });
+        });
+        ui.add_space(gw::SECTION_GAP);
+        match act {
+            Some(UpdateAct::Install(c)) => {
+                if let Err(why) = self.start_update(&ctx, c) {
+                    self.updates.failed = Some(why);
                 }
             }
-        });
-        if let Some(r) = get {
-            self.fetch_release(r);
+            Some(UpdateAct::Arm(path)) => {
+                self.updates.armed = Some((path, now));
+                ctx.request_repaint_after(Duration::from_secs_f64(ARM_SECS));
+            }
+            Some(UpdateAct::Choose) => self.choose_zip(),
+            Some(UpdateAct::Look) => {
+                self.updates.chosen = None;
+                self.updates.failed = None;
+                self.updates.armed = None;
+                self.look_for_updates();
+            }
+            Some(UpdateAct::Check) => {
+                self.updates.fetch_failed = None;
+                self.check_github(true);
+            }
+            Some(UpdateAct::Download(r)) => self.fetch_release(r),
+            None => {}
         }
-        accent && offer.is_some()
     }
 }
 
@@ -938,6 +1197,19 @@ fn install_why_not(installing: bool, installed: bool, blocked: Option<&'static s
 #[cfg(test)]
 mod why_tests {
     use super::install_why_not;
+
+    #[test]
+    fn the_github_chip_says_how_the_build_there_stands() {
+        use super::{Relation, Tone, github_chip};
+        assert_eq!(github_chip(true, None), Some(("Checking", Tone::Plain)));
+        assert_eq!(github_chip(false, None), None);
+        assert_eq!(github_chip(false, Some(Err(()))), Some(("Not reachable", Tone::Bad)));
+        assert_eq!(github_chip(false, Some(Ok((Relation::Newer, false)))), Some(("Newer build", Tone::Warn)));
+        assert_eq!(github_chip(false, Some(Ok((Relation::Newer, true)))), Some(("Downloaded", Tone::Good)));
+        assert_eq!(github_chip(false, Some(Ok((Relation::Same, false)))), Some(("Up to date", Tone::Good)));
+        assert_eq!(github_chip(false, Some(Ok((Relation::Older, false)))), Some(("Up to date", Tone::Good)));
+        assert_eq!(github_chip(false, Some(Ok((Relation::Unknown, false)))), Some(("Not compared", Tone::Plain)));
+    }
 
     #[test]
     fn a_disabled_install_says_why() {

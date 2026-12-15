@@ -23,6 +23,7 @@ use eframe::egui::{
 pub mod depth;
 pub mod play;
 pub mod recolour;
+pub mod rows;
 pub mod sheet;
 pub mod shell;
 pub mod tokens;
