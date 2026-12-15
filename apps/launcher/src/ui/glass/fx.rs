@@ -11,19 +11,39 @@
 //!   across it once as the pointer comes in;
 //! - pressed: a ripple goes out from the exact point pressed, and the
 //!   control springs back a little past rest when let go;
-//! - a choice made: a short burst of sparks in the accent, a switch's knob
-//!   that squashes and stretches as its track fills like a wave, a
-//!   segmented thumb that glides like liquid, a value that rolls over and a
-//!   check that draws itself in.
+//! - a choice made: a flash that blooms and settles to a steady glow, a
+//!   burst of sparks in the accent flying clear of the control, a switch's
+//!   knob that stretches as it travels and squashes against the end as its
+//!   track fills like a wave, a segmented thumb that glides like liquid, a
+//!   value that rolls over and a check that draws itself in.
 //!
 //! Each moving effect runs once and asks for frames only while it runs, so
 //! a launcher at rest draws nothing. With Reduce motion nothing here moves:
-//! no ripple, sparks, sheen, squash, lift or spring, and changes land at
-//! once; the light at rest and the halo stay.
+//! no ripple, sparks, flash, sheen, squash, lift or spring, and changes land
+//! at once; the light at rest and the halo stay.
 //!
 //! Colours come from the callers, which pass the tokens their control
 //! already uses (Tide for a pick, Signal for on, a primary button's own
 //! fill), so a change of accent flows through.
+//!
+//! The pieces, for a control drawn anywhere in Glass:
+//!
+//! - state: [`track`] gives a control's [`Live`] effects each frame (the
+//!   light's place, the spotlight's strength, the sheen, ripple and spring
+//!   back while they run) from its `Response`; [`follow`] gives a light
+//!   that only follows the pointer (rows). `touch::touch` calls [`track`]
+//!   for every control and hands the result on as `Touch::fx`;
+//! - light over a rounded rect, from a [`Live`]: [`over`] (all of it, with
+//!   the light from above and the lip), [`spot`] (all but those), or one
+//!   at a time: [`spotlight`], [`sheen`], [`ripple`] (and `add_*` to add
+//!   them to a mesh of one's own);
+//! - glow: [`halo`] (steady), [`bloom`] and [`flare`] (a choice's flash,
+//!   [`flash`] says how much is left);
+//! - sparks: [`burst`] at a choice, then [`sparks`] each frame paints them
+//!   until they die (a [`Burst`] is the plain state of one);
+//! - motion: [`glide`] (a span moving like liquid), [`travel`] (a knob),
+//!   [`squash`], [`stretch`], [`impact`], [`lift`], [`rebound`], [`roll`]
+//!   and [`rolled`] (a value rolling over), [`tick`] and [`drawn_in`].
 
 use eframe::egui::{
     self, Color32, Context, Id, Mesh, Painter, Pos2, Rect, Response, Shape, Stroke, Ui, Vec2,
@@ -39,21 +59,23 @@ use super::tokens::{self, corner, fade, mix};
 /// How far a control rises under the pointer (points).
 pub const LIFT: f32 = 1.5;
 /// A sheen crossing a control once as the pointer comes in.
-pub const SHEEN: f32 = 0.45;
+pub const SHEEN: f32 = 0.55;
 /// A ripple going out from a press.
-pub const RIPPLE: f32 = 0.55;
+pub const RIPPLE: f32 = 0.62;
 /// A control springing back past rest after a press.
 pub const REBOUND: f32 = 0.42;
 /// The longest a spark lives.
-pub const SPARK_LIFE: f32 = 0.5;
+pub const SPARK_LIFE: f32 = 0.6;
+/// The flash of light a choice gives off, settling to the glow.
+pub const FLASH: f32 = 0.45;
 /// A segmented thumb (or the sidebar's pill) gliding to the pick.
 pub const GLIDE: f32 = 0.36;
 /// A switch's knob travelling.
-pub const TRAVEL: f32 = 0.34;
+pub const TRAVEL: f32 = 0.48;
 /// The most sparks a burst has.
-pub const MAX_SPARKS: usize = 12;
+pub const MAX_SPARKS: usize = 16;
 /// How far past its control a spark may fly (points).
-pub const SPARK_REACH: f32 = 30.0;
+pub const SPARK_REACH: f32 = 56.0;
 
 // ---------------------------------------------------------------- curves ---
 
@@ -92,9 +114,10 @@ pub fn trail(t: f32) -> f32 {
     spring(t, 0.95, 8.0)
 }
 
-/// A switch's knob: quick, a little past the end and back.
+/// A switch's knob: quick, past the end by about a sixth of its travel
+/// (where it squashes against the end) and back.
 pub fn knob(t: f32) -> f32 {
-    spring(t, 0.62, 12.0)
+    spring(t, 0.5, 10.0)
 }
 
 /// How far from rest a control let go of at `from` (its scale less 1, a
@@ -124,7 +147,7 @@ pub fn ripple_at(age: f32) -> Option<(f32, f32, f32)> {
     }
     let t = age / RIPPLE;
     let grow = 1.0 - (1.0 - t).powi(3);
-    let ring = (1.0 - t).powf(1.4);
+    let ring = (1.0 - t).powf(0.7);
     let fill = (1.0 - t) * (1.0 - t);
     Some((grow, ring, fill))
 }
@@ -141,9 +164,17 @@ pub fn squash(width: f32, rest: f32) -> f32 {
 /// How a knob moving at `speed` points a second stretches along its travel
 /// and thins across it: (width factor, height factor). Still: (1, 1).
 pub fn stretch(speed: f32) -> (f32, f32) {
-    let s = (speed.abs() / 520.0).min(0.3);
-    let s = if s.is_finite() { s } else { 0.0 };
-    (1.0 + s, 1.0 - 0.4 * s)
+    let s = if speed.is_finite() { (speed.abs() / 360.0).min(0.45) } else { 0.0 };
+    (1.0 + s, 1.0 - 0.3 * s)
+}
+
+/// How a knob at `at` of its travel (0 to 1, past either end as its spring
+/// lands) squashes against the end it hit: (width factor, height factor).
+/// Within its travel: (1, 1).
+pub fn impact(at: f32) -> (f32, f32) {
+    let past = (at - 1.0).max(-at).max(0.0);
+    let s = if past.is_finite() { (past * 2.2).min(0.25) } else { 0.0 };
+    (1.0 - s, 1.0 + 0.35 * s)
 }
 
 /// How far a control is lifted for `hover` and `press` (0 to 1 each): up
@@ -620,8 +651,31 @@ pub fn halo(out: &mut Vec<Shape>, rect: Rect, radius: f32, tint: Color32, amount
         return;
     }
     out.push(Shape::Rect(
-        RectShape::filled(rect.expand(1.5), corner(radius + 1.5), fade(tint, 0.30 * unit(amount))).with_blur_width(16.0),
+        RectShape::filled(rect.expand(2.0), corner(radius + 2.0), fade(tint, 0.5 * unit(amount))).with_blur_width(18.0),
     ));
+}
+
+/// The bloom of a choice under a control, `f` (1 at the choice, down to 0)
+/// of it: a bright wide glow of `tint` that spreads as it fades into the
+/// halo. Nothing once it is over.
+pub fn bloom(rect: Rect, radius: f32, tint: Color32, f: f32) -> Shape {
+    if f <= 0.01 || !f.is_finite() {
+        return Shape::Noop;
+    }
+    let f = unit(f);
+    let out = 2.0 + 10.0 * (1.0 - f);
+    Shape::Rect(
+        RectShape::filled(rect.expand(out), corner(radius + out), fade(tint, 0.8 * f)).with_blur_width(20.0 + 24.0 * (1.0 - f)),
+    )
+}
+
+/// The flash over a control's face at a choice, `f` of it: its face lit
+/// in a pale `tint`, kept to its shape.
+pub fn flare(rect: Rect, radius: f32, tint: Color32, f: f32) -> Shape {
+    if f <= 0.01 || !f.is_finite() {
+        return Shape::Noop;
+    }
+    Shape::rect_filled(rect, corner(radius), fade(mix(tint, Color32::WHITE, 0.55), 0.35 * unit(f)))
 }
 
 /// The light over a control's fill, as one mesh: the light from above, the
@@ -640,47 +694,96 @@ pub fn over(rect: Rect, radius: f32, hover: f32, live: &Live, tint: Color32, top
         let a = top * (0.075 + 0.04 * hover);
         linear(&mut mesh, &poly, Vec2::DOWN, &[(rect.top(), light(a)), (rect.top() + h * 0.62, CLEAR)]);
     }
-    // The spotlight, a little of the control's accent in it.
-    if live.spot > 0.01 {
-        let reach = (rect.width().max(h) * 0.55).clamp(26.0, 130.0);
-        let tone = mix(Color32::WHITE, tint, 0.2);
-        let a = 0.12 * unit(live.spot);
-        let stops = [
-            (0.0, fade(tone, a)),
-            (reach * 0.3, fade(tone, a * 0.62)),
-            (reach * 0.65, fade(tone, a * 0.2)),
-            (reach, CLEAR),
-        ];
-        radial(&mut mesh, rect, radius, at_share(rect, live.light), 32, &stops);
-    }
-    // The sheen: a slanted band of light crossing once, left to right.
+    add_spotlight(&mut mesh, rect, radius, at_share(rect, live.light), live.spot, tint);
     if let Some(t) = live.sheen {
-        let dir = vec2(1.0, 0.42).normalized();
-        let (lo, hi) = poly.points().iter().fold((f32::MAX, f32::MIN), |(a, b), q| {
-            let d = q.to_vec2().dot(dir);
-            (a.min(d), b.max(d))
-        });
-        let band = (h * 0.9).max(18.0);
-        let e = crate::motion::ease_in_out(t);
-        let c = lo - band + (hi - lo + 2.0 * band) * e;
-        let a = 0.15 * (1.0 - 0.3 * t);
-        linear(
-            &mut mesh,
-            &poly,
-            dir,
-            &[(c - band, CLEAR), (c - band * 0.2, light(a * 0.7)), (c, light(a)), (c + band * 0.3, CLEAR)],
-        );
+        sheen_into(&mut mesh, &poly, h, t);
     }
     if let Some((origin, age)) = live.ripple {
-        ripple(&mut mesh, rect, radius, at_share(rect, origin), age, tint);
+        add_ripple(&mut mesh, rect, radius, at_share(rect, origin), age, tint);
     }
     lip(&mut mesh, rect, radius, top * (0.14 + 0.12 * hover));
     mesh
 }
 
-/// A ripple `age` seconds old from `origin`, kept to the rounded rect: a
-/// soft fill and a ring going out to the farthest corner.
-fn ripple(mesh: &mut Mesh, rect: Rect, radius: f32, origin: Pos2, age: f32, tint: Color32) {
+// The pieces of [`over`] one by one, for a control drawn elsewhere (the
+// sidebar's, say): each over a rounded rect, from the state [`track`] or
+// [`follow`] give ([`Live`]), as a mesh kept to the rect's shape. Empty
+// when there is nothing of it to draw.
+
+/// The spotlight under the pointer: a soft light round `live.light`,
+/// `live.spot` of it, a little of `tint` in it.
+pub fn spotlight(rect: Rect, radius: f32, live: &Live, tint: Color32) -> Mesh {
+    let mut mesh = Mesh::default();
+    add_spotlight(&mut mesh, rect, radius, at_share(rect, live.light), live.spot, tint);
+    mesh
+}
+
+/// The sheen crossing the rect once, while `live.sheen` runs.
+pub fn sheen(rect: Rect, radius: f32, live: &Live) -> Mesh {
+    let mut mesh = Mesh::default();
+    if let Some(t) = live.sheen.filter(|_| rect.width() >= 2.0 && rect.height() >= 2.0) {
+        sheen_into(&mut mesh, &outline(rect, radius), rect.height(), t);
+    }
+    mesh
+}
+
+/// The ripple from where the rect was pressed, while `live.ripple` runs.
+pub fn ripple(rect: Rect, radius: f32, live: &Live, tint: Color32) -> Mesh {
+    let mut mesh = Mesh::default();
+    if let Some((origin, age)) = live.ripple {
+        add_ripple(&mut mesh, rect, radius, at_share(rect, origin), age, tint);
+    }
+    mesh
+}
+
+/// Adds a spotlight centred `at`, `strength` (0 to 1) of it, kept to the
+/// rounded rect.
+pub fn add_spotlight(mesh: &mut Mesh, rect: Rect, radius: f32, at: Pos2, strength: f32, tint: Color32) {
+    if strength <= 0.01 || rect.width() < 2.0 || rect.height() < 2.0 {
+        return;
+    }
+    let reach = (rect.width().max(rect.height()) * 0.7).clamp(30.0, 170.0);
+    let tone = mix(Color32::WHITE, tint, 0.25);
+    let a = 0.2 * unit(strength);
+    let stops = [
+        (0.0, fade(tone, a)),
+        (reach * 0.3, fade(tone, a * 0.62)),
+        (reach * 0.65, fade(tone, a * 0.2)),
+        (reach, CLEAR),
+    ];
+    radial(mesh, rect, radius, at, 32, &stops);
+}
+
+/// The sheen `t` (0 to 1) of the way across `poly`, `h` high: a slanted
+/// band of light crossing once, left to right.
+fn sheen_into(mesh: &mut Mesh, poly: &Poly, h: f32, t: f32) {
+    let dir = vec2(1.0, 0.42).normalized();
+    let (lo, hi) = poly.points().iter().fold((f32::MAX, f32::MIN), |(a, b), q| {
+        let d = q.to_vec2().dot(dir);
+        (a.min(d), b.max(d))
+    });
+    let band = (h * 1.2).max(24.0);
+    let t = unit(t);
+    let e = crate::motion::ease_in_out(t);
+    let c = lo - band + (hi - lo + 2.0 * band) * e;
+    let a = 0.3 * (1.0 - 0.3 * t);
+    linear(
+        mesh,
+        poly,
+        dir,
+        &[
+            (c - band, CLEAR),
+            (c - band * 0.25, light(a * 0.6)),
+            (c, light(a)),
+            (c + band * 0.12, light(a * 0.5)),
+            (c + band * 0.35, CLEAR),
+        ],
+    );
+}
+
+/// Adds a ripple `age` seconds old from `origin`, kept to the rounded
+/// rect: a soft fill and a bright ring going out to the farthest corner.
+pub fn add_ripple(mesh: &mut Mesh, rect: Rect, radius: f32, origin: Pos2, age: f32, tint: Color32) {
     let Some((grow, ring, fill)) = ripple_at(age) else { return };
     let o = inside(rect, radius, origin);
     let far = [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom()]
@@ -688,11 +791,13 @@ fn ripple(mesh: &mut Mesh, rect: Rect, radius: f32, origin: Pos2, age: f32, tint
         .map(|c| c.distance(o))
         .fold(0.0f32, f32::max);
     let r = (far * grow).max(1.0);
-    let tone = mix(Color32::WHITE, tint, 0.3);
-    let (f, g) = (fade(tone, 0.14 * fill), fade(tone, 0.38 * ring));
-    let inner = (r - 7.0).max(0.0);
-    let stops = [(0.0, f), (inner, f), ((r - 1.6).max(inner), g), (r, g), (r + 1.2, CLEAR)];
-    let rays = ((std::f32::consts::TAU * r / 7.0) as usize).clamp(32, 112);
+    let tone = mix(Color32::WHITE, tint, 0.25);
+    let (f, g) = (fade(tone, 0.26 * fill), fade(mix(tone, Color32::WHITE, 0.5), 0.85 * ring));
+    // A soft fill, then light rising over its last 12 points to a bright
+    // edge.
+    let inner = (r - 12.0).max(0.0);
+    let stops = [(0.0, f), (inner, f), ((r - 2.2).max(inner), g), (r, g), (r + 1.6, CLEAR)];
+    let rays = ((std::f32::consts::TAU * r / 6.0) as usize).clamp(32, 128);
     radial(mesh, rect, radius, o, rays, &stops);
 }
 
@@ -731,7 +836,7 @@ pub fn chip(ui: &Ui, p: &Painter, response: &Response, rect: Rect, t: f32, tint:
 pub fn row_wash(ui: &Ui, id: Id, rect: Rect, t: f32) -> Shape {
     let wash = Shape::rect_filled(rect, corner(tokens::R_CONTROL), tokens::white((5.0 * t).round() as u8));
     let mut live = follow(ui, id, rect, t);
-    live.spot *= 0.55;
+    live.spot *= 0.8;
     Shape::Vec(vec![wash, Shape::mesh(over(rect, tokens::R_CONTROL, 0.0, &live, tokens::TIDE, 0.0))])
 }
 
@@ -837,7 +942,7 @@ pub struct Spark {
 }
 
 /// How quickly a spark slows, and how much it falls.
-const DRAG: f32 = 7.0;
+const DRAG: f32 = 6.0;
 const FALL: f32 = 40.0;
 
 /// A burst of sparks from a point of a control, in a fixed buffer: where
@@ -874,9 +979,9 @@ impl Burst {
             let a = std::f32::consts::TAU * (i as f32 + 0.7 * (next(&mut s) - 0.5)) / n.max(1) as f32;
             *spark = Spark {
                 dir: vec2(a.cos(), a.sin()),
-                speed: 120.0 + 100.0 * next(&mut s),
-                size: 1.8 + 1.2 * next(&mut s),
-                life: SPARK_LIFE * (0.64 + 0.36 * next(&mut s)),
+                speed: 190.0 + 120.0 * next(&mut s),
+                size: 2.2 + 1.3 * next(&mut s),
+                life: SPARK_LIFE * (0.6 + 0.4 * next(&mut s)),
             };
         }
         Self { at, ring: ring.max(0.0), since, tint, n, sparks }
@@ -904,19 +1009,19 @@ impl Burst {
         };
         let k = age / sp.life;
         let bright = (1.0 - k) * (1.0 - k);
-        Some((pos(age), pos(age - 0.06), bright, sp.size * (1.0 - 0.45 * k)))
+        Some((pos(age), pos(age - 0.09), bright, sp.size * (1.0 - 0.45 * k)))
     }
 }
 
 /// Starts a burst of sparks from `ring` out of `at` over the control `id`
-/// is (in `rect`), in `tint`: 8 to 12 of them. None with motion reduced.
+/// is (in `rect`), in `tint`: 12 to 16 of them. None with motion reduced.
 pub fn burst(ctx: &Context, id: Id, rect: Rect, at: Pos2, ring: f32, tint: Color32) {
     if anim::reduced(ctx) {
         return;
     }
     let now = anim::now(ctx);
     let seed = id.value() ^ now.to_bits();
-    let count = 8 + (seed % 5) as usize;
+    let count = 12 + (seed % 5) as usize;
     let b = Burst::new(at - rect.min, ring, now, tint, count, seed);
     ctx.data_mut(|d| d.insert_temp(id.with("g-sparks"), b));
     ctx.request_repaint();
@@ -936,13 +1041,15 @@ pub fn sparks(p: &Painter, ctx: &Context, id: Id, rect: Rect) {
     let age = (now - b.since) as f32;
     let hot = mix(b.tint, Color32::WHITE, 0.55);
     let mut mesh = Mesh::default();
-    mesh.reserve_vertices(4 * b.n);
-    mesh.reserve_triangles(2 * b.n);
+    mesh.reserve_vertices(9 * b.n);
+    mesh.reserve_triangles(6 * b.n);
     for i in 0..b.n {
         let Some((head, tail, bright, size)) = b.spark_at(i, age, rect) else { continue };
         let along = head - tail;
         let dir = if along.length() > 0.01 { along.normalized() } else { b.sparks[i].dir };
-        let side = dir.rot90() * (size * 0.5);
+        let across = dir.rot90();
+        let side = across * (size * 0.5);
+        // The streak: clear at its tail, bright at its head.
         let base = mesh.vertices.len() as u32;
         mesh.colored_vertex(tail, CLEAR);
         mesh.colored_vertex(head + side, fade(b.tint, bright));
@@ -950,8 +1057,35 @@ pub fn sparks(p: &Painter, ctx: &Context, id: Id, rect: Rect) {
         mesh.colored_vertex(head - side, fade(b.tint, bright));
         mesh.add_triangle(base, base + 1, base + 3);
         mesh.add_triangle(base + 1, base + 2, base + 3);
+        // A soft glow round its head.
+        let base = mesh.vertices.len() as u32;
+        let g = size * 2.4;
+        mesh.colored_vertex(head, fade(hot, 0.5 * bright));
+        for v in [dir, across, -dir, -across] {
+            mesh.colored_vertex(head + v * g, CLEAR);
+        }
+        for k in 0..4 {
+            mesh.add_triangle(base, base + 1 + k, base + 1 + (k + 1) % 4);
+        }
     }
     p.add(Shape::mesh(mesh));
+}
+
+/// How much of the flash of a choice on the control `id` is left (1 at the
+/// choice, 0 after [`FLASH`]): it comes with the control's sparks, so none
+/// with motion reduced. Its frames are asked for by the sparks.
+pub fn flash(ctx: &Context, id: Id) -> f32 {
+    let Some(b) = ctx.data(|d| d.get_temp::<Burst>(id.with("g-sparks"))) else { return 0.0 };
+    flash_at((anim::now(ctx) - b.since) as f32)
+}
+
+/// The flash `age` seconds after a choice: 1, easing out to 0 at [`FLASH`].
+pub fn flash_at(age: f32) -> f32 {
+    if !(0.0..FLASH).contains(&age) {
+        return 0.0;
+    }
+    let k = 1.0 - age / FLASH;
+    k * k
 }
 
 // ---------------------------------------------------------- the switch ---
@@ -1162,7 +1296,7 @@ mod tests {
     fn a_ripple_reaches_the_farthest_corner_and_keeps_inside() {
         let r = rect();
         let mut mesh = Mesh::default();
-        ripple(&mut mesh, r, 10.0, pos2(110.0, 60.0), RIPPLE * 0.7, tokens::TIDE);
+        add_ripple(&mut mesh, r, 10.0, pos2(110.0, 60.0), RIPPLE * 0.7, tokens::TIDE);
         assert!(!mesh.vertices.is_empty());
         for v in &mesh.vertices {
             assert!(sdf(r, 10.0, v.pos) <= 0.01, "{:?}", v.pos);
@@ -1181,11 +1315,12 @@ mod tests {
             assert_eq!(f(7.0), 1.0);
         }
         // The leading edge lands past the pick by a little; the trailing one
-        // does not bounce; the knob overshoots by under 10%.
+        // does not bounce; the knob lands past its end by a sixth or so of
+        // its travel, where it squashes against the end.
         let (l, t, k) = (peak(lead), peak(trail), peak(knob));
         assert!(l > 1.02 && l < 1.08, "lead {l}");
         assert!(t <= 1.005, "trail {t}");
-        assert!(k > 1.02 && k < 1.10, "knob {k}");
+        assert!(k > 1.10 && k < 1.20, "knob {k}");
         // Settled near the end: within half a percent over the last tenth.
         for f in [lead as fn(f32) -> f32, trail, knob] {
             for i in 900..=1000 {
@@ -1239,7 +1374,41 @@ mod tests {
         assert_eq!(squash(f32::NAN, 80.0), 0.0);
         assert_eq!(stretch(0.0), (1.0, 1.0));
         let (w, h) = stretch(1.0e6);
-        assert!(w <= 1.3 && h >= 0.88);
+        assert!(w <= 1.45 && h >= 0.86);
+        assert_eq!(stretch(f32::NAN), (1.0, 1.0));
+        // A knob squashes only past either end, by at most a quarter.
+        assert_eq!(impact(0.0), (1.0, 1.0));
+        assert_eq!(impact(0.5), (1.0, 1.0));
+        assert_eq!(impact(1.0), (1.0, 1.0));
+        let (w, h) = impact(1.08);
+        assert!(w < 1.0 && h > 1.0, "{w} {h}");
+        let (w2, h2) = impact(-0.08);
+        assert!((w - w2).abs() < 1e-5 && (h - h2).abs() < 1e-5, "the same at either end");
+        assert_eq!(impact(9.0), (0.75, 1.0 + 0.35 * 0.25));
+        assert_eq!(impact(f32::NAN), (1.0, 1.0));
+    }
+
+    #[test]
+    fn a_choice_flashes_once_and_settles() {
+        assert_eq!(flash_at(0.0), 1.0);
+        let mut last = 1.0;
+        for i in 1..45 {
+            let f = flash_at(i as f32 * 0.01);
+            assert!(f < last && f > 0.0, "{f}");
+            last = f;
+        }
+        assert_eq!(flash_at(FLASH), 0.0);
+        assert_eq!(flash_at(-0.1), 0.0);
+        assert_eq!(flash_at(f32::NAN), 0.0);
+        // Nothing drawn once it is over; while it lasts, the bloom spreads.
+        let r = rect();
+        assert!(matches!(bloom(r, 8.0, tokens::TIDE, 0.0), Shape::Noop));
+        assert!(matches!(flare(r, 8.0, tokens::TIDE, f32::NAN), Shape::Noop));
+        let spread = |f: f32| match bloom(r, 8.0, tokens::TIDE, f) {
+            Shape::Rect(s) => s.rect.width(),
+            _ => 0.0,
+        };
+        assert!(spread(0.2) > spread(0.9) && spread(0.9) > r.width());
     }
 
     #[test]
@@ -1267,10 +1436,18 @@ mod tests {
         // They start on the ring round their point, not on the point.
         let (head, _, _, _) = b.spark_at(0, 0.0, r).unwrap();
         assert!((head.distance(r.min + vec2(150.0, 16.0)) - 14.0).abs() < 0.01);
-        // A burst of 8 to 12 as asked, and none of nothing.
-        let small = Burst::new(Vec2::ZERO, 0.0, 0.0, tokens::TIDE, 8, 1);
-        assert_eq!(small.n, 8);
-        assert_eq!(small.spark_at(8, 0.1, r), None);
+        // Each flies well clear of where it started before it dies.
+        for i in 0..MAX_SPARKS {
+            let far = (0..60)
+                .filter_map(|k| b.spark_at(i, k as f32 * 0.01, r))
+                .map(|(head, ..)| head.distance(r.min + vec2(150.0, 16.0)) - 14.0)
+                .fold(0.0, f32::max);
+            assert!(far > 24.0, "spark {i} went {far}");
+        }
+        // A burst of as many as asked, and none of nothing.
+        let small = Burst::new(Vec2::ZERO, 0.0, 0.0, tokens::TIDE, 13, 1);
+        assert_eq!(small.n, 13);
+        assert_eq!(small.spark_at(13, 0.1, r), None);
         assert!(!Burst::new(Vec2::ZERO, 0.0, 0.0, tokens::TIDE, 0, 1).alive(0.1));
         // A burst from far outside its control still starts inside bounds.
         let far = Burst::new(vec2(-900.0, 900.0), 6.0, 0.0, tokens::TIDE, 10, 3);
@@ -1306,6 +1483,31 @@ mod tests {
         let mut mesh = Mesh::default();
         radial(&mut mesh, r, 16.0, r.left_top(), 64, &[(0.0, light(0.2)), (60.0, CLEAR)]);
         assert!(mesh.vertices.iter().all(|v| v.pos.distance(r.left_top()) > 4.0));
+    }
+
+    #[test]
+    fn the_pieces_alone_draw_only_while_on_and_keep_to_the_shape() {
+        let r = rect();
+        // Nothing of any of them at rest.
+        assert!(spotlight(r, 12.0, &Live::NONE, tokens::TIDE).vertices.is_empty());
+        assert!(sheen(r, 12.0, &Live::NONE).vertices.is_empty());
+        assert!(ripple(r, 12.0, &Live::NONE, tokens::TIDE).vertices.is_empty());
+        // Each while its state is on, inside the rounded rect.
+        let live = Live {
+            light: vec2(0.3, 0.5),
+            spot: 1.0,
+            sheen: Some(0.5),
+            ripple: Some((vec2(0.8, 0.2), RIPPLE * 0.4)),
+            rebound: None,
+        };
+        for mesh in [spotlight(r, 12.0, &live, tokens::TIDE), sheen(r, 12.0, &live), ripple(r, 12.0, &live, tokens::TIDE)] {
+            assert!(!mesh.vertices.is_empty());
+            assert!(mesh.vertices.iter().all(|v| sdf(r, 12.0, v.pos) <= 0.01));
+        }
+        // Too small a rect: nothing.
+        let dot = Rect::from_min_size(r.min, vec2(1.0, 1.0));
+        assert!(spotlight(dot, 1.0, &live, tokens::TIDE).vertices.is_empty());
+        assert!(sheen(dot, 1.0, &live).vertices.is_empty());
     }
 
     #[test]

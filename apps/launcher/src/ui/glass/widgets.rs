@@ -94,7 +94,7 @@ pub fn label_job(text: &str, font: FontId, colour: Color32) -> LayoutJob {
 /// An iOS switch: Signal green when on, a white thumb that slides on the
 /// spring, grows 2 px under the pointer and stretches while pressed. As it
 /// travels the thumb squashes and stretches and the green runs in behind
-/// it like a wave (`fx`); turned on, it sends out a few sparks.
+/// it like a wave (`fx`); turned on, it flashes and sends out sparks.
 pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     let (rect, mut response) = ui.allocate_exact_size(vec2(51.0, 31.0), Sense::click());
     if response.clicked() {
@@ -102,11 +102,24 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
         response.mark_changed();
     }
     let ctx = ui.ctx().clone();
-    let (knob, speed) = fx::travel(&ctx, response.id.with("g-knob"), if *on { 1.0 } else { 0.0 });
+    // A click moves the knob from the next frame, once the page has kept
+    // it: a switch whose page takes the click back (Potato mode asks
+    // first) stays where it is instead of flashing green.
+    let seen = response.id.with("g-seen");
+    let last = ctx.data_mut(|d| {
+        let last = d.get_temp::<bool>(seen).unwrap_or(*on);
+        d.insert_temp(seen, *on);
+        last
+    });
+    let to = if response.changed() { last } else { *on };
+    if response.changed() {
+        ctx.request_repaint();
+    }
+    let (knob, speed) = fx::travel(&ctx, response.id.with("g-knob"), if to { 1.0 } else { 0.0 });
     // The green chases the thumb: behind it on the way on, ahead of it on
     // the way off, so the wave shows beside it.
     let k = knob.clamp(0.0, 1.0);
-    let lit = if *on { k.powf(1.7) } else { k.powf(0.6) };
+    let lit = if to { k.powf(1.7) } else { k.powf(0.6) };
     let t = touch::touch(ui, &response, true, 1.0);
     let reduced = anim::reduced(&ctx);
     let r = rect.translate(t.lift);
@@ -117,17 +130,27 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let radius = pill(r.height());
-        let mut shapes = Vec::with_capacity(9);
+        // Turned on, it flashes and blooms, settling to its glow.
+        let f = fx::flash(&ctx, response.id);
+        let mut shapes = Vec::with_capacity(12);
         fx::halo(&mut shapes, r, radius, SIGNAL, lit);
+        shapes.push(fx::bloom(r, radius, SIGNAL, f));
         shapes.push(Shape::rect_filled(r, corner(radius), white(16 + (6.0 * t.light()) as u8)));
         shapes.push(Shape::mesh(fx::wave(r, lit, speed, SIGNAL)));
         depth::surface_shapes(&mut shapes, r, radius, 0.0, Color32::TRANSPARENT, Tilt::NONE);
         shapes.push(Shape::mesh(fx::over(r, radius, t.hover, &t.fx, SIGNAL, 1.0)));
-        // The thumb, squashed along its travel by its speed.
-        let (sx, sy) = if reduced { (1.0, 1.0) } else { fx::stretch(speed * travel) };
-        let centre = pos2(r.left() + inset + (d + stretch) / 2.0 + travel * knob, r.center().y);
-        let thumb = Rect::from_center_size(centre, vec2((d + stretch) * sx, d * sy));
+        shapes.push(fx::flare(r, radius, SIGNAL, f));
+        // The thumb, stretched along its travel by its speed and squashed
+        // against the end it lands on.
+        let (sx, sy) = if reduced {
+            (1.0, 1.0)
+        } else {
+            let ((a, b), (c, e)) = (fx::stretch(speed * travel), fx::impact(knob));
+            (a * c, b * e)
+        };
         let room = r.shrink(1.0);
+        let centre = pos2(r.left() + inset + (d + stretch) / 2.0 + travel * knob, r.center().y);
+        let thumb = Rect::from_center_size(centre, vec2((d + stretch) * sx, (d * sy).min(room.height())));
         let thumb = thumb.translate(vec2((room.left() - thumb.left()).max(0.0) + (room.right() - thumb.right()).min(0.0), 0.0));
         shapes.push(Shape::mesh(fx::ball_shadow(thumb, t.hover * (1.0 - t.press))));
         shapes.push(Shape::rect_filled(thumb, corner(pill(thumb.height())), Color32::WHITE));
@@ -179,8 +202,12 @@ pub fn segmented(ui: &mut Ui, id: &str, value: &mut String, options: &[(&str, &s
         let s = slot(i);
         let (l, r) = fx::glide(&ctx, base.with("g-glide"), s.left(), s.right());
         let thumb = Rect::from_x_y_ranges(l..=r, s.y_range()).shrink2(vec2(0.0, fx::squash(r - l, s.width()) / 2.0));
-        let lit = fx::Lit { radius: 7.0, level: 1.0, fill: Color32::from_rgb(0x4A, 0x45, 0x63), tint: TIDE, glow: 0.5, hover: 0.0 };
+        // A pick flashes and blooms, settling to a steady Tide glow.
+        let f = fx::flash(&ctx, base);
+        let lit = fx::Lit { radius: 7.0, level: 1.0, fill: Color32::from_rgb(0x4A, 0x45, 0x63), tint: TIDE, glow: 1.0, hover: 0.0 };
+        p.add(fx::bloom(thumb, 7.0, TIDE, f));
         fx::surface(&p, thumb, lit, &fx::Live::NONE);
+        p.add(fx::flare(thumb, 7.0, TIDE, f));
         span = Some((l, r));
     }
     for (i, (v, words, _)) in options.iter().enumerate().take(16) {
@@ -297,7 +324,10 @@ pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[Choice], widt
     if ui.is_rect_visible(r.rect) {
         let p = ui.painter();
         let lit = fx::Lit { radius: R_CONTROL, level: t.level, fill, tint: TIDE, glow: 0.6 * opened, hover: t.light() };
+        let f = fx::flash(&ctx, r.id);
+        p.add(fx::bloom(field, R_CONTROL, TIDE, f));
         fx::surface(p, field, lit, &t.fx);
+        p.add(fx::flare(field, R_CONTROL, TIDE, f));
         let rim = white((10.0 + 14.0 * t.hover) as u8);
         p.rect_stroke(field, corner(R_CONTROL), Stroke::new(1.0, mix(rim, fade(TIDE, 0.7), opened)), StrokeKind::Inside);
         let icon = ctx.data(|d| d.get_temp::<Rect>(icon_at)).unwrap_or_else(|| {
