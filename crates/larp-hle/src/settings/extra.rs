@@ -152,6 +152,7 @@ pub(super) const STARTS: &[Start] = &[
             ("top-right", "look.corner.top_right"),
             ("bottom-left", "look.corner.bottom_left"),
             ("bottom-right", "look.corner.bottom_right"),
+            ("below-status-bars", "look.corner.below_status_bars"),
         ],
         first: Some("LARP_PANEL_CORNER"),
     },
@@ -929,6 +930,9 @@ pub(super) fn restart() -> bool {
     for var in SET_BY_MENU.lock().unwrap_or_else(|e| e.into_inner()).iter() {
         cmd.env_remove(var);
     }
+    // The cleanup this run owes the next start, before that start: Safe
+    // Mode's crash marker would otherwise put the new run in Safe Mode.
+    crate::modules::lifecycle::run_orderly_shutdown_hooks();
     match cmd.spawn() {
         Ok(_) => {
             println!("settings       menu: restarting");

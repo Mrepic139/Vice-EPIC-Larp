@@ -256,9 +256,9 @@ pub fn translations_kept() -> u64 {
 fn one(container: &[u8], quad: bool) -> Translation {
     std::panic::catch_unwind(AssertUnwindSafe(|| {
         let made = if quad {
-            crate::shader_cache::host_shader_quad_masked(container)
+            crate::shader_cache::host_shader_quad_masked(container, None)
         } else {
-            crate::shader_cache::host_shader(container)
+            crate::shader_cache::host_shader(container, None)
         };
         match made {
             Ok(_) => Translation::Ready,
