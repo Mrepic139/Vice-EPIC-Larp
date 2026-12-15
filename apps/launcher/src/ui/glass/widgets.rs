@@ -392,6 +392,7 @@ pub fn subtitle(title: &str) -> &'static str {
     match title {
         "AMD FSR" => "AMD's upscaler and frame generation versions on this card",
         "Advanced" => "The launcher's language and the less used switches",
+        "All updates" => "What changed in each build, newest first",
         "Arabic text" => "Shaping and numerals for the Arabic pack",
         "Autopilot" => "Small fixes after a run, only with your yes",
         "Benchmarks" => "Results of the in-game benchmark",
@@ -423,6 +424,7 @@ pub fn subtitle(title: &str) -> &'static str {
         "Profile" => "One switch for a set of graphics values",
         "Ready check" => "What a start needs, checked before you play",
         "Save backups" => "Copies of your saves, newest first",
+        "Settings backups" => "Copies of every settings file, newest first",
         "Shaders" => "Compiled ahead so the game starts smooth",
         "Share" => "A card of your run to post",
         "Start-up" => "What happens as the game starts",

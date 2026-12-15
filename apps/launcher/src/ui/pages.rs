@@ -2181,6 +2181,7 @@ impl App {
                 });
             }
         });
+        self.all_updates_card(ui);
         card(ui, Icon::Info, "Credits and license", |ui| {
             for (i, (who, what, url)) in [
                 (

@@ -26,6 +26,7 @@ mod potato;
 mod profiles;
 mod prepcard;
 mod qol;
+mod history;
 mod runspage;
 mod savebanner;
 mod sharecard;
