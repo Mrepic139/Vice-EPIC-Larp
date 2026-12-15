@@ -656,6 +656,14 @@ of Glass's sidebar: it changes at once and stays on the same page. It is kept
 in launcher.ini ([launcher], look=glass or look=classic) and only changes the
 launcher's window, not the game.
 
+Behind Glass's pages is a moving backdrop: a sky coloured by the time of day
+like the Play picture, soft lights and an aurora, a far city and a lit grid
+floor, all shifting a little with the pointer. It moves only while the
+launcher's window is in front, and stands still with Reduce motion on or with
+Tools > Launcher > "Moving background" off (launcher.ini, [launcher],
+moving_background). While the game runs its lights are out and only its sky
+is drawn.
+
 The old .bat launchers keep working: ViceLarp.exe writes game-dir.txt too.
 In game: F11 GG Engine, F9 GG Mod, F10 settings, F2 overlay, F7 first person,
 Alt+Enter fullscreen.
