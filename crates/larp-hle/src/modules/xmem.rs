@@ -1182,7 +1182,9 @@ fn physical() -> MutexGuard<'static, Physical> {
 }
 
 /// Commits every page of the reserved section `section` of `size` bytes,
-/// through a view of all of it that is taken away again. Whether it did.
+/// through a view of all of it that is taken away again. Whether it did, as
+/// a new view of it sees: a Wine that keeps a commit with the view it was
+/// made through (Wine 9.0) gives a later view reserved pages again.
 fn commit_whole(section: HANDLE, size: usize) -> bool {
     // SAFETY: a view of our own section, where the system finds room; nothing
     // else knows its address before it is gone again.
@@ -1194,7 +1196,29 @@ fn commit_whole(section: HANDLE, size: usize) -> bool {
         }
         let done = !VirtualAlloc(view.Value, size, MEM_COMMIT, PAGE_READWRITE).is_null();
         UnmapViewOfFile2(process, view, 0);
-        done
+        done && committed_in_a_new_view(section, size)
+    }
+}
+
+/// Whether a new view of `section` (`size` bytes) has its first and last
+/// pages committed.
+fn committed_in_a_new_view(section: HANDLE, size: usize) -> bool {
+    // SAFETY: as in `commit_whole`; plain queries of our own view.
+    unsafe {
+        let process = GetCurrentProcess();
+        let view = MapViewOfFile3(section, process, std::ptr::null(), 0, size, 0, PAGE_READWRITE, std::ptr::null_mut(), 0);
+        if view.Value.is_null() {
+            return false;
+        }
+        let committed = |at: usize| {
+            let mut info: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+            VirtualQueryEx(process, at as *const c_void, &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) != 0
+                && info.State == MEM_COMMIT
+        };
+        let at = view.Value as usize;
+        let seen = committed(at) && committed(at + size.saturating_sub(PAGE));
+        UnmapViewOfFile2(process, view, 0);
+        seen
     }
 }
 
@@ -1244,7 +1268,22 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     let pool = n == ALIAS_POOL_PAGES.load(std::sync::atomic::Ordering::Relaxed);
     let reserved = pool || larp_core::wine::on_wine();
     let mut handle = make(if reserved { SEC_RESERVE } else { SEC_COMMIT });
-    let whole = !pool && !handle.is_null() && (!reserved || commit_whole(handle, size));
+    let mut whole = !pool && !handle.is_null() && (!reserved || commit_whole(handle, size));
+    if reserved && !pool && !whole && !handle.is_null() && larp_core::wine::on_wine() {
+        // A Wine whose commit stays with its view ([`commit_whole`]) would
+        // leave every view mapped later reserved: a section made committed
+        // there, as before the reserved one.
+        let committed = make(SEC_COMMIT);
+        if !committed.is_null() {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                tracing::warn!(n, "physical pages: this Wine keeps a section's commit with one view; sections are made committed");
+            });
+            // SAFETY: our own section handle, made above and given to no one.
+            unsafe { CloseHandle(handle) };
+            (handle, whole) = (committed, true);
+        }
+    }
     if reserved && !pool && !whole && !handle.is_null() {
         // (The view of all of it needs as much free address space in one
         // piece, which a section mapped page by page does not.)

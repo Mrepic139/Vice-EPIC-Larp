@@ -6418,6 +6418,9 @@ mod tests {
     #[test]
     fn a_same_frame_repeat_after_a_budget_miss_does_not_mark_the_pipeline_waited_for() {
         let frame = u64::MAX - 20;
+        // Its own frame budget: a later frame waited in by another test
+        // would leave this one's spent.
+        static SPENT: Mutex<FrameSpent> = Mutex::new((None, Duration::ZERO));
         let p = Pending::new(Vec::new(), None);
         let ask = |p: &Pending, frame| {
             run_budgeted_wait(
@@ -6427,7 +6430,7 @@ mod tests {
                 frame,
                 Some(Duration::from_millis(2)),
                 false,
-                |budget| wait_budgeted(p, frame, budget),
+                |budget| wait_budgeted_in(&SPENT, p, frame, budget),
                 || p.made.get().is_some(),
             )
         };
