@@ -3,6 +3,7 @@
 #include "../gg_feel_math.h"
 
 #include <cstdio>
+#include <initializer_list>
 #include <limits>
 
 using namespace ggfeel;
@@ -381,12 +382,97 @@ static void vehicles() {
     ck(near(steerPull(0.f, 1), kPullMost) && near(steerPull(-900.f, -1), -kPullMost), "never more than the limit");
 }
 
+// The 1.4.0 sliders: what each one asks of the assist stays inside its limits and larp's, and more on a slider never
+// does less.
+static void tuning() {
+    const AimTune d = aimTune(0.5f, 0.5f, 6.f, 80.f);
+    const AimTune def;
+    ck(d.slow == def.slow && d.pull == def.pull && near(d.cone, def.cone) && d.reach == def.reach && def.slow == 0.5f &&
+           def.pull == 0.5f && near(def.cone, 6.f * kRad) && def.reach == kAimFar,
+       "the sliders' defaults are 1.3.0's: strength 0.5 for both, 6 degrees, 80 m");
+    const AimTune lo = aimTune(-5.f, 0.f, 0.f, 0.f), hi = aimTune(9.f, 7.f, 90.f, 500.f);
+    ck(lo.slow == kTuneStrengthMin && lo.pull == kTuneStrengthMin && near(lo.cone, kTuneConeMin * kRad) && lo.reach == kTuneReachMin,
+       "a value below a slider's range is its lowest");
+    ck(hi.slow == kTuneStrengthMax && hi.pull == kTuneStrengthMax && near(hi.cone, kTuneConeMax * kRad) && hi.reach == kAimFar,
+       "a value above it is its highest, and the range never goes past 80 m");
+    const AimTune bad = aimTune(kNan, kInf, kNan, -kInf);
+    ck(bad.slow == def.slow && bad.pull == def.pull && near(bad.cone, def.cone) && bad.reach == kTuneReachDefault,
+       "a value that is not a number (or infinite) is the slider's default");
+
+    // Every slider value, and a sweep of frames from 240 fps to a hitch: inside the caps.
+    bool slowCapped = true, turnCapped = true, slowMono = true, pullMono = true, speedMono = true;
+    float lastScale = 2.f, lastStep = -1.f, lastSpeed = -1.f;
+    const AimOffset o = aimOffset(kCam, kAhead, at(20.f, 3.f, 1.f));
+    for (int i = 0; i <= 40; ++i) {
+        const float s = -0.5f + 0.05f * float(i);  // -0.5 to 1.5: past both ends of the slider
+        const AimTune t = aimTune(s, s, 12.f, 80.f);
+        for (float nearness : {0.f, 0.3f, 1.f}) {
+            const float scale = aimLookScale(t.slow, nearness);
+            if (!(scale >= 1.f - kAimMaxSlow - 1e-6f && scale >= kLookAssistMinScale && scale <= 1.f)) slowCapped = false;
+        }
+        const float slowest = aimTuneSlowest(t);
+        if (slowest > lastScale + 1e-6f) slowMono = false;
+        lastScale = slowest;
+        for (float dt : {1.f / 240.f, 1.f / 60.f, 1.f / 30.f, 0.1f, 5.f}) {
+            for (float yaw : {0.5f, 3.f, 11.f}) {
+                const Turn tt = aimPull(aimOffset(kCam, kAhead, at(20.f, yaw, 1.f)), kAhead, t.cone, t.pull, 1.f, dt);
+                if (!(std::fabs(tt.yaw) <= kLookAssistMaxTurn && std::fabs(tt.pitch) <= kLookAssistMaxTurn)) turnCapped = false;
+            }
+        }
+        const Turn step = aimPull(o, kAhead, t.cone, t.pull, 1.f, 1.f / 60.f);
+        const float size = std::sqrt(step.yaw * step.yaw + step.pitch * step.pitch);
+        if (size < lastStep - 1e-9f) pullMono = false;
+        lastStep = size;
+        const float speed = aimTunePullSpeed(t);
+        if (speed < lastSpeed || speed > kAimPullSpeed + 1e-7f) speedMono = false;
+        lastSpeed = speed;
+    }
+    ck(slowCapped, "no slowdown value makes the look slower than 55 % (look_assist would take 25 %)");
+    ck(turnCapped, "no pull value turns more than 0.03 radians in a frame, even in a hitch");
+    ck(slowMono && aimTuneSlowest(aimTune(1.f, 0.5f, 6.f, 80.f)) < aimTuneSlowest(aimTune(0.1f, 0.5f, 6.f, 80.f)),
+       "more slowdown strength slows the look more, never less");
+    ck(pullMono && speedMono && aimTunePullSpeed(aimTune(0.5f, 1.f, 6.f, 80.f)) > aimTunePullSpeed(aimTune(0.5f, 0.1f, 6.f, 80.f)),
+       "more pull strength pulls harder and faster, never less");
+    ck(near(aimTuneSlowest(aimTune(1.f, 1.f, 6.f, 80.f)), 1.f - kAimMaxSlow) && near(aimTunePullSpeed(aimTune(1.f, 1.f, 6.f, 80.f)), kAimPullSpeed),
+       "at full strength: 55 % look speed and 14 degrees a second, as 1.3.0's strength slider at 1");
+    ck(aimTune(0.9f, 0.2f, 6.f, 80.f).slow == 0.9f && aimTune(0.9f, 0.2f, 6.f, 80.f).pull == 0.2f, "the two strengths are set apart");
+
+    // The cone and the range: a wider cone or a longer range takes in more, never less.
+    bool coneMono = true, reachMono = true;
+    bool prevIn = false, prevFar = false;
+    const AimOffset side = aimOffset(kCam, kAhead, at(20.f, 7.f, 0.f));
+    const AimOffset far50 = aimOffset(kCam, kAhead, at(50.f, 1.f, 0.f));
+    for (int i = 0; i <= 24; ++i) {
+        const float x = float(i) * 0.5f + 1.f;  // 1 to 13 degrees
+        const bool in = aimInReach(side, aimTune(0.5f, 0.5f, x, 80.f));
+        if (prevIn && !in) coneMono = false;
+        prevIn = in;
+        const bool reach = aimInReach(far50, aimTune(0.5f, 0.5f, 6.f, float(i) * 4.f));  // 0 to 96 m
+        if (prevFar && !reach) reachMono = false;
+        prevFar = reach;
+    }
+    ck(coneMono && !aimInReach(side, aimTune(0.5f, 0.5f, 6.f, 80.f)) && aimInReach(side, aimTune(0.5f, 0.5f, 8.f, 80.f)),
+       "a target 7 degrees off is out of a 6-degree cone and in an 8-degree one, and widening never drops it");
+    ck(reachMono && !aimInReach(far50, aimTune(0.5f, 0.5f, 6.f, 40.f)) && aimInReach(far50, aimTune(0.5f, 0.5f, 6.f, 60.f)),
+       "a target 50 m away is out of a 40 m range and in a 60 m one, and lengthening never drops it");
+    AimCandidate two[2];
+    two[0].pos = at(50.f, 0.5f, 0.f);
+    two[0].valid = true;
+    two[1].pos = at(15.f, 3.f, 0.f);
+    two[1].valid = true;
+    ck(aimChoose(kCam, kAhead, two, 2, 6.f * kRad, -1) == 0 && aimChoose(kCam, kAhead, two, 2, 6.f * kRad, -1, 30.f) == 1 &&
+           aimChoose(kCam, kAhead, two, 2, 6.f * kRad, 0, 30.f) == 1 && aimChoose(kCam, kAhead, two, 1, 6.f * kRad, -1, 30.f) == -1,
+       "the target choice skips whoever is beyond the range, a held target included");
+    ck(aimChoose(kCam, kAhead, two, 2, 6.f * kRad, -1, kNan) == -1, "a range that is not a number takes in nobody");
+}
+
 int main() {
     basics();
     cone();
     closeness();
     choice();
     pull();
+    tuning();
     recoil();
     sway();
     falls();

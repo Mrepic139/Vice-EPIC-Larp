@@ -377,6 +377,26 @@ inline void SET_PLAYER_HEALTH_RECHARGE_MULTIPLIER(int player, float m) {
     call<void>(id::SET_PLAYER_HEALTH_RECHARGE_MULTIPLIER, player, m);
 }
 
+// ---- The aim test range (1.4.0, aim_range.inl): its targets are held still and deleted again the way Kerosene holds
+// and deletes the peds it spawns (src/game.cpp deleteEntity, src/npc.cpp): a mission entity first, then DELETE_PED with
+// the address of a 16-byte cell holding the reference (never the bare reference), DELETE_ENTITY if it is still there.
+namespace id {
+constexpr uint64_t SET_ENTITY_AS_MISSION_ENTITY = 0xF7D1A79123E63D77ull;  // corroborated; Kerosene's spawns and deletes
+constexpr uint64_t DELETE_PED = 0x066C9A3A33F10EBFull;                    // corroborated; Kerosene's deleteEntity
+constexpr uint64_t DELETE_ENTITY = 0x42E65B68B32C7387ull;                 // corroborated; Kerosene's deleteEntity
+constexpr uint64_t SET_BLOCKING_OF_NON_TEMPORARY_EVENTS = 0x9268240B607556B2ull;  // corroborated; Kerosene's NPC tasks
+}  // namespace id
+inline void SET_ENTITY_AS_MISSION_ENTITY(Entity e) { call<void>(id::SET_ENTITY_AS_MISSION_ENTITY, e, true, true); }
+inline void DELETE_PED(Entity e) {
+    alignas(16) uint64_t cell[2] = {e.a, e.b};
+    call<void>(id::DELETE_PED, reinterpret_cast<uint64_t>(cell));
+}
+inline void DELETE_ENTITY(Entity e) {
+    alignas(16) uint64_t cell[2] = {e.a, e.b};
+    call<void>(id::DELETE_ENTITY, reinterpret_cast<uint64_t>(cell));
+}
+inline void SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(Entity p, bool on) { call<void>(id::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, p, on); }
+
 // The game's lowercase one-at-a-time hash (joaat), as ViceHook computes it for weather and loadout names.
 constexpr uint32_t joaat(const char* s) {
     uint32_t h = 0;

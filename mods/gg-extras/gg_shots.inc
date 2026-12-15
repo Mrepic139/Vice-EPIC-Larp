@@ -261,7 +261,8 @@ std::wstring ourIni() {
     const std::wstring d = dataDir();
     return d.empty() ? d : d + L"gg-extras.ini";
 }
-const char* const kIniHeader = "# GG Extras (LarpCity V2): the benchmark's start and the free camera's type. Safe to delete.\n";
+const char* const kIniHeader =
+    "# GG Extras (LarpCity V2): the benchmark's start, the free camera's type and the aim test range. Safe to delete.\n";
 
 struct Start {
     bool have = false;

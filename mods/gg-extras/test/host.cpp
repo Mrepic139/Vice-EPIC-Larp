@@ -1,5 +1,6 @@
 // Loads GG-Extras.asi with a fake Kerosene, a fake ViceHook (fakehook.cpp) and a fake GG Engine table, and drives the
-// aim assist and the Realism page through a small made-up world: `test/run.sh` and `build.bat test` run it.
+// aim assist, its tuning sliders, the aim test range and the Realism page through a small made-up world: `test/run.sh`
+// and `build.bat test` run it. Kerosene's jobs (the teleports) wait in a queue until the test runs them.
 //   host.exe <work folder> <GG-Extras.asi> [v3]      v3: a larp without look_assist (GG Engine version 3)
 #include <windows.h>
 
@@ -37,19 +38,27 @@ enum : uint64_t {
     IS_ENTITY_IN_AIR = 0xB68DFF497791C813ull, IS_PED_SWIMMING = 0xED6A4B3D621CD89Cull, GET_ENTITY_HEALTH = 0x158C3F087DC97878ull,
     GET_VEHICLE_ENGINE_HEALTH = 0xBC4DDF7E6F240053ull, GET_VEHICLE_BODY_HEALTH = 0x81CC3E91BDEEC47Aull,
     SET_VEHICLE_STEER_BIAS = 0x1611B03C7B2551EEull, SET_PLAYER_HEALTH_RECHARGE_MULTIPLIER = 0x14308F2177663DBBull,
+    // the teleport and the aim test range
+    SET_ENTITY_COORDS = 0xF9F5FD94F97BC258ull, GET_ENTITY_HEADING = 0x91D0AAF83DCF226Aull, SET_ENTITY_HEADING = 0xBA3B9AE430D463F9ull,
+    GET_GROUND_Z = 0x9CE61954D5D63565ull, HAS_COLLISION_LOADED = 0xAD4630A3414E9FF6ull, GET_OFFSET_IN_WORLD = 0x4F1ED7B7E7660CD7ull,
+    GET_ENTITY_MODEL = 0x6DEF2C9A2589560Cull, HAS_MODEL_LOADED = 0x622A2E49ED7C4747ull, FREEZE_ENTITY_POSITION = 0x294E68AB82610485ull,
+    SET_ENTITY_INVINCIBLE = 0x3BD903475A3C78C9ull, SET_ENTITY_AS_MISSION_ENTITY = 0xF7D1A79123E63D77ull, DELETE_PED = 0x066C9A3A33F10EBFull,
+    DELETE_ENTITY = 0x42E65B68B32C7387ull, SET_BLOCKING_OF_NON_TEMPORARY_EVENTS = 0x9268240B607556B2ull,
 };
+constexpr uint64_t kPlayerModel = 0x5EED00000000ABCDull;
 constexpr uint32_t kPistolGroup = 0x18D5FA97u;  // any number: the world says which group it means
 
 // ---- the world ------------------------------------------------------------------------------------------------
 struct Ped {
     float x, y, z;
     bool hostile, dead, exists;
+    bool spawned = false, frozen = false, invincible = false, mission = false, calm = false;  // the range's targets
 };
 constexpr uint64_t kPlayer = 0x10, kCar = 0x20, kPedBase = 0x100;
 struct World {
     bool player = true, dead = false, camRenders = true, faded = true, aimCam = false, inCar = false, shooting = false;
     bool inAir = false, swimming = false, blocked = false, probeFails = false;
-    float z = 1.f, speed = 0.f;
+    float x = 0.f, y = -3.f, z = 1.f, speed = 0.f, heading = 0.f;  // the player
     float camYaw = 0.f, camPitch = 0.f;  // degrees, as the game gives them
     int health = 200, maxHealth = 200;
     uint32_t weapon = 0, group = 0;
@@ -62,6 +71,8 @@ struct World {
     float bias = 0.f, regen = -1.f;
     std::map<uint64_t, int> calls;
     uint64_t probeTo = 0;
+    bool spawnWorks = true;
+    int spawns = 0, deletes = 0;
 } W;
 
 float fl(uint64_t cell) {
@@ -69,6 +80,7 @@ float fl(uint64_t cell) {
     std::memcpy(&f, &cell, 4);
     return f;
 }
+float hi(uint64_t cell) { return fl(cell >> 32); }
 void retF(uint64_t* ret, float f) { std::memcpy(ret, &f, 4); }
 void retV(uint64_t* ret, float x, float y, float z) {
     float v[4] = {x, y, z, 0.f};
@@ -102,8 +114,51 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
     }
     case GET_ENTITY_COORDS:
         if (const Ped* p = pedOf(a[0])) retV(ret, p->x, p->y, p->z);
-        else retV(ret, 0.f, -3.f, W.z);
+        else retV(ret, W.x, W.y, W.z);
         break;
+    case SET_ENTITY_COORDS:  // (entity, x y | z) as GG Extras moves the player
+        if (a[0] == kPlayer) {
+            W.x = fl(a[2]);
+            W.y = hi(a[2]);
+            W.z = fl(a[3]);
+        }
+        break;
+    case GET_ENTITY_HEADING: retF(ret, a[0] == kPlayer ? W.heading : 0.f); break;
+    case SET_ENTITY_HEADING:
+        if (a[0] == kPlayer) W.heading = fl(a[2]);
+        break;
+    case GET_GROUND_Z:  // flat ground at 0 everywhere, loaded at once
+        ret[0] = 1;
+        *reinterpret_cast<float*>(a[2]) = 0.f;
+        break;
+    case HAS_COLLISION_LOADED: ret[0] = 1; break;
+    case GET_OFFSET_IN_WORLD:  // the player faces +y (heading 0) in every scene that asks
+        retV(ret, W.x + fl(a[2]), W.y + hi(a[2]), W.z + fl(a[3]));
+        break;
+    case GET_ENTITY_MODEL: ret[0] = a[0] == kPlayer ? kPlayerModel : 0; break;
+    case HAS_MODEL_LOADED: ret[0] = a[0] == kPlayerModel; break;
+    case FREEZE_ENTITY_POSITION:
+        if (Ped* p = pedOf(a[0])) p->frozen = (a[2] & 0xFF) != 0;
+        break;
+    case SET_ENTITY_INVINCIBLE:
+        if (Ped* p = pedOf(a[0])) p->invincible = (a[2] & 0xFF) != 0;
+        break;
+    case SET_ENTITY_AS_MISSION_ENTITY:
+        if (Ped* p = pedOf(a[0])) p->mission = true;
+        break;
+    case SET_BLOCKING_OF_NON_TEMPORARY_EVENTS:
+        if (Ped* p = pedOf(a[0])) p->calm = (a[2] & 0xFF) != 0;
+        break;
+    case DELETE_PED:
+    case DELETE_ENTITY: {  // the address of a cell with the reference: a mission entity goes
+        const uint64_t* cell = reinterpret_cast<const uint64_t*>(a[0]);
+        Ped* p = cell ? pedOf(cell[0]) : nullptr;
+        if (p && p->exists && p->mission) {
+            p->exists = false;
+            ++W.deletes;
+        }
+        break;
+    }
     case GET_VEHICLE_PED_IS_USING:
         if (W.inCar) {
             ret[0] = kCar;
@@ -179,6 +234,23 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
     }
 }
 int nativeThere(uint64_t) { return 1; }
+// ViceHook's spawnPed: a ped that is not fighting anyone, where it was asked for.
+int spawned(uint64_t model, const float* at, float, uint64_t* out) {
+    if (!W.spawnWorks || model != kPlayerModel) return 0;
+    Ped p{at[0], at[1], at[2], false, false, true};
+    p.spawned = true;
+    W.peds.push_back(p);
+    ++W.spawns;
+    out[0] = kPedBase + W.peds.size() - 1;
+    out[1] = 1;
+    return 1;
+}
+int targetsLeft() {
+    int n = 0;
+    for (const Ped& p : W.peds)
+        if (p.spawned && p.exists) ++n;
+    return n;
+}
 
 // A ped `dist` metres from the camera, `yaw` degrees left and `pitch` up of straight ahead (+y).
 Ped pedAt(float dist, float yaw, float pitch, bool hostile = true) {
@@ -193,16 +265,18 @@ float angleTo(const Ped& p) {
 
 // ---- the fake GG Engine table -----------------------------------------------------------------------------------
 struct Control {
-    std::string page, label, why;
+    std::string page, label, why, text;
     GgOnInt onInt = nullptr;
     GgOnFloat onFloat = nullptr;
+    GgOnPress onPress = nullptr;
     void* user = nullptr;
     float value = 0.f, initial = 0.f, lo = 0.f, hi = 0.f;
 };
 std::vector<Control> g_controls;
 std::string g_page;
 bool g_menuOpen = false, g_camLive = true, g_applyTurns = true;
-int g_assists = 0;
+int g_assists = 0, g_cornerSays = 0;
+std::string g_corner, g_note;  // the corner line (bench_say) and the last notice, larp's or Kerosene's
 float g_lastScale = 1.f, g_lastYaw = 0.f, g_lastPitch = 0.f, g_minScale = 1.f, g_maxTurn = 0.f, g_sumYaw = 0.f, g_sumPitch = 0.f;
 
 int32_t addControl(const char* label, float initial) {
@@ -242,16 +316,29 @@ void makeTable(bool v3) {
         g_controls[size_t(i)].user = u;
         return i;
     };
-    t.add_button = [](int32_t, const char* l, const char*, GgOnPress, void*) -> int32_t { return addControl(l, 0.f); };
-    t.add_label = [](int32_t, const char* l, const char*) -> int32_t { return addControl(l, 0.f); };
-    t.set_label = [](int32_t, const char*) -> int32_t { return 1; };
+    t.add_button = [](int32_t, const char* l, const char*, GgOnPress f, void* u) -> int32_t {
+        const int32_t i = addControl(l, 0.f);
+        g_controls[size_t(i)].onPress = f;
+        g_controls[size_t(i)].user = u;
+        return i;
+    };
+    t.add_label = [](int32_t, const char* l, const char* text) -> int32_t {
+        const int32_t i = addControl(l, 0.f);
+        g_controls[size_t(i)].text = text ? text : "";
+        return i;
+    };
+    t.set_label = [](int32_t c, const char* text) -> int32_t {
+        if (c < 0 || size_t(c) >= g_controls.size()) return 0;
+        g_controls[size_t(c)].text = text ? text : "";
+        return 1;
+    };
     t.get_value = [](int32_t c) -> float { return c >= 0 && size_t(c) < g_controls.size() ? g_controls[size_t(c)].value : 0.f; };
     t.set_value = [](int32_t c, float v) -> int32_t {
         if (c < 0 || size_t(c) >= g_controls.size()) return 0;
         g_controls[size_t(c)].value = v;
         return 1;
     };
-    t.notify = [](const char*) {};
+    t.notify = [](const char* text) { g_note = text ? text : ""; };
     t.menu_open = []() -> int32_t { return g_menuOpen ? 1 : 0; };
     t.fps = []() -> float { return 60.f; };
     t.log = [](const char*) {};
@@ -262,7 +349,10 @@ void makeTable(bool v3) {
     t.bench_begin = [](float, const char*) -> int32_t { return 0; };
     t.bench_end = []() -> int32_t { return 0; };
     t.bench_left = []() -> float { return -1.f; };
-    t.bench_say = [](const char*) {};
+    t.bench_say = [](const char* text) {
+        g_corner = text ? text : "";
+        ++g_cornerSays;
+    };
     t.overlay_hidden = [](int32_t) {};
     t.photo = []() -> int32_t { return 0; };
     t.photo_filter = [](int32_t) {};
@@ -299,6 +389,15 @@ Control* control(const char* label) {
         if (c.label == label) return &c;
     return nullptr;
 }
+void press(const char* label) {
+    Control* c = control(label);
+    if (!c || !c->onPress) {
+        std::printf("FAIL  no button %s\n", label);
+        ++g_fails;
+        return;
+    }
+    c->onPress(c->user);
+}
 void set(const char* label, float v) {
     Control* c = control(label);
     if (!c) {
@@ -314,6 +413,15 @@ void set(const char* label, float v) {
 // ---- the fake Kerosene ----------------------------------------------------------------------------------------
 KeroTickFn g_tick;
 std::string g_dataDir;
+std::vector<std::pair<KeroJobFn, void*>> g_jobs;  // posted, not run yet
+KeroEventFn g_effectsOff = nullptr;
+void runJobs() {
+    while (!g_jobs.empty()) {
+        const std::pair<KeroJobFn, void*> j = g_jobs.front();
+        g_jobs.erase(g_jobs.begin());
+        j.first(j.second);
+    }
+}
 void ticks(int count, double dt = 1.0 / 60.0) {
     for (int i = 0; i < count; ++i) g_tick(nullptr, dt);
 }
@@ -325,10 +433,13 @@ void allOff() {
 }
 void calmWorld() {
     const std::map<uint64_t, int> none;
-    W.player = W.camRenders = W.faded = true;
+    W.player = W.camRenders = W.faded = W.spawnWorks = true;
     W.dead = W.aimCam = W.inCar = W.shooting = W.inAir = W.swimming = W.blocked = W.probeFails = false;
+    W.x = 0.f;
+    W.y = -3.f;
     W.z = 1.f;
-    W.speed = 0.f;
+    W.speed = W.heading = 0.f;
+    W.spawns = W.deletes = 0;
     W.camYaw = W.camPitch = 0.f;
     W.health = W.maxHealth = 200;
     W.weapon = W.group = 0;
@@ -369,6 +480,8 @@ int main(int argc, char** argv) {
     }
     typedef void (*Handler)(uint64_t, const uint64_t*, int, uint64_t*);
     reinterpret_cast<void (*)(Handler, int (*)(uint64_t))>(reinterpret_cast<void*>(GetProcAddress(hook, "setHandler")))(native, nativeThere);
+    typedef int (*Spawn)(uint64_t, const float*, float, uint64_t*);
+    reinterpret_cast<void (*)(Spawn)>(reinterpret_cast<void*>(GetProcAddress(hook, "setSpawn")))(spawned);
 
     static KeroseneApiV1 a{};
     a.size = sizeof a;
@@ -380,7 +493,10 @@ int main(int argc, char** argv) {
         return 0;
     };
     a.unregister_addon = [](void*) -> int32_t { return 0; };
-    a.post_job = [](void*, const char*, KeroJobFn, void*) -> int32_t { return 0; };
+    a.post_job = [](void*, const char*, KeroJobFn f, void* u) -> int32_t {
+        g_jobs.emplace_back(f, u);
+        return 0;
+    };
     a.menu_create = [](void*, const char*) -> KeroMenu { return 1; };
     a.menu_set_visible = [](void*, KeroMenu, int32_t) -> int32_t { return 0; };
     a.add_action = [](void*, KeroMenu, const char*, const char*, KeroActionFn, void*) -> KeroItem { return 1; };
@@ -397,9 +513,12 @@ int main(int argc, char** argv) {
     a.item_set_float = [](void*, KeroItem, float) -> int32_t { return 0; };
     a.item_set_list = [](void*, KeroItem, int32_t) -> int32_t { return 0; };
     a.item_remove = [](void*, KeroItem) -> int32_t { return 0; };
-    a.notify = [](void*, const char*) {};
+    a.notify = [](void*, const char* text) { g_note = text ? text : ""; };
     a.log = [](void*, int32_t, const char*) {};
-    a.subscribe = [](void*, uint32_t, KeroEventFn, void*) -> int32_t { return 1; };
+    a.subscribe = [](void*, uint32_t type, KeroEventFn f, void*) -> int32_t {
+        if (type == KEROSENE_EVENT_EFFECTS_OFF) g_effectsOff = f;
+        return 1;
+    };
     a.unsubscribe = [](void*, int32_t) -> int32_t { return 0; };
     a.menu_clear = [](void*, KeroMenu) -> int32_t { return 0; };
     a.item_set_visible = [](void*, KeroItem, int32_t) -> int32_t { return 0; };
@@ -430,15 +549,25 @@ int main(int argc, char** argv) {
     }
     ck(there, "the six switches are there");
     ck(off && control("Health regeneration") && control("Health regeneration")->initial == 0.f, "all off at first, health regeneration Normal");
-    ck(control("Aim assist: soft pull") && control("Aim assist: soft pull")->page == "Weapons" && control("Aim assist strength") &&
-           control("Aim assist strength")->page == "Weapons" && control("Aim assist cone") && control("Aim assist cone")->page == "Weapons",
-       "the aim assist and its sliders are on the Weapons page");
+    const char* const kAimRows[] = {"Aim assist: soft pull", "Aim slowdown strength", "Aim pull strength", "Aim assist cone",
+                                    "Aim assist range", "Aim assist now", "Go to aim test range", "Leave test range",
+                                    "Set test range here"};
+    bool onWeapons = true;
+    for (const char* l : kAimRows)
+        if (!control(l) || control(l)->page != "Weapons") onWeapons = false;
+    ck(onWeapons, "the aim assist, its four sliders, its read-out and the test range are on the Weapons page");
+    ck(!control("Aim assist strength"), "1.3.0's single strength slider is split in two");
     ck(control("Recoil") && control("Recoil")->page == "Realism" && control("Recoil amount") && control("Recoil amount")->page == "Realism" &&
            control("Harder falls")->page == "Realism" && control("Damage affects driving")->page == "Realism" &&
            control("Weapon sway")->page == "Realism" && control("Health regeneration")->page == "Realism",
        "recoil and the rest are on the Realism page");
-    ck(control("Aim assist strength")->initial == 0.5f && control("Aim assist cone")->initial == 6.f && control("Recoil amount")->initial == 1.f,
-       "the sliders start at 0.5, 6 degrees and 1");
+    ck(control("Aim slowdown strength")->initial == 0.5f && control("Aim pull strength")->initial == 0.5f &&
+           control("Aim assist cone")->initial == 6.f && control("Aim assist range")->initial == 80.f && control("Recoil amount")->initial == 1.f,
+       "the sliders start at 0.5, 0.5, 6 degrees, 80 m and 1 (1.3.0's behaviour)");
+    ck(control("Aim slowdown strength")->lo == 0.1f && control("Aim slowdown strength")->hi == 1.f && control("Aim pull strength")->lo == 0.1f &&
+           control("Aim pull strength")->hi == 1.f && control("Aim assist cone")->lo == 2.f && control("Aim assist cone")->hi == 12.f &&
+           control("Aim assist range")->lo == 10.f && control("Aim assist range")->hi == 80.f,
+       "the sliders offer only the safe ranges: strengths 0.1 to 1, cone 2 to 12 degrees, range 10 to 80 m");
     bool shortText = true;
     for (const Control& c : g_controls)
         if (c.label.size() > 200) shortText = false;
@@ -446,8 +575,10 @@ int main(int argc, char** argv) {
 
     if (v3) {  // a larp without look_assist: the look rows say why, and nothing is ever asked of it
         ck(!control("Aim assist: slow near targets")->why.empty() && !control("Aim assist: soft pull")->why.empty() &&
-               !control("Recoil")->why.empty() && !control("Weapon sway")->why.empty() && !control("Recoil amount")->why.empty(),
-           "without look_assist the look rows are greyed out with why");
+               !control("Recoil")->why.empty() && !control("Weapon sway")->why.empty() && !control("Recoil amount")->why.empty() &&
+               !control("Aim slowdown strength")->why.empty() && !control("Aim pull strength")->why.empty() &&
+               !control("Aim assist range")->why.empty(),
+           "without look_assist the look rows and the aim sliders are greyed out with why");
         ck(control("Harder falls")->why.empty() && control("Damage affects driving")->why.empty() && control("Health regeneration")->why.empty(),
            "the rows that need no look assist stay usable");
         calm();
@@ -458,6 +589,11 @@ int main(int argc, char** argv) {
         for (const char* l : kSwitches) set(l, 1.f);
         ticks(120);
         ck(g_assists == 0 && W.calls[GET_PED_NEARBY_PEDS] == 0 && W.calls[IS_PED_SHOOTING] == 0, "switched on anyway, they do nothing");
+        g_menuOpen = true;
+        set("Aim pull strength", 0.9f);
+        ticks(20);
+        ck(control("Aim assist now")->text.find("no look assist") != std::string::npos, "the read-out row says why, and keeps saying it");
+        g_menuOpen = false;
         shutdown();
         std::printf("%d checks, %d failed\n", g_checks, g_fails);
         return g_fails ? 1 : 0;
@@ -537,10 +673,34 @@ int main(int argc, char** argv) {
     W.peds.push_back(pedAt(20.f, 0.2f, 0.f));
     ticks(60);
     ck(g_lastScale < slowAt2 && g_lastScale >= 0.77f, "more on the target than beside it, and at half strength at most by 22.5 %");
-    set("Aim assist strength", 1.f);
-    ticks(10);
-    ck(g_lastScale < 0.6f && g_lastScale >= 0.55f, "the strength slider at 1 slows it to 55 %");
-    set("Aim assist strength", 0.5f);
+    set("Aim slowdown strength", 1.f);
+    ticks(1);
+    ck(g_lastScale < 0.6f && g_lastScale >= 0.55f, "the slowdown slider at 1 slows it to 55 %, from the next frame");
+    set("Aim slowdown strength", 0.1f);
+    ticks(1);
+    ck(g_lastScale > 0.95f && g_lastScale < 1.f, "at 0.1 it slows the look only a little");
+    set("Aim slowdown strength", 7.f);  // a kept value out of range (an edited menu_style.ini)
+    ticks(1);
+    ck(g_lastScale >= 0.55f && g_lastScale < 0.6f && g_minScale >= 0.25f, "a value past the slider's end is held to 1: never slower than 55 %");
+    set("Aim slowdown strength", 0.5f);
+    set("Aim pull strength", 1.f);
+    ticks(1);
+    ck(g_lastScale > slowAt2 - 0.3f && g_lastScale >= 0.77f && g_maxTurn == 0.f, "the pull slider leaves the slowdown alone");
+    set("Aim pull strength", 0.5f);
+    calm();
+    W.peds.push_back(pedAt(50.f, 0.5f, 0.f));
+    ticks(20);
+    ck(g_assists > 0, "an attacker 50 m away is assisted within the default 80 m");
+    set("Aim assist range", 40.f);
+    clearAssists();
+    ticks(1);
+    ck(g_assists == 0, "the range slider at 40 m lets them go from the next frame");
+    ticks(20);
+    ck(g_assists == 0, "and the next scans pass them over");
+    set("Aim assist range", 60.f);
+    ticks(20);
+    ck(g_assists > 0, "at 60 m they are taken in again");
+    set("Aim assist range", 80.f);
     calm();
     W.peds.push_back(pedAt(20.f, 9.f, 0.f));
     ticks(60);
@@ -617,6 +777,21 @@ int main(int argc, char** argv) {
     ck(g_assists > 0 && closer && last < 1.0f && last > 0.5f, "aiming: the crosshair drifts onto the edge of the target and stops there");
     ck(g_maxTurn <= 0.25f * ggfeel::kRad && g_minScale == 1.f, "never more than a quarter degree in a frame, and the look speed is left alone");
     ck(W.camYaw > 2.f && W.camYaw < 3.f && W.camPitch > 0.5f && W.camPitch < 1.f, "towards the target: left and up");
+    float moved[2] = {0.f, 0.f};
+    float worst = 0.f;
+    for (int k = 0; k < 2; ++k) {
+        calm();
+        W.aimCam = true;
+        W.peds.push_back(pedAt(20.f, 5.f, 0.f));
+        set("Aim pull strength", k == 0 ? 0.2f : 1.f);
+        ticks(30);
+        moved[k] = W.camYaw;
+        ticks(1, 5.0);  // and a hitch
+        if (g_maxTurn > worst) worst = g_maxTurn;
+    }
+    set("Aim pull strength", 0.5f);
+    ck(moved[0] > 0.f && moved[1] > moved[0] * 2.f, "the pull slider at 1 draws far harder than at 0.2, from the frame it moves");
+    ck(worst <= ggfeel::kLookAssistMaxTurn, "at full pull, even in a hitch, no turn is past look_assist's 0.03 radians");
     calm();
     W.aimCam = true;
     W.peds.push_back(pedAt(20.f, -4.f, 0.f));
@@ -766,8 +941,182 @@ int main(int argc, char** argv) {
     ticks(120);
     ck(W.regen == 1.f && W.regenSets == sets, "Normal: 1 again, once, and then it is left alone");
 
-    // ---- GG Extras switched off in Kerosene: everything is handed back
+    // ---- the read-out while tuning
     calm();
+    allOff();
+    calm();
+    g_corner.clear();
+    g_cornerSays = 0;
+    ticks(10);
+    ck(g_cornerSays == 0, "nothing in the corner while nobody tunes and nobody is on the range");
+    set("Aim assist: slow near targets", 1.f);
+    set("Aim slowdown strength", 0.8f);
+    ticks(1);
+    ck(g_corner.find("slow 0.80 pull 0.50 cone 6 range 80 m") != std::string::npos && g_corner.find("( ) idle") != std::string::npos,
+       "a slider moved: the corner says the values at once, and that the assist is idle");
+    W.peds.push_back(pedAt(20.f, 1.f, 0.f));
+    ticks(10);
+    ck(g_corner.find("(*) engaged") != std::string::npos, "an attacker near the crosshair: the dot says engaged");
+    ck(control("Aim assist now")->text.find("Slow 0.80 (look to 64 % on target)") != std::string::npos &&
+           control("Aim assist now")->text.find("engaged") != std::string::npos,
+       "F9's Aim assist now says the same");
+    W.peds[0].exists = false;
+    ticks(40);
+    ck(g_corner.find("( ) idle") != std::string::npos, "the attacker gone: idle again");
+    set("Aim assist: slow near targets", 0.f);
+    ticks(2);
+    ck(g_corner.find("( ) off") != std::string::npos, "both switches off: it says so");
+    const int says = g_cornerSays;
+    ticks(30);
+    ck(g_cornerSays == says, "nothing changing: the corner is not written again");
+    set("Aim slowdown strength", 0.5f);
+    ticks(400);  // the five seconds of tuning, in the game's frames
+    ck(g_corner.empty(), "five seconds after the last slider moved, the line is gone");
+
+    // ---- the aim test range
+    calm();
+    allOff();
+    calm();
+    press("Set test range here");  // the range is where the player stands now: (0, -3), in front of the camera
+    ticks(1);
+    ck(g_note.find("range is here") != std::string::npos, "Set test range here keeps the spot");
+    W.x = 500.f;
+    W.y = 400.f;
+    W.z = 10.f;
+    W.heading = 77.f;
+    g_jobs.clear();
+    press("Go to aim test range");
+    ticks(1);
+    ck(g_jobs.size() == 1, "Go to aim test range posts one teleport");
+    press("Go to aim test range");
+    ticks(1);
+    ck(g_jobs.size() == 1 && g_note.find("still teleporting") != std::string::npos, "pressed again while it runs: refused");
+    W.peds.push_back(pedAt(20.f, 2.f, 0.f, false));  // someone who is not fighting you
+    runJobs();
+    ticks(2);
+    ck(std::fabs(W.x) < 0.01f && std::fabs(W.y + 3.f) < 0.01f && std::fabs(W.z - 1.f) < 0.01f && W.heading == 0.f,
+       "landed on the range's spot, on the ground, facing its way");
+    ck(W.spawns == 3 && targetsLeft() == 3, "three targets are put down");
+    bool held = true, ahead = true;
+    const float marks[3] = {10.f, 25.f, 50.f};
+    int t = 0;
+    for (const Ped& p : W.peds) {
+        if (!p.spawned) continue;
+        if (!p.frozen || !p.invincible || !p.mission || !p.calm || p.hostile) held = false;
+        if (std::fabs(p.y - (-3.f + marks[t])) > 0.01f || std::fabs(p.x) > 0.01f || std::fabs(p.z - 0.5f) > 0.01f) ahead = false;
+        ++t;
+    }
+    ck(held, "each held still, unhurt, the game's hands off it, and fighting nobody");
+    ck(ahead, "at 10, 25 and 50 m straight ahead, on the ground");
+    ck(g_note.find("targets ahead") != std::string::npos, "and you are told");
+    ck(g_corner.find("Aim: slow 0.50 pull 0.50") != std::string::npos && g_corner.find("crosshair >100 m") != std::string::npos,
+       "on the range the corner shows the values and the crosshair's distance");
+    set("Aim assist cone", 11.5f);
+    ticks(1);
+    ck(g_corner.find("cone 11.5 range 80 m | ( ) off | crosshair >100 m") != std::string::npos && g_corner.size() <= 80,
+       "its longest line fits the 80 characters larp shows");
+    set("Aim assist cone", 6.f);
+    W.blocked = true;  // a wall 2 m ahead
+    ticks(20);
+    ck(g_corner.find("crosshair 2 m") != std::string::npos, "the crosshair on a wall 2 m away: 2 m");
+    W.blocked = false;
+    set("Aim assist: slow near targets", 1.f);
+    clearAssists();
+    ticks(20);
+    ck(g_assists > 0 && g_minScale < 1.f, "on the range, someone who is not fighting you counts as a target");
+    ck(g_corner.find("(*) engaged") != std::string::npos, "and the corner's dot says engaged");
+    // A benchmark under way: the range's buttons are refused, the targets stay.
+    press("Run benchmark (60 s)");
+    ticks(1);
+    const size_t jobs = g_jobs.size();
+    press("Leave test range");
+    ticks(1);
+    ck(g_jobs.size() == jobs && g_note.find("benchmark is running") != std::string::npos && targetsLeft() == 3,
+       "during a benchmark Leave test range is refused, and nothing is deleted");
+    press("Run benchmark (60 s)");  // stops it
+    ticks(1);
+    runJobs();
+    ticks(2);
+    // Leave: back where you were, the targets deleted.
+    press("Leave test range");
+    ticks(1);
+    ck(targetsLeft() == 0 && W.deletes == 3, "Leave test range deletes the targets");
+    runJobs();
+    ticks(2);
+    ck(std::fabs(W.x - 500.f) < 0.01f && std::fabs(W.y - 400.f) < 0.01f && std::fabs(W.z - 10.f) < 0.01f && W.heading == 77.f,
+       "and puts you back where you were, facing the same way");
+    clearAssists();
+    ticks(20);
+    ck(g_assists == 0, "off the range, someone who is not fighting you is no target again");
+    ck(g_corner.empty(), "the corner line is gone");
+    press("Leave test range");
+    ticks(1);
+    ck(g_jobs.empty() && g_note.find("not on the aim test range") != std::string::npos, "Leave test range off the range does nothing");
+    set("Aim assist: slow near targets", 0.f);
+    // Going while a benchmark runs: refused.
+    press("Run benchmark (60 s)");
+    ticks(1);
+    g_jobs.clear();  // the benchmark's own job, never run: it stays under way
+    press("Go to aim test range");
+    ticks(1);
+    ck(g_jobs.empty() && g_note.find("benchmark is running") != std::string::npos, "during a benchmark Go to aim test range is refused");
+    press("Run benchmark (60 s)");
+    ticks(1);
+    if (g_effectsOff) g_effectsOff(nullptr, nullptr);  // Turn Everything Off ends the benchmark that never ran
+    ticks(2);
+    // Wandering off, and Turn Everything Off: the targets go.
+    W.x = 500.f;
+    W.y = 400.f;
+    press("Go to aim test range");
+    ticks(1);
+    runJobs();
+    ticks(2);
+    ck(targetsLeft() == 3, "back on the range: three targets again");
+    W.x = 0.f;
+    W.y = 300.f;  // 303 m from the range
+    ticks(40);  // it looks at where you are twice a second
+    ck(targetsLeft() == 0 && g_note.find("left the aim test range") != std::string::npos, "more than 250 m away: the range ends, the targets go");
+    W.x = 500.f;
+    W.y = 400.f;
+    press("Go to aim test range");
+    ticks(1);
+    runJobs();
+    ticks(2);
+    ck(g_effectsOff && targetsLeft() == 3, "on the range once more");
+    g_effectsOff(nullptr, nullptr);
+    ticks(2);
+    ck(targetsLeft() == 0 && g_corner.empty(), "Turn Everything Off: the targets are deleted and the corner line is gone");
+    // ViceHook can't spawn: the range works without targets, and says so.
+    W.spawnWorks = false;
+    W.x = 500.f;
+    W.y = 400.f;
+    press("Go to aim test range");
+    ticks(1);
+    runJobs();
+    ticks(2);
+    ck(targetsLeft() == 0 && g_note.find("no targets") != std::string::npos && std::fabs(W.x) < 0.01f,
+       "spawning refused: on the range without targets, and told why");
+    W.peds.push_back(pedAt(20.f, 2.f, 0.f, false));
+    set("Aim assist: slow near targets", 1.f);
+    clearAssists();
+    ticks(20);
+    ck(g_assists > 0, "anyone there is still a target (peds spawned with Kerosene)");
+    set("Aim assist: slow near targets", 0.f);
+    press("Leave test range");
+    ticks(1);
+    runJobs();
+    ticks(2);
+    W.spawnWorks = true;
+
+    // ---- GG Extras switched off in Kerosene: everything is handed back (on the test range: its targets deleted)
+    calm();
+    W.x = 500.f;
+    W.y = 400.f;
+    press("Go to aim test range");
+    ticks(1);
+    runJobs();
+    ticks(2);
+    const int rangeTargets = targetsLeft();
     set("Damage affects driving", 1.f);
     set("Health regeneration", 2.f);
     W.inCar = true;
@@ -775,6 +1124,7 @@ int main(int argc, char** argv) {
     ticks(60);
     shutdown();
     ck(W.bias == 0.f && W.regen == 1.f, "switched off in Kerosene: the steering and the health regeneration are the game's again");
+    ck(rangeTargets == 3 && targetsLeft() == 0, "and the test range's targets are deleted");
 
     std::printf("%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
