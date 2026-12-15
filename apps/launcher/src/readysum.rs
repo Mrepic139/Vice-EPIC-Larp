@@ -104,7 +104,7 @@ pub fn summarize(checks: &[Check], shaders: Shaders, fsr_asked: bool) -> Summary
     };
     items.extend(item);
     // Worst first; the checks' own order within a level.
-    items.sort_by(|a, b| b.level.cmp(&a.level));
+    items.sort_by_key(|i| std::cmp::Reverse(i.level));
     Summary { items, passed, quiet, shaders }
 }
 
