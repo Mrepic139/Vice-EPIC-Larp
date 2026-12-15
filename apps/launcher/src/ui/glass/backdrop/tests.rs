@@ -17,7 +17,7 @@ fn window(w: f32, h: f32) -> Rect {
 }
 
 fn inputs(sky: Sky) -> Inputs {
-    Inputs { sidebar: 232.0, bar: 84.0, page: 0, sky, hero: None, game_running: false, reduce_motion: false, moving: true }
+    Inputs { sidebar: 232.0, bar: 84.0, page: 0, sky, hero: None, game_running: false, reduce_motion: false, moving: true, shown: 1.0 }
 }
 
 fn tick(now: f64, touched: bool, pointer: Option<Pos2>) -> Tick {
@@ -436,6 +436,32 @@ fn it_builds_only_what_changed() {
     b.tick(tick(10.0, true, None), &hero);
     b.tick(tick(10.1, true, None), &hero);
     assert!(b.build(w, 10.1, &hero, &text));
+}
+
+#[test]
+fn the_page_s_shade_comes_in_with_the_page_and_the_bar_s_stays() {
+    let w = window(1280.0, 800.0);
+    let i = inputs(Sky::default());
+    let page_text = Cover::Text(Rect::from_min_size(pos2(300.0, 200.0), vec2(120.0, 18.0)));
+    let bar_text = Cover::Text(Rect::from_min_size(pos2(300.0, 750.0), vec2(120.0, 18.0)));
+    let hero = Some(Rect::from_min_size(pos2(300.0, 90.0), vec2(900.0, 320.0)));
+    let darkest = |m: &Mesh, r: std::ops::Range<usize>| m.vertices[r].iter().map(|v| v.color.a()).max().unwrap_or(0);
+    let mut b = Backdrop::default();
+    let mut at = |shown: f32| {
+        let i = Inputs { shown, hero, ..i };
+        b.build(w, 0.0, &i, &[page_text, bar_text]);
+        let (cover, halo) = (&b.meshes[6], &b.meshes[5]);
+        let half = cover.vertices.len() / 2;
+        (darkest(cover, 0..half), darkest(cover, half..cover.vertices.len()), darkest(halo, 0..halo.vertices.len()))
+    };
+    let (page_in, bar_in, halo_in) = at(1.0);
+    assert!(page_in > 150 && bar_in > 150 && halo_in > 100, "{page_in} {bar_in} {halo_in}");
+    // The page turning in, from nothing: the page's shade from none, the
+    // bar's as it was.
+    assert_eq!(at(0.0), (0, bar_in, 0));
+    let (page_half, bar_half, halo_half) = at(0.5);
+    assert!(page_half < page_in && page_half > 0 && bar_half == bar_in && halo_half < halo_in);
+    assert_eq!(at(1.0), (page_in, bar_in, halo_in));
 }
 
 #[test]

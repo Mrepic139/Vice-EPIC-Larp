@@ -155,6 +155,7 @@ impl App {
             game_running: self.game.phase().busy(),
             reduce_motion: self.settings.reduce_motion,
             moving: self.settings.moving_background,
+            shown: anim::page_fade(ctx),
         };
         backdrop::paint(ctx, ui.painter(), back, inputs);
     }

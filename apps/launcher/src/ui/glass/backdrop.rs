@@ -1158,12 +1158,19 @@ fn build_near(m: &mut Mesh, circle: &[Vec2; AROUND], th: &Things, v: &View) {
     }
 }
 
-/// The shade round the hero, so the backdrop never fights it.
-fn build_halo(m: &mut Mesh, hero: Option<Rect>) {
+/// The shade round the hero, so the backdrop never fights it, at `shown`
+/// of its strength (the page's fade).
+fn build_halo(m: &mut Mesh, hero: Option<Rect>, shown: f32) {
     m.vertices.clear();
     m.indices.clear();
     let Some(r) = hero else { return };
-    shaded(m, r, skyline::RADIUS, &HALO);
+    shaded(m, r, skyline::RADIUS, &HALO.map(|(out, a)| (out, faint_none(a * shown))));
+}
+
+/// A shade's darkness, faint enough to read as none made none (see
+/// `vignette`).
+fn faint_none(a: f32) -> f32 {
+    if a < 0.1 { 0.0 } else { a }
 }
 
 /// A dark rounded patch over `r`: `rings` of (how far out, how dark), the
@@ -1279,7 +1286,7 @@ const TEXT_MARGIN: Vec2 = vec2(10.0, 5.0);
 const COVER_FADE: [(f32, f32); 4] = [(10.0, 0.72), (26.0, 0.4), (48.0, 0.14), (72.0, 0.0)];
 const SURFACE_FADE: [(f32, f32); 3] = [(10.0, 0.5), (26.0, 0.16), (44.0, 0.0)];
 
-fn build_cover(m: &mut Mesh, covers: &[Cover], zone: f32) {
+fn build_cover(m: &mut Mesh, covers: &[Cover], zone: f32, page: Rect, shown: f32) {
     m.vertices.clear();
     m.indices.clear();
     for c in covers {
@@ -1290,11 +1297,11 @@ fn build_cover(m: &mut Mesh, covers: &[Cover], zone: f32) {
             }
             Cover::Surface(r) => (r, 12.0, cover_level(SURFACE_COVER, r, zone), &SURFACE_FADE),
         };
-        let mut rings = [(0.0, a); 5];
+        // The page's own comes in as it fades in; the bar's is always there.
+        let a = if page.contains(r.center()) { a * shown } else { a };
+        let mut rings = [(0.0, faint_none(a)); 5];
         for (k, &(out, share)) in fade.iter().enumerate() {
-            // Faint enough to read as none is none (see `vignette`).
-            let level = a * share;
-            rings[k + 1] = (out, if level < 0.1 { 0.0 } else { level });
+            rings[k + 1] = (out, faint_none(a * share));
         }
         shaded(m, r, radius, &rings[..=fade.len()]);
     }
@@ -1319,6 +1326,9 @@ pub struct Inputs {
     pub reduce_motion: bool,
     /// `launcher.ini`'s `moving_background`.
     pub moving: bool,
+    /// How far the page has faded in (0 to 1, as it turns): the shade
+    /// under its text and round its hero come in with it.
+    pub shown: f32,
 }
 
 /// One frame's input from the window, for [`Backdrop::tick`].
@@ -1361,9 +1371,10 @@ pub struct Backdrop {
     meshes: [Arc<Mesh>; LAYERS],
     cover_for: Vec<Cover>,
     cover_window: Rect,
+    cover_shown: f32,
     base_for: Option<(Rect, [Color32; SKY_STOPS], [Color32; 2])>,
     view_for: Option<View>,
-    halo_for: Option<Option<Rect>>,
+    halo_for: Option<(Option<Rect>, f32)>,
     field_for: Option<(Sky, Color32)>,
     field: Field,
     clock: f32,
@@ -1385,6 +1396,7 @@ impl Default for Backdrop {
             meshes: std::array::from_fn(|_| Arc::new(Mesh::default())),
             cover_for: Vec::with_capacity(COVERS),
             cover_window: Rect::NOTHING,
+            cover_shown: 1.0,
             base_for: None,
             view_for: None,
             halo_for: None,
@@ -1484,14 +1496,17 @@ impl Backdrop {
             self.view_for = Some(view);
             built = true;
         }
-        if self.halo_for != Some(inputs.hero) {
-            build_halo(Arc::make_mut(&mut self.meshes[5]), inputs.hero);
-            self.halo_for = Some(inputs.hero);
+        let shown = inputs.shown.clamp(0.0, 1.0);
+        if self.halo_for != Some((inputs.hero, shown)) {
+            build_halo(Arc::make_mut(&mut self.meshes[5]), inputs.hero, shown);
+            self.halo_for = Some((inputs.hero, shown));
             built = true;
         }
-        if self.cover_for != covers || self.cover_window != window {
-            build_cover(Arc::make_mut(&mut self.meshes[6]), covers, low_zone(window));
+        if self.cover_for != covers || self.cover_window != window || self.cover_shown != shown {
+            let page = Rect::from_min_max(pos2(window.left() + inputs.sidebar, window.top()), pos2(window.right(), window.bottom() - inputs.bar));
+            build_cover(Arc::make_mut(&mut self.meshes[6]), covers, low_zone(window), page, shown);
             self.cover_window = window;
+            self.cover_shown = shown;
             self.cover_for.clear();
             self.cover_for.extend_from_slice(covers);
             built = true;
