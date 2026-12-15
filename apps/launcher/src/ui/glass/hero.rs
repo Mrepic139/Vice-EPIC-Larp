@@ -796,7 +796,7 @@ fn time_panel(
                 ("Today", _) => crate::played::words(*played).unwrap_or_else(|| "Not played yet today".to_owned()),
                 ("Last 7 days", Some(secs)) => format!("Played in the last seven days, today with them: {}", crate::fmt::play_time(secs)),
                 ("Longest", Some(secs)) => format!("Your longest session: {}", crate::fmt::play_time(secs)),
-                ("First played", _) => format!("Your first run through ViceLarp: {}", h.value),
+                ("First run", _) => format!("Your first run through ViceLarp: {}", h.value),
                 _ => format!("Days are counted since {}", h.value),
             };
             notes.push((cell, note));

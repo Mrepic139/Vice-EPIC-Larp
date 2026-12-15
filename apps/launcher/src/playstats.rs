@@ -431,8 +431,8 @@ pub fn highlights(tally: &Tally, today_secs: u64, today: i64, offset: i64) -> Ve
     }
     match (tally.first_played, tally.since) {
         (0, 0) => {}
-        (0, since) => out.push(Highlight { label: "Counted since", value: short_date(since, offset), secs: None }),
-        (first, _) => out.push(Highlight { label: "First played", value: short_date(first, offset), secs: None }),
+        (0, since) => out.push(Highlight { label: "Since", value: short_date(since, offset), secs: None }),
+        (first, _) => out.push(Highlight { label: "First run", value: short_date(first, offset), secs: None }),
     }
     out
 }
@@ -698,7 +698,7 @@ mod tests {
                 ("Today", "2 h 27 m", Some(8820)),
                 ("Last 7 days", "3 h 27 m", Some(12_420)),
                 ("Longest", "3 h 41 m", Some(13_260)),
-                ("First played", "14 Dec", None),
+                ("First run", "14 Dec", None),
             ]
         );
         // Not played today; no longest yet; the first run before the tally:
@@ -707,7 +707,7 @@ mod tests {
         let h = highlights(&later, 30, today, 0);
         assert_eq!(h[0].value, "Not yet");
         assert_eq!(h[0].secs, None);
-        assert_eq!(h.iter().map(|h| h.label).collect::<Vec<_>>(), ["Today", "Last 7 days", "Counted since"]);
+        assert_eq!(h.iter().map(|h| h.label).collect::<Vec<_>>(), ["Today", "Last 7 days", "Since"]);
         assert_eq!(h[2].value, short_date(NOW - 12 * 86_400, 0));
         // A bar's note names its day.
         assert_eq!(day_note(today, today, Some(8820)), "Today: 2 h 27 min played");
