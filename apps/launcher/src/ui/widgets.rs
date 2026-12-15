@@ -910,6 +910,20 @@ fn setting_row(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
     }
 }
 
+/// Buttons that act on the setting above them, in a line that wraps.
+/// Glass starts them where the setting's words start, past its icon;
+/// Classic at the card's edge, as before.
+pub fn under_setting<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if !glass::on() {
+        return ui.horizontal_wrapped(add).inner;
+    }
+    ui.horizontal_top(|ui| {
+        ui.add_space(glass::rows::LEAD);
+        ui.vertical(|ui| ui.horizontal_wrapped(add).inner).inner
+    })
+    .inner
+}
+
 /// A hairline between settings, drawn in from the left with its page.
 pub fn divider(ui: &mut Ui) {
     if super::cmdpal::filtering(ui.ctx()) {

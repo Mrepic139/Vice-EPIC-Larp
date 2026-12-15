@@ -2001,7 +2001,7 @@ impl App {
                 },
             );
             ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
+            widgets::under_setting(ui, |ui| {
                 if button(ui, None, "Back up now", false, !busy)
                     .on_hover_text("Best with the game closed, so the copy is a finished save")
                     .clicked()
