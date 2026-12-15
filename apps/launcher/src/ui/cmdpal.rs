@@ -191,10 +191,11 @@ pub fn rows_in(src: &str) -> Vec<Row> {
         }
         if let Some(p) = page {
             for (call, icon) in [("card(", true), ("card_with(", true)] {
-                if rest.starts_with(call) && word_start(src, i) {
-                    if let Some(name) = first_literal_arg(&rest[call.len()..], icon) {
-                        section = name;
-                    }
+                if rest.starts_with(call)
+                    && word_start(src, i)
+                    && let Some(name) = first_literal_arg(&rest[call.len()..], icon)
+                {
+                    section = name;
                 }
             }
             if rest.starts_with("setting(") && word_start(src, i) {
@@ -551,10 +552,6 @@ impl Palette {
     pub fn close(&mut self) {
         self.open = false;
         self.query.clear();
-    }
-
-    pub fn is_up(&self) -> bool {
-        self.open || self.shortcuts
     }
 }
 

@@ -123,7 +123,7 @@ pub fn list(root: &Path) -> Vec<Kept> {
         .filter(|n| is_backup_name(n))
         .map(|name| Kept { files: count_files(&root.join(DIR).join(&name)), name })
         .collect();
-    out.sort_by(|a, b| order_key(&b.name).cmp(&order_key(&a.name)));
+    out.sort_by_key(|k| std::cmp::Reverse(order_key(&k.name)));
     out
 }
 

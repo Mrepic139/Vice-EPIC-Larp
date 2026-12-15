@@ -84,6 +84,7 @@ pub fn put_back(current: &Settings, from: &[(String, String)], keys: &[String]) 
 }
 
 /// Whether a section's keys differ from the defaults.
+#[cfg(test)]
 pub fn differs(current: &Settings, keys: &[&str]) -> bool {
     differs_in(&lines(current), &lines(&Settings::default()), keys)
 }

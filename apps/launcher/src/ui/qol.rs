@@ -14,6 +14,7 @@ pub struct Qol {
     pub maximized: Option<bool>,
     /// The preview's one drop (`LARPCITY_PREVIEW_DROP`), or its one close
     /// (`LARPCITY_PREVIEW_CLOSEASK`), is made.
+    #[cfg(feature = "preview")]
     pub preview_dropped: bool,
     /// The settings backups as last read (None: read at the next look).
     pub backups: Option<Vec<crate::setbackup::Kept>>,
@@ -632,6 +633,7 @@ impl App {
     /// close; it goes away by itself (and the window closes) if the job
     /// ends first.
     pub(super) fn close_frame(&mut self, ctx: &egui::Context) {
+        #[allow(unused_mut)]
         let mut asked = ctx.input(|i| i.viewport().close_requested());
         #[cfg(feature = "preview")]
         if !self.qol.preview_dropped && std::env::var_os("LARPCITY_PREVIEW_CLOSEASK").is_some() {
