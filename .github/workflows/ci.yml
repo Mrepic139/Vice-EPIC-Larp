@@ -361,7 +361,7 @@ jobs:
 
       - name: Run workspace unit tests (includes PSO blob scoping regression)
         if: steps.filter.outputs.code_changed == 'true'
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --no-fail-fast
 
       - name: Check diagnostics feature build
         if: steps.filter.outputs.code_changed == 'true'

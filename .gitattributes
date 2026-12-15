@@ -17,3 +17,7 @@ docs/linux.md text eol=lf
 # The font library's fetch runs in bash on Windows CI and reads its list line by line.
 fonts/*.sh text eol=lf
 fonts/files.txt text eol=lf
+# Launcher tests compare these byte for byte with LF text (the runtime's
+# freezes.txt format; the game-input source the key names are read from).
+apps/launcher/src/freezes/preview-freezes.txt text eol=lf
+crates/larp-hle/src/modules/gameinput/mouse.rs text eol=lf
