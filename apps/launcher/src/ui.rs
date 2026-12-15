@@ -432,6 +432,11 @@ impl App {
             }
             app.last_phase = phase;
         }
+        // The stand-in run's stutter map (preview builds only).
+        #[cfg(feature = "preview")]
+        if std::env::var_os("LARPCITY_PREVIEW_FREEZES").is_some() {
+            crate::freezes::preview_into(&app.paths.logs());
+        }
         #[cfg(feature = "preview")]
         if let Some(phase) = preview::safe() {
             if let Ok(mut p) = app.game.phase.lock() {
