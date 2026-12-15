@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 
 use super::super::{App, Bar, PAGES, Page, anim, markpaint, tabdots, widgets as classic};
-use super::fx;
+use super::depth::{self, Tilt};
 use super::tokens::*;
 use super::touch;
 use super::widgets as glass;
@@ -166,15 +166,9 @@ impl App {
             Rect::from_min_size(pos2(side.left() + 12.0, top + rows[i].1), vec2(side.width() - 24.0, SIDEBAR_ROW_H))
         };
         let picked = rows.iter().position(|r| r.0 == self.page).unwrap_or(0);
-        // The pill glides to the page picked like liquid: its front edge
-        // leads, it stretches (and thins) toward the row and settles there,
-        // with a Tide halo.
-        let to = row_rect(picked);
-        let (pill_top, pill_bottom) = fx::glide(&ctx, Id::unique("g-pill"), to.top(), to.bottom());
-        let thin = fx::squash(pill_bottom - pill_top, to.height()) / 2.0;
-        let pill = Rect::from_x_y_ranges(to.x_range(), pill_top..=pill_bottom).shrink2(vec2(thin, 0.0));
-        let lit = fx::Lit { radius: R_CONTROL, level: 1.0, fill: fade(TIDE, 0.16), tint: TIDE, glow: 0.35, hover: 0.0 };
-        fx::surface(&p, pill, lit, &fx::Live::NONE);
+        let pill_y = spring_to(&ctx, Id::unique("g-pill-y"), row_rect(picked).top(), STATE);
+        let pill = Rect::from_min_size(pos2(row_rect(0).left(), pill_y), row_rect(0).size());
+        depth::surface(&p, pill, R_CONTROL, 1.0, fade(TIDE, 0.16), Tilt::NONE);
         let dots = self.tab_dots();
         let wanting = self.trial.wanting();
         let mut go = None;
@@ -191,8 +185,6 @@ impl App {
             if !selected && t.hover > 0.01 {
                 p.rect_filled(r, corner(R_CONTROL), white((6.0 * t.hover) as u8));
             }
-            // The light under the pointer, and a ripple when pressed.
-            fx::spot(&p, r, R_CONTROL, &t.fx.calm(), TIDE);
             let nudge = if anim::reduced(&ctx) { 0.0 } else { 2.0 * t.hover };
             let ink = if selected { TEXT } else { mix(TEXT_2, TEXT, t.hover) };
             let icon_ink = if selected { TIDE } else { ink };
