@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use eframe::egui::{self, Color32, Mesh, Painter, Pos2, Rect, Vec2, pos2, vec2};
-use crate::skyline_scene::{self as scene, FAR, FRONT, Hue, LAYERS, MID, NEAR, Roof, SKY, Scene};
+use crate::skyline_scene::{self as scene, FAR, FRONT, Hue, LAYERS, MID, NEAR, Phase, Roof, SKY, Scene, Sky};
 
 /// The hero's corner radius, and its height on the Play page.
 pub const RADIUS: f32 = 22.0;
@@ -25,34 +25,6 @@ const BAY_NIGHT: Color32 = Color32::from_rgb(0x0D, 0x0A, 0x1C);
 const SODIUM: Color32 = Color32::from_rgb(0xFF, 0xB5, 0x47);
 const NEON: Color32 = Color32::from_rgb(0xFF, 0x3E, 0xA5);
 const TIDE: Color32 = Color32::from_rgb(0x3E, 0xC7, 0xF2);
-
-/// The sky from the top down to the water line, then the water down to
-/// the promenade: (share of the height, colour).
-const SKY_STOPS: [(f32, [u8; 3]); 6] = [
-    (-0.9, [0x08, 0x06, 0x14]),
-    (0.0, [0x0D, 0x0A, 0x1C]),
-    (0.28, [0x17, 0x0F, 0x33]),
-    (0.47, [0x2A, 0x14, 0x4C]),
-    (0.58, [0x4C, 0x1C, 0x60]),
-    (scene::HORIZON, [0x8E, 0x34, 0x6C]),
-];
-const SEA_STOPS: [(f32, [u8; 3]); 4] = [
-    (scene::HORIZON, [0x3A, 0x16, 0x4E]),
-    (scene::HORIZON + 0.06, [0x1F, 0x0F, 0x37]),
-    (0.86, [0x10, 0x0A, 0x22]),
-    (0.93, [0x08, 0x06, 0x10]),
-];
-/// The promenade, and the palms on it.
-const GROUND: Color32 = Color32::from_rgb(0x08, 0x06, 0x10);
-const PALM: Color32 = Color32::from_rgb(0x07, 0x05, 0x0E);
-/// Each layer's towers, at their tops and at the water line (hazier).
-const TOWER: [([u8; 3], [u8; 3]); LAYERS] = [
-    ([0; 3], [0; 3]),
-    ([0x36, 0x19, 0x55], [0x58, 0x25, 0x6C]),
-    ([0x18, 0x0E, 0x2E], [0x26, 0x13, 0x3F]),
-    ([0x0F, 0x09, 0x1F], [0x15, 0x0C, 0x29]),
-    ([0; 3], [0; 3]),
-];
 
 fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
@@ -98,6 +70,324 @@ fn hue_colour(hue: Hue) -> Color32 {
         Hue::Neon => NEON,
         Hue::Beacon => Color32::from_rgb(0xFF, 0x3A, 0x3A),
     }
+}
+
+// -------------------------------------------------------------- palette ---
+
+/// How the scene is coloured for one sky: the gradients, the towers, the
+/// sun, how many windows are lit and how bright the lights are. Night is
+/// the hero's first look, as it was; the others are set against it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Palette {
+    sky: [(f32, [u8; 3]); 6],
+    sea: [(f32, [u8; 3]); 4],
+    tower: [([u8; 3], [u8; 3]); LAYERS],
+    ground: [u8; 3],
+    palm: [u8; 3],
+    edge: [u8; 3],
+    /// Stars' brightness (0: none drawn).
+    stars: f32,
+    /// The sun: moved up by this share of the height, its size, its colour
+    /// at the top and at the water line, how solid (0: behind cloud), and
+    /// how thick the thin haze across it is.
+    sun_lift: f32,
+    sun_haze: f32,
+    sun_size: f32,
+    sun_top: [u8; 3],
+    sun_low: [u8; 3],
+    sun_alpha: f32,
+    /// The two glows round the sun, and the two along the water line:
+    /// colour and strength.
+    sun_glow: [([u8; 3], f32); 2],
+    horizon: [([u8; 3], f32); 2],
+    /// The long thin clouds high up.
+    clouds: ([u8; 3], f32),
+    /// The city's own glow over downtown.
+    city_glow: f32,
+    /// The share of windows lit, and how bright they read.
+    windows: f32,
+    window_level: f32,
+    /// The towers' sides: the one away from the sun in shade, the edge
+    /// toward it lit.
+    shade: f32,
+    rim: ([u8; 3], f32),
+    /// The haze at the towers' feet.
+    haze: f32,
+    /// The shore road's lamps, the waterfront's lights, the cars.
+    lamps: f32,
+    shore: f32,
+    cars: f32,
+    /// The sun's path on the water (none: the lights' own colours), and
+    /// the city's lights broken on it.
+    sun_path: (Option<[u8; 3]>, f32),
+    glints: f32,
+    /// The ripple bands drifting on the bay.
+    ripple: ([u8; 3], f32),
+    /// The rain's streaks and rings, and how strong.
+    rain: ([u8; 3], f32),
+    /// How dark the shade under the hero's words gets at its foot.
+    pub caption_shade: f32,
+}
+
+const NIGHT: Palette = Palette {
+    sky: [
+        (-0.9, [0x08, 0x06, 0x14]),
+        (0.0, [0x0D, 0x0A, 0x1C]),
+        (0.28, [0x17, 0x0F, 0x33]),
+        (0.47, [0x2A, 0x14, 0x4C]),
+        (0.58, [0x4C, 0x1C, 0x60]),
+        (scene::HORIZON, [0x8E, 0x34, 0x6C]),
+    ],
+    sea: [
+        (scene::HORIZON, [0x3A, 0x16, 0x4E]),
+        (scene::HORIZON + 0.06, [0x1F, 0x0F, 0x37]),
+        (0.86, [0x10, 0x0A, 0x22]),
+        (0.93, [0x08, 0x06, 0x10]),
+    ],
+    tower: [
+        ([0; 3], [0; 3]),
+        ([0x36, 0x19, 0x55], [0x58, 0x25, 0x6C]),
+        ([0x18, 0x0E, 0x2E], [0x26, 0x13, 0x3F]),
+        ([0x0F, 0x09, 0x1F], [0x15, 0x0C, 0x29]),
+        ([0; 3], [0; 3]),
+    ],
+    ground: [0x08, 0x06, 0x10],
+    palm: [0x07, 0x05, 0x0E],
+    edge: [0x2C, 0x1C, 0x46],
+    stars: 1.0,
+    sun_lift: 0.0,
+    sun_haze: 0.85,
+    sun_size: 1.0,
+    sun_top: [0xFF, 0xC8, 0x6A],
+    sun_low: [0xFF, 0x4E, 0x8E],
+    sun_alpha: 0.92,
+    sun_glow: [([0xFF, 0x3E, 0xA5], 0.22), ([0xFF, 0xB5, 0x47], 0.2)],
+    horizon: [([0xFF, 0x3E, 0xA5], 0.22), ([0xFF, 0xB5, 0x47], 0.3)],
+    clouds: ([0xFF, 0x3E, 0xA5], 0.07),
+    city_glow: 0.18,
+    windows: 1.0,
+    window_level: 1.0,
+    shade: 1.0,
+    rim: ([0xFF, 0xB5, 0x47], 1.0),
+    haze: 1.0,
+    lamps: 0.55,
+    shore: 0.55,
+    cars: 1.0,
+    sun_path: (None, 1.0),
+    glints: 1.0,
+    ripple: ([0x8A, 0x5C, 0xD8], 0.09),
+    rain: ([0xB4, 0xB0, 0xD4], 0.3),
+    caption_shade: 0.62,
+};
+
+/// Sunrise: a warm sun low on the water, the sky lighter and rosy, most
+/// rooms still dark, the stars going.
+const DAWN: Palette = Palette {
+    sky: [
+        (-0.9, [0x12, 0x16, 0x36]),
+        (0.0, [0x1C, 0x22, 0x48]),
+        (0.28, [0x36, 0x36, 0x68]),
+        (0.47, [0x72, 0x50, 0x7E]),
+        (0.58, [0xC4, 0x76, 0x72]),
+        (scene::HORIZON, [0xFF, 0xB2, 0x72]),
+    ],
+    sea: [
+        (scene::HORIZON, [0xB0, 0x6C, 0x66]),
+        (scene::HORIZON + 0.06, [0x5C, 0x3C, 0x5C]),
+        (0.86, [0x24, 0x1A, 0x34]),
+        (0.93, [0x0E, 0x0A, 0x18]),
+    ],
+    tower: [
+        ([0; 3], [0; 3]),
+        ([0x6E, 0x52, 0x80], [0xA0, 0x6E, 0x80]),
+        ([0x34, 0x28, 0x4E], [0x4A, 0x34, 0x58]),
+        ([0x1C, 0x15, 0x2E], [0x26, 0x1B, 0x38]),
+        ([0; 3], [0; 3]),
+    ],
+    ground: [0x0C, 0x09, 0x14],
+    palm: [0x0B, 0x08, 0x13],
+    edge: [0x4A, 0x32, 0x52],
+    stars: 0.25,
+    sun_lift: -0.09,
+    sun_haze: 0.85,
+    sun_size: 1.05,
+    sun_top: [0xFF, 0xE4, 0xA6],
+    sun_low: [0xFF, 0x8C, 0x52],
+    sun_alpha: 0.95,
+    sun_glow: [([0xFF, 0x8A, 0x6A], 0.26), ([0xFF, 0xC8, 0x7A], 0.3)],
+    horizon: [([0xFF, 0x7A, 0x8A], 0.14), ([0xFF, 0xC0, 0x6A], 0.4)],
+    clouds: ([0xFF, 0x9C, 0x8C], 0.12),
+    city_glow: 0.05,
+    windows: 0.32,
+    window_level: 0.85,
+    shade: 0.8,
+    rim: ([0xFF, 0xC0, 0x6A], 1.4),
+    haze: 1.1,
+    lamps: 0.25,
+    shore: 0.3,
+    cars: 0.7,
+    sun_path: (Some([0xFF, 0xC4, 0x7A]), 1.0),
+    glints: 0.5,
+    ripple: ([0xFF, 0xC0, 0x96], 0.08),
+    rain: ([0xE0, 0xD8, 0xE8], 0.3),
+    caption_shade: 0.7,
+};
+
+/// Day: a soft blue haze, a small pale sun high up, the towers lit grey-
+/// blue and most windows dark.
+const DAY: Palette = Palette {
+    sky: [
+        (-0.9, [0x1C, 0x34, 0x5E]),
+        (0.0, [0x26, 0x42, 0x70]),
+        (0.28, [0x40, 0x60, 0x8E]),
+        (0.47, [0x66, 0x84, 0xAA]),
+        (0.58, [0x86, 0x9E, 0xBC]),
+        (scene::HORIZON, [0xA8, 0xB8, 0xCC]),
+    ],
+    sea: [
+        (scene::HORIZON, [0x6C, 0x86, 0xA4]),
+        (scene::HORIZON + 0.06, [0x40, 0x5A, 0x7C]),
+        (0.86, [0x1E, 0x2A, 0x44]),
+        (0.93, [0x0E, 0x12, 0x20]),
+    ],
+    tower: [
+        ([0; 3], [0; 3]),
+        ([0x6C, 0x80, 0x9E], [0x8C, 0x9E, 0xB6]),
+        ([0x3A, 0x4A, 0x66], [0x4C, 0x5C, 0x78]),
+        ([0x24, 0x2C, 0x42], [0x2C, 0x36, 0x4C]),
+        ([0; 3], [0; 3]),
+    ],
+    ground: [0x0E, 0x12, 0x1E],
+    palm: [0x0E, 0x11, 0x1C],
+    edge: [0x3A, 0x48, 0x60],
+    stars: 0.0,
+    sun_lift: 0.3,
+    sun_haze: 0.0,
+    sun_size: 0.5,
+    sun_top: [0xFF, 0xF8, 0xE8],
+    sun_low: [0xFF, 0xEC, 0xC8],
+    sun_alpha: 0.9,
+    sun_glow: [([0xE8, 0xF0, 0xFF], 0.14), ([0xFF, 0xF4, 0xDC], 0.14)],
+    horizon: [([0xC8, 0xD8, 0xF0], 0.08), ([0xF0, 0xF0, 0xF0], 0.12)],
+    clouds: ([0xFF, 0xFF, 0xFF], 0.1),
+    city_glow: 0.0,
+    windows: 0.07,
+    window_level: 0.55,
+    shade: 0.7,
+    rim: ([0xF0, 0xF4, 0xFF], 0.7),
+    haze: 1.3,
+    lamps: 0.0,
+    shore: 0.08,
+    cars: 0.35,
+    sun_path: (Some([0xF4, 0xF6, 0xFF]), 0.45),
+    glints: 0.15,
+    ripple: ([0xD8, 0xE4, 0xF4], 0.07),
+    rain: ([0xE8, 0xEE, 0xF6], 0.3),
+    caption_shade: 0.74,
+};
+
+/// Sunset: the sun sinking on the water line, the sky afire, the city
+/// lighting up.
+const DUSK: Palette = Palette {
+    sky: [
+        (-0.9, [0x10, 0x0C, 0x2A]),
+        (0.0, [0x1A, 0x12, 0x3A]),
+        (0.28, [0x34, 0x1C, 0x56]),
+        (0.47, [0x6E, 0x2A, 0x68]),
+        (0.58, [0xBC, 0x46, 0x62]),
+        (scene::HORIZON, [0xFF, 0x86, 0x56]),
+    ],
+    sea: [
+        (scene::HORIZON, [0xA0, 0x44, 0x58]),
+        (scene::HORIZON + 0.06, [0x4C, 0x20, 0x48]),
+        (0.86, [0x1C, 0x0F, 0x2C]),
+        (0.93, [0x0A, 0x07, 0x12]),
+    ],
+    tower: [
+        ([0; 3], [0; 3]),
+        ([0x58, 0x28, 0x64], [0x88, 0x3C, 0x6E]),
+        ([0x22, 0x12, 0x38], [0x30, 0x18, 0x46]),
+        ([0x13, 0x0B, 0x24], [0x1A, 0x0E, 0x2C]),
+        ([0; 3], [0; 3]),
+    ],
+    ground: [0x09, 0x06, 0x11],
+    palm: [0x08, 0x05, 0x0F],
+    edge: [0x3C, 0x20, 0x4A],
+    stars: 0.35,
+    sun_lift: -0.06,
+    sun_haze: 0.85,
+    sun_size: 1.1,
+    sun_top: [0xFF, 0xD4, 0x7C],
+    sun_low: [0xFF, 0x5A, 0x5E],
+    sun_alpha: 0.95,
+    sun_glow: [([0xFF, 0x4E, 0x8E], 0.26), ([0xFF, 0xB5, 0x47], 0.28)],
+    horizon: [([0xFF, 0x4E, 0x8E], 0.26), ([0xFF, 0xB5, 0x47], 0.42)],
+    clouds: ([0xFF, 0x6C, 0x7C], 0.12),
+    city_glow: 0.12,
+    windows: 0.7,
+    window_level: 0.95,
+    shade: 1.0,
+    rim: ([0xFF, 0xB5, 0x47], 1.4),
+    haze: 1.0,
+    lamps: 0.5,
+    shore: 0.5,
+    cars: 1.0,
+    sun_path: (None, 1.1),
+    glints: 0.85,
+    ripple: ([0xC4, 0x6C, 0xC8], 0.09),
+    rain: ([0xC8, 0xB8, 0xDC], 0.3),
+    caption_shade: 0.66,
+};
+
+/// Grey cloud over `c`: its colour drawn toward a cool grey of about its
+/// own lightness.
+fn overcast(c: [u8; 3], k: f32) -> [u8; 3] {
+    let grey = (f32::from(c[0]) * 0.3 + f32::from(c[1]) * 0.5 + f32::from(c[2]) * 0.2).min(255.0);
+    let to = [grey * 0.96, grey, grey * 1.1 + 6.0];
+    std::array::from_fn(|i| (f32::from(c[i]) + (to[i].min(255.0) - f32::from(c[i])) * k).round() as u8)
+}
+
+/// The palette for `sky`.
+pub fn palette(sky: Sky) -> Palette {
+    let mut p = match sky.phase {
+        Phase::Night => NIGHT,
+        Phase::Dawn => DAWN,
+        Phase::Day => DAY,
+        Phase::Dusk => DUSK,
+    };
+    if sky.rain {
+        // Low cloud: the colour drains from the sky and the water, the sun
+        // and the stars are gone, more rooms are lit and the road shines.
+        for stop in &mut p.sky {
+            stop.1 = overcast(stop.1, 0.6);
+        }
+        for stop in &mut p.sea {
+            stop.1 = overcast(stop.1, 0.5);
+        }
+        for t in &mut p.tower {
+            *t = (overcast(t.0, 0.35), overcast(t.1, 0.45));
+        }
+        p.stars = 0.0;
+        p.sun_alpha = 0.0;
+        p.sun_glow[0].1 *= 0.3;
+        p.sun_glow[1].1 *= 0.3;
+        p.horizon[0].1 *= 0.5;
+        p.horizon[1].1 *= 0.7;
+        p.clouds = (overcast(p.clouds.0, 0.7), p.clouds.1 + 0.05);
+        p.windows = (p.windows + 0.15).min(1.0);
+        p.sun_path.1 *= 0.25;
+        p.haze *= 1.3;
+        p.cars *= 1.15;
+        p.caption_shade = (p.caption_shade + 0.04).min(0.85);
+    }
+    p
+}
+
+/// Whether a light is on in a palette lit at `share`: by its own place in
+/// a share (its phase), so the same rooms stay lit at every start. Mast
+/// lights always are.
+fn lit(light: &scene::Light, share: f32) -> bool {
+    light.hue == Hue::Beacon || light.phase / std::f32::consts::TAU < share
 }
 
 // ----------------------------------------------------------------- pen ---
@@ -297,9 +587,13 @@ struct Layer {
     groups: Vec<Group>,
 }
 
-/// The scene's meshes, in the scene's own points, for one size.
+/// What a scene's meshes are built for: its size and the screen's scale
+/// (both doubled and rounded), and its sky.
+type Key = (u32, u32, u32, Sky);
+
+/// The scene's meshes, in the scene's own points, for one size and sky.
 pub struct Geometry {
-    key: (u32, u32, u32),
+    key: Key,
     w: f32,
     h: f32,
     horizon: f32,
@@ -307,9 +601,13 @@ pub struct Geometry {
     road: (f32, f32),
     cars: Vec<scene::Car>,
     layers: [Layer; LAYERS],
+    pal: Palette,
+    /// The rain, when it rains (empty when not).
+    drops: Vec<scene::Drop>,
+    splashes: Vec<scene::Splash>,
 }
 
-fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
+fn build(scene: &Scene, ppp: f32, pal: &Palette) -> [Layer; LAYERS] {
     let feather = 1.0 / ppp.max(0.1);
     let mut layers: [Layer; LAYERS] = std::array::from_fn(|_| Layer { base: Mesh::default(), groups: Vec::new() });
     let (w, h, horizon) = (scene.w, scene.h, scene.horizon);
@@ -320,23 +618,29 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
     {
         let layer = &mut layers[SKY];
         let mut pen = Pen { mesh: &mut layer.base, feather };
-        for s in &scene.stars {
+        for s in scene.stars.iter().filter(|_| pal.stars > 0.0) {
             let first = pen.mesh.vertices.len() as u32;
-            let c = additive(Color32::from_rgb(0xE8, 0xE4, 0xFF), s.level);
+            let c = additive(Color32::from_rgb(0xE8, 0xE4, 0xFF), s.level * pal.stars);
             pen.rect(Rect::from_center_size(pos2(s.x, s.y), vec2(s.size, s.size)), c, c);
             let count = pen.mesh.vertices.len() as u32 - first;
             layer.groups.push(Group { first, count, order: None, wave: Wave::Twinkle(s.phase) });
         }
         let (sx, sy, sr) = scene.sun;
+        // The sun as the hour has it: higher by day, on the water line at
+        // dawn and dusk.
+        let lift = -pal.sun_lift * h;
+        let (sy, sr) = (sy + lift, sr * pal.sun_size);
         let at_sun = sx / w;
         let glow = move |t: f32| {
             let x = -reach / w + t * (1.0 + 2.0 * reach / w);
             0.35 + 0.65 * (-((x - at_sun) / 0.28).powi(2)).exp()
         };
-        pen.streak(horizon - h * 0.05, -reach, w + reach, h * 0.3, additive(NEON, 0.22), &glow);
-        pen.streak(horizon - h * 0.012, -reach, w + reach, h * 0.07, additive(SODIUM, 0.3), &glow);
-        pen.glow(pos2(sx, sy), vec2(sr * 2.4, sr * 1.7), additive(NEON, 0.22));
-        pen.glow(pos2(sx, sy), vec2(sr * 1.45, sr * 1.3), additive(SODIUM, 0.2));
+        let [(c0, k0), (c1, k1)] = pal.horizon;
+        pen.streak(horizon - h * 0.05, -reach, w + reach, h * 0.3, additive(rgb(c0), k0), &glow);
+        pen.streak(horizon - h * 0.012, -reach, w + reach, h * 0.07, additive(rgb(c1), k1), &glow);
+        let [(c0, k0), (c1, k1)] = pal.sun_glow;
+        pen.glow(pos2(sx, sy), vec2(sr * 2.4, sr * 1.7), additive(rgb(c0), k0));
+        pen.glow(pos2(sx, sy), vec2(sr * 1.45, sr * 1.3), additive(rgb(c1), k1));
         let disc: Vec<Pos2> = (0..64)
             .map(|i| {
                 let a = std::f32::consts::TAU * i as f32 / 64.0;
@@ -344,22 +648,29 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
             })
             .collect();
         let top = sy - sr;
-        let sun_top = Color32::from_rgb(0xFF, 0xC8, 0x6A);
-        let sun_low = Color32::from_rgb(0xFF, 0x4E, 0x8E);
-        pen.poly(&disc, &|p| alpha(lerp_colour(sun_top, sun_low, (p.y - top) / (horizon - top)), 0.92));
+        let (sun_top, sun_low) = (rgb(pal.sun_top), rgb(pal.sun_low));
+        // The disc's colour runs from its top to the water line (or its
+        // own foot, high in the day sky).
+        let foot = (sy + sr).min(horizon);
+        if pal.sun_alpha > 0.0 {
+            pen.poly(&disc, &|p| alpha(lerp_colour(sun_top, sun_low, (p.y - top) / (foot - top).max(1.0)), pal.sun_alpha));
+        }
         // Long thin clouds high up, lit from under by the city.
         for (k, &(at, from, to)) in [(0.2f32, 0.05f32, 0.55f32), (0.27, 0.4, 0.98), (0.36, -0.05, 0.35)].iter().enumerate() {
             let y = h * at;
-            pen.streak(y, w * from, w * to, h * (0.018 + 0.006 * k as f32), additive(NEON, 0.07), &|t| (std::f32::consts::PI * t).sin().max(0.0).powf(1.5));
+            pen.streak(y, w * from, w * to, h * (0.018 + 0.006 * k as f32), additive(rgb(pal.clouds.0), pal.clouds.1), &|t| (std::f32::consts::PI * t).sin().max(0.0).powf(1.5));
         }
         // The city's own glow over downtown.
-        pen.glow(pos2(w * 0.45, horizon), vec2(w * 0.3, h * 0.42), additive(Color32::from_rgb(0x9A, 0x3C, 0xC8), 0.18));
-        for &(y, x0, x1, thick) in &scene.haze {
-            let c = gradient(&SKY_STOPS, y / h);
-            pen.streak(y, x0, x1, thick, alpha(c, 0.85), &|t| (std::f32::consts::PI * t).sin().max(0.0).powf(0.6));
+        if pal.city_glow > 0.0 {
+            pen.glow(pos2(w * 0.45, horizon), vec2(w * 0.3, h * 0.42), additive(Color32::from_rgb(0x9A, 0x3C, 0xC8), pal.city_glow));
+        }
+        for &(y, x0, x1, thick) in scene.haze.iter().filter(|_| pal.sun_haze > 0.0) {
+            let y = y + lift;
+            let c = gradient(&pal.sky, y / h);
+            pen.streak(y, x0, x1, thick, alpha(c, pal.sun_haze), &|t| (std::f32::consts::PI * t).sin().max(0.0).powf(0.6));
         }
         for g in scene.glints.iter().filter(|g| g.layer == SKY) {
-            glint((&mut pen, &mut layer.groups), g);
+            glint((&mut pen, &mut layer.groups), g, pal.sun_path.0.map(rgb), pal.sun_path.1);
         }
     }
 
@@ -368,7 +679,7 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
     for l in [FAR, MID, NEAR] {
         let layer = &mut layers[l];
         let mut pen = Pen { mesh: &mut layer.base, feather };
-        let (top_c, foot_c) = (rgb(TOWER[l].0), rgb(TOWER[l].1));
+        let (top_c, foot_c) = (rgb(pal.tower[l].0), rgb(pal.tower[l].1));
         let shade = |y: f32| lerp_colour(top_c, foot_c, ((y - horizon * 0.45) / (horizon * 0.55)).max(0.0).powf(1.6));
         if l == FAR {
             bridge(&mut pen, scene, top_c);
@@ -418,23 +729,25 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
                 } else {
                     Rect::from_min_max(pos2(right - face, top), pos2(right, horizon + 3.0))
                 };
-                pen.rect(shaded, alpha(BAY_NIGHT, 0.35), alpha(BAY_NIGHT, 0.2));
+                pen.rect(shaded, alpha(BAY_NIGHT, 0.35 * pal.shade), alpha(BAY_NIGHT, 0.2 * pal.shade));
             }
             if l != FAR {
                 let toward = if (left + right) * 0.5 < scene.sun.0 { right - 1.0 } else { left };
                 let rim = Rect::from_min_max(pos2(toward, top + 1.0), pos2(toward + 1.0, horizon));
-                pen.rect(rim, additive(SODIUM, if l == NEAR { 0.16 } else { 0.11 }), Color32::TRANSPARENT);
+                let k = if l == NEAR { 0.16 } else { 0.11 };
+                pen.rect(rim, additive(rgb(pal.rim.0), k * pal.rim.1), Color32::TRANSPARENT);
             }
         }
-        for light in scene.lights.iter().filter(|x| x.layer == l) {
+        for light in scene.lights.iter().filter(|x| x.layer == l && lit(x, pal.windows)) {
             let first = pen.mesh.vertices.len() as u32;
             let c = hue_colour(light.hue);
             let r = Rect::from_min_size(pos2(light.x, light.y), vec2(light.w, light.h));
-            pen.rect(r, alpha(c, light.level), alpha(c, light.level * 0.85));
+            let level = light.level * pal.window_level;
+            pen.rect(r, alpha(c, level), alpha(c, level * 0.85));
             if light.glow {
                 let size = vec2(light.w.max(2.0) * 1.2 + 2.5, light.h.max(2.0) * 1.2 + 2.5);
                 let k = if light.hue == Hue::Beacon { 0.2 } else { 0.35 };
-                pen.glow(r.center(), size, additive(c, light.level * k));
+                pen.glow(r.center(), size, additive(c, level * k));
             }
             layer.groups.push(Group {
                 first,
@@ -450,12 +763,13 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
             });
         }
         // Haze where the towers meet the water: the far city sinks into it.
-        let haze = gradient(&SKY_STOPS, scene::HORIZON);
-        let strength = match l {
-            FAR => 0.55,
-            MID => 0.3,
-            _ => 0.12,
-        };
+        let haze = gradient(&pal.sky, scene::HORIZON);
+        let strength = pal.haze
+            * match l {
+                FAR => 0.55,
+                MID => 0.3,
+                _ => 0.12,
+            };
         let band = h * if l == FAR { 0.07 } else { 0.09 };
         pen.rect(
             Rect::from_min_max(pos2(-reach, horizon - band), pos2(w + reach, horizon + 1.0)),
@@ -478,18 +792,18 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
             // lamps, and (drawn with the clock) its traffic.
             pen.rect(
                 Rect::from_min_max(pos2(-reach, scene.road.0 - 2.5), pos2(w + reach, horizon + 1.0)),
-                rgb(TOWER[NEAR].0),
-                rgb(TOWER[NEAR].1),
+                rgb(pal.tower[NEAR].0),
+                rgb(pal.tower[NEAR].1),
             );
             let mut x = -reach;
-            while x < w + reach {
-                pen.glow(pos2(x, scene.road.0 - 3.5), vec2(2.6, 1.8), additive(SODIUM, 0.55));
+            while x < w + reach && pal.lamps > 0.0 {
+                pen.glow(pos2(x, scene.road.0 - 3.5), vec2(2.6, 1.8), additive(SODIUM, pal.lamps));
                 x += (w * 0.018).max(9.0);
             }
             // The waterfront's lights along the shore.
-            pen.streak(horizon - 0.5, -reach, w + reach, 3.0, additive(SODIUM, 0.55), &|t| 0.5 + 0.5 * (t * 37.0).sin().abs());
+            pen.streak(horizon - 0.5, -reach, w + reach, 3.0, additive(SODIUM, pal.shore), &|t| 0.5 + 0.5 * (t * 37.0).sin().abs());
             for g in scene.glints.iter().filter(|g| g.layer == MID) {
-                glint((&mut pen, &mut layer.groups), g);
+                glint((&mut pen, &mut layer.groups), g, None, pal.glints);
             }
         }
     }
@@ -499,23 +813,24 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
         let layer = &mut layers[FRONT];
         let mut pen = Pen { mesh: &mut layer.base, feather };
         for p in &scene.palms {
-            palm(&mut pen, p, h);
+            palm(&mut pen, p, h, rgb(pal.palm));
         }
         let top = scene.promenade;
-        pen.rect(Rect::from_min_max(pos2(-reach, top), pos2(w + reach, h * 3.0)), GROUND, GROUND);
-        pen.rect(
-            Rect::from_min_max(pos2(-reach, top), pos2(w + reach, top + 1.0)),
-            Color32::from_rgb(0x2C, 0x1C, 0x46),
-            Color32::from_rgb(0x2C, 0x1C, 0x46),
-        );
+        pen.rect(Rect::from_min_max(pos2(-reach, top), pos2(w + reach, h * 3.0)), rgb(pal.ground), rgb(pal.ground));
+        pen.rect(Rect::from_min_max(pos2(-reach, top), pos2(w + reach, top + 1.0)), rgb(pal.edge), rgb(pal.edge));
         pen.streak(top + 1.0, -reach, w + reach, 6.0, additive(TIDE, 0.06), &|_| 1.0);
     }
     layers
 }
 
-fn glint((pen, groups): (&mut Pen, &mut Vec<Group>), g: &scene::Glint) {
+/// A reflection on the water: in `colour` (none: its light's own), at
+/// `level` of its own brightness.
+fn glint((pen, groups): (&mut Pen, &mut Vec<Group>), g: &scene::Glint, colour: Option<Color32>, level: f32) {
+    if level <= 0.0 {
+        return;
+    }
     let first = pen.mesh.vertices.len() as u32;
-    let c = additive(hue_colour(g.hue), g.level);
+    let c = additive(colour.unwrap_or_else(|| hue_colour(g.hue)), g.level * level);
     pen.streak(g.y, g.x - g.half_w, g.x + g.half_w, g.thick * 2.0, c, &|t| (std::f32::consts::PI * t).sin());
     groups.push(Group { first, count: pen.mesh.vertices.len() as u32 - first, order: None, wave: Wave::Shimmer(g.phase) });
 }
@@ -540,7 +855,7 @@ fn bridge(pen: &mut Pen, scene: &Scene, colour: Color32) {
     cable(pen, t1, pos2(b.right, b.deck), b.height * 0.25);
 }
 
-fn palm(pen: &mut Pen, p: &scene::Palm, h: f32) {
+fn palm(pen: &mut Pen, p: &scene::Palm, h: f32, colour: Color32) {
     let foot = pos2(p.foot.0, p.foot.1);
     let crown = pos2(p.crown.0, p.crown.1);
     let bend = pos2(foot.x + (crown.x - foot.x) * 0.1, (foot.y + crown.y) * 0.5);
@@ -552,8 +867,8 @@ fn palm(pen: &mut Pen, p: &scene::Palm, h: f32) {
             (quadratic(foot, bend, crown, t), p.girth * 0.5 * (1.0 - 0.45 * t) * flare)
         })
         .collect();
-    pen.ribbon(&trunk, PALM);
-    pen.glow(crown, vec2(p.girth * 1.1, p.girth * 0.9), PALM);
+    pen.ribbon(&trunk, colour);
+    pen.glow(crown, vec2(p.girth * 1.1, p.girth * 0.9), colour);
     let r = p.girth * 0.75;
     let knot: Vec<Pos2> = (0..12)
         .map(|i| {
@@ -561,7 +876,7 @@ fn palm(pen: &mut Pen, p: &scene::Palm, h: f32) {
             crown + vec2(a.cos() * r, a.sin() * r * 0.8)
         })
         .collect();
-    pen.poly(&knot, &|_| PALM);
+    pen.poly(&knot, &|_| colour);
     for f in &p.fronds {
         let a = f.angle.to_radians();
         let dir = vec2(a.cos(), a.sin());
@@ -584,7 +899,7 @@ fn palm(pen: &mut Pen, p: &scene::Palm, h: f32) {
                 (q, h * (0.003 + 0.007 * (std::f32::consts::PI * t.powf(0.7)).sin()) * (1.0 - 0.7 * t))
             })
             .collect();
-        pen.ribbon(&rib, PALM);
+        pen.ribbon(&rib, colour);
         // Leaflets down both sides, longest in the middle, swept toward the
         // tip and hanging.
         for i in 1..STEPS {
@@ -597,9 +912,9 @@ fn palm(pen: &mut Pen, p: &scene::Palm, h: f32) {
                 let d = (normal * side * 0.5 + along * 0.45 + vec2(0.0, 0.8)).normalized();
                 // Thin enough to need no soft edge: a plain triangle.
                 let across = vec2(-d.y, d.x) * h * 0.0035;
-                let base = pen.vertex(q - across, PALM);
-                pen.vertex(q + across, PALM);
-                pen.vertex(q + d * leaf, PALM);
+                let base = pen.vertex(q - across, colour);
+                pen.vertex(q + across, colour);
+                pen.vertex(q + d * leaf, colour);
                 pen.mesh.add_triangle(base, base + 1, base + 2);
             }
         }
@@ -607,8 +922,11 @@ fn palm(pen: &mut Pen, p: &scene::Palm, h: f32) {
 }
 
 impl Geometry {
-    fn new(key: (u32, u32, u32), w: f32, h: f32, ppp: f32) -> Self {
+    fn new(key: Key, w: f32, h: f32, ppp: f32) -> Self {
         let s = scene::generate(scene::SEED, w, h, RADIUS);
+        let sky = key.3;
+        let pal = palette(sky);
+        let (drops, splashes) = if sky.rain { scene::rain(&s) } else { (Vec::new(), Vec::new()) };
         Geometry {
             key,
             w,
@@ -617,7 +935,10 @@ impl Geometry {
             promenade: s.promenade,
             road: s.road,
             cars: s.cars.clone(),
-            layers: build(&s, ppp),
+            layers: build(&s, ppp, &pal),
+            pal,
+            drops,
+            splashes,
         }
     }
 
@@ -671,7 +992,7 @@ impl Camera {
 /// into place, and the rounded sky and water behind them.
 #[derive(Default)]
 pub struct Live {
-    key: (u32, u32, u32),
+    key: Key,
     meshes: Vec<Arc<Mesh>>,
     places: Vec<Option<Place>>,
     lights: f32,
@@ -682,7 +1003,9 @@ pub struct Live {
     /// only when the clock or their layer moves.
     ripples: Arc<Mesh>,
     cars: Arc<Mesh>,
-    traffic_for: Option<(f32, Place, Place)>,
+    /// The rain's streaks and the rings in the puddles, in front of all.
+    rain: Arc<Mesh>,
+    traffic_for: Option<(f32, Place, Place, Place)>,
 }
 
 impl Live {
@@ -705,7 +1028,7 @@ fn backdrop(mesh: &mut Mesh, g: &Geometry, frame: Rect, radius: f32, place: Plac
     let to_scene = |y: f32| (y - place.d.y) / place.s / g.h;
     let colour = |y: f32| {
         let s = to_scene(y);
-        if s < scene::HORIZON { gradient(&SKY_STOPS, s) } else { gradient(&SEA_STOPS, s) }
+        if s < scene::HORIZON { gradient(&g.pal.sky, s) } else { gradient(&g.pal.sea, s) }
     };
     // Rows: the corners' arcs, and every stop of the gradients.
     let mut rows: [f32; 48] = [0.0; 48];
@@ -718,7 +1041,7 @@ fn backdrop(mesh: &mut Mesh, g: &Geometry, frame: Rect, radius: f32, place: Plac
         rows[n] = frame.bottom() - r * (1.0 - (a * std::f32::consts::FRAC_PI_2).cos());
         n += 1;
     }
-    for &(s, _) in SKY_STOPS.iter().chain(SEA_STOPS.iter()) {
+    for &(s, _) in g.pal.sky.iter().chain(g.pal.sea.iter()) {
         let y = place.d.y + s * g.h * place.s;
         if y > frame.top() && y < frame.bottom() && n < rows.len() {
             rows[n] = y;
@@ -752,7 +1075,7 @@ fn backdrop(mesh: &mut Mesh, g: &Geometry, frame: Rect, radius: f32, place: Plac
         prev_y = y;
         let x = inset(y);
         // Just under the water line the water's colour, else the sky's.
-        let c = if (y - horizon_y).abs() < 0.6 && y > horizon_y { gradient(&SEA_STOPS, scene::HORIZON) } else { colour(y) };
+        let c = if (y - horizon_y).abs() < 0.6 && y > horizon_y { gradient(&g.pal.sea, scene::HORIZON) } else { colour(y) };
         let base = mesh.vertices.len() as u32;
         let f = feather;
         mesh.colored_vertex(pos2(frame.left() + x - f * 0.5, y), Color32::TRANSPARENT);
@@ -769,14 +1092,21 @@ fn backdrop(mesh: &mut Mesh, g: &Geometry, frame: Rect, radius: f32, place: Plac
     }
 }
 
-/// The ripple bands drifting on the water and the cars' light streaks on
-/// the shore road, on the screen, at the clock's moment.
-fn moving_parts(ripples: &mut Mesh, cars: &mut Mesh, g: &Geometry, (clock, sky, mid): (f32, Place, Place), feather: f32) {
+/// The ripple bands drifting on the water, the cars' light streaks on the
+/// shore road and, when it rains, the rain, on the screen, at the clock's
+/// moment.
+fn moving_parts(
+    (ripples, cars, rain): (&mut Mesh, &mut Mesh, &mut Mesh),
+    g: &Geometry,
+    (clock, sky, mid, front): (f32, Place, Place, Place),
+    feather: f32,
+) {
     ripples.clear();
     cars.clear();
+    rain.clear();
     let reach = scene::SHIFT[0] + 12.0;
     let at = |p: Place, x: f32, y: f32| pos2(x * p.s + p.d.x, y * p.s + p.d.y);
-    let mut pen = Pen { mesh: ripples, feather };
+    let mut pen = Pen { mesh: &mut *ripples, feather };
     const BANDS: usize = 7;
     for k in 0..BANDS {
         let r = scene::ripple(k, BANDS, clock);
@@ -784,23 +1114,68 @@ fn moving_parts(ripples: &mut Mesh, cars: &mut Mesh, g: &Geometry, (clock, sky, 
         let (a, b) = (at(sky, -reach, y), at(sky, g.w + reach, y));
         // Faint where they start at the water line and as they reach us.
         let k = (r * 6.0).min(1.0) * (1.0 - r).powf(0.5);
-        let c = additive(Color32::from_rgb(0x8A, 0x5C, 0xD8), 0.09 * k);
+        let c = additive(rgb(g.pal.ripple.0), g.pal.ripple.1 * k);
         pen.streak(a.y, a.x, b.x, (1.5 + 7.0 * r) * sky.s, c, &|t| 0.4 + 0.6 * (std::f32::consts::PI * t).sin());
     }
-    let mut pen = Pen { mesh: cars, feather };
+    let mut pen = Pen { mesh: &mut *cars, feather };
     let span = g.w + 2.0 * reach;
     for car in &g.cars {
         let x = -reach + scene::car_at(car, clock) * span;
         let (y, c) = if car.lane == 0 {
-            (g.road.0, additive(Color32::from_rgb(0xFF, 0x46, 0x36), 0.85))
+            (g.road.0, additive(Color32::from_rgb(0xFF, 0x46, 0x36), (0.85 * g.pal.cars).min(1.0)))
         } else {
-            (g.road.1, additive(Color32::from_rgb(0xFF, 0xE2, 0xA8), 0.95))
+            (g.road.1, additive(Color32::from_rgb(0xFF, 0xE2, 0xA8), (0.95 * g.pal.cars).min(1.0)))
         };
         // The streak trails behind the car.
         let (from, to) = if car.lane == 0 { (x - car.length, x) } else { (x, x + car.length) };
         let (a, b) = (at(mid, from, y), at(mid, to, y));
         let lead = car.lane == 0;
         pen.streak(a.y, a.x, b.x, 2.4 * mid.s, c, &move |t| if lead { t } else { 1.0 - t });
+    }
+    if g.drops.is_empty() {
+        return;
+    }
+    // The rain: thin streaks falling at a slant, in front of everything,
+    // coming out of the low cloud under the hero's top edge.
+    let (tint, strength) = (rgb(g.pal.rain.0), g.pal.rain.1);
+    const SLANT: f32 = 0.16;
+    for d in &g.drops {
+        let len = d.length;
+        let top = scene::fall(d, clock) * (g.h + len) - len;
+        let foot = top + len;
+        let into = ((foot - RADIUS) / 40.0).clamp(0.0, 1.0);
+        if into <= 0.0 {
+            continue;
+        }
+        let (a, b) = (at(front, d.x - SLANT * top, top), at(front, d.x - SLANT * foot, foot));
+        let c = alpha(tint, strength * d.level * into);
+        let half = vec2(0.5 * front.s.max(0.5), 0.0);
+        let base = rain.vertices.len() as u32;
+        rain.colored_vertex(a - half, Color32::TRANSPARENT);
+        rain.colored_vertex(a + half, Color32::TRANSPARENT);
+        rain.colored_vertex(b + half, c);
+        rain.colored_vertex(b - half, c);
+        rain.add_triangle(base, base + 1, base + 2);
+        rain.add_triangle(base, base + 2, base + 3);
+    }
+    // Rings where it lands: in the puddles on the promenade (in front, with
+    // the rain) and on the bay (with the water, under the city).
+    for sp in &g.splashes {
+        let (spread, bright) = scene::splash_at(sp, clock);
+        let on_shore = sp.y > g.promenade;
+        let place = if on_shore { front } else { sky };
+        let centre = at(place, sp.x, sp.y);
+        let rx = (1.0 + sp.reach * spread) * place.s;
+        let ry = rx * 0.3;
+        let c = alpha(tint, strength * 1.6 * bright);
+        let ring: Vec<(Pos2, f32)> = (0..=18)
+            .map(|i| {
+                let a = std::f32::consts::TAU * i as f32 / 18.0;
+                (centre + vec2(a.cos() * rx, a.sin() * ry), 0.45)
+            })
+            .collect();
+        let mut pen = Pen { mesh: if on_shore { &mut *rain } else { &mut *ripples }, feather };
+        pen.ribbon(&ring, c);
     }
 }
 
@@ -831,9 +1206,10 @@ fn paint(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
         pos2(cam.frame.right(), cam.frame.bottom() - r),
     ));
     let (lights_changed, clock_changed) = (live.lights != cam.lights, live.clock != cam.clock);
-    let traffic = (cam.clock, sky, cam.place(g, MID));
+    let traffic = (cam.clock, sky, cam.place(g, MID), cam.place(g, FRONT));
     if live.traffic_for != Some(traffic) {
-        moving_parts(Arc::make_mut(&mut live.ripples), Arc::make_mut(&mut live.cars), g, traffic, feather);
+        let meshes = (Arc::make_mut(&mut live.ripples), Arc::make_mut(&mut live.cars), Arc::make_mut(&mut live.rain));
+        moving_parts(meshes, g, traffic, feather);
         live.traffic_for = Some(traffic);
     }
     for (i, layer) in g.layers.iter().enumerate() {
@@ -864,6 +1240,9 @@ fn paint(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
             inner.add(egui::Shape::Mesh(Arc::clone(&live.cars)));
         }
     }
+    if !live.rain.is_empty() {
+        inner.add(egui::Shape::Mesh(Arc::clone(&live.rain)));
+    }
     live.lights = cam.lights;
     live.clock = cam.clock;
 }
@@ -889,6 +1268,20 @@ pub struct SkylineState {
     last_pass: Option<u64>,
     /// The hero's place, and the pass it was drawn in.
     rect: Option<(Rect, u64)>,
+    /// The sky as the PC's clock last had it.
+    sky: Sky,
+    /// The tests' own sky, in place of the clock's.
+    #[cfg(test)]
+    pinned: Option<Sky>,
+}
+
+/// PREVIEW ONLY: `LARPCITY_PREVIEW_SKYLINE` (`dawn`, `day,rain`, ...): a
+/// phase and rain for screenshots in place of the clock's. Read once; the
+/// real launcher has no such switch.
+#[cfg(feature = "preview")]
+fn preview_sky() -> (Option<Phase>, Option<bool>) {
+    static SKY: std::sync::OnceLock<(Option<Phase>, Option<bool>)> = std::sync::OnceLock::new();
+    *SKY.get_or_init(|| std::env::var("LARPCITY_PREVIEW_SKYLINE").map_or((None, None), |v| scene::preview_sky(&v)))
 }
 
 /// What the last few draws took, for the preview's frame lines.
@@ -896,9 +1289,37 @@ pub struct SkylineState {
 pub static DRAW_MICROS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl SkylineState {
-    /// The meshes for a hero of `size`, built if not yet built for it.
+    /// Reads the PC's clock for the sky to show (the time of day, and the
+    /// day's rain), and asks for one frame at the next phase's start, so
+    /// the change comes in on time with no polling. A new sky's meshes are
+    /// built at the next [`Self::geometry`].
+    pub(super) fn read_clock(&mut self, ctx: &egui::Context) {
+        let (days, secs) = scene::local_now();
+        #[allow(unused_mut)]
+        let mut sky = scene::sky_at(days, secs);
+        #[cfg(feature = "preview")]
+        {
+            let (phase, rain) = preview_sky();
+            sky.phase = phase.unwrap_or(sky.phase);
+            sky.rain = rain.unwrap_or(sky.rain);
+        }
+        #[cfg(test)]
+        if let Some(pinned) = self.pinned {
+            sky = pinned;
+        }
+        self.sky = sky;
+        ctx.request_repaint_after(std::time::Duration::from_secs(u64::from(scene::until_next_phase(secs))));
+    }
+
+    /// The sky the scene is drawn for.
+    pub(super) fn sky(&self) -> Sky {
+        self.sky
+    }
+
+    /// The meshes for a hero of `size` under the sky last read, built if
+    /// not yet built for them.
     pub(super) fn geometry(&mut self, size: Vec2, ppp: f32) -> Arc<Geometry> {
-        let key = ((size.x * 2.0).round() as u32, (size.y * 2.0).round() as u32, (ppp * 100.0).round() as u32);
+        let key = ((size.x * 2.0).round() as u32, (size.y * 2.0).round() as u32, (ppp * 100.0).round() as u32, self.sky);
         match &self.geometry {
             Some(g) if g.key == key => Arc::clone(g),
             _ => {
@@ -953,6 +1374,7 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     let ctx = ui.ctx().clone();
     let pass = ctx.cumulative_pass_nr();
     let now = ctx.input(|i| i.time);
+    state.read_clock(&ctx);
     let g = state.geometry(rect.size(), ctx.pixels_per_point());
     // Drawn last pass too, or appearing now (the page opened).
     if state.last_pass.is_none_or(|p| p + 1 < pass) {
@@ -1020,8 +1442,9 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
 
 /// The words over the hero, at its foot on the left: what the game's state
 /// is (22 points, semibold) and one line of detail under it (13), on a
-/// soft shade so they read over the city. `alpha` fades them.
-pub fn caption(p: &Painter, rect: Rect, title: &str, detail: &str, alpha: f32) {
+/// soft shade so they read over the city under `sky` (darker by day).
+/// `alpha` fades them.
+pub fn caption(p: &Painter, rect: Rect, title: &str, detail: &str, alpha: f32, sky: Sky) {
     if alpha <= 0.0 {
         return;
     }
@@ -1031,7 +1454,7 @@ pub fn caption(p: &Painter, rect: Rect, title: &str, detail: &str, alpha: f32) {
     let mut m = Mesh::default();
     let mut pen = Pen { mesh: &mut m, feather: 0.0 };
     let dark = |a: f32| Color32::from_rgba_premultiplied(0x06, 0x04, 0x0C, (a * 255.0) as u8);
-    pen.rect(shade, Color32::TRANSPARENT, dark(0.62 * alpha));
+    pen.rect(shade, Color32::TRANSPARENT, dark(palette(sky).caption_shade * alpha));
     inner.add(egui::Shape::mesh(m));
     let left = rect.left() + 28.0;
     let foot = rect.bottom() - 22.0;
@@ -1063,7 +1486,7 @@ impl super::App {
         let reduced = self.settings.reduce_motion;
         hero(ui, rect, &mut self.welcome.skyline, reduced);
         let (title, detail) = self.hero_words();
-        caption(ui.painter(), rect, &title, &detail, 1.0);
+        caption(ui.painter(), rect, &title, &detail, 1.0, self.welcome.skyline.sky());
         rect
     }
 
@@ -1111,7 +1534,7 @@ mod tests {
 
     #[test]
     fn at_rest_the_layers_land_on_the_hero_and_the_pull_moves_them() {
-        let g = Geometry::new((0, 0, 0), 1000.0, 360.0, 1.0);
+        let g = Geometry::new((0, 0, 0, Sky::default()), 1000.0, 360.0, 1.0);
         let rect = Rect::from_min_size(pos2(100.0, 50.0), vec2(1000.0, 360.0));
         let cam = Camera { frame: rect, radius: RADIUS, view: rect, dolly: 1.0, pull: [0.0, 0.0], lights: 1.0, clock: 0.0, opacity: 1.0 };
         for layer in 0..LAYERS {
@@ -1133,7 +1556,7 @@ mod tests {
 
     #[test]
     fn the_backdrop_is_rounded_and_inside_its_frame() {
-        let g = Geometry::new((0, 0, 0), 1000.0, 360.0, 1.0);
+        let g = Geometry::new((0, 0, 0, Sky::default()), 1000.0, 360.0, 1.0);
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 360.0));
         let mut m = Mesh::default();
         backdrop(&mut m, &g, rect, RADIUS, Place { s: 1.0, d: Vec2::ZERO }, 1.0);
@@ -1144,14 +1567,127 @@ mod tests {
         assert!(top.iter().all(|v| v.pos.x > RADIUS - 1.0 && v.pos.x < 1000.0 - RADIUS + 1.0), "{top:?}");
     }
 
+    const SKIES: [Sky; 8] = [
+        Sky { phase: Phase::Night, rain: false },
+        Sky { phase: Phase::Dawn, rain: false },
+        Sky { phase: Phase::Day, rain: false },
+        Sky { phase: Phase::Dusk, rain: false },
+        Sky { phase: Phase::Night, rain: true },
+        Sky { phase: Phase::Dawn, rain: true },
+        Sky { phase: Phase::Day, rain: true },
+        Sky { phase: Phase::Dusk, rain: true },
+    ];
+
+    /// Relative luminance (WCAG) of an opaque colour.
+    fn luminance(c: [f32; 3]) -> f32 {
+        let lin = |v: f32| {
+            let v = v / 255.0;
+            if v <= 0.039_28 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+    }
+
+    fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn the_caption_reads_in_every_sky() {
+        // The hero's words sit on the water and the promenade at its foot,
+        // over the shade: check the brightest the water gets under them
+        // (its ripples added) against both the title's and the detail's
+        // colour, where the shade is lightest.
+        let (h, foot) = (HEIGHT, HEIGHT);
+        let shade_top = foot - h * 0.42;
+        for sky in SKIES {
+            let pal = palette(sky);
+            for (top, bottom, ink) in [(foot - 72.0, foot - 40.0, [0xF4u8, 0xF2, 0xFA]), (foot - 40.0, foot - 20.0, [0xABu8, 0xA5, 0xC2])] {
+                let ink = ink.map(f32::from);
+                let mut y = top;
+                while y <= bottom {
+                    let c = gradient(&pal.sea, y / h);
+                    let ripple = pal.ripple.0.map(|v| f32::from(v) * pal.ripple.1);
+                    let bg = [0, 1, 2].map(|i| (f32::from([c.r(), c.g(), c.b()][i]) + ripple[i]).min(255.0));
+                    let a = pal.caption_shade * ((y - shade_top) / (h * 0.42)).clamp(0.0, 1.0);
+                    let dark = [6.0, 4.0, 12.0];
+                    let under = [0, 1, 2].map(|i| bg[i] * (1.0 - a) + dark[i] * a);
+                    let k = contrast(ink, under);
+                    assert!(k >= 4.5, "{sky:?} at {y}: {k:.2} on {under:?}");
+                    y += 2.0;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn night_is_the_first_look_and_the_day_has_its_windows_dark() {
+        let night = palette(Sky::default());
+        assert_eq!(night, NIGHT);
+        assert_eq!(night.windows, 1.0);
+        let (dawn, day, dusk) = (palette(SKIES[1]), palette(SKIES[2]), palette(SKIES[3]));
+        // Fewer windows lit as it gets light; no stars by day.
+        assert!(day.windows < dawn.windows && dawn.windows < dusk.windows && dusk.windows < night.windows);
+        assert_eq!(day.stars, 0.0);
+        // Lighter skies than the night's at the water line.
+        let lum = |p: &Palette| luminance(p.sky[5].1.map(f32::from));
+        assert!(lum(&dawn) > lum(&night) && lum(&day) > lum(&night));
+        // Rain hides the sun and the stars, and lights more rooms.
+        let wet = palette(SKIES[6]);
+        assert_eq!((wet.sun_alpha, wet.stars), (0.0, 0.0));
+        assert!(wet.windows > day.windows);
+        // The same rooms stay lit at every start, and a mast's light always is.
+        let s = scene::generate(scene::SEED, 1000.0, 320.0, RADIUS);
+        let on = |share: f32| s.lights.iter().filter(|l| lit(l, share)).count();
+        assert_eq!(on(1.0), s.lights.len());
+        assert!(on(day.windows) < on(dawn.windows) && on(dawn.windows) < on(1.0));
+        assert!(s.lights.iter().filter(|l| l.hue == Hue::Beacon).all(|l| lit(l, 0.0)));
+    }
+
+    #[test]
+    fn each_sky_builds_its_own_meshes_and_rain_only_when_it_rains() {
+        let mut state = SkylineState::default();
+        let a = state.geometry(vec2(1000.0, 320.0), 1.0);
+        let b = state.geometry(vec2(1000.0, 320.0), 1.0);
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(a.drops.is_empty() && a.splashes.is_empty());
+        for sky in SKIES {
+            state.sky = sky;
+            let g = state.geometry(vec2(1000.0, 320.0), 1.0);
+            assert_eq!(g.key.3, sky);
+            assert_eq!(!g.drops.is_empty(), sky.rain);
+            assert!(g.layers.iter().all(|l| l.base.is_valid()));
+            // A frame of it draws, rain and all, in a still frame and moved.
+            let mut live = Live::default();
+            let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 320.0));
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for clock in [0.0, 0.5] {
+                    let cam = Camera { frame: rect, radius: RADIUS, view: rect, dolly: 1.0, pull: [0.0, 0.0], lights: 1.0, clock, opacity: 1.0 };
+                    paint(ui.painter(), &g, &mut live, &cam);
+                    assert_eq!(!live.rain.is_empty(), sky.rain);
+                    assert!(live.rain.is_valid() && live.ripples.is_valid());
+                }
+            });
+            out.textures_delta.clear();
+        }
+    }
+
     /// What a frame of the hero costs at 1280 by 900, at rest and moving,
-    /// and egui's turning it into triangles (`cargo test -- --ignored
-    /// --nocapture hero_cost`).
+    /// and egui's turning it into triangles, for each sky (`cargo test --
+    /// --ignored --nocapture hero_cost`).
     #[test]
     #[ignore]
     fn hero_cost() {
+        for sky in SKIES {
+            eprintln!("{sky:?}");
+            hero_cost_in(sky);
+        }
+    }
+
+    fn hero_cost_in(sky: Sky) {
         let ctx = egui::Context::default();
-        let mut state = SkylineState::default();
+        let mut state = SkylineState { pinned: Some(sky), ..SkylineState::default() };
         let mut times = Vec::new();
         for frame in 0..120 {
             let mut input = egui::RawInput {
@@ -1178,5 +1714,9 @@ mod tests {
         for (frame, drew, run, tess, n) in times.iter().step_by(10) {
             eprintln!("frame {frame}: hero {drew:.3} ms, pass {run:.3} ms, tessellate {tess:.3} ms, {n} primitives");
         }
+        // Frames after the first (which builds the meshes): at rest, then moving.
+        let mean = |r: std::ops::Range<usize>| times[r.clone()].iter().map(|t| t.1).sum::<f64>() / r.len() as f64;
+        let tess = |r: std::ops::Range<usize>| times[r.clone()].iter().map(|t| t.3).sum::<f64>() / r.len() as f64;
+        eprintln!("  mean hero: rest {:.3} ms, moving {:.3} ms; tessellate moving {:.3} ms", mean(5..60), mean(60..120), tess(60..120));
     }
 }
