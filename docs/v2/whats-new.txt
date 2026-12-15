@@ -8,6 +8,15 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-15.8 | What changed since your last good run
+[New]
+- Tools, Settings backups: under "Your last good run", what is not as
+  that run started: each setting by its row's name, then and now
+  ("Frame generation: 2x, now Off"), and the other settings files that
+  differ, such as controls.ini or a mod's own. After a crash, the cause
+  is most often in that list. Records, the launcher's looks and play
+  time are not counted as changes. Glass only.
+
 == 2026-12-15.7 | Your mods on the Mods page
 [Better]
 - Glass: your mods, their profiles and the Mod Menu switch are at the

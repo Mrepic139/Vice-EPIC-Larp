@@ -301,6 +301,163 @@ pub fn restore(root: &Path, name: &str, stamp: &str) -> io::Result<Restored> {
     Ok(Restored { before, files: files.len() })
 }
 
+/// The launcher's settings that change how the game starts, by their key
+/// in `launcher.ini`: each with its row's name on the pages and the
+/// choices that give its values' words (none for a switch). The looks of
+/// the launcher itself are not here: they cannot crash the game.
+const GAME_KEYS: &[(&str, &str, Option<&[crate::config::Choice]>)] = {
+    use crate::config::*;
+    &[
+        ("perf_profile", "Performance profile", None),
+        ("potato", "Potato mode", None),
+        ("display_mode", "Window", Some(DISPLAY_MODES)),
+        ("resolution", "Resolution", Some(RESOLUTIONS)),
+        ("hdr", "HDR10", None),
+        ("no_tearing", "No tearing", None),
+        ("frame_rate", "Frame-rate cap", Some(FRAME_RATES)),
+        ("even_pacing", "Even frame pacing", None),
+        ("upscaler", "Upscaler", Some(UPSCALERS)),
+        ("upscaler_scale", "Render size", Some(UPSCALER_SCALES)),
+        ("frame_generation", "Frame generation", Some(FRAME_GENERATIONS)),
+        ("frame_generator", "Frame generator", Some(FRAME_GENERATORS)),
+        ("fsr_version", "FSR version", Some(FSR_VERSIONS)),
+        ("fsr_fg_version", "FSR frame generation version", Some(FSR_FG_VERSIONS)),
+        ("fsr_fg_pacing", "AMD frame pacing", Some(FSR_SWITCHES)),
+        ("fg_async", "Frame generation on async compute", Some(FSR_SWITCHES)),
+        ("compile_threads", "Shader compile threads", Some(COMPILE_THREADS)),
+        ("console", "Console profile", Some(CONSOLES)),
+        ("skip_intro", "Skip the intro movie", None),
+        ("language", "Language", Some(LANGUAGES)),
+        ("controls", "Controls", Some(CONTROLS)),
+        ("direct_mouse", "Direct mouse camera", None),
+        ("keyboard_driving", "Keyboard driving", None),
+        ("vehicle_auto_center", "Vehicle camera re-centers", None),
+        ("adaptive_triggers", "Adaptive triggers and light bar", None),
+        ("mod_menu", "Mod Menu (GG Engine)", None),
+        ("power_plan", "Power plan", Some(crate::pccheck::POWER_PLANS)),
+        ("frametimes_csv", "Frame-time log", None),
+        ("env", "Start variables", None),
+    ]
+};
+
+/// One setting that is not what the last good run started with: its row's
+/// name, and its value then and now in words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub what: String,
+    pub was: String,
+    pub now: String,
+}
+
+/// What differs from the last good run's settings: the launcher's settings
+/// that change how the game starts, in the pages' order, and every other
+/// settings file that differs, came or went, by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SinceGood {
+    pub settings: Vec<Change>,
+    pub files: Vec<String>,
+}
+
+impl SinceGood {
+    pub fn is_empty(&self) -> bool {
+        self.settings.is_empty() && self.files.is_empty()
+    }
+}
+
+/// The `[launcher]` lines of `launcher.ini` as `s` writes it. Both sides
+/// go through the same writer, so a key a file left out reads as its
+/// default on either side.
+fn launcher_lines(s: &crate::config::Settings) -> Vec<(String, String)> {
+    s.to_ini()
+        .lines()
+        .take_while(|l| !l.starts_with("[stats]"))
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.trim().to_owned(), v.to_owned()))
+        .collect()
+}
+
+/// The values of `key` in those lines: one for most, one per line for the
+/// start variables.
+fn values_of(lines: &[(String, String)], key: &str) -> Vec<String> {
+    lines.iter().filter(|(k, _)| k == key).map(|(_, v)| v.clone()).collect()
+}
+
+/// A value in the words its row shows.
+fn value_words(key: &str, choices: Option<&[crate::config::Choice]>, values: &[String]) -> String {
+    if key == "env" {
+        return if values.is_empty() { "none".to_owned() } else { values.join(", ") };
+    }
+    let v = values.first().map_or("", String::as_str);
+    match (key, choices) {
+        ("perf_profile", _) if v.trim().is_empty() => "none".to_owned(),
+        ("perf_profile", _) => crate::perfprofile::Profile::parse(v).map_or_else(|| v.to_owned(), |p| p.name().to_owned()),
+        (_, Some(c)) => crate::config::label(c, v),
+        (_, None) => match v {
+            "1" => "On".to_owned(),
+            "0" => "Off".to_owned(),
+            _ => v.to_owned(),
+        },
+    }
+}
+
+/// The launcher's settings that differ between `then` (the last good run's
+/// `launcher.ini`) and the ones `now`.
+pub fn settings_changes(then: &str, now: &crate::config::Settings) -> Vec<Change> {
+    let then = launcher_lines(&crate::config::Settings::parse(then));
+    let now = launcher_lines(now);
+    GAME_KEYS
+        .iter()
+        .filter_map(|&(key, what, choices)| {
+            let (a, b) = (values_of(&then, key), values_of(&now, key));
+            (a != b).then(|| Change {
+                what: what.to_owned(),
+                was: value_words(key, choices, &a),
+                now: value_words(key, choices, &b),
+            })
+        })
+        .collect()
+}
+
+/// A settings file's name as the Tools page says it: a mod's own by the
+/// mod's folder, the rest by their path.
+fn file_words(rel: &Path) -> String {
+    let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    match parts.as_slice() {
+        [top, name, _] if top == "mods" || top == "extras" => format!("{name}'s settings"),
+        _ => parts.join("\\"),
+    }
+}
+
+/// The text of a settings file, with Windows line ends read as plain ones.
+fn file_text(path: &Path) -> Option<String> {
+    fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).replace("\r\n", "\n"))
+}
+
+/// What differs now from the settings the last good run started with
+/// (nothing when there is no last good run).
+pub fn since_good(root: &Path, now: &crate::config::Settings) -> SinceGood {
+    let good = root.join(DIR).join(LAST_GOOD);
+    let kept = backup_files(&good);
+    if kept.is_empty() {
+        return SinceGood::default();
+    }
+    let launcher = Path::new("launcher.ini");
+    let settings = if kept.iter().any(|p| p == launcher) {
+        settings_changes(&file_text(&good.join(launcher)).unwrap_or_default(), now)
+    } else {
+        Vec::new()
+    };
+    let mut all: Vec<PathBuf> = kept.into_iter().chain(settings_files(root)).filter(|p| p != launcher).collect();
+    all.sort();
+    all.dedup();
+    let files = all
+        .iter()
+        .filter(|rel| file_text(&good.join(rel)) != file_text(&root.join(rel)))
+        .map(|rel| file_words(rel))
+        .collect();
+    SinceGood { settings, files }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,6 +589,58 @@ mod tests {
         assert_eq!(read(&root, "settings-backups/20261216-120000/options.ini"), "fps=240\n");
         assert!(!root.join(WHEN_FILE).exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn what_changed_since_the_last_good_run_is_named_in_the_rows_words() {
+        use crate::config::Settings;
+        let root = larp_folder("since");
+        let now = |root: &Path| Settings::parse(&read(root, "launcher.ini"));
+        // No good run yet: nothing to name.
+        assert!(since_good(&root, &now(&root)).is_empty());
+        put(&root, "launcher.ini", "frame_generation=2x\nframe_rate=144\nhdr=1\nplay_seconds=10\nlook=glass\n");
+        keep_at_start(&root).unwrap();
+        run_was_good(&root, "20261215-210500").unwrap();
+        assert!(since_good(&root, &now(&root)).is_empty());
+        // Records, the launcher's looks and Windows line ends are no change.
+        put(&root, "launcher.ini", "frame_generation=2x\r\nframe_rate=144\r\nhdr=1\r\nplay_seconds=9000\r\nlook=classic\r\n");
+        put(&root, "options.ini", "fps=144\r\n");
+        assert!(since_good(&root, &now(&root)).is_empty());
+        // A setting of the game's start, a start variable, a mod's own file,
+        // a file that went and one that came.
+        put(&root, "launcher.ini", "frame_generation=off\nframe_rate=uncap\nhdr=1\nenv=LARP_FG_ASYNC=1\npotato=1\n");
+        put(&root, "mods/Kerosene/settings.ini", "key=F4\n");
+        fs::remove_file(root.join("controls.ini")).unwrap();
+        put(&root, "mods/Meritline/settings.ini", "on=1\n");
+        let since = since_good(&root, &now(&root));
+        let words: Vec<String> = since.settings.iter().map(|c| format!("{}: {} -> {}", c.what, c.was, c.now)).collect();
+        assert_eq!(
+            words,
+            [
+                "Potato mode: Off -> On",
+                "Frame-rate cap: 144 fps -> Uncapped",
+                "Frame generation: 2x -> Off",
+                "Start variables: none -> LARP_FG_ASYNC=1",
+            ]
+        );
+        assert_eq!(since.files, ["controls.ini", "Kerosene's settings", "Meritline's settings"]);
+        // Put back, nothing differs.
+        restore(&root, LAST_GOOD, "20261216-120000").unwrap();
+        fs::remove_dir_all(root.join("mods/Meritline")).unwrap();
+        assert!(since_good(&root, &now(&root)).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_game_key_is_one_launcher_ini_writes_with_a_name() {
+        let lines = crate::config::Settings::default().to_ini();
+        for (key, what, _) in GAME_KEYS {
+            assert!(!what.is_empty());
+            // The start variables and the profile are written only when set.
+            if !matches!(*key, "env" | "perf_profile") {
+                assert!(lines.lines().any(|l| l.split_once('=').is_some_and(|(k, _)| k == *key)), "{key}");
+            }
+        }
     }
 
     #[test]

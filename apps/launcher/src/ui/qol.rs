@@ -21,6 +21,9 @@ pub struct Qol {
     /// The settings of the last good run and when it ended, as last read
     /// (None: read at the next look).
     pub last_good: Option<Option<(crate::setbackup::Kept, String)>>,
+    /// What differs from the last good run's settings, and when it was
+    /// read (`ctx` time): read again a moment later, or with `last_good`.
+    pub since_good: Option<(f64, crate::setbackup::SinceGood)>,
     /// The text size last handed to egui as its zoom (0: none yet).
     pub zoom: f32,
     /// The window was asked to close while this job ran: the question is up.
@@ -515,6 +518,7 @@ impl App {
         self.save_now();
         self.qol.backups = None;
         self.qol.last_good = None;
+        self.qol.since_good = None;
         match crate::setbackup::restore(&self.paths.root, &kept.name, &crate::run::now_stamp()) {
             Ok(done) => {
                 if let crate::config::IniRead::Text(text) = crate::config::read_ini(&self.paths.settings_file()) {
@@ -556,7 +560,7 @@ impl App {
             return;
         }
         match crate::setbackup::run_was_good(&self.paths.root, &crate::run::now_stamp()) {
-            Ok(()) => self.qol.last_good = None,
+            Ok(()) => (self.qol.last_good, self.qol.since_good) = (None, None),
             Err(why) => self.game.push(format!("[launcher] the settings of this good run were not kept: {why}")),
         }
     }
@@ -570,6 +574,19 @@ impl App {
         let ctx = ui.ctx().clone();
         let kept = self.qol.backups.get_or_insert_with(|| crate::setbackup::list(&self.paths.root)).clone();
         let good = self.qol.last_good.get_or_insert_with(|| crate::setbackup::last_good(&self.paths.root)).clone();
+        // What differs from that run's settings: read again every moment
+        // or so (a few small files), so a change made on another page shows.
+        let since = good.as_ref().map(|_| {
+            let t = ctx.input(|i| i.time);
+            match &self.qol.since_good {
+                Some((at, since)) if t - at < SINCE_GOOD_EVERY && *at <= t => since.clone(),
+                _ => {
+                    let since = crate::setbackup::since_good(&self.paths.root, &self.settings);
+                    self.qol.since_good = Some((t, since.clone()));
+                    since
+                }
+            }
+        });
         let mut back_up = false;
         let mut put_back = None;
         let busy = self.game.phase().busy();
@@ -595,6 +612,9 @@ impl App {
                             }
                         },
                     );
+                    if let Some(since) = &since {
+                        since_good_lines(ui, since);
+                    }
                 }
                 None => super::widgets::setting(
                     ui,
@@ -643,6 +663,69 @@ impl App {
             self.restore_settings(&ctx, &k);
         }
     }
+}
+
+/// How often, at most, the card reads the settings files again to say
+/// what changed since the last good run (seconds).
+const SINCE_GOOD_EVERY: f64 = 2.0;
+/// How many changed settings the card names before "and N more".
+const SINCE_GOOD_SHOWN: usize = 5;
+/// How many other files it names.
+const SINCE_GOOD_FILES: usize = 4;
+
+/// "Changed since then" under "Your last good run": each setting that is
+/// not what that run started with (was, struck through, then now), then
+/// the other settings files that differ. After a crash, the cause is
+/// most often in this list.
+fn since_good_lines(ui: &mut egui::Ui, since: &crate::setbackup::SinceGood) {
+    use egui::RichText;
+    use glass::tokens::{FOOTNOTE, TEXT, TEXT_2, TEXT_3, TIDE, body, strong};
+    let line = |ui: &mut egui::Ui, text: String, colour| {
+        ui.add(egui::Label::new(RichText::new(text).font(body(FOOTNOTE)).color(colour)).wrap());
+    };
+    ui.horizontal_top(|ui| {
+        ui.add_space(glass::rows::LEAD);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            if since.is_empty() {
+                line(ui, "Nothing has changed since then.".to_owned(), TEXT_3);
+                return;
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new("Changed since then").font(strong(FOOTNOTE)).color(TEXT));
+            // One label a line (a row of labels would stand as tall as a
+            // button each): the name, the value then struck through, now.
+            for c in since.settings.iter().take(SINCE_GOOD_SHOWN) {
+                let part = |colour, strong_font: bool, struck: bool| egui::TextFormat {
+                    font_id: if strong_font { strong(FOOTNOTE) } else { body(FOOTNOTE) },
+                    color: colour,
+                    strikethrough: if struck { egui::Stroke::new(1.0, colour) } else { egui::Stroke::NONE },
+                    ..Default::default()
+                };
+                let mut job = egui::text::LayoutJob::default();
+                job.append(&c.what, 0.0, part(TEXT_2, false, false));
+                job.append(&c.was, 8.0, part(TEXT_3, false, true));
+                job.append("→", 6.0, part(TEXT_3, false, false));
+                job.append(&c.now, 6.0, part(TIDE, true, false));
+                ui.add(egui::Label::new(job).wrap());
+            }
+            let more = since.settings.len().saturating_sub(SINCE_GOOD_SHOWN);
+            if more > 0 {
+                line(ui, format!("and {more} more {}", if more == 1 { "setting" } else { "settings" }), TEXT_3);
+            }
+            if !since.files.is_empty() {
+                line(ui, files_words(&since.files), TEXT_2);
+            }
+        });
+    });
+}
+
+/// The other settings files that differ, named, the first few.
+pub fn files_words(files: &[String]) -> String {
+    let named = files.iter().take(SINCE_GOOD_FILES).cloned().collect::<Vec<_>>().join(", ");
+    let more = files.len().saturating_sub(SINCE_GOOD_FILES);
+    let lead = if files.len() == 1 { "Also differs" } else { "Also differ" };
+    if more > 0 { format!("{lead}: {named} and {more} more") } else { format!("{lead}: {named}") }
 }
 
 /// The job a close would stop, named: the updater's first, then the
@@ -753,6 +836,14 @@ impl App {
 #[cfg(test)]
 mod close_tests {
     use super::*;
+
+    #[test]
+    fn the_other_files_that_differ_are_named_the_first_few() {
+        let names = |n: usize| (1..=n).map(|i| format!("f{i}.ini")).collect::<Vec<_>>();
+        assert_eq!(files_words(&names(1)), "Also differs: f1.ini");
+        assert_eq!(files_words(&names(2)), "Also differ: f1.ini, f2.ini");
+        assert_eq!(files_words(&names(6)), "Also differ: f1.ini, f2.ini, f3.ini, f4.ini and 2 more");
+    }
 
     #[test]
     fn the_close_question_names_the_job_and_what_quitting_does() {
