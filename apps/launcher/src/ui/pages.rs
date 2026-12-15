@@ -2304,6 +2304,7 @@ impl App {
                 }
             },
         );
+        self.look_extras(ui);
     }
 }
 

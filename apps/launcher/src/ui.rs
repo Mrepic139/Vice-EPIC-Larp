@@ -425,6 +425,8 @@ impl App {
             this_pc: thispc::ThisPcView::default(),
             qol: qol::Qol::default(),
         };
+        // The page the last start ended on.
+        app.qol_at_start();
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),
             app.paths.logs(),
@@ -1399,6 +1401,7 @@ impl eframe::App for App {
         self.tool.hold(self.updating());
         self.shortcuts(&ctx);
         self.track_window(&ctx);
+        self.qol_track(&ctx);
         self.sync_presence();
         // The run reads these two switches as they are now, so one flipped
         // while the game is being started is not undone by the settings
@@ -1519,6 +1522,7 @@ impl eframe::App for App {
             return;
         }
         // The window's place, and a change typed a moment ago.
+        self.qol_on_exit();
         self.keep_window();
         self.save_now();
     }

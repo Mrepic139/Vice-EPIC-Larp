@@ -1,0 +1,145 @@
+//! The launcher's own conveniences kept in `launcher.ini`: the window's
+//! maximized state and the page it opens on. Launcher settings only:
+//! nothing here is passed to the game. A key is written only when it differs from
+//! its default, so a `launcher.ini` from before them reads the same.
+
+/// The keys [`Prefs`] reads and writes (`config::Settings::parse` hands
+/// them over).
+pub const KEYS: &[&str] = &["window_maximized", "last_page", "start_on_play"];
+
+/// The pages a start can open on, by their key.
+pub const PAGES: [&str; 8] = ["play", "mods", "runs", "graphics", "controls", "tools", "language", "about"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prefs {
+    /// The window was maximized when the launcher last closed.
+    pub maximized: bool,
+    /// The page shown when the launcher last closed ([`PAGES`]).
+    pub last_page: String,
+    /// Open on Play every start instead of the last page. Off by default.
+    pub start_on_play: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            maximized: false,
+            last_page: "play".into(),
+            start_on_play: false,
+        }
+    }
+}
+
+fn flag(v: &str) -> Option<bool> {
+    match v.trim() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+impl Prefs {
+    /// From `launcher.ini`'s values (`get` gives a key's last value); a
+    /// value out of range keeps the default.
+    pub fn from_ini<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Self {
+        let mut p = Self::default();
+        if let Some(v) = get("window_maximized").and_then(flag) {
+            p.maximized = v;
+        }
+        if let Some(v) = get("last_page").map(str::trim)
+            && PAGES.contains(&v)
+        {
+            p.last_page = v.to_owned();
+        }
+        if let Some(v) = get("start_on_play").and_then(flag) {
+            p.start_on_play = v;
+        }
+        p
+    }
+
+    /// Its lines for `launcher.ini`: only what differs from the default.
+    pub fn write(&self, put: &mut impl FnMut(&str, &str)) {
+        let d = Self::default();
+        if self.maximized != d.maximized {
+            put("window_maximized", "1");
+        }
+        if self.last_page != d.last_page {
+            put("last_page", &self.last_page);
+        }
+        if self.start_on_play != d.start_on_play {
+            put("start_on_play", "1");
+        }
+    }
+
+    /// The page a start opens on, by its key: Play when asked for, else the
+    /// last one.
+    pub fn start_page(&self) -> &str {
+        if self.start_on_play { "play" } else { &self.last_page }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(lines: &[(&str, &str)]) -> Prefs {
+        Prefs::from_ini(|k| lines.iter().rev().find(|(key, _)| *key == k).map(|(_, v)| *v))
+    }
+
+    fn written(p: &Prefs) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        p.write(&mut |k, v| out.push((k.to_owned(), v.to_owned())));
+        out
+    }
+
+    #[test]
+    fn defaults_write_nothing_and_read_back_the_same() {
+        assert!(written(&Prefs::default()).is_empty());
+        assert_eq!(read(&[]), Prefs::default());
+        assert_eq!(Prefs::default().start_page(), "play");
+    }
+
+    #[test]
+    fn every_value_round_trips() {
+        let p = Prefs {
+            maximized: true,
+            last_page: "graphics".into(),
+            start_on_play: true,
+        };
+        let lines = written(&p);
+        let pairs: Vec<(&str, &str)> = lines.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(read(&pairs), p);
+        for (k, _) in &lines {
+            assert!(KEYS.contains(&k.as_str()), "{k}");
+        }
+    }
+
+    #[test]
+    fn values_out_of_range_keep_the_default() {
+        let p = read(&[("last_page", "C:\\Users"), ("window_maximized", "maybe"), ("start_on_play", "2")]);
+        assert_eq!(p, Prefs::default());
+    }
+
+    #[test]
+    fn launcher_ini_keeps_them_and_knows_their_keys() {
+        let ini = "[launcher]\nwindow=10,20,1280,800\nwindow_maximized=1\nlast_page=tools\nstart_on_play=1\n";
+        let s = crate::config::Settings::parse(ini);
+        assert!(s.prefs.maximized && s.prefs.start_on_play);
+        assert_eq!(s.prefs.last_page, "tools");
+        assert!(s.unknown.is_empty(), "{:?}", s.unknown);
+        let again = crate::config::Settings::parse(&s.to_ini());
+        assert_eq!(again.prefs, s.prefs);
+        // A file without them reads the defaults and writes none of them.
+        let plain = crate::config::Settings::parse("[launcher]\nhdr=1\n");
+        assert_eq!(plain.prefs, Prefs::default());
+        assert!(!plain.to_ini().contains("last_page"));
+    }
+
+    #[test]
+    fn the_start_page_is_the_last_unless_play_is_asked_for() {
+        let mut p = Prefs { last_page: "tools".into(), ..Prefs::default() };
+        assert_eq!(p.start_page(), "tools");
+        p.start_on_play = true;
+        assert_eq!(p.start_page(), "play");
+    }
+}

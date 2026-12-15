@@ -1,6 +1,6 @@
 //! The launcher's small conveniences, kept in one place on [`super::App`]:
-//! the command palette and shortcut sheet (`cmdpal`) and Glass's search
-//! on the Graphics page.
+//! the command palette and shortcut sheet (`cmdpal`), Glass's search on
+//! the Graphics page, the window's maximized state and the start page.
 
 use super::cmdpal;
 
@@ -10,6 +10,8 @@ pub struct Qol {
     pub pal: cmdpal::Palette,
     /// What is typed in Glass's search box on the Graphics page.
     pub graphics_query: String,
+    /// Whether the window is maximized, as last seen (None: not told yet).
+    pub maximized: Option<bool>,
 }
 
 use eframe::egui::{self, vec2};
@@ -68,5 +70,78 @@ impl App {
         }
         super::cmdpal::clear_filter(ui.ctx());
         true
+    }
+}
+
+/// A page's key in `launcher.ini` (`crate::prefs::PAGES`, in the order of
+/// the pages).
+pub fn page_key(page: Page) -> &'static str {
+    let i = super::PAGES.iter().position(|p| p.0 == page).unwrap_or(0);
+    crate::prefs::PAGES[i]
+}
+
+/// The page of a key; Play for anything else.
+pub fn page_of_key(key: &str) -> Page {
+    crate::prefs::PAGES.iter().position(|k| *k == key).map_or(Page::Play, |i| super::PAGES[i].0)
+}
+
+impl App {
+    /// At start: the page the last start ended on, unless "Open on Play"
+    /// is on (the preview's page, when it is asked for one, wins).
+    pub(super) fn qol_at_start(&mut self) {
+        #[cfg(feature = "preview")]
+        if std::env::var_os("LARPCITY_PREVIEW_PAGE").is_some() {
+            return;
+        }
+        self.page = page_of_key(self.settings.prefs.start_page());
+    }
+
+    /// Every frame: whether the window is maximized (not while minimized,
+    /// so a window minimized from maximized comes back maximized).
+    pub(super) fn qol_track(&mut self, ctx: &egui::Context) {
+        let (minimized, maximized) = ctx.input(|i| (i.viewport().minimized.unwrap_or(false), i.viewport().maximized));
+        if !minimized && let Some(m) = maximized {
+            self.qol.maximized = Some(m);
+        }
+    }
+
+    /// As the window closes: the page and the maximized state, kept for the
+    /// next start (only then, so a page change writes nothing).
+    pub(super) fn qol_on_exit(&mut self) {
+        if let Some(m) = self.qol.maximized {
+            self.settings.prefs.maximized = m;
+        }
+        self.settings.prefs.last_page = page_key(self.page).to_owned();
+    }
+
+    /// Under the look's switch, in Glass only (Classic stays as it was):
+    /// the start page.
+    pub(super) fn look_extras(&mut self, ui: &mut egui::Ui) {
+        if !glass::on() {
+            return;
+        }
+        super::widgets::divider(ui);
+        super::widgets::setting(
+            ui,
+            "Open on Play every start",
+            "Off: the launcher opens on the page you left it on.",
+            |ui| {
+                super::widgets::toggle(ui, &mut self.settings.prefs.start_on_play);
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_page_has_a_key_and_back() {
+        for (page, ..) in super::super::PAGES {
+            assert_eq!(page_of_key(page_key(page)), page);
+        }
+        assert_eq!(page_key(Page::Graphics), "graphics");
+        assert_eq!(page_of_key("nonsense"), Page::Play);
     }
 }
