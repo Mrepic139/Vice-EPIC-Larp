@@ -8,11 +8,25 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
-== 2026-12-15.4 | Smoother sound
+== 2026-12-15.4 | Smoother sound, steady night windows
 [Fixed]
 - Sound decoding moved off the game's own audio thread, which held it
   up and is heard as crackling while driving. Decoding now runs on its
   own threads, as on the console (from larp-amd).
+- Building windows at night no longer flicker on and off (from
+  larp-amd and LarpCity).
+- A save that changes size while it is read is refused, not loaded
+  half-written (LarpCity).
+- Two rare sound decoding errors at the loudest steps (a sign flipped,
+  a step counted twice) (LarpCity).
+- A map drag let go outside the window stops at the next move.
+- Controller haptics come back after the pad reconnects, with no stale
+  frame from before (LarpCity).
+- The health heart beside the radar is no longer drawn as part of the
+  radar (LarpCity).
+- Two rare GPU crashes: a copy read after its source was let go, and a
+  missing buffer for the ray-tracing index count (LarpCity).
+- Upload slots of recording threads that end are given back.
 
 == 2026-12-15.3 | A living window, Leonida Menu, mod signs
 [New]
