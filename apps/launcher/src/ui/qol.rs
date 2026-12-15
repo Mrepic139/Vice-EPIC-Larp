@@ -886,3 +886,49 @@ mod view_tests {
         assert!(!in_view(clip, screen, at(20.0)), "behind the top bar");
     }
 }
+
+/// What an Escape no sheet took closes, the nearest first: a row's sign
+/// panel, else Glass's Undo note. (Sheets, the palette, the close question
+/// and lists close on it themselves, and take it.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EscCloses {
+    SignPanel,
+    UndoNote,
+    Nothing,
+}
+
+pub fn esc_closes(sign_panel_open: bool, undo_note: bool) -> EscCloses {
+    if sign_panel_open {
+        EscCloses::SignPanel
+    } else if undo_note {
+        EscCloses::UndoNote
+    } else {
+        EscCloses::Nothing
+    }
+}
+
+impl App {
+    /// Escape, once the sheets have had it: see [`esc_closes`].
+    pub(super) fn escape_frame(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            return;
+        }
+        let panel = super::guideui::close(ctx);
+        if esc_closes(panel, self.qol.undo.is_some()) == EscCloses::UndoNote {
+            self.qol.undo = None;
+        }
+        ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod esc_tests {
+    use super::*;
+
+    #[test]
+    fn escape_closes_the_nearest_thing_first() {
+        assert_eq!(esc_closes(true, true), EscCloses::SignPanel);
+        assert_eq!(esc_closes(false, true), EscCloses::UndoNote);
+        assert_eq!(esc_closes(false, false), EscCloses::Nothing);
+    }
+}
