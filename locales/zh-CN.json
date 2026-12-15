@@ -20,6 +20,8 @@
         "controls.driving.ready": "已开启：驾驶时 W / S 为油门和刹车。",
         "controls.keyboard_driving.label": "键盘驾驶",
         "controls.saved.keyboard_driving": "键盘驾驶 -> {0}（已保存到 {1}）。",
+        "look.clock.about": "在本菜单底部的本次和总计游戏时长后显示电脑的时间。",
+        "look.clock.label": "游戏时长旁显示时钟",
         "look.color.black": "黑色",
         "look.color.brown": "棕色",
         "look.color.forest": "森林绿",

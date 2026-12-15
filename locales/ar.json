@@ -33,6 +33,8 @@
         "controls.driving.ready": "مفعّلة: W / S هما الوقود والفرامل عند القيادة.",
         "controls.keyboard_driving.label": "القيادة بلوحة المفاتيح",
         "controls.saved.keyboard_driving": "القيادة بلوحة المفاتيح: {0} (حُفظ في {1}).",
+        "look.clock.about": "وقت جهازك بعد وقت الجلسة والمجموع أسفل هذه القائمة.",
+        "look.clock.label": "ساعة بجانب وقت اللعب",
         "look.color.black": "أسود",
         "look.color.brown": "بني",
         "look.color.forest": "أخضر غابي",

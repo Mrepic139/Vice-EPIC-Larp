@@ -149,6 +149,8 @@ struct Rebind {
 pub(super) struct Menu {
     open: bool,
     playtime: Option<crate::playtime::Minutes>,
+    /// The PC's time (hour, minute) when the menu was last drawn, with the clock on.
+    clock: Option<(u8, u8)>,
     page: usize,
     /// Per page: the option the cursor is on and the first one shown.
     cursor: [usize; PAGE_COUNT],
@@ -254,6 +256,50 @@ pub(super) fn see(s: &State) -> u8 {
 /// The see-through set to `to` and kept in the menu's file.
 pub(super) fn set_see(s: &mut State, to: u8) {
     set_value(s, "see", Some(&to.to_string()));
+}
+
+/// Whether the PC's time shows after the play time at the bottom of the menu
+/// (on unless switched off: `clock = off` in the menu's file).
+pub(super) fn clock(s: &State) -> bool {
+    value(s, "clock").is_none_or(|v| !v.trim().eq_ignore_ascii_case("off"))
+}
+
+/// The clock switched on or off and kept in the menu's file (on: the key taken out).
+pub(super) fn set_clock(s: &mut State, on: bool) {
+    set_value(s, "clock", (!on).then_some("off"));
+}
+
+/// The PC's local time now (hour, minute), with the clock on (the menu's
+/// file is read here: only when the menu is drawn).
+fn clock_now(s: &State) -> Option<(u8, u8)> {
+    if clock(s) { local_time() } else { None }
+}
+
+/// The PC's local time now (hour, minute); none where it cannot be read.
+/// No file and no allocation: an open menu with the clock shown asks for it
+/// each poll to see the minute turn.
+fn local_time() -> Option<(u8, u8)> {
+    #[cfg(windows)]
+    {
+        let mut t = windows_sys::Win32::Foundation::SYSTEMTIME::default();
+        // SAFETY: fills the struct it is given, nothing else.
+        unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+        Some((t.wHour.min(23) as u8, t.wMinute.min(59) as u8))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// The line at the bottom of the menu: the play time and the PC's time,
+/// either alone when the other is not known (or the clock is off).
+fn time_line(played: Option<String>, clock: Option<(u8, u8)>) -> Option<String> {
+    let clock = clock.map(|(h, m)| format!("{h:02}:{m:02}"));
+    match (played, clock) {
+        (Some(p), Some(c)) => Some(format!("{p}   {c}")),
+        (p, c) => p.or(c),
+    }
 }
 
 /// The other console for the next start.
@@ -578,7 +624,11 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     if act != 0 {
         act_on(s, act);
     }
-    if s.menu.open && (act != 0 || s.menu.playtime != crate::playtime::minutes(now)) {
+    if s.menu.open
+        && (act != 0
+            || s.menu.playtime != crate::playtime::minutes(now)
+            || (s.menu.clock.is_some() && s.menu.clock != local_time()))
+    {
         show(s);
     }
     true
@@ -1306,10 +1356,12 @@ fn show_controls(s: &State) {
 }
 
 pub(super) fn playtime_line(s: &State) -> Option<String> {
-    let minutes = s.menu.playtime?;
     let time = |minutes: u64| format!("{}:{:02}", minutes / 60, minutes % 60);
-    let total = minutes.total.map_or_else(|| "?".to_owned(), time);
-    Some(larp_core::i18n::format("menu.playtime", &[&time(minutes.session), &total]))
+    let played = s.menu.playtime.map(|minutes| {
+        let total = minutes.total.map_or_else(|| "?".to_owned(), time);
+        larp_core::i18n::format("menu.playtime", &[&time(minutes.session), &total])
+    });
+    time_line(played, s.menu.clock)
 }
 
 fn show_rows(mut rows: Vec<Row>, s: &State) {
@@ -1323,6 +1375,7 @@ fn show_rows(mut rows: Vec<Row>, s: &State) {
 /// the classic panel if it is chosen or the new look cannot be painted.
 fn show(s: &mut State) {
     s.menu.playtime = crate::playtime::minutes(Instant::now());
+    s.menu.clock = clock_now(s);
     if s.menu.review.is_some() {
         super::recommend::show(s);
         return;
@@ -1499,6 +1552,84 @@ mod page_name_tests {
                 larp_core::i18n::lookup(key).is_some(),
                 "{key} is in no locale"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn the_bottom_line_has_the_play_time_and_the_clock_or_either_alone() {
+        let played = || Some("Played 1:05 (total 3:20)".to_owned());
+        assert_eq!(time_line(played(), Some((9, 5))).as_deref(), Some("Played 1:05 (total 3:20)   09:05"));
+        assert_eq!(time_line(played(), None), played());
+        assert_eq!(time_line(None, Some((23, 59))).as_deref(), Some("23:59"));
+        assert_eq!(time_line(None, Some((0, 0))).as_deref(), Some("00:00"));
+        assert_eq!(time_line(None, None), None);
+    }
+
+    /// On by default; off is kept as `clock = off` in the menu's file and
+    /// read back from it, and on takes the key out again.
+    #[test]
+    fn the_clock_is_on_until_switched_off_and_the_switch_is_kept_in_the_menu_file() {
+        let dir = std::env::temp_dir().join(format!("larp-menu-clock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let settings = dir.join("settings.ini");
+        let mut s = State {
+            path: settings.clone(),
+            file: super::super::file::File::parse(""),
+            opts: vec![],
+            menu: Menu::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        let on_at_first = clock(&s);
+        set_clock(&mut s, false);
+        let off = clock(&s);
+        let kept = super::super::menu_value(&settings, "clock");
+        let fresh = State { menu: Menu::default(), file: super::super::file::File::parse(""), opts: vec![], ..s };
+        let off_read_back = clock(&fresh);
+        let mut s = fresh;
+        set_clock(&mut s, true);
+        let on_again = (clock(&s), super::super::menu_value(&settings, "clock"));
+        std::fs::write(super::super::menu_path(&settings), "clock = OFF \nsee = 1\n").unwrap();
+        let written_by_hand = clock(&State { menu: Menu::default(), file: super::super::file::File::parse(""), opts: vec![], ..s });
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(on_at_first);
+        assert!(!off);
+        assert_eq!(kept.as_deref(), Some("off"));
+        assert!(!off_read_back);
+        assert_eq!(on_again, (true, None));
+        assert!(!written_by_hand);
+    }
+
+    /// Off, the menu asks for no time at all (and draws none).
+    #[test]
+    fn a_clock_switched_off_reads_no_time() {
+        let dir = std::env::temp_dir().join(format!("larp-menu-clock-off-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let mut s = State {
+            path: dir.join("settings.ini"),
+            file: super::super::file::File::parse(""),
+            opts: vec![],
+            menu: Menu::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        set_clock(&mut s, false);
+        let off = clock_now(&s);
+        set_clock(&mut s, true);
+        let on = clock_now(&s);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(off, None);
+        assert_eq!(on.is_some(), cfg!(windows));
+        if let Some((h, m)) = on {
+            assert!(h < 24 && m < 60, "{h}:{m}");
         }
     }
 }

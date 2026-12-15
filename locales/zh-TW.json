@@ -19,6 +19,8 @@
         "controls.driving.ready": "已開啟：駕駛時 W / S 為油門與煞車。",
         "controls.keyboard_driving.label": "鍵盤駕駛",
         "controls.saved.keyboard_driving": "鍵盤駕駛 -> {0}（已儲存到 {1}）。",
+        "look.clock.about": "在本選單底部的本次與總計遊戲時數後顯示電腦的時間。",
+        "look.clock.label": "遊戲時數旁顯示時鐘",
         "look.color.black": "黑色",
         "look.color.brown": "棕色",
         "look.color.forest": "森林綠",

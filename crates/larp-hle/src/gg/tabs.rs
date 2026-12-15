@@ -424,6 +424,7 @@ const OVERLAY: &[Entry] = &[
     S("*style"),
     S("*text"),
     S("*see"),
+    S("*clock"),
 ];
 
 const ENGINE: &[Entry] = &[
@@ -575,6 +576,7 @@ const SETTING_KEYS: &[&str] = &[
     "*style",
     "*text",
     "*see",
+    "*clock",
 ];
 
 /// Whether the values are numbers in order (drawn as a slider). The first may be the

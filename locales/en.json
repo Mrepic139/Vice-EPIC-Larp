@@ -17,6 +17,8 @@
         "controls.driving.ready": "On: W / S are gas and brake at the wheel.",
         "controls.keyboard_driving.label": "Keyboard driving",
         "controls.saved.keyboard_driving": "Keyboard driving -> {0} (saved to {1}).",
+        "look.clock.about": "Your PC's time after the session and total play time at the bottom of this menu.",
+        "look.clock.label": "Clock beside the play time",
         "look.color.black": "Black",
         "look.color.brown": "Brown",
         "look.color.forest": "Forest green",

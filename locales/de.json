@@ -20,6 +20,8 @@
         "controls.driving.ready": "An: W / S sind Gas und Bremse am Steuer.",
         "controls.keyboard_driving.label": "Tastatursteuerung",
         "controls.saved.keyboard_driving": "Tastatursteuerung -> {0} (in {1} gespeichert).",
+        "look.clock.about": "Die Uhrzeit des PCs nach Sitzungs- und Gesamtspielzeit unten in diesem Menü.",
+        "look.clock.label": "Uhr neben der Spielzeit",
         "look.color.black": "Schwarz",
         "look.color.brown": "Braun",
         "look.color.forest": "Waldgrün",
