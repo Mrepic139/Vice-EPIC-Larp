@@ -74,6 +74,22 @@ In game, Menu Settings shows the version as `v0.10.1-alpha+LarpCity.2`.
 - **Stale tests.** Kerosene's simulator tests still expected F5 as the larp menu key. They now check F3, that F2 and
   F5 to F10 can't be hotkeys, that F5 doesn't open the menu, and that Page Down is the waypoint key.
 
+### Small hitches fixed (from Kerosene 0.11.1)
+
+Kerosene 0.11.1 (ACDevkit, upstream commit `9bdbe08`) fixed hitches that came every second or two. LarpCity applies
+the ones that are in Kerosene's own code to 0.10.1 (`patches\0002-hitch-fixes-from-0.11.1.patch`), unchanged otherwise:
+
+- **Hide From Capture** no longer lists every window on your desktop every 2 s while it is off, and the open menu no
+  longer does it every frame: ViceHook's menu window is found once and kept.
+- **Speedometer, Info Panel, NPC marker, ESP fade.** They changed every frame, so the menu's window repainted every
+  frame while they were on. Now they change 10 times a second (the ESP fade in 16 steps).
+- **Reading what a ped wears** (Wardrobe, outfits) took several hundred system calls, up to 280 ms on the game's
+  script thread. Now it asks Windows once per memory region and remembers the answer.
+
+Not included: ViceHook's own fix (it asked every empty XInput slot in one frame every 2 s) is in ViceHook.dll, which
+comes prebuilt from Kerosene's 0.10.1 release, so it can't be patched here. The controller reader that opened every
+HID device every 2 s isn't in 0.10.1 (it came with 0.10.2), so there is nothing to fix.
+
 All the hotkeys stay as they were: F3 menu, Home clean recording mode, F4 ghost, End noclip, F12 first person,
 Page Down waypoint. LarpCity.2 adds no hotkey and no settings.ini key.
 
