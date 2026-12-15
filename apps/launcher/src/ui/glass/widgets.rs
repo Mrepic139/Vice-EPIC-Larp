@@ -545,6 +545,7 @@ pub fn subtitle(title: &str) -> &'static str {
         "Autopilot" => "Small fixes after a run, only with your yes",
         "Benchmarks" => "Results of the in-game benchmark",
         "Checked by ViceLarp" => "Mods read and built by ViceLarp itself",
+        "Check" => "Quick checks and reports, one click each",
         "Compare runs" => "Two runs side by side, with what changed",
         "Credits and license" => "The projects ViceLarp is built on",
         "Discord status" => "What your friends see while you play",
@@ -1260,7 +1261,7 @@ mod tests {
 
     #[test]
     fn known_sections_have_a_one_line_subtitle() {
-        for t in ["Game folder", "This session", "Display", "Updates", "Look", "Your photos", "What each setting costs here", "Your mods"] {
+        for t in ["Game folder", "This session", "Display", "Updates", "Look", "Your photos", "What each setting costs here", "Your mods", "Check"] {
             let s = subtitle(t);
             assert!(!s.is_empty() && !s.contains('\n') && s.len() < 70, "{t}: {s}");
         }

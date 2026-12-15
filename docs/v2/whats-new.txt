@@ -8,6 +8,16 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-15.7 | Your mods on the Mods page
+[Better]
+- Glass: your mods, their profiles and the Mod Menu switch are at the
+  top of the Mods page now, as "Your mods", above the mods to get. The
+  Play page keeps what a start needs. Every note that says where the
+  switch is says so, and Ctrl+K finds it there. Classic is unchanged.
+- Play: the Ready check's subtitle says what it adds to the Ready list
+  above it, and the Shaders card's three switches are parted like
+  other lists. Tools: the Check section has a subtitle.
+
 == 2026-12-15.6 | Your last good run's settings, tidier pages
 [New]
 - Tools, Settings backups: your last good run. A run of 5 minutes or
