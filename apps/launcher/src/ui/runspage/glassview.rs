@@ -188,6 +188,7 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
         if shown.inner.is_none() {
             widgets::folded(ui, open);
         }
+        widgets::field_light(ui, &shown.response);
         tags(ui, old);
     });
     ui.add_space(6.0);

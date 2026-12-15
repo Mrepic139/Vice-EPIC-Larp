@@ -3,12 +3,14 @@
 //! surface (its elevation, its scale, how bright its rim and fill are),
 //! eased on the one spring (`motion::spring`). Every control in Glass goes
 //! through [`touch`], so each one lifts under the pointer, sinks when
-//! pressed and answers the keyboard's focus the same way.
+//! pressed, springs back past rest when let go and answers the keyboard's
+//! focus the same way as the pointer. Its light and one-off effects
+//! (spotlight, sheen, ripple) are tracked here too (`fx`).
 
-use eframe::egui::{Id, Response, Ui};
+use eframe::egui::{Id, Response, Ui, Vec2};
 
 use super::super::{anim, widgets};
-use super::tokens;
+use super::{fx, tokens};
 use crate::motion;
 
 /// Where a control is with the pointer.
@@ -59,6 +61,10 @@ pub struct Touch {
     pub press: f32,
     pub level: f32,
     pub scale: f32,
+    /// How far it rises under the pointer (none with motion reduced).
+    pub lift: Vec2,
+    /// Its light and one-off effects this frame.
+    pub fx: fx::Live,
 }
 
 impl Touch {
@@ -89,7 +95,9 @@ pub fn touch(ui: &Ui, response: &Response, enabled: bool, rest: f32) -> Touch {
 /// its own).
 pub fn touch_id(ui: &Ui, id: Id, response: &Response, enabled: bool, rest: f32) -> Touch {
     let ctx = ui.ctx();
-    let state = State::of(enabled, response.hovered(), response.is_pointer_button_down_on());
+    // The keyboard's focus lifts and lights a control as the pointer does.
+    let over = response.hovered() || response.has_focus();
+    let state = State::of(enabled, over, response.is_pointer_button_down_on());
     let spring = motion::spring as fn(f32) -> f32;
     let hover = widgets::glide_with(
         ctx,
@@ -106,12 +114,17 @@ pub fn touch_id(ui: &Ui, id: Id, response: &Response, enabled: bool, rest: f32) 
         spring,
     );
     let (level, mut scale) = blend(if enabled { rest } else { 0.0 }, hover, press);
+    let live = fx::track(ui, id, response, enabled, hover, scale);
+    if let Some(off) = live.rebound {
+        scale = 1.0 + off;
+    }
     // Reduce motion: the states still show, by colour and shadow, but
     // nothing moves or changes size.
-    if anim::reduced(ctx) {
+    let reduced = anim::reduced(ctx);
+    if reduced {
         scale = 1.0;
     }
-    Touch { hover, press, level, scale }
+    Touch { hover, press, level, scale, lift: fx::lift(hover, press, reduced), fx: live }
 }
 
 #[cfg(test)]

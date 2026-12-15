@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Color32, Id, Key, Label, PointerButton, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
 
 use super::App;
-use super::glass::{sheet, tokens::*, touch, widgets as gw};
+use super::glass::{fx, sheet, tokens::*, touch, widgets as gw};
 use crate::keybind::{self, Group, Keys, Layout, Saved};
 
 /// The editor while it is up.
@@ -417,10 +417,14 @@ fn key_row(ui: &mut egui::Ui, name: &str, label: &str, keys: &[u8], clash: Optio
     } else {
         (white((8.0 + 6.0 * light) as u8), white((10.0 + 10.0 * light) as u8))
     };
-    let r = super::theme::scaled(chip, t.scale);
+    let r = super::theme::scaled(chip, t.scale).translate(t.lift);
     let p = ui.painter();
     p.rect_filled(r, corner(pill(r.height())), fill);
     p.rect_stroke(r, corner(pill(r.height())), Stroke::new(if waiting { 1.5 } else { 1.0 }, rim), StrokeKind::Inside);
+    // Lit like a button: the light from above, the spotlight, a sheen as
+    // the pointer comes in, a ripple when pressed.
+    let tint = if waiting { TIDE } else if clash.is_some() { ALERT } else { Color32::WHITE };
+    p.add(egui::Shape::mesh(fx::over(r, pill(r.height()), light, &t.fx, tint, 0.8)));
     p.galley(r.center() - galley.size() / 2.0, galley, ink);
     let text_top = if clash.is_some() { rect.top() + 7.0 } else { rect.center().y - 9.0 };
     p.text(pos2(rect.left(), text_top), egui::Align2::LEFT_TOP, label, body(BODY), TEXT);
