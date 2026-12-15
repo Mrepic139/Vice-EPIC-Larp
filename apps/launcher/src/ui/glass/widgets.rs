@@ -538,6 +538,7 @@ pub fn subtitle(title: &str) -> &'static str {
     match title {
         "AMD FSR" => "AMD's upscaler and frame generation versions on this card",
         "Your photos" => "The newest from photo mode and share cards, in Pictures",
+        "What each setting costs here" => "What one change did to your frame rate, from your own runs",
         "Advanced" => "The launcher's language and the less used switches",
         "All updates" => "What changed in each build, newest first",
         "Arabic text" => "Shaping and numerals for the Arabic pack",
@@ -1258,7 +1259,7 @@ mod tests {
 
     #[test]
     fn known_sections_have_a_one_line_subtitle() {
-        for t in ["Game folder", "This session", "Display", "Updates", "Look", "Your photos"] {
+        for t in ["Game folder", "This session", "Display", "Updates", "Look", "Your photos", "What each setting costs here"] {
             let s = subtitle(t);
             assert!(!s.is_empty() && !s.contains('\n') && s.len() < 70, "{t}: {s}");
         }

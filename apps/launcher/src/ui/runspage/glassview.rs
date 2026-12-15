@@ -491,7 +491,8 @@ fn learn_next(ui: &mut egui::Ui, next: &[&str]) {
     let detail = format!(
         "Not learned yet: {names}. Change one of them, and nothing else, before your next run of a few minutes."
     );
-    rows::list_row(ui, ("cost", "next"), Icon::Bars, tint(Tone::Plain), "Learn next", &detail, false, |_| {});
+    // A setting row, not a list row: its line wraps, so none of it is cut.
+    gw::setting(ui, "Learn next", &detail, |_| {});
 }
 
 #[cfg(test)]

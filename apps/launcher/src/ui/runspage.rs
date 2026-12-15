@@ -539,7 +539,7 @@ impl App {
             Icon::Bars,
             "What each setting costs here",
             |ui| {
-                ui.label(RichText::new("From your own runs").size(12.5).color(WEAK)).on_hover_text(
+                ui.label(RichText::new("How it learns").size(12.5).color(WEAK)).on_hover_text(
                     "Each pair of runs that differ in one setting only, both played a few minutes, not compiling \
                      and not held at the frame-rate cap. Kept after the runs themselves drop off.",
                 );
