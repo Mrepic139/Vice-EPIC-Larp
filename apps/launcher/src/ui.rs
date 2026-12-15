@@ -27,6 +27,7 @@ mod prepcard;
 mod runspage;
 mod savebanner;
 mod sharecard;
+mod skyline;
 mod testcard;
 mod freezes;
 mod tabdots;
@@ -1485,7 +1486,7 @@ impl eframe::App for App {
                 });
         }
         self.trial_sheet(&ctx);
-        self.welcome_frame(&ctx);
+        self.welcome_frame(&ctx, self.look_shown == config::Look::Glass);
         // The "What's new" card waits for the welcome to end.
         if !self.welcome.covering()
             && let Some(act) = self.whatsnew_card(&ctx)

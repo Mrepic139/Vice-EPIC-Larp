@@ -1,4 +1,4 @@
-//! The top of the Play page in Glass: the hero (the skyline's slot), then a
+//! The top of the Play page in Glass: the hero (the living skyline), then a
 //! band of two grouped lists, what a start needs at the left and how the
 //! next run is set at the right; and the game folder as one row. Every
 //! word and figure is the launcher's own, as Classic's Play page says it.
@@ -7,9 +7,6 @@ use eframe::egui::{self, Align, Layout, Rect, RichText, Sense, Ui, UiBuilder, po
 
 use super::super::theme::mono;
 use super::super::{App, Page, anim, pages, pick_folder, short_console, short_controls, widgets as classic};
-// MERGE (skyline-dec15): becomes `use super::super::skyline;` when the
-// skyline lands.
-use super::skyline_stub as skyline;
 use super::tokens::*;
 use super::widgets::{self as glass, Status};
 use crate::config;
@@ -17,9 +14,6 @@ use crate::fmt;
 use crate::ready::Level;
 use crate::readysum::{Fix, Shaders, Summary};
 use classic::Icon;
-
-/// The hero's height.
-pub const HERO_H: f32 = 320.0;
 
 /// The grid's gutter: 12 columns with 24 px between.
 pub const GRID_GUTTER: f32 = 24.0;
@@ -187,12 +181,11 @@ pub fn land(ui: &Ui, title: &str) {
 }
 
 impl App {
-    /// The hero in Glass: the skyline's panel, 320 high, with the status,
-    /// the title and what it means (Play is the bar's); then the band of
-    /// the Ready list and the setup list.
+    /// The hero in Glass: the skyline, 320 high, with its words and the
+    /// status (Play is the bar's); then the band of the Ready list and the
+    /// setup list.
     pub(in crate::ui) fn glass_hero(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let pace = self.pace_words();
         let frame_gen = self.fg_spec();
         let moving = self.moving_percent();
         let summary = (self.ready() && moving.is_none()).then(|| self.ready_summary(ui.input(|i| i.time))).flatten();
@@ -203,52 +196,29 @@ impl App {
         };
         let rows = ready_rows(folder, self.paths.larp_exe.is_file(), summary.as_ref());
         let status = worst(&rows);
-        let (title, sub) = if let (Some(pct), Some(m)) = (moving, &self.moving) {
-            (
-                "Bringing your things over",
-                format!("Compiled shaders and mods from {}: {pct}%. Play is ready when it finishes.", m.from.display()),
-            )
-        } else if self.ready() && status == Status::Problem {
-            ("Almost ready", pace)
-        } else if self.ready() {
-            ("Ready when you are", pace)
-        } else if !self.game_ok() {
-            ("Let's find your game", "Point ViceLarp at the folder with game_scarlett_master.exe below.".to_owned())
-        } else {
-            ("Almost there", "bin\\larp.exe is missing: keep ViceLarp.exe in the Larp folder.".to_owned())
-        };
         let sweeping = self.detect_busy() && !self.game_ok();
         let scanned = self.detect_scanned();
 
-        // The hero.
-        anim::entering(ui, |ui, _| {
-            let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), HERO_H));
-            ui.allocate_rect(rect, Sense::hover());
-            skyline::hero(ui, rect, self.ready());
-            let inner = rect.shrink2(vec2(32.0, 28.0));
-            // At the top: the status.
-            ui.scope_builder(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)), |ui| {
-                glass::status_chip(ui, status);
-            });
-            // At the foot: the title and its line, at the left.
-            let words_w = (inner.width() - 160.0).max(260.0);
-            let words = Rect::from_min_max(inner.left_top(), pos2(inner.left() + words_w, inner.bottom()));
-            ui.scope_builder(UiBuilder::new().max_rect(words).layout(Layout::bottom_up(Align::Min)), |ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                if let Some(pct) = moving {
-                    pages::progress(ui, words_w.min(420.0), pct);
-                } else if sweeping {
-                    let text = if scanned > 0 {
-                        format!("Scanning your drives for the game… {} folders", fmt::count(scanned as u64))
-                    } else {
-                        "Scanning your drives for the game…".to_owned()
-                    };
-                    ui.label(RichText::new(text).font(body(FOOTNOTE)).color(TEXT_2));
-                    classic::scan_line(ui, words_w.min(420.0));
-                }
-                ui.add(egui::Label::new(RichText::new(sub).font(body(BODY)).color(TEXT_2)).wrap());
-                ui.add(egui::Label::new(RichText::new(title).font(display(LARGE_TITLE)).color(TEXT)).wrap());
-            });
+        // The hero: the skyline, with what the game's state is at its
+        // foot (its own words); over it, the status, and how far a sweep or
+        // a move is.
+        let rect = self.skyline_hero(ui);
+        let inner = rect.shrink2(vec2(28.0, 24.0));
+        ui.scope_builder(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)), |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            glass::status_chip(ui, status);
+            let w = inner.width().min(420.0);
+            if let Some(pct) = moving {
+                pages::progress(ui, w, pct);
+            } else if sweeping {
+                let text = if scanned > 0 {
+                    format!("Scanning your drives for the game… {} folders", fmt::count(scanned as u64))
+                } else {
+                    "Scanning your drives for the game…".to_owned()
+                };
+                classic::scan_line(ui, w);
+                ui.label(RichText::new(text).font(body(FOOTNOTE)).color(TEXT));
+            }
         });
         ui.add_space(glass::SECTION_GAP);
 

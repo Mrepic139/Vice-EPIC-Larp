@@ -25,7 +25,6 @@ pub mod play;
 pub mod recolour;
 pub mod sheet;
 pub mod shell;
-pub mod skyline_stub;
 pub mod tokens;
 pub mod touch;
 pub mod widgets;
