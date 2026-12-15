@@ -1369,19 +1369,21 @@ impl App {
             // the generator, with F10's values where a row is left to it.
             self.fg_truth_rows(ui);
             divider(ui);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Ultra+").font(semibold(14.0)).color(TEXT));
-                ui.label(
-                    RichText::new(
-                        "Past what the console draws: farther detail, sharper textures, reflections \
-                         and shadows. In game: F10, Upscaling, Ultra+ preset. It takes effect at once, \
-                         so flip it to compare; it costs frames, so run a benchmark on your card. \
-                         Restore previous puts your own values back.",
-                    )
-                    .size(12.5)
-                    .color(SOFT),
-                );
-            });
+            const ULTRA: &str = "Past what the console draws: farther detail, sharper textures, reflections \
+                                 and shadows. In game: F10, Upscaling, Ultra+ preset. It takes effect at once, \
+                                 so flip it to compare; it costs frames, so run a benchmark on your card. \
+                                 Restore previous puts your own values back.";
+            if super::glass::on() {
+                // Glass: a row like the rest; its switch is in F10.
+                setting(ui, "Ultra+ preset", ULTRA, |ui| {
+                    ui.label(RichText::new("In F10").font(semibold(13.0)).color(WEAK));
+                });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Ultra+").font(semibold(14.0)).color(TEXT));
+                    ui.label(RichText::new(ULTRA).size(12.5).color(SOFT));
+                });
+            }
             if let Some(c) = &self.card
                 && c.vendor == gpu::AMD
                 && self.settings.upscaler == "dlss"

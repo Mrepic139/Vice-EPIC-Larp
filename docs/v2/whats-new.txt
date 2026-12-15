@@ -16,6 +16,9 @@
 - Mods, Your mods (Glass): Kerosene, GG Extras and Installed mods are
   rows too, each with its button at the right (Reinstall, Add GG
   Extras, Rescan, Open folder) and one line on what is in and on.
+- Graphics (Glass): Ultra+ is a row like the others, saying it is
+  switched in F10. Tools: Back up now and Open backups line up with
+  the row they act on.
 [Fixed]
 - Glass: a list with nothing in it yet (No run kept yet, Nothing
   learned yet, Time one run, No stutter map) lines up with the rows

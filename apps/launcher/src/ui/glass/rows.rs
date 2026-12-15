@@ -61,6 +61,7 @@ pub fn setting_icon(title: &str) -> (Icon, Color32) {
         "Installed mods" => Icon::Folder,
         "Frame generation" | "Frame generator" | "FSR frame generation version" | "Frame generation on async compute"
         | "Potato mode" => Icon::Bolt,
+        "Ultra+ preset" => Icon::Display,
         "Shader cache" | "Shader compile threads" | "NVIDIA shader heap" | "Prepare automatically before Play"
         | "Prepare after a driver update while I'm away" | "Low priority" | "This build" => Icon::Chip,
         "Adaptive triggers and light bar" | "Vehicle camera re-centers" => Icon::Pad,
