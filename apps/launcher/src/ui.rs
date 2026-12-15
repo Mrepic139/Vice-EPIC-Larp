@@ -18,6 +18,7 @@ mod guideui;
 mod holdrow;
 mod hunt;
 mod pages;
+mod perfprofile;
 mod phonemap;
 mod potato;
 mod profiles;
@@ -29,6 +30,7 @@ mod testcard;
 mod freezes;
 mod tabdots;
 mod theme;
+mod thispc;
 mod timeline;
 mod toast;
 mod whatsnew;
@@ -231,6 +233,10 @@ pub struct App {
     hunt: hunt::HuntView,
     /// The welcome as the window opens (`welcome`).
     welcome: welcome::WelcomeView,
+    /// The Graphics page's performance profiles and auto-tune (`perfprofile`).
+    tune: perfprofile::TuneView,
+    /// The Tools page's "This PC" readings (`thispc`).
+    this_pc: thispc::ThisPcView,
 }
 
 struct Moving {
@@ -393,6 +399,8 @@ impl App {
             updates: updates::UpdatesView::default(),
             hunt: hunt::HuntView::default(),
             welcome: welcome::WelcomeView::default(),
+            tune: perfprofile::TuneView::default(),
+            this_pc: thispc::ThisPcView::default(),
         };
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),

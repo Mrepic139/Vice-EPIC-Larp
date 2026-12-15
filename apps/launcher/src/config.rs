@@ -215,6 +215,16 @@ pub struct Settings {
     /// The player's own values potato mode changed, `key:value` apart by
     /// `|`, put back when it is turned off (empty while it is off).
     pub potato_backup: String,
+    /// The performance profile last picked (`crate::perfprofile`), by its
+    /// key; empty (the default, and every `launcher.ini` from before the
+    /// profiles): none, shown as Custom. Only a label: the settings it set
+    /// are the keys above, and changing any of them shows Custom again.
+    pub perf_profile: String,
+    /// The PC the auto-tune suggestion was last answered for
+    /// (`crate::autotune::fingerprint`): it is not offered again until the
+    /// card, its memory, the display's rate or Wine changes, or "Detect
+    /// again". Empty: never.
+    pub autotune_seen: String,
     /// "Playing on ViceLarp" in Discord while the game runs, under the
     /// player's own Discord application (`crate::discord`). A launcher
     /// setting only. On by default; it does nothing until an ID is set.
@@ -360,6 +370,8 @@ impl Default for Settings {
             text: larp_core::uifont::Choice::default(),
             potato: false,
             potato_backup: String::new(),
+            perf_profile: String::new(),
+            autotune_seen: String::new(),
             discord_status: true,
             discord_app_id: String::new(),
             prep_before_play: false,
@@ -443,6 +455,7 @@ fn pick(choices: &[Choice], v: &str) -> Option<String> {
 const KNOWN_KEYS: &[&str] = &[
     "adaptive_triggers",
     "autopilot_apply",
+    "autotune_seen",
     "autopilot_clean",
     "autopilot_fix",
     "backup_saves",
@@ -481,6 +494,7 @@ const KNOWN_KEYS: &[&str] = &[
     "not_mine",
     "offer_resume",
     "pc_test",
+    "perf_profile",
     "phone_map",
     "play_seconds",
     "potato",
@@ -592,6 +606,12 @@ impl Settings {
                 k if crate::fsrprobe::INI_KEYS.contains(&k) => fsr_kept.push((k.to_owned(), value.to_owned())),
                 "potato" => toggle(&mut s.potato),
                 "potato_backup" => s.potato_backup = value.to_owned(),
+                "perf_profile" => {
+                    if crate::perfprofile::Profile::parse(value).is_some() {
+                        s.perf_profile = value.to_owned();
+                    }
+                }
+                "autotune_seen" => s.autotune_seen = value.to_owned(),
                 "discord_status" => toggle(&mut s.discord_status),
                 "discord_app_id" => s.discord_app_id = value.to_owned(),
                 "prep_before_play" => toggle(&mut s.prep_before_play),
@@ -720,6 +740,12 @@ impl Settings {
         put("potato", flag(self.potato));
         if !self.potato_backup.is_empty() {
             put("potato_backup", &self.potato_backup);
+        }
+        if !self.perf_profile.is_empty() {
+            put("perf_profile", &self.perf_profile);
+        }
+        if !self.autotune_seen.is_empty() {
+            put("autotune_seen", &one_line(&self.autotune_seen));
         }
         put("discord_status", flag(self.discord_status));
         put("discord_app_id", self.discord_app_id.trim());
@@ -2254,5 +2280,25 @@ mod tests {
         ] {
             assert!(list.iter().any(|c| c.0 == v.as_str()), "{v:?}");
         }
+    }
+
+    #[test]
+    fn the_performance_profile_and_the_auto_tune_answer_survive_the_file() {
+        // An older file has neither: Custom, and the suggestion not answered.
+        let old = Settings::parse("upscaler=fsr\nframe_rate=120\n");
+        assert!(old.perf_profile.is_empty() && old.autotune_seen.is_empty());
+        assert!(!old.to_ini().contains("perf_profile") && !old.to_ini().contains("autotune_seen"));
+        let s = Settings {
+            perf_profile: "high-fps".into(),
+            autotune_seen: "AMD Radeon RX 9070 XT|16304|165|windows".into(),
+            ..Settings::default()
+        };
+        let back = Settings::parse(&s.to_ini());
+        assert_eq!(back.perf_profile, "high-fps");
+        assert_eq!(back.autotune_seen, s.autotune_seen);
+        assert!(back.unknown.is_empty());
+        // A profile this build does not know reads as none (Custom), not kept as unknown.
+        let odd = Settings::parse("perf_profile=turbo-ultra\n");
+        assert!(odd.perf_profile.is_empty() && odd.unknown.is_empty());
     }
 }

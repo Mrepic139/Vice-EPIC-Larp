@@ -1113,6 +1113,7 @@ impl App {
         );
 
         super::guideui::filter(ui);
+        self.profile_bar(ui);
         self.potato_card(ui);
 
         card(ui, Icon::Display, "Display", |ui| {
@@ -1615,6 +1616,7 @@ impl App {
         self.cjk.request(ui.ctx());
         self.updates_card(ui);
         self.windows_check_card(ui);
+        self.this_pc_card(ui);
         let wake = self.wake.clone();
         let paths = self.paths.clone();
         let env = self.settings.environment(&self.paths);

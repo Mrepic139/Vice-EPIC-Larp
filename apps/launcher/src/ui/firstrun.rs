@@ -72,7 +72,8 @@ impl App {
                     &s.frame_rate,
                 );
             self.firstrun.picked = Some(if wants {
-                self.pick_recommended(false);
+                // The profile for this PC (`perfprofile`), or the pick as before.
+                self.tune_first_start();
                 Some(self.picked_words())
             } else {
                 None
