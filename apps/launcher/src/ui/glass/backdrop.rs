@@ -212,7 +212,9 @@ fn mood(phase: Phase) -> Mood {
         },
         // Soft blue.
         Phase::Day => Mood {
-            sky: 0.45,
+            // The Play hero's day sky is a bright azure; this much of it
+            // keeps the window's top deep enough for white text.
+            sky: 0.30,
             weights: [0.95, 0.55, 0.25, 0.15, 0.9],
             aurora: 0.55,
             foot_warm: false,

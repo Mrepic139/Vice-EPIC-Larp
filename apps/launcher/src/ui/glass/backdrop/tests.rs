@@ -170,10 +170,11 @@ fn each_hour_has_its_colours_from_the_skyline_and_the_accent() {
     let lead = dawn.blooms[strongest(&dawn)];
     assert!((25.0..55.0).contains(&hue(lead)), "{lead:?}");
     assert!((25.0..55.0).contains(&hue(dawn.grid)), "{:?}", dawn.grid);
-    // Day: soft blue leads, and the field is blue.
+    // Day: the Play hero's sunny coast, so azure to turquoise leads, and
+    // the field is blue.
     let day = field(SKIES[2], a);
     let lead = day.blooms[strongest(&day)];
-    assert!((200.0..235.0).contains(&hue(lead)), "{lead:?} {}", hue(lead));
+    assert!((180.0..235.0).contains(&hue(lead)), "{lead:?} {}", hue(lead));
     assert!(day.sky[0].b() > day.sky[0].r() && day.sky[0].g() > night.sky[0].g());
     // Dusk: orange and magenta.
     let dusk = field(SKIES[3], a);
