@@ -18845,9 +18845,13 @@ impl Meter {
             self.intervals.push(us);
             // The whole run's figures (its 99th percentile, its lows), and how
             // many pipelines were compiled meanwhile (a run of hitches says so).
-            larp_core::frametimes::pipelines_compiled(crate::pipeline::compiled_so_far());
-            larp_core::frametimes::present_interval(now, us);
-            larp_core::hold::feed::presented(us);
+            // Not in the back (alt-tabbed, capped) nor just after: those are
+            // the cap's frames, not the game's (`crate::frame::frame_counts`).
+            if crate::frame::frame_counts() {
+                larp_core::frametimes::pipelines_compiled(crate::pipeline::compiled_so_far());
+                larp_core::frametimes::present_interval(now, us);
+                larp_core::hold::feed::presented(us);
+            }
             crate::watch::note_frame_us(u64::from(us));
         }
         #[cfg(feature = "diagnostics")]
@@ -24838,6 +24842,7 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
         return true;
     }
     if message == WM_ACTIVATE && hwnd as usize == SHOWN_IN.load(Ordering::Acquire) {
+        crate::frame::set_background((wparam & 0xFFFF) == WA_INACTIVE as usize);
         let topmost = WINDOWED
             .lock()
             .unwrap_or_else(|e| e.into_inner())

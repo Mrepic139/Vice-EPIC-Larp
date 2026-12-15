@@ -22,7 +22,7 @@
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Frames are counted from this long after the first present: the start's
@@ -333,6 +333,58 @@ pub fn shown_total(total: Option<u64>) {
     }
 }
 
+/// The game's window is in the back (alt-tabbed): the layer caps its frames
+/// and leaves them out of the frame times. Its seconds are out of the card's
+/// busy share too.
+static AWAY: AtomicBool = AtomicBool::new(false);
+/// Since the warm-up, the frames on screen and milliseconds spent in the
+/// back, left out of the measured rate on screen; and when the window went
+/// to the back (with the count then), while it is there.
+static AWAY_SHOWN: AtomicU64 = AtomicU64::new(0);
+static AWAY_MS: AtomicU64 = AtomicU64::new(0);
+static AWAY_FROM: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+
+/// The window went to the back (`true`) or came to the front.
+pub fn background(away: bool) {
+    AWAY.store(away, Relaxed);
+    let mut from = AWAY_FROM.lock().unwrap_or_else(|e| e.into_inner());
+    if away {
+        // Counted only past the warm-up, as the rate it comes out of.
+        *from = SHOWN_SINCE.get().is_some().then(|| (Instant::now(), SHOWN_TOTAL.load(Relaxed)));
+    } else if let Some((at, shown)) = from.take() {
+        let (frames, ms) = away_span(at, shown, Instant::now(), SHOWN_TOTAL.load(Relaxed));
+        AWAY_SHOWN.fetch_add(frames, Relaxed);
+        AWAY_MS.fetch_add(ms, Relaxed);
+    }
+}
+
+/// The frames on screen and milliseconds of a stay in the back from `at`
+/// (count `shown`) to `now` (count `total`); no frames where either count
+/// is missing or went backwards.
+fn away_span(at: Instant, shown: u64, now: Instant, total: u64) -> (u64, u64) {
+    let frames = if shown == NOT_COUNTED || total == NOT_COUNTED { 0 } else { total.saturating_sub(shown) };
+    (frames, u64::try_from(now.saturating_duration_since(at).as_millis()).unwrap_or(u64::MAX))
+}
+
+/// The frames and milliseconds spent in the back so far, the stay going on
+/// now included (the game closed from the taskbar).
+fn away_now() -> (u64, u64) {
+    let (mut frames, mut ms) = (AWAY_SHOWN.load(Relaxed), AWAY_MS.load(Relaxed));
+    if let Some((at, shown)) = *AWAY_FROM.lock().unwrap_or_else(|e| e.into_inner()) {
+        let (f, m) = away_span(at, shown, Instant::now(), SHOWN_TOTAL.load(Relaxed));
+        frames = frames.saturating_add(f);
+        ms = ms.saturating_add(m);
+    }
+    (frames, ms)
+}
+
+/// [`measured_fps`] with the frames and milliseconds spent in the back
+/// taken out.
+fn measured_in_front(start: u64, now: u64, secs: f64, away: (u64, u64)) -> Option<f64> {
+    let start = if start == NOT_COUNTED { start } else { start.saturating_add(away.0) };
+    measured_fps(start, now, secs - away.1 as f64 / 1000.0)
+}
+
 /// The frames a second counted on screen: `now - start` frames over the
 /// `secs` between the two counts; none
 /// where either count is missing, went backwards or covers under a second.
@@ -370,6 +422,9 @@ pub fn pipelines_compiled(n: u64) {
 /// seconds after [`WARM`] count, as the frame times do: not the loading.
 pub fn card_busy_second(percent: f64) {
     let Some(first) = FIRST.get() else { return };
+    if AWAY.load(Relaxed) {
+        return; // the cap's seconds in the back, not the game's
+    }
     if !percent.is_finite() || counted(*first, Instant::now()).is_none() {
         return;
     }
@@ -398,7 +453,12 @@ pub fn line() -> Option<String> {
         // Counted from the first interval line after the warm-up, so over a little less than
         // the summary's seconds: the time since then is what it is divided by.
         let measured = SHOWN_SPAN.load(Relaxed);
-        let measured = measured_fps(SHOWN_AT_WARM.load(Relaxed), SHOWN_TOTAL.load(Relaxed), measured as f64 / 1000.0);
+        let measured = measured_in_front(
+            SHOWN_AT_WARM.load(Relaxed),
+            SHOWN_TOTAL.load(Relaxed),
+            measured as f64 / 1000.0,
+            away_now(),
+        );
         let line = with_measured(s.line(shown), shown, measured);
         let line = with_card(with_compiled(line, COMPILED.load(Relaxed)), card_busy());
         with_hold(line, crate::hold::report())
@@ -520,6 +580,24 @@ mod csv {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn time_in_the_back_is_out_of_the_rate_on_screen() {
+        use super::{NOT_COUNTED, away_span, measured_in_front};
+        // 10 s at 240 on screen, then 5 s in the back at 60: 240, not 180.
+        let frames = 2_400 + 300;
+        assert_eq!(measured_in_front(1_000, 1_000 + frames, 15.0, (300, 5_000)), Some(240.0));
+        assert_eq!(measured_in_front(1_000, 1_000 + frames, 15.0, (0, 0)), Some(180.0));
+        // All of it in the back: under a second left, none.
+        assert_eq!(measured_in_front(0, 300, 5.0, (300, 5_000)), None);
+        assert_eq!(measured_in_front(NOT_COUNTED, 300, 5.0, (0, 0)), None);
+        let at = std::time::Instant::now();
+        let later = at + std::time::Duration::from_millis(1_500);
+        assert_eq!(away_span(at, 100, later, 190), (90, 1_500));
+        assert_eq!(away_span(at, NOT_COUNTED, later, 190), (0, 1_500));
+        assert_eq!(away_span(at, 200, later, 190), (0, 1_500), "a count gone back");
+        assert_eq!(away_span(later, 100, at, 190).1, 0, "a clock gone back");
+    }
+
     use super::*;
 
     fn with(frames: &[(u32, usize)]) -> Box<Histogram> {

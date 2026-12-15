@@ -17,6 +17,9 @@
   for it on with FSR frame generation) and how old the graphics driver
   is, with a link to the card maker's driver page. Read only.
 [Better]
+- Alt-tabbed, the game draws at most 30 frames a second, so the card
+  cools down and the rest of the PC stays quick. That time is left out
+  of the run's figures (frame times, rate on screen, card busy).
 - An update or repair that would not fit on the drive says so before
   it writes a file, with how much room it needs.
 [Fixed]

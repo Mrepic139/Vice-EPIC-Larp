@@ -16,10 +16,16 @@
 //! run is limited by the frame's work, not by a tick. Longer intervals the
 //! title asks for (a 30 Hz sequence) are kept. Otherwise the title's own
 //! interval paces as before.
+//!
+//! While the game's window is not the one in front (alt-tabbed), frames
+//! begin at most 30 times a second ([`set_background`]), and those frames,
+//! with the few after it comes back, are left out of the run's figures
+//! ([`frame_counts`]). `LARP_BACKGROUND_FPS=0` keeps the full rate in the
+//! back: the way back while this soaks, to be removed after.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use larp_core::pacing::Rate;
@@ -152,10 +158,76 @@ fn selected_interval(interval: Duration, asked: Option<Rate>) -> Duration {
         .map_or(interval, |faster| interval.min(faster))
 }
 
-/// The clock runs at `interval` from now, after the last tick handed out.
+/// The clock runs at `interval` from now (at most [`BACKGROUND_FPS`] a
+/// second while the window is in the back), after the last tick handed out.
 fn start_clock(interval: Duration) {
+    let interval = capped(interval, BACKGROUND.load(Ordering::Relaxed));
     let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
     *clock() = Some(Clock { start: Instant::now(), interval, first });
+}
+
+/// Frames a second at most while the game's window is not the one in front.
+pub const BACKGROUND_FPS: u32 = 30;
+/// The game's window is not the one in front ([`set_background`]).
+static BACKGROUND: AtomicBool = AtomicBool::new(false);
+/// Presents still to leave out of the run's figures after the window came
+/// back to the front: frames begun on the slower clock.
+static SKIP: AtomicU32 = AtomicU32::new(0);
+/// Presents left out after the window comes back: the one in flight, and
+/// one the title may have begun ahead.
+const SKIP_AFTER_BACK: u32 = 3;
+
+/// `interval`, no shorter than a [`BACKGROUND_FPS`]th of a second in the back
+/// (no cap, a zero interval, included). A longer one the title asks for is kept.
+fn capped(interval: Duration, background: bool) -> Duration {
+    if background { interval.max(Rate::Fps(BACKGROUND_FPS).interval()) } else { interval }
+}
+
+/// `LARP_BACKGROUND_FPS` other than `0`, or unset: the cap in the back is on.
+fn cap_from(value: Option<&str>) -> bool {
+    value.is_none_or(|v| v.trim() != "0")
+}
+
+fn background_cap() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = cap_from(std::env::var("LARP_BACKGROUND_FPS").ok().as_deref());
+        tracing::info!(
+            on,
+            fps = BACKGROUND_FPS,
+            "frame pacing: a cap while the window is in the back (LARP_BACKGROUND_FPS=0 turns it off)"
+        );
+        on
+    })
+}
+
+/// The game's window went to the back (`true`, alt-tabbed) or came to the
+/// front: the clock is set again, capped in the back, and the run's figures
+/// stop or start counting (`larp_core::frametimes::background`).
+pub fn set_background(background: bool) {
+    if !background_cap() || BACKGROUND.swap(background, Ordering::Relaxed) == background {
+        return;
+    }
+    SKIP.store(SKIP_AFTER_BACK, Ordering::Relaxed);
+    larp_core::frametimes::background(background);
+    let requested = REQUESTED_US.load(Ordering::Relaxed);
+    if requested == 0 {
+        return; // set_interval has not run yet; it reads the flag then.
+    }
+    let selected = selected_interval(Duration::from_micros(requested), asked_rate());
+    tracing::info!(background, ?selected, "frame interval: the window went to the {}", if background { "back" } else { "front" });
+    start_clock(selected);
+}
+
+/// Whether the frame presented now counts in the run's figures (its frame
+/// times, the frame-rate hold, the freeze log): not in the back, nor the
+/// few after the window came to the front. Once per present.
+pub fn frame_counts() -> bool {
+    counts(BACKGROUND.load(Ordering::Relaxed), &SKIP)
+}
+
+fn counts(background: bool, skip: &AtomicU32) -> bool {
+    !background && skip.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_err()
 }
 
 /// The title's settings applied a frame-rate cap of `rate` frames a second
@@ -173,7 +245,7 @@ pub fn setting_rate(rate: u32) {
     }
     let interval = Duration::from_micros(requested);
     let selected = selected_interval(interval, asked_rate());
-    if clock_interval() != selected {
+    if clock_interval() != capped(selected, BACKGROUND.load(Ordering::Relaxed)) {
         tracing::info!(rate, ?interval, ?selected, "frame interval: the settings' frame-rate cap changed");
         start_clock(selected);
     }
@@ -279,8 +351,9 @@ pub(crate) extern "system" fn wait(
         wait = Duration::ZERO;
     }
     crate::framewaits::slept(wait.min(limit).as_micros() as u64);
-    if origin {
-        // The frame's time to spare, for the frame-rate hold.
+    if origin && !BACKGROUND.load(Ordering::Relaxed) {
+        // The frame's time to spare, for the frame-rate hold (not the time
+        // the cap in the back adds).
         larp_core::hold::feed::waited(wait.min(limit).as_micros() as u64);
     }
     let hr = if wait > limit {
@@ -353,6 +426,44 @@ pub(crate) extern "system" fn statistics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_back_caps_at_thirty_and_keeps_longer_intervals() {
+        let thirtieth = Rate::Fps(BACKGROUND_FPS).interval();
+        assert_eq!(capped(Duration::ZERO, true), thirtieth, "no cap");
+        assert_eq!(capped(Rate::Fps(144).interval(), true), thirtieth);
+        assert_eq!(capped(SIXTIETH, true), thirtieth);
+        assert_eq!(capped(Duration::from_millis(50), true), Duration::from_millis(50), "a 20 Hz sequence");
+        for front in [Duration::ZERO, Rate::Fps(144).interval(), SIXTIETH] {
+            assert_eq!(capped(front, false), front);
+        }
+    }
+
+    #[test]
+    fn larp_background_fps_0_turns_the_cap_off() {
+        assert!(cap_from(None));
+        assert!(cap_from(Some("1")));
+        assert!(cap_from(Some("")));
+        assert!(!cap_from(Some("0")));
+        assert!(!cap_from(Some(" 0 ")));
+    }
+
+    #[test]
+    fn frames_in_the_back_and_just_after_are_not_counted() {
+        let skip = AtomicU32::new(0);
+        assert!(counts(false, &skip));
+        // In the back: none, and the count after is not used up.
+        skip.store(SKIP_AFTER_BACK, Ordering::Relaxed);
+        assert!(!counts(true, &skip));
+        assert!(!counts(true, &skip));
+        assert_eq!(skip.load(Ordering::Relaxed), SKIP_AFTER_BACK);
+        // Back in front: the first few are left out, then all count.
+        for _ in 0..SKIP_AFTER_BACK {
+            assert!(!counts(false, &skip));
+        }
+        assert!(counts(false, &skip));
+        assert!(counts(false, &skip));
+    }
 
     #[test]
     fn missing_frame_statistics_are_unavailable_and_leave_output_untouched() {
