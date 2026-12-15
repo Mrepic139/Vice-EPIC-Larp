@@ -80,6 +80,7 @@ pub const BINDINGS: &[Binding] = &[
     b("headlights", &["headlights"], "none"),
     b("left_stick_drag", &["left_stick_drag"], "none"),
     b("right_stick_drag", &["right_stick_drag"], "none"),
+    b("soft_trigger", &["softtrigger", "soft_trigger"], "none"),
     b("flight_throttle_up", &["flight_throttle_up", "flightthrottleup"], "none"),
     b("flight_throttle_down", &["flight_throttle_down", "flightthrottledown"], "none"),
     b("flight_yaw_left", &["flight_yaw_left", "flightyawleft"], "none"),
@@ -702,6 +703,8 @@ enum Out {
     StickRight,
     DragLeft,
     DragRight,
+    /// LT and RT held part of the way while it is held.
+    SoftTrigger,
 }
 
 /// When a binding acts.
@@ -781,6 +784,7 @@ pub const ACTIONS: &[Action] = &[
     other("right_stick_right", "Right stick right", Out::StickRight),
     other("left_stick_drag", "Puzzle drag: left stick", Out::DragLeft),
     other("right_stick_drag", "Puzzle drag: right stick", Out::DragRight),
+    other("soft_trigger", "Soft trigger (hold)", Out::SoftTrigger),
 ];
 
 /// Keys larp or the launcher keep for themselves (larp's 1 to 4 are the
@@ -1002,11 +1006,26 @@ mod tests {
     #[test]
     fn the_bindings_are_the_games() {
         let controls = game_const("CONTROLS");
+        let build = game_fn("build_bindings");
+        // A row's names are its `aliases` around its `key`, the key first
+        // for these (`ControlMeta::binding_names`); a name not in the list
+        // is read alone.
+        let key_first = "matches!(self.key, \"menu\" | \"view\") || self.key.starts_with(\"flight_\")";
+        assert!(game_fn("binding_names").contains(key_first), "binding_names");
         for b in BINDINGS {
-            let lookup = b.lookup.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
+            let names: Vec<String> = match controls.find(&format!("key: \"{}\",", b.name)) {
+                Some(at) => {
+                    let aliases = controls[at..].lines().find(|l| l.trim_start().starts_with("aliases: &[")).map(quoted).unwrap();
+                    let first = matches!(b.name, "menu" | "view") || b.name.starts_with("flight_");
+                    let key = || std::iter::once(b.name.to_owned());
+                    if first { key().chain(aliases).collect() } else { aliases.into_iter().chain(key()).collect() }
+                }
+                None => vec![b.name.to_owned()],
+            };
+            assert_eq!(names, b.lookup, "{}: looked up by", b.name);
             // `walk` is read alone (`walk_keys`).
-            let read = if b.name == "walk" { game_fn("walk_keys").contains(".get(\"walk\")") } else { GAME.contains(&format!("&[{lookup}]")) };
-            assert!(read, "{}: looked up by {lookup}", b.name);
+            let read = if b.name == "walk" { game_fn("walk_keys").contains(".get(\"walk\")") } else { [",", ")"].iter().any(|end| build.contains(&format!("(\"{}\"{end}", b.name))) };
+            assert!(read, "{}: read by build_bindings", b.name);
             match controls.find(&format!("key: \"{}\",", b.name)) {
                 // F10 shows `map` unbound; its built-in M opens the pause
                 // menu (checked below with the other built-in keys).
@@ -1028,17 +1047,16 @@ mod tests {
         }
         // The single-key ones are `single_key` in the game.
         for b in BINDINGS.iter().filter(|b| b.single) {
-            let lookup = b.lookup.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
-            assert!(GAME.contains(&format!("single_key(&[{lookup}]")), "{}", b.name);
+            assert!(build.contains(&format!("single_key(\"{}\", ", b.name)), "{}", b.name);
         }
         // The INI-only defaults, as build_bindings pushes them.
         for (call, name, key) in [
-            ("push_bind(&[\"pause\"], b'P'", "pause", "P"),
-            ("push_bind(&[\"confirm\"], 0x0D", "confirm", "Enter"),
-            ("push_bind(&[\"cancel\"], 0x08", "cancel", "Backspace"),
-            ("push_bind(&[\"map\"], b'M'", "map", "M"),
+            ("push_bind(\"pause\", b'P'", "pause", "P"),
+            ("push_bind(\"confirm\", 0x0D", "confirm", "Enter"),
+            ("push_bind(\"cancel\", 0x08", "cancel", "Backspace"),
+            ("push_bind(\"map\", b'M'", "map", "M"),
         ] {
-            assert!(GAME.contains(call), "{call}");
+            assert!(build.contains(call), "{call}");
             assert_eq!(binding(name).unwrap().builtin, key);
         }
     }

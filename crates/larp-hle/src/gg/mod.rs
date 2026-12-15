@@ -930,6 +930,14 @@ impl Gg {
                     Duration::from_millis(1800),
                 );
             }
+            Act::AnalogTriggers => {
+                let on = crate::modules::gameinput::mouse::toggle_analog_triggers();
+                self.notice(
+                    &format!("{}  ·  {}", a.label(), if on { "On" } else { "Off" }),
+                    ToastKind::Done,
+                    now,
+                );
+            }
         }
     }
 

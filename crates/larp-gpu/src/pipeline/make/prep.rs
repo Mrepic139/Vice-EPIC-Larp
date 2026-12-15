@@ -47,7 +47,7 @@ pub fn identity() -> Result<Identity, String> {
     build.update(b"larp prep build 1");
     let exe = std::env::current_exe().and_then(std::fs::File::open).map_err(|e| format!("larp.exe cannot be read: {e}"))?;
     build.update_reader(exe).map_err(|e| format!("larp.exe cannot be read: {e}"))?;
-    build.update(&crate::shader_replace::identity());
+    build.update(&crate::shader_replace::whole_identity());
     let card = super::super::blobs::entries_dir()
         .and_then(|dir| dir.file_name())
         .map_or_else(|| "none".to_owned(), |name| name.to_string_lossy().into_owned());
@@ -256,9 +256,9 @@ pub fn translations_kept() -> u64 {
 fn one(container: &[u8], quad: bool) -> Translation {
     std::panic::catch_unwind(AssertUnwindSafe(|| {
         let made = if quad {
-            crate::shader_cache::host_shader_quad_masked(container)
+            crate::shader_cache::host_shader_quad_masked(container, None)
         } else {
-            crate::shader_cache::host_shader(container)
+            crate::shader_cache::host_shader(container, None)
         };
         match made {
             Ok(_) => Translation::Ready,
