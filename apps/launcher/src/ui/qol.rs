@@ -25,6 +25,8 @@ pub struct Qol {
     pub quit_anyway: bool,
     /// The last Graphics change, to undo while its note shows (`undo`).
     pub undo: Option<super::undo::Last>,
+    /// The window's title as last set.
+    pub title: String,
 }
 
 use eframe::egui::{self, vec2};
@@ -119,6 +121,14 @@ impl App {
         // The game's lines wake the window only while it is in front.
         let focused = ctx.input(|i| i.focused);
         self.game.set_watching(in_front(minimized, focused));
+        // The window's title: the page, or that the game runs.
+        let page = super::PAGES.iter().find(|p| p.0 == self.page).map_or("", |p| p.2);
+        let phase = self.game.phase();
+        let title = window_title(page, &phase, self.run_kind == super::RunKind::Safe);
+        if title != self.qol.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.qol.title = title;
+        }
         // Glass's accent, as picked (read by its widgets as they paint).
         glass::tokens::set_accent(self.settings.prefs.accent_index());
         glass::tokens::set_compact(self.settings.prefs.compact);
@@ -196,6 +206,20 @@ impl App {
     }
 }
 
+/// The window's title (the taskbar's and Alt+Tab's): the page, or that
+/// the game starts or runs.
+pub fn window_title(page: &str, phase: &crate::run::Phase, safe: bool) -> String {
+    use crate::run::Phase;
+    let what = match phase {
+        Phase::Preparing => "Starting the game",
+        Phase::Running { .. } if safe => "Playing in safe mode",
+        Phase::Running { .. } => "Playing",
+        _ if page.is_empty() => return "ViceLarp".to_owned(),
+        _ => page,
+    };
+    format!("{what} - ViceLarp")
+}
+
 /// Whether the window is in front to be looked at: not minimized, and
 /// focused (behind the game while it runs, it is not).
 pub fn in_front(minimized: bool, focused: bool) -> bool {
@@ -244,6 +268,21 @@ pub fn screen_points(r: [f32; 4], zoom: f32) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_title_names_the_page_or_the_game_running() {
+        use crate::run::Phase;
+        assert_eq!(window_title("Graphics", &Phase::Idle, false), "Graphics - ViceLarp");
+        let running = Phase::Running { pid: 1, since: std::time::Instant::now() };
+        assert_eq!(window_title("Graphics", &running, false), "Playing - ViceLarp");
+        assert_eq!(window_title("Play", &running, true), "Playing in safe mode - ViceLarp");
+        assert_eq!(window_title("Play", &Phase::Preparing, false), "Starting the game - ViceLarp");
+        assert_eq!(window_title("", &Phase::Idle, false), "ViceLarp");
+        // Every title still holds the name the window is found by.
+        for (_, _, name, _) in super::super::PAGES {
+            assert!(window_title(name, &Phase::Idle, false).contains("ViceLarp"));
+        }
+    }
 
     #[test]
     fn while_the_game_runs_the_launcher_ticks_only_in_front() {
