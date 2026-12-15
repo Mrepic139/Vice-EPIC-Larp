@@ -6,6 +6,7 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, Sense, Ui, UiBuilder, pos2, vec2};
 
 use super::super::theme::mono;
+use super::super::modwatch::Act;
 use super::super::{App, Page, anim, pages, pick_folder, short_console, short_controls, widgets as classic};
 use super::tokens::*;
 use super::widgets::{self as glass, Status};
@@ -195,7 +196,13 @@ impl App {
             None => Folder::None,
         };
         let rows = ready_rows(folder, self.paths.larp_exe.is_file(), summary.as_ref());
-        let status = worst(&rows);
+        // Autopilot for mods: a mod that came on before a crash or a slower
+        // run, last in the list (`ui/modwatch.rs`).
+        let mods_row = self.modwatch_row();
+        let mut status = worst(&rows);
+        if mods_row.as_ref().is_some_and(|m| m.wants_look) && status == Status::Ready {
+            status = Status::NeedsCheck;
+        }
         let sweeping = self.detect_busy() && !self.game_ok();
         let scanned = self.detect_scanned();
 
@@ -242,7 +249,8 @@ impl App {
             (Icon::Spark, "Upscaler", upscaler, Page::Graphics),
             (Icon::Bolt, "Frame gen", frame_gen, Page::Graphics),
         ];
-        let ready_list = |ui: &mut Ui, fix: &mut Option<Fix>| {
+        let mut mods_act = None;
+        let ready_list = |ui: &mut Ui, fix: &mut Option<Fix>, mods_act: &mut Option<Act>| {
             glass::section_head(ui, "Ready", "What a start needs, checked before you play", |_| {});
             glass::group(ui, |ui| {
                 for (i, r) in rows.iter().enumerate() {
@@ -276,6 +284,19 @@ impl App {
                         jump_to(ui.ctx(), to);
                     }
                 }
+                if let Some(m) = &mods_row {
+                    glass::icon_divider(ui);
+                    let look = if m.wants_look { Status::NeedsCheck } else { Status::Ready };
+                    let response = glass::icon_row(ui, ("ready", rows.len()), Icon::Spark, look.colour(), "Mods", &m.detail, true, |ui| {
+                        if glass::button(ui, None, &m.button, false, true, false, 0.0).clicked() {
+                            *mods_act = Some(m.act);
+                        }
+                    });
+                    let response = if m.more.is_empty() { response } else { response.on_hover_text(m.more.as_str()) };
+                    if response.clicked() && mods_act.is_none() {
+                        *mods_act = Some(Act::Show);
+                    }
+                }
             });
         };
         let setup_list = |ui: &mut Ui, go: &mut Option<Page>| {
@@ -300,7 +321,7 @@ impl App {
                     ui.spacing_mut().item_spacing.x = GRID_GUTTER;
                     ui.allocate_ui_with_layout(vec2(col, 0.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(col);
-                        ready_list(ui, &mut fix);
+                        ready_list(ui, &mut fix, &mut mods_act);
                     });
                     ui.allocate_ui_with_layout(vec2(col, 0.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(col);
@@ -308,7 +329,7 @@ impl App {
                     });
                 });
             } else {
-                ready_list(ui, &mut fix);
+                ready_list(ui, &mut fix, &mut mods_act);
                 ui.add_space(glass::SECTION_GAP);
                 setup_list(ui, &mut go);
             }
@@ -316,6 +337,9 @@ impl App {
         ui.add_space(glass::SECTION_GAP);
         if let Some(f) = fix {
             self.apply_fix(&ctx, f);
+        }
+        if let Some(act) = mods_act {
+            self.modwatch_act(&ctx, act);
         }
         if let Some(page) = go {
             self.go(page, &ctx);

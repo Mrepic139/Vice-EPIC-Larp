@@ -310,6 +310,9 @@ impl App {
             self.refresh_mods();
         }
         self.library_head(ui);
+        // Autopilot for mods (Glass): a mod that came on before a crash or
+        // a slower run, with its Turn off and Undo.
+        self.modwatch_card(ui);
         self.shelf(ui, &mut todo);
         self.library_list(ui, &mut todo);
         if let Some(d) = todo {

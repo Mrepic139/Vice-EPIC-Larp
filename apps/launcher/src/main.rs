@@ -31,6 +31,7 @@ mod modlib;
 mod modman;
 mod modqueue;
 mod modwarn;
+mod modwatch;
 mod gpu;
 mod guide;
 mod live;
