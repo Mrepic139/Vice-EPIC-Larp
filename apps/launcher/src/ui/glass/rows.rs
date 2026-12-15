@@ -41,22 +41,24 @@ pub fn inset(ctx: &egui::Context) -> f32 {
 
 // ------------------------------------------------------------ the icons ---
 
-/// The icon an option row leads with, by its title (the rows are written
-/// as before; this finds theirs), and its tint: Signal for what keeps
-/// things safe, Tide for the rest. A title not known here gets the
-/// sliders.
 /// A title that is a mod's file name (`Kerosene.asi`, `Trainer.dll`).
 fn is_mod_file(title: &str) -> bool {
     let t = title.to_ascii_lowercase();
     (t.ends_with(".asi") || t.ends_with(".dll")) && !t.contains(' ')
 }
 
+/// The icon an option row leads with, by its title (the rows are written
+/// as before; this finds theirs), and its tint: Signal for what keeps
+/// things safe, Tide for the rest. A title not known here gets the
+/// sliders.
 pub fn setting_icon(title: &str) -> (Icon, Color32) {
     let icon = match title {
         "Window" | "Resolution" | "HDR10" | "No tearing" | "Console profile" | "Render size" | "Look" => Icon::Display,
         "Performance profile" | "Frame-rate cap" | "Hold my frame rate" | "Even frame pacing" | "AMD frame pacing"
         | "Power plan" | "Game Mode" => Icon::Gauge,
-        "Upscaler" | "FSR version" | "Mod Menu (GG Engine)" | "Welcome at start" | "Reduce motion" => Icon::Spark,
+        "Upscaler" | "FSR version" | "Mod Menu (GG Engine)" | "Welcome at start" | "Reduce motion" | "Kerosene"
+        | "GG Extras" => Icon::Spark,
+        "Installed mods" => Icon::Folder,
         "Frame generation" | "Frame generator" | "FSR frame generation version" | "Frame generation on async compute"
         | "Potato mode" => Icon::Bolt,
         "Shader cache" | "Shader compile threads" | "NVIDIA shader heap" | "Prepare automatically before Play"
@@ -517,6 +519,7 @@ mod tests {
         assert_eq!(setting_icon("Repair install"), (Icon::Shield, SIGNAL));
         assert_eq!(setting_icon("On GitHub"), (Icon::Globe, TIDE));
         assert_eq!(setting_icon("Kerosene.asi").0, Icon::Spark);
+        assert_eq!(setting_icon("Installed mods").0, Icon::Folder);
         assert_eq!(setting_icon("Trainer.DLL").0, Icon::Spark);
         // Anything not known still gets one.
         assert_eq!(setting_icon("Something new"), (Icon::Tools, TIDE));

@@ -13,6 +13,9 @@
 - Mods, Your mods (Glass): each installed mod is a row like the rest of
   Glass, its switch at the right, and says whether it loads with the
   game and from which folder (or that it is off and kept as .off).
+- Mods, Your mods (Glass): Kerosene, GG Extras and Installed mods are
+  rows too, each with its button at the right (Reinstall, Add GG
+  Extras, Rescan, Open folder) and one line on what is in and on.
 
 == 2026-12-15.8 | What changed since your last good run
 [New]

@@ -248,17 +248,32 @@ impl App {
         };
 
         let title = if here { "Your mods" } else { "Mods" };
+        let glass = super::glass::on();
         card_with(ui, Icon::Spark, title, browse_button, |ui| {
             self.profiles_row(ui);
             divider(ui);
-            setting(
-                ui,
-                "Mod Menu (GG Engine)",
-                "The in-game menu (F11) — and the master switch for loading mods.",
-                |ui| {
-                    toggle(ui, &mut self.settings.mod_menu);
-                },
-            );
+            let menu_words = match (glass, self.settings.mod_menu) {
+                (false, _) => "The in-game menu (F11) — and the master switch for loading mods.",
+                (true, true) => "On: F11 in game opens it. It is also the switch that loads your mods.",
+                (true, false) => "Off: a plain game. No menu, no F11, and no mod is loaded.",
+            };
+            setting(ui, "Mod Menu (GG Engine)", menu_words, |ui| {
+                toggle(ui, &mut self.settings.mod_menu);
+            });
+            if glass {
+                if self.settings.mod_menu {
+                    let tool = (tool_title.as_str(), &*tool_output, getting, tool_busy);
+                    let asked = mods_rows_glass(ui, &mods, &self.paths.root, have_extras, tool);
+                    get_kerosene = asked.get_kerosene;
+                    add_gg = asked.add_gg;
+                    open = asked.open;
+                    rescan = asked.rescan;
+                    toggle_mod = asked.toggle;
+                    let on = mods.iter().filter(|m| m.enabled).count();
+                    self.hunt_mods_row(ui, on);
+                }
+                return;
+            }
             ui.add_space(4.0);
             if !self.settings.mod_menu {
                 ui.label(
@@ -402,24 +417,7 @@ impl App {
                     .color(WEAK),
                 );
             } else {
-                let root = self.paths.root.clone();
                 for (i, m) in mods.iter().enumerate() {
-                    // Glass: each mod a row like every other, its switch at
-                    // the right and where it loads from under its name.
-                    if super::glass::on() {
-                        ui.push_id(m.display.to_ascii_lowercase(), |ui| {
-                            if i > 0 {
-                                divider(ui);
-                            }
-                            setting(ui, &m.display, &mod_row_words(m, &root), |ui| {
-                                let mut en = m.enabled;
-                                if toggle(ui, &mut en).changed() {
-                                    toggle_mod = Some((i, en));
-                                }
-                            });
-                        });
-                        continue;
-                    }
                     // Keyed by the mod, not its place: a mod added above
                     // does not hand its switch's motion to the next row.
                     ui.push_id(m.display.to_ascii_lowercase(), |ui| ui.horizontal(|ui| {
@@ -2918,6 +2916,123 @@ pub(super) fn mod_row_words(m: &modman::ModEntry, root: &std::path::Path) -> Str
     }
 }
 
+/// What the Glass rows under Your mods asked for this frame.
+#[derive(Default)]
+struct ModsAsked {
+    get_kerosene: bool,
+    add_gg: bool,
+    open: bool,
+    rescan: bool,
+    toggle: Option<(usize, bool)>,
+}
+
+/// The Kerosene row's words, by whether it is in (and on).
+pub(super) fn kerosene_words(on: Option<bool>) -> &'static str {
+    match on {
+        Some(true) => "Installed. F3 opens it in game; its keys are moved off LarpCity's F5–F11.",
+        Some(false) => "Installed, but switched off in the list below.",
+        None => "God mode, vehicle and ped spawner, 1,400+ teleports, weather, wardrobe and more. \
+                 One click installs the release LarpCity checked.",
+    }
+}
+
+/// The GG Extras row's words, by whether it is in `mods\` and whether the
+/// zip's `extras\` has it to add.
+pub(super) fn gg_extras_words(added: bool, have_extras: bool) -> &'static str {
+    match (added, have_extras) {
+        (true, _) => "Added. In Kerosene's menu: Addons > GG Extras.",
+        (false, true) => "Auto teleport to waypoint, blink, sky drop, back to where you died, last vehicle. \
+                          Needs Kerosene.",
+        (false, false) => "In the release zip's extras\\ folder: copy GG-Extras.asi into mods\\.",
+    }
+}
+
+/// The Installed mods row's words: how many are on, and the one warning.
+pub(super) fn installed_words(on: usize, total: usize) -> String {
+    if total == 0 {
+        return "None yet. Drop .dll or .asi files in the mods\\ folder, then Rescan.".to_owned();
+    }
+    format!("{on} of {total} on. Mods are native code: add only ones you trust.")
+}
+
+/// Glass: Kerosene, GG Extras, the installed count and each mod, as rows
+/// with their actions at the right (Classic draws headings and lines).
+/// `tool` is the running tool's title, its output, whether Kerosene is
+/// being fetched, and whether a tool or the game is busy.
+fn mods_rows_glass(
+    ui: &mut egui::Ui,
+    mods: &[modman::ModEntry],
+    root: &std::path::Path,
+    have_extras: bool,
+    tool: (&str, &str, bool, bool),
+) -> ModsAsked {
+    let (tool_title, tool_output, getting, busy) = tool;
+    let mut asked = ModsAsked::default();
+    let kerosene = modman::find(mods, modman::KEROSENE);
+    let gg = modman::find(mods, modman::GG_EXTRAS);
+
+    let mut words = kerosene_words(kerosene.map(|k| k.enabled)).to_owned();
+    if getting {
+        words = "Installing: downloading and checking...".to_owned();
+    } else if tool_title == "Get Kerosene"
+        && let Some(last) = tool_output.lines().rev().map(str::trim).find(|l| !l.is_empty())
+    {
+        words = format!("{words}\n{last}");
+    }
+    divider(ui);
+    setting(ui, "Kerosene", &words, |ui| {
+        let label = if kerosene.is_some() { "Reinstall" } else { "Get Kerosene" };
+        if button(ui, None, label, kerosene.is_none(), !busy)
+            .on_hover_text(format!(
+                "Kerosene {} (by ACDevkit) from its GitHub release, checked by SHA-256, into mods\\. \
+                 Only ViceHook, Kerosene and its data folder; your Kerosene settings are kept.",
+                ready::KEROSENE_VERSION
+            ))
+            .clicked()
+        {
+            asked.get_kerosene = true;
+        }
+    });
+    divider(ui);
+    setting(ui, "GG Extras", gg_extras_words(gg.is_some(), have_extras), |ui| {
+        if gg.is_none()
+            && have_extras
+            && button(ui, None, "Add GG Extras", false, !busy)
+                .on_hover_text("Copies extras\\GG-Extras.asi into mods\\")
+                .clicked()
+        {
+            asked.add_gg = true;
+        }
+    });
+    divider(ui);
+    let on = mods.iter().filter(|m| m.enabled).count();
+    setting(ui, "Installed mods", &installed_words(on, mods.len()), |ui| {
+        if button(ui, Some(Icon::Folder), "Open folder", false, true)
+            .on_hover_text("Open the mods\\ folder in Explorer")
+            .clicked()
+        {
+            asked.open = true;
+        }
+        if button(ui, None, "Rescan", false, true).clicked() {
+            asked.rescan = true;
+        }
+    });
+    for (i, m) in mods.iter().enumerate() {
+        // Keyed by the mod, not its place: a mod added above does not
+        // hand its switch's motion to the next row.
+        ui.push_id(m.display.to_ascii_lowercase(), |ui| {
+            divider(ui);
+            setting(ui, &m.display, &mod_row_words(m, root), |ui| {
+                let mut en = m.enabled;
+                if toggle(ui, &mut en).changed() {
+                    asked.toggle = Some((i, en));
+                }
+            });
+        });
+    }
+    asked
+}
+
 #[cfg(test)]
 mod tests {
     use super::{RanLine, ran_line};
@@ -2933,6 +3048,22 @@ mod tests {
         assert_eq!(super::mod_row_words(&off, root), "Off: left in bin\\mods\\ as Trainer.dll.off, not loaded");
         let outside = ModEntry { display: "x.asi".into(), path: PathBuf::from("/appdata/larp/mods/x.asi"), enabled: true };
         assert_eq!(super::mod_row_words(&outside, root), "Loads with the game, from /appdata/larp/mods");
+    }
+
+    #[test]
+    fn the_glass_mod_rows_say_what_is_in_and_what_to_do() {
+        assert!(super::kerosene_words(Some(true)).contains("F3"));
+        assert!(super::kerosene_words(Some(false)).contains("switched off"));
+        assert!(super::kerosene_words(None).contains("One click"));
+        assert!(super::gg_extras_words(true, false).starts_with("Added"));
+        assert!(super::gg_extras_words(false, true).contains("Needs Kerosene"));
+        assert!(super::gg_extras_words(false, false).contains("extras\\"));
+        assert_eq!(super::installed_words(2, 4), "2 of 4 on. Mods are native code: add only ones you trust.");
+        assert!(super::installed_words(0, 0).starts_with("None yet"));
+        // No heading-style dashes in the rows' words.
+        for w in [super::kerosene_words(Some(true)), super::gg_extras_words(true, true)] {
+            assert!(!w.contains(" — "), "{w}");
+        }
     }
 
     #[test]
