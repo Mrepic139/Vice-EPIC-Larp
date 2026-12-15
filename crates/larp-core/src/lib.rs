@@ -17,6 +17,7 @@
 //! * [`hitches`]: why a frame was long, one record a hitch (`logs\freezes.txt`).
 //! * [`png`]: a small PNG writer (screenshots, captures).
 //! * [`modqueue`]: mod changes asked for in the game, for the launcher to make.
+//! * [`upscale`]: the render size while an upscaler answers, on the title's grid.
 //! * [`wine`]: whether the process runs under Wine.
 
 pub mod bench;
@@ -41,6 +42,7 @@ pub mod runinfo;
 pub mod switch;
 pub mod textdraw;
 pub mod uifont;
+pub mod upscale;
 pub mod wine;
 
 pub use config::Config;

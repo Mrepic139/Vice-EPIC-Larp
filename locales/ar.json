@@ -531,6 +531,8 @@
         "setting.directional_screen_space_shadow_quality.label": "ظلال الشمس في فضاء الشاشة",
         "setting.directional_shadow_quality.about": "جودة ظلال الشمس.",
         "setting.directional_shadow_quality.label": "جودة ظلال الشمس",
+        "setting.draw_scale.about": "Scales object and grass detail distances together. Below 100%, small-object culling becomes more aggressive; above 100%, object and grass detail remain visible farther away. Explicit overrides for individual settings take precedence. At 100%, the title's original values are unchanged.",
+        "setting.draw_scale.label": "Draw distance scale",
         "setting.exposure.about": "إزاحة السطوع مباشرةً بوحدات EV للصورة النهائية (من -2.0 إلى +2.0 EV). تعمل فورًا دون إعادة تشغيل.",
         "setting.exposure.label": "التعريض (EV)",
         "setting.film_grain.about": "تجريبي: التشويش الذي تضعه اللعبة فوق الصورة. الإيقاف يزيله. لم يُتحقق منه داخل اللعبة بعد. لإصدار اللعبة 1.0.2.1 فقط.",

@@ -3589,7 +3589,8 @@ fn pipelines_line(s: crate::pipeline::SinceReport) -> Option<String> {
     })
 }
 
-/// The line after the frame line, indented as its continuation, while the
+/// In diagnostics builds, the line after the frame line, indented as its
+/// continuation, while the
 /// drains (`Host::mips_send`, `crate::texevents::take`, `Host::texture_drain`)
 /// did anything since the last line (`d`: [`crate::texevents::DrainStats::since`]
 /// the totals it last printed): what the submitting thread waited for ahead of
@@ -3597,6 +3598,7 @@ fn pipelines_line(s: crate::pipeline::SinceReport) -> Option<String> {
 /// in diagnostics builds (the others time nothing there), how many submissions
 /// had a drain ahead and the time those took. Nothing while the drains made
 /// nothing and none took counted time (idle menus stay quiet).
+#[cfg(feature = "diagnostics")]
 fn drain_line(d: crate::texevents::DrainStats) -> Option<String> {
     let made = d.made.saturating_add(d.made_handles);
     let timed = d.drains > 0 && d.drain_ns > 0;
@@ -11059,11 +11061,14 @@ impl Host {
         } else {
             false
         };
+        #[cfg(feature = "diagnostics")]
         if did_mips || did_events {
             crate::texevents::record_drain_submission();
         }
         texture_part(TEXTURE_DRAIN, part);
         let part = std::time::Instant::now();
+        #[cfg(not(feature = "diagnostics"))]
+        let _ = (did_mips, did_events);
         let due = crate::texevents::due();
         if !due.is_empty() {
             let began = std::time::Instant::now();
@@ -17912,6 +17917,7 @@ struct Meter {
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
     /// The drains' totals the last logged line printed from ([`drain_line`]).
+    #[cfg(feature = "diagnostics")]
     drains_at_line: crate::texevents::DrainStats,
     /// The caption the window had, once read.
     caption: Option<Vec<u16>>,
@@ -17930,6 +17936,7 @@ impl Meter {
             logged: now,
             presented: None,
             intervals: Vec::new(),
+            #[cfg(feature = "diagnostics")]
             drains_at_line: crate::texevents::drain_totals(),
             caption: None,
             plots: Plots::new(),
@@ -18316,7 +18323,9 @@ impl Meter {
             if let Some(line) = pipelines_line(crate::pipeline::since_report()) {
                 tracing::info!("{line}");
             }
+            #[cfg(feature = "diagnostics")]
             let drains = crate::texevents::drain_totals();
+            #[cfg(feature = "diagnostics")]
             if let Some(line) = drain_line(drains.since(std::mem::replace(&mut self.drains_at_line, drains))) {
                 tracing::info!("{line}");
             }
@@ -19233,6 +19242,7 @@ mod meter_tests {
     }
 
     #[test]
+    #[cfg(feature = "diagnostics")]
     fn the_drain_line_says_what_the_drains_did_and_nothing_while_idle() {
         use crate::texevents::DrainStats;
         // A diagnostics build's line: 12 drains, 45.6 ms; 2 made by the

@@ -8503,7 +8503,7 @@ fn readable(
     // A view of nothing: nothing to make readable, now or later.
     if crate::descriptor::stage::of_nothing(view) {
         #[cfg(feature = "diagnostics")]
-        drawstat::add(found, 1);
+        drawstat::add(drawstat::readable_bucket(found, true), 1);
         return Some(Steady::Any);
     }
     let mut steady = None;
@@ -8715,7 +8715,7 @@ fn readable(
         _ => {}
     }
     #[cfg(feature = "diagnostics")]
-    drawstat::add(found, 1);
+    drawstat::add(drawstat::readable_bucket(found, false), 1);
     steady
 }
 
