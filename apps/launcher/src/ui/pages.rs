@@ -205,11 +205,12 @@ impl App {
         }
     }
 
-    /// The Mods card on the Play page: the master Mod Menu switch, then a
+    /// The Mods card on the Play page (in Glass, "Your mods" on the Mods
+    /// page): the master Mod Menu switch, then a
     /// manager that lists the mods the runtime would load and turns each on or
     /// off. Mod-manager ideas adapted from VISE, Kerosene, Ignition,
     /// AmericasLauncher and VI-Launcher (see About → Credits).
-    fn mods_card(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn mods_card(&mut self, ui: &mut egui::Ui) {
         if self.settings.mod_menu && !self.mods_scanned {
             self.refresh_mods();
         }
@@ -227,7 +228,12 @@ impl App {
         // The mod library, a page of its own, by the card's name.
         let found = self.modlib.entries.len();
         let mut browse = false;
+        // On the Mods page itself (Glass) the library is the rest of it.
+        let here = self.page == super::Page::Mods;
         let browse_button = |ui: &mut egui::Ui| {
+            if here {
+                return;
+            }
             let words = if found > 0 {
                 format!("Browse {} mods  →", fmt::count(found as u64))
             } else {
@@ -241,7 +247,8 @@ impl App {
             }
         };
 
-        card_with(ui, Icon::Spark, "Mods", browse_button, |ui| {
+        let title = if here { "Your mods" } else { "Mods" };
+        card_with(ui, Icon::Spark, title, browse_button, |ui| {
             self.profiles_row(ui);
             divider(ui);
             setting(
@@ -597,7 +604,10 @@ impl App {
 
         self.ready_card(ui);
         self.prep_card(ui);
-        self.mods_card(ui);
+        // Glass has them on the Mods page, with the library.
+        if !super::glass::on() {
+            self.mods_card(ui);
+        }
         self.phone_map_card(ui);
 
         let ctx = ui.ctx().clone();

@@ -323,6 +323,11 @@ impl App {
         // Autopilot for mods (Glass): a mod that came on before a crash or
         // a slower run, with its Turn off and Undo.
         self.modwatch_card(ui);
+        // Glass: the mods on this PC, their profiles and the Mod Menu
+        // switch, above the mods to get (Classic has them on Play).
+        if super::glass::on() {
+            self.mods_card(ui);
+        }
         self.shelf(ui, &mut todo);
         self.library_list(ui, &mut todo);
         if let Some(d) = todo {
@@ -367,7 +372,11 @@ impl App {
                 if !mod_menu {
                     warn_line(
                         ui,
-                        "Mods are off: Mod Menu (GG Engine) on the Play page is the switch that loads them.",
+                        if super::glass::on() {
+                            "Mods are off: Mod Menu (GG Engine) under Your mods is the switch that loads them."
+                        } else {
+                            "Mods are off: Mod Menu (GG Engine) on the Play page is the switch that loads them."
+                        },
                     );
                     ui.add_space(8.0);
                 }

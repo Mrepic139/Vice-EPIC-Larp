@@ -973,6 +973,10 @@ impl App {
                         toggle(ui, &mut self.settings.prep_before_play);
                     },
                 );
+                // Glass parts its rows as its other lists do.
+                if super::glass::on() {
+                    widgets::divider(ui);
+                }
                 setting(
                     ui,
                     "Low priority",
@@ -981,6 +985,9 @@ impl App {
                         toggle(ui, &mut self.settings.prep_low_priority);
                     },
                 );
+                if super::glass::on() {
+                    widgets::divider(ui);
+                }
                 setting(
                     ui,
                     "Prepare after a driver update while I'm away",

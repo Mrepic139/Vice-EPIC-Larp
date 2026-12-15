@@ -333,7 +333,7 @@ impl App {
             if r.menu {
                 steps(ui, &testpc::steps(&r.key, r.chord));
             } else {
-                warn_line(ui, testpc::MENU_OFF);
+                warn_line(ui, testpc::menu_off(super::glass::on()));
             }
         });
     }
@@ -445,7 +445,7 @@ impl App {
         );
         let menu_on = self.test_menu_on();
         if !menu_on {
-            warn_line(ui, testpc::MENU_OFF);
+            warn_line(ui, testpc::menu_off(super::glass::on()));
         }
         rows::hairline(ui, rows::LEAD);
         ui.horizontal(|ui| {
@@ -489,7 +489,7 @@ impl App {
         );
         let menu_on = self.test_menu_on();
         if !menu_on {
-            warn_line(ui, testpc::MENU_OFF);
+            warn_line(ui, testpc::menu_off(super::glass::on()));
         }
         if widgets::disclosure(ui, egui::Id::unique("pc-test-how"), "How it works") {
             ui.add_space(2.0);
@@ -661,7 +661,7 @@ fn test_live(ui: &mut egui::Ui, r: &Running) -> Option<Act> {
     if r.menu {
         steps(ui, &testpc::steps(&r.key, r.chord));
     } else {
-        warn_line(ui, testpc::MENU_OFF);
+        warn_line(ui, testpc::menu_off(super::glass::on()));
     }
     ui.add_space(4.0);
     icon_line(
@@ -734,7 +734,7 @@ fn test_done(ui: &mut egui::Ui, d: &Done, logs: &std::path::Path) -> Option<Act>
                  run, where the frame time went, the settings that ran and this PC.",
             );
             if !d.menu {
-                icon_line(ui, Icon::Info, testpc::MENU_OFF, WEAK);
+                icon_line(ui, Icon::Info, testpc::menu_off(super::glass::on()), WEAK);
             }
             if let Some((avg, p99, low)) = d.run {
                 ui.add_space(4.0);

@@ -14,6 +14,12 @@ use crate::hunt::{self, Answer, AtStart, Outcome, Saved, Step};
 use crate::modman;
 use crate::run::{self, Phase};
 
+/// Where the mods' switches are, in a sentence: the Mods card on the Play
+/// page (Classic), or Your mods on the Mods page (Glass).
+fn mods_card_place() -> &'static str {
+    if super::glass::on() { "under Your mods on the Mods page" } else { "on the Mods card" }
+}
+
 /// Something that happened the player should know of, shown above the hunt.
 #[derive(Clone, Debug)]
 struct Note {
@@ -143,9 +149,9 @@ impl App {
             AtStart::Damaged { why, kept } => {
                 let body = match kept {
                     Ok(to) => format!(
-                        "They are kept as {}, and no mod was touched. What was wrong: {why}. Check your mods on the \
-                         Mods card.",
-                        to.display()
+                        "They are kept as {}, and no mod was touched. What was wrong: {why}. Check your mods {}.",
+                        to.display(),
+                        mods_card_place()
                     ),
                     Err(e) => {
                         self.hunt.blocked = Some(format!("{} could not be moved aside ({e}).", file.display()));
@@ -211,8 +217,11 @@ impl App {
             self.hunt_note(
                 NoticeTone::Warn,
                 "The mod hunt cannot start",
-                "Mods are off (the Mod Menu switch on the Mods card, or LARP_NO_MODS under Tools > Advanced), \
-                 so no mod can be the one.",
+                format!(
+                    "Mods are off (the Mod Menu switch {}, or LARP_NO_MODS under Tools > Advanced), so no mod can \
+                     be the one.",
+                    mods_card_place()
+                ),
             );
             return;
         }
@@ -251,8 +260,11 @@ impl App {
             self.hunt_note(
                 NoticeTone::Warn,
                 "The round did not start",
-                "Mods are off (the Mod Menu switch on the Mods card, or LARP_NO_MODS under Tools > Advanced), \
-                 so the round would tell nothing. Turn them on, or stop the hunt.",
+                format!(
+                    "Mods are off (the Mod Menu switch {}, or LARP_NO_MODS under Tools > Advanced), so the round \
+                     would tell nothing. Turn them on, or stop the hunt.",
+                    mods_card_place()
+                ),
             );
             return;
         }
@@ -347,7 +359,12 @@ impl App {
                 match hunt::turn_off(&self.hunt_dirs(), &name) {
                     Ok(()) => {
                         self.hunt_finish(ctx);
-                        self.toast(ctx, Icon::Check, GOOD, format!("{name} is off. The Mods card turns it back on."));
+                        let back = if super::glass::on() {
+                            format!("{name} is off. Your mods, on the Mods page, turns it back on.")
+                        } else {
+                            format!("{name} is off. The Mods card turns it back on.")
+                        };
+                        self.toast(ctx, Icon::Check, GOOD, back);
                     }
                     Err(why) => self.hunt_note(NoticeTone::Warn, &format!("{name} could not be turned off"), why),
                 }
@@ -476,9 +493,12 @@ impl App {
             } else {
                 plain(
                     ui,
-                    "Each half of your mods ran well on its own, so no single mod is to blame: the crash comes with \
-                     mods together, or not every time. Your mods are back as you had them. Turning a few off at a \
-                     time on the Mods card finds them; safe mode shows whether it crashes with none.",
+                    &format!(
+                        "Each half of your mods ran well on its own, so no single mod is to blame: the crash comes \
+                         with mods together, or not every time. Your mods are back as you had them. Turning a few \
+                         off at a time {} finds them; safe mode shows whether it crashes with none.",
+                        mods_card_place()
+                    ),
                     SOFT,
                 );
             }

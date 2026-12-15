@@ -229,6 +229,12 @@ pub fn rows() -> &'static [Row] {
     })
 }
 
+/// The page a row read from the sources is on in the look shown (`glass`):
+/// Glass draws the Play page's Mods card on the Mods page.
+pub fn row_page(page: Page, title: &str, glass: bool) -> Page {
+    if glass && page == Page::Play && title == "Mod Menu (GG Engine)" { Page::Mods } else { page }
+}
+
 pub fn page_name(page: Page) -> &'static str {
     PAGES.iter().find(|p| p.0 == page).map_or("", |p| p.2)
 }
@@ -692,6 +698,7 @@ impl App {
         match target {
             Target::Page(page) => self.go(page, ctx),
             Target::Row(page, title) => {
+                let page = row_page(page, &title, glass::on());
                 self.go(page, ctx);
                 ask_goto(ctx, &title);
             }
@@ -958,6 +965,15 @@ mod tests {
         assert!(middle > scattered, "{middle} {scattered}");
         assert_eq!(word_score("", "anything"), Some(0));
         assert!(word_score("HDR", "hdr10").is_some());
+    }
+
+    #[test]
+    fn the_mod_menu_row_goes_to_the_page_it_is_drawn_on() {
+        assert!(rows().iter().any(|r| r.page == Page::Play && r.title == "Mod Menu (GG Engine)"));
+        assert_eq!(row_page(Page::Play, "Mod Menu (GG Engine)", true), Page::Mods);
+        assert_eq!(row_page(Page::Play, "Mod Menu (GG Engine)", false), Page::Play);
+        assert_eq!(row_page(Page::Graphics, "HDR10", true), Page::Graphics);
+        assert_eq!(row_page(Page::Play, "Frame-rate cap", true), Page::Play);
     }
 
     #[test]

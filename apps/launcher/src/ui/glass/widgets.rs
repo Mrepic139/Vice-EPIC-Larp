@@ -570,7 +570,7 @@ pub fn subtitle(title: &str) -> &'static str {
         "Playing" => "The keys on foot and at the wheel",
         "Potato mode" => "Smooth over sharp for a weak PC",
         "Profile" => "One switch for a set of graphics values",
-        "Ready check" => "What a start needs, checked before you play",
+        "Ready check" => "Each check in full, with its fix when one fails",
         "Save backups" => "Copies of your saves, newest first",
         "Settings backups" => "Copies of every settings file, newest first",
         "Shaders" => "Compiled ahead so the game starts smooth",
@@ -586,6 +586,7 @@ pub fn subtitle(title: &str) -> &'static str {
         "What to try next" => "From the latest run's own figures",
         "Where frame time goes" => "The card's time by kind of work",
         "Windows check" => "Settings in Windows that cost frames",
+        "Your mods" => "The mod menu, your profiles and what loads with the game",
         "Your system" => "The card and display found",
         _ => "",
     }
@@ -1259,7 +1260,7 @@ mod tests {
 
     #[test]
     fn known_sections_have_a_one_line_subtitle() {
-        for t in ["Game folder", "This session", "Display", "Updates", "Look", "Your photos", "What each setting costs here"] {
+        for t in ["Game folder", "This session", "Display", "Updates", "Look", "Your photos", "What each setting costs here", "Your mods"] {
             let s = subtitle(t);
             assert!(!s.is_empty() && !s.contains('\n') && s.len() < 70, "{t}: {s}");
         }

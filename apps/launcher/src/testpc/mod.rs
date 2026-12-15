@@ -372,6 +372,16 @@ pub const MENU_OFF: &str = "Mod Menu (GG Engine) is off on the Play page, and GG
                             is off with it. The test still runs and its report has everything else; turn the \
                             menu on first for the benchmark.";
 
+/// [`MENU_OFF`] in Glass, where the switch is under Your mods on the Mods page.
+pub const MENU_OFF_GLASS: &str = "Mod Menu (GG Engine) is off (Mods page, Your mods), and GG Mod, where the \
+                                  benchmark is, is off with it. The test still runs and its report has everything \
+                                  else; turn the menu on first for the benchmark.";
+
+/// [`MENU_OFF`] for the look the launcher has (`glass`: Glass).
+pub fn menu_off(glass: bool) -> &'static str {
+    if glass { MENU_OFF_GLASS } else { MENU_OFF }
+}
+
 /// What the shaders were when the test's game started, in words. `ran`:
 /// the prep that ran for the test, if one did; `check`: what the check
 /// last said; `held_back`: why Play does not prepare this build and driver
@@ -572,6 +582,13 @@ mod tests {
             need,
             stamp: None,
         }
+    }
+
+    #[test]
+    fn the_menu_note_says_where_the_switch_is_in_each_look() {
+        assert_eq!(menu_off(false), MENU_OFF);
+        assert!(menu_off(false).contains("Play page"));
+        assert!(menu_off(true).contains("Mods page") && !menu_off(true).contains("Play page"));
     }
 
     #[test]

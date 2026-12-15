@@ -172,7 +172,7 @@ pub fn text(f: &Facts, private: &Private) -> String {
                 out.line(&format!("  {}", s[1]));
                 out.line(&format!("  {}", s[2]));
             } else {
-                out.note("The in-game menus were off (Mod Menu on the Play page), and the benchmark is in GG Mod.");
+                out.note("The in-game menus were off (the Mod Menu switch was off), and the benchmark is in GG Mod.");
             }
         }
     }
