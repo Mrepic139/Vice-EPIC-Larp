@@ -402,7 +402,24 @@ impl App {
                     .color(WEAK),
                 );
             } else {
+                let root = self.paths.root.clone();
                 for (i, m) in mods.iter().enumerate() {
+                    // Glass: each mod a row like every other, its switch at
+                    // the right and where it loads from under its name.
+                    if super::glass::on() {
+                        ui.push_id(m.display.to_ascii_lowercase(), |ui| {
+                            if i > 0 {
+                                divider(ui);
+                            }
+                            setting(ui, &m.display, &mod_row_words(m, &root), |ui| {
+                                let mut en = m.enabled;
+                                if toggle(ui, &mut en).changed() {
+                                    toggle_mod = Some((i, en));
+                                }
+                            });
+                        });
+                        continue;
+                    }
                     // Keyed by the mod, not its place: a mod added above
                     // does not hand its switch's motion to the next row.
                     ui.push_id(m.display.to_ascii_lowercase(), |ui| ui.horizontal(|ui| {
@@ -2890,6 +2907,19 @@ mod tests {
     use super::{RanLine, ran_line};
 
     #[test]
+    fn a_mod_row_says_whether_it_loads_and_from_where() {
+        use crate::modman::ModEntry;
+        use std::path::{Path, PathBuf};
+        let root = Path::new("/larp");
+        let on = ModEntry { display: "Kerosene.asi".into(), path: PathBuf::from("/larp/mods/Kerosene.asi"), enabled: true };
+        assert_eq!(super::mod_row_words(&on, root), "Loads with the game, from mods\\");
+        let off = ModEntry { display: "Trainer.dll".into(), path: PathBuf::from("/larp/bin/mods/Trainer.dll.off"), enabled: false };
+        assert_eq!(super::mod_row_words(&off, root), "Off: left in bin\\mods\\ as Trainer.dll.off, not loaded");
+        let outside = ModEntry { display: "x.asi".into(), path: PathBuf::from("/appdata/larp/mods/x.asi"), enabled: true };
+        assert_eq!(super::mod_row_words(&outside, root), "Loads with the game, from /appdata/larp/mods");
+    }
+
+    #[test]
     fn the_last_run_line_says_what_the_version_means_on_this_card() {
         let ok = |s: &str| Some(RanLine::Ok(s.to_owned()));
         assert_eq!(
@@ -2915,5 +2945,21 @@ mod tests {
         assert!(matches!(ran_line(None, Some("RDNA 2"), "", "fsr"), Some(RanLine::Note(t)) if t.contains("INT8")));
         assert_eq!(ran_line(None, Some("RDNA 4"), "", "dlss"), None);
         assert_eq!(ran_line(None, None, "", "fsr"), None);
+    }
+}
+
+/// What a mod's row says in Glass: whether it loads with the game, and the
+/// folder it loads from (`mods\`, `bin\mods\`, or the full one outside
+/// the Larp folder).
+pub(super) fn mod_row_words(m: &modman::ModEntry, root: &std::path::Path) -> String {
+    let dir = m.path.parent().unwrap_or(root);
+    let place = match dir.strip_prefix(root) {
+        Ok(rel) if !rel.as_os_str().is_empty() => format!("{}\\", rel.display()).replace('/', "\\"),
+        _ => dir.display().to_string(),
+    };
+    if m.enabled {
+        format!("Loads with the game, from {place}")
+    } else {
+        format!("Off: left in {place} as {}, not loaded", m.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
     }
 }

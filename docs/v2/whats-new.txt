@@ -8,6 +8,12 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-15.9 | Your mods as rows
+[Better]
+- Mods, Your mods (Glass): each installed mod is a row like the rest of
+  Glass, its switch at the right, and says whether it loads with the
+  game and from which folder (or that it is off and kept as .off).
+
 == 2026-12-15.8 | What changed since your last good run
 [New]
 - Tools, Settings backups: under "Your last good run", what is not as
