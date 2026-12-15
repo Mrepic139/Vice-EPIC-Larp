@@ -1,11 +1,13 @@
 //! The welcome as the window opens: what it says, and when each part of it
-//! moves. The mark draws itself (the ring closes, the sun rises behind the
-//! skyline, the grid runs out, the V's two arms are drawn), the name sets in
-//! letter by letter, then "Welcome back" and a few lines of what the
-//! launcher knows, and all of it resolves into the window: the mark travels
-//! to its place in the bar at the top. Plain functions here; the window's
-//! side is `ui::welcome`. Nothing is said that the launcher does not know:
-//! a line without its fact is left out.
+//! moves. In about a second and a half the mark draws itself (the ring
+//! closes, the sun rises behind the skyline, the grid runs out, the V's two
+//! arms are drawn), the name slides out from behind it, then "Welcome" (a
+//! first start) or "Welcome back" with one thing the launcher knows, and all
+//! of it lifts away as the mark travels to its place in the bar at the top
+//! and the Play page settles in. Plain functions here; the window's side is
+//! `ui::welcome`. Nothing is said that the launcher does not know: a fact it
+//! does not have is not said, and the longer list ([`lines`]) is kept for
+//! the name's tooltip.
 
 use crate::fmt;
 use crate::motion;
@@ -194,28 +196,67 @@ pub fn lines(f: &Facts) -> Vec<Line> {
     out
 }
 
+// ------------------------------------------------------------- greeting ---
+
+/// What the welcome says: its title, and under it one thing the launcher
+/// knows (none when it knows nothing worth saying).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Greeting {
+    pub title: &'static str,
+    pub line: Option<String>,
+}
+
+const DAY: u64 = 86_400;
+
+/// The one fact for a "Welcome back", most telling first: a new build, a
+/// new graphics driver, a break of a day or more, the last run's average,
+/// when it was last played. A first start just says "Welcome".
+pub fn greeting(f: &Facts) -> Greeting {
+    let title = title(f);
+    if f.first_start {
+        return Greeting { title, line: None };
+    }
+    let (driver, build) = new_since(&f.seen, f.driver, f.build.as_deref());
+    let played = (f.last_played > 0 && f.last_played <= f.now).then(|| f.now - f.last_played);
+    let average = f
+        .last_run
+        .map(|(average, _)| average)
+        .filter(|a| a.is_finite() && *a > 0.0);
+    let line = if build {
+        Some("A new build is installed".to_owned())
+    } else if driver {
+        Some("A new graphics driver is installed".to_owned())
+    } else if let Some(away) = played.filter(|s| *s >= DAY) {
+        Some(format!("Last played {}", fmt::ago(f.now - away, f.now)))
+    } else if let Some(a) = average {
+        Some(format!("Your last run averaged {a:.1} fps"))
+    } else {
+        played.map(|_| format!("Last played {}", fmt::ago(f.last_played, f.now)))
+    };
+    Greeting { title, line }
+}
+
 // ------------------------------------------------------------- timeline ---
 
 /// How much bigger than in the bar the mark and the name are while the
 /// welcome shows.
-pub const SCALE: f32 = 4.0;
-/// The letters of the name.
-pub const LETTERS: usize = 8;
+pub const SCALE: f32 = 3.2;
 
-/// When the name's first letter sets in, and how long after one the next.
-const LETTER_AT: f32 = 0.50;
-const LETTER_GAP: f32 = 0.045;
-/// When the title comes, the first line, and how long after one the next.
-const TITLE_AT: f32 = 0.62;
-const LINE_AT: f32 = 0.74;
-const LINE_GAP: f32 = 0.06;
-/// How long everything stands once the last line is in.
-const HOLD: f32 = 0.28;
-/// The mark's travel to the bar.
-const TRAVEL: f32 = 0.44;
-/// With motion reduced: how long the still stands, and its fade.
-const STILL: f32 = 1.3;
-const STILL_FADE: f32 = 0.22;
+/// The name's slide out from behind the mark.
+const NAME_AT: f32 = 0.30;
+const NAME_SECS: f32 = 0.38;
+/// The hairline, the title and the line under it.
+const RULE_AT: f32 = 0.46;
+const TITLE_AT: f32 = 0.54;
+const LINE_AT: f32 = 0.64;
+/// How long the title and its line take to arrive (scale and fade, on the
+/// spring).
+const ARRIVE: f32 = 0.34;
+/// When everything starts to lift away, and how long that takes.
+const RESOLVE_AT: f32 = 1.16;
+const LIFT: f32 = 0.42;
+/// With motion reduced: how long the still stands (it then goes at once).
+const STILL: f32 = 1.2;
 /// A click or a key: everything fades in this.
 pub const SKIP_FADE: f32 = 0.12;
 
@@ -224,11 +265,10 @@ fn span(t: f32, from: f32, to: f32, ease: fn(f32) -> f32) -> f32 {
     ease(motion::progress(t - from, to - from))
 }
 
-/// The welcome's clock: how many lines it shows, and whether motion is
-/// reduced (then it is a still that fades).
+/// The welcome's clock: whether motion is reduced (then it is a still that
+/// goes at once).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timeline {
-    pub lines: usize,
     pub reduced: bool,
 }
 
@@ -245,12 +285,17 @@ pub struct Frame {
     pub palms: f32,
     pub white: f32,
     pub neon: f32,
-    /// The title, and the hairline under it.
-    pub title: f32,
+    /// The name, out from behind the mark.
+    pub name: f32,
+    /// The hairline, the title, and the line under it.
     pub rule: f32,
+    pub title: f32,
+    pub line: f32,
+    /// The words on their way up and out: 0 in place, 1 gone.
+    pub lift: f32,
     /// The mark and the name on their way to the bar: 0 big, 1 in place.
     pub travel: f32,
-    /// How solid the page behind is covered, the lines are, and the big
+    /// How solid the page behind is covered, the words are, and the big
     /// mark and name are.
     pub veil: f32,
     pub text: f32,
@@ -258,45 +303,21 @@ pub struct Frame {
 }
 
 impl Timeline {
-    /// When the last line is in place.
-    fn settled(&self) -> f32 {
-        let last = self.lines.saturating_sub(1) as f32;
-        (LINE_AT + last * LINE_GAP + motion::MOVE).max(LETTER_AT + (LETTERS - 1) as f32 * LETTER_GAP + motion::MOVE)
-    }
-
     /// When the mark starts for the bar and the page starts to come in.
     pub fn resolve_at(&self) -> f32 {
-        if self.reduced { STILL } else { self.settled() + HOLD }
+        if self.reduced { STILL } else { RESOLVE_AT }
     }
 
     /// When it is over: nothing is drawn from here on.
     pub fn total(&self) -> f32 {
-        self.resolve_at() + if self.reduced { STILL_FADE } else { TRAVEL }
-    }
-
-    /// How far the name's `i`th letter has set in at `t`.
-    pub fn letter(&self, t: f32, i: usize) -> f32 {
-        if self.reduced {
-            return 1.0;
-        }
-        let at = LETTER_AT + i.min(LETTERS) as f32 * LETTER_GAP;
-        span(t, at, at + motion::MOVE, motion::ease_out)
-    }
-
-    /// How far the `i`th line has come in at `t`.
-    pub fn line(&self, t: f32, i: usize) -> f32 {
-        if self.reduced {
-            return 1.0;
-        }
-        let at = LINE_AT + i as f32 * LINE_GAP;
-        span(t, at, at + motion::MOVE, motion::ease_out)
+        self.resolve_at() + if self.reduced { 0.0 } else { LIFT }
     }
 
     pub fn at(&self, t: f32) -> Frame {
         let resolve = self.resolve_at();
         if self.reduced {
-            // A still, then a plain fade: nothing travels.
-            let fade = 1.0 - motion::progress(t - resolve, STILL_FADE);
+            // A still, then gone: nothing moves or fades.
+            let on = if t < resolve { 1.0 } else { 0.0 };
             return Frame {
                 tile: 1.0,
                 ring: 1.0,
@@ -306,31 +327,37 @@ impl Timeline {
                 palms: 1.0,
                 white: 1.0,
                 neon: 1.0,
-                title: 1.0,
+                name: 1.0,
                 rule: 1.0,
+                title: 1.0,
+                line: 1.0,
+                lift: 0.0,
                 travel: 0.0,
-                veil: fade,
-                text: fade,
-                lockup: fade,
+                veil: on,
+                text: on,
+                lockup: on,
             };
         }
-        let leaving = motion::progress(t - resolve, TRAVEL);
+        let leaving = motion::progress(t - resolve, LIFT);
         Frame {
-            tile: span(t, 0.0, 0.18, motion::ease_out),
-            ring: span(t, 0.0, 0.55, motion::ease_in_out),
-            sun: span(t, 0.12, 0.72, motion::ease_out),
-            skyline: span(t, 0.26, 0.72, motion::ease_out),
-            grid: span(t, 0.34, 0.84, motion::ease_out),
-            palms: span(t, 0.56, 0.90, motion::ease_out),
-            white: span(t, 0.28, 0.62, motion::ease_in_out),
-            neon: span(t, 0.56, 0.90, motion::ease_in_out),
-            title: span(t, TITLE_AT, TITLE_AT + motion::MOVE, motion::ease_out),
-            rule: span(t, TITLE_AT + 0.06, TITLE_AT + 0.06 + motion::SLOW, motion::ease_out),
+            tile: span(t, 0.0, 0.30, motion::spring),
+            ring: span(t, 0.0, 0.46, motion::ease_in_out),
+            sun: span(t, 0.08, 0.50, motion::ease_out),
+            skyline: span(t, 0.16, 0.52, motion::ease_out),
+            grid: span(t, 0.22, 0.60, motion::ease_out),
+            palms: span(t, 0.34, 0.62, motion::ease_out),
+            white: span(t, 0.16, 0.44, motion::ease_in_out),
+            neon: span(t, 0.34, 0.62, motion::ease_in_out),
+            name: span(t, NAME_AT, NAME_AT + NAME_SECS, motion::spring),
+            rule: span(t, RULE_AT, RULE_AT + motion::SLOW, motion::ease_out),
+            title: span(t, TITLE_AT, TITLE_AT + ARRIVE, motion::spring),
+            line: span(t, LINE_AT, LINE_AT + ARRIVE, motion::spring),
+            lift: motion::ease_in(motion::progress(t - resolve, LIFT * 0.55)),
             travel: motion::ease_in_out(leaving),
-            // The page shows through from the travel's first third on.
-            veil: 1.0 - span(t, resolve + TRAVEL * 0.15, resolve + TRAVEL * 0.85, motion::ease_in_out),
-            // The lines leave first.
-            text: 1.0 - span(t, resolve, resolve + TRAVEL * 0.45, motion::ease_out),
+            // The page shows through from early in the travel.
+            veil: 1.0 - span(t, resolve + LIFT * 0.2, resolve + LIFT * 0.95, motion::ease_in_out),
+            // The words leave first.
+            text: 1.0 - span(t, resolve, resolve + LIFT * 0.5, motion::ease_out),
             lockup: 1.0,
         }
     }
@@ -476,36 +503,76 @@ mod tests {
     }
 
     #[test]
-    fn the_welcome_is_short_and_everything_is_in_place_before_it_resolves() {
-        for lines in 0..=7 {
-            let tl = Timeline { lines, reduced: false };
-            let total = tl.total();
-            assert!((1.4..=2.1).contains(&total), "{lines} lines: {total}");
-            let f = tl.at(tl.resolve_at());
-            for part in [f.tile, f.ring, f.sun, f.skyline, f.grid, f.palms, f.white, f.neon, f.title, f.rule] {
-                assert_eq!(part, 1.0, "{lines}: {f:?}");
-            }
-            assert_eq!((f.travel, f.veil, f.text, f.lockup), (0.0, 1.0, 1.0, 1.0));
-            for i in 0..LETTERS {
-                assert_eq!(tl.letter(tl.resolve_at(), i), 1.0);
-            }
-            for i in 0..lines {
-                assert_eq!(tl.line(tl.resolve_at(), i), 1.0);
-            }
-            // At the end the mark is in the bar and nothing covers the page.
-            let end = tl.at(total);
-            assert_eq!((end.travel, end.veil, end.text), (1.0, 0.0, 0.0));
+    fn welcome_back_says_one_real_thing_most_telling_first() {
+        let f = back();
+        // Played two hours ago: the last run's average.
+        assert_eq!(
+            greeting(&f),
+            Greeting { title: "Welcome back", line: Some("Your last run averaged 104.2 fps".into()) }
+        );
+        // Away three days: that.
+        let away = Facts { last_played: f.now - 3 * DAY - 50, ..back() };
+        assert_eq!(greeting(&away).line.as_deref(), Some("Last played 3 days ago"));
+        let yesterday = Facts { last_played: f.now - DAY - 50, ..back() };
+        assert_eq!(greeting(&yesterday).line.as_deref(), Some("Last played yesterday"));
+        // A new build beats everything; a new driver comes next.
+        let build = Facts { seen: seen(Some(0x0020_0000_5209_232d), Some("old")), ..away.clone() };
+        assert_eq!(greeting(&build).line.as_deref(), Some("A new build is installed"));
+        let driver = Facts { seen: seen(Some(1), Some("abc123")), ..away };
+        assert_eq!(greeting(&driver).line.as_deref(), Some("A new graphics driver is installed"));
+        // No run kept: when it was played instead.
+        let no_run = Facts { last_run: None, ..back() };
+        assert_eq!(greeting(&no_run).line.as_deref(), Some("Last played 2 h ago"));
+    }
+
+    #[test]
+    fn a_greeting_never_makes_a_fact_up() {
+        // Nothing known: just the title.
+        let bare = Facts { last_played: 0, last_run: None, seen: String::new(), ..back() };
+        assert_eq!(greeting(&bare), Greeting { title: "Welcome back", line: None });
+        // A run that is not a number, or none, is not said.
+        for run in [Some((f64::NAN, 1.0)), Some((0.0, 0.0)), Some((f64::INFINITY, 1.0)), None] {
+            let f = Facts { last_played: 0, last_run: run, ..back() };
+            assert_eq!(greeting(&f).line, None, "{run:?}");
         }
+        // A clock that went back (played "in the future") is not a break.
+        let skew = Facts { last_played: back().now + 500, last_run: None, ..back() };
+        assert_eq!(greeting(&skew).line, None);
+        // What the last start saw is not known yet: no "new" claim.
+        let unknown = Facts { seen: String::new(), last_run: None, last_played: 0, ..back() };
+        assert_eq!(greeting(&unknown).line, None);
+    }
+
+    #[test]
+    fn a_first_start_just_says_welcome() {
+        let f = Facts { first_start: true, seen: seen(Some(1), Some("old")), ..back() };
+        assert_eq!(greeting(&f), Greeting { title: "Welcome", line: None });
+    }
+
+    #[test]
+    fn the_welcome_is_short_and_everything_is_in_place_before_it_lifts() {
+        let tl = Timeline { reduced: false };
+        let total = tl.total();
+        assert!((1.2..=1.8).contains(&total), "{total}");
+        let f = tl.at(tl.resolve_at());
+        for part in [f.tile, f.ring, f.sun, f.skyline, f.grid, f.palms, f.white, f.neon, f.name, f.rule, f.title, f.line] {
+            assert_eq!(part, 1.0, "{f:?}");
+        }
+        assert_eq!((f.travel, f.lift, f.veil, f.text, f.lockup), (0.0, 0.0, 1.0, 1.0, 1.0));
+        // The mark is whole well before the words come.
+        let mark = tl.at(0.62);
+        assert_eq!((mark.ring, mark.white, mark.neon), (1.0, 1.0, 1.0));
+        // At the end the mark is in the bar and nothing covers the page.
+        let end = tl.at(total);
+        assert_eq!((end.travel, end.veil, end.text, end.lift), (1.0, 0.0, 0.0, 1.0));
     }
 
     #[test]
     fn each_part_starts_from_nothing_and_never_goes_back() {
-        let tl = Timeline { lines: 6, reduced: false };
+        let tl = Timeline { reduced: false };
         let first = tl.at(0.0);
-        assert_eq!((first.tile, first.ring, first.sun, first.white, first.neon), (0.0, 0.0, 0.0, 0.0, 0.0));
-        assert_eq!((first.veil, first.travel, first.title), (1.0, 0.0, 0.0));
-        assert_eq!(tl.letter(0.0, 0), 0.0);
-        assert_eq!(tl.line(0.0, 0), 0.0);
+        assert_eq!((first.tile, first.ring, first.sun, first.white, first.neon, first.name), (0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+        assert_eq!((first.veil, first.travel, first.title, first.line), (1.0, 0.0, 0.0, 0.0));
         let mut last = first;
         let steps = 400;
         for i in 1..=steps {
@@ -519,41 +586,44 @@ mod tests {
                 (f.grid, last.grid),
                 (f.white, last.white),
                 (f.neon, last.neon),
+                (f.name, last.name),
                 (f.title, last.title),
+                (f.line, last.line),
+                (f.lift, last.lift),
                 (f.travel, last.travel),
             ] {
-                assert!(now >= before - 1e-6, "{t}: {f:?}");
+                // The spring's settle is the only give: under 1%.
+                assert!(now >= before - 0.01, "{t}: {f:?}");
             }
             assert!(f.veil <= last.veil + 1e-6 && f.text <= last.text + 1e-6, "{t}");
             last = f;
         }
-        // The white arm is drawn before the neon one, the letters and the
-        // lines one after another.
-        let mid = tl.at(0.5);
+        // The white arm is drawn before the neon one; the name comes after
+        // the mark has started, the title before its line.
+        let mid = tl.at(0.3);
         assert!(mid.white > mid.neon);
-        assert!(tl.letter(0.6, 0) > tl.letter(0.6, 3));
-        assert!(tl.line(0.85, 0) > tl.line(0.85, 2));
-        // The lines are gone before the page is uncovered.
-        let leaving = tl.at(tl.resolve_at() + TRAVEL * 0.5);
+        assert_eq!(tl.at(0.25).name, 0.0);
+        assert!(tl.at(0.7).title > tl.at(0.7).line);
+        // The words are gone before the page is uncovered.
+        let leaving = tl.at(tl.resolve_at() + LIFT * 0.5);
         assert_eq!(leaving.text, 0.0);
         assert!(leaving.veil > 0.0);
     }
 
     #[test]
-    fn with_motion_reduced_it_is_a_still_that_fades() {
-        let tl = Timeline { lines: 6, reduced: true };
+    fn with_motion_reduced_it_is_a_still_that_goes_at_once() {
+        let tl = Timeline { reduced: true };
         let first = tl.at(0.0);
-        assert_eq!((first.ring, first.white, first.neon, first.title), (1.0, 1.0, 1.0, 1.0));
+        assert_eq!((first.ring, first.white, first.neon, first.title, first.line, first.name), (1.0, 1.0, 1.0, 1.0, 1.0, 1.0));
         assert_eq!((first.travel, first.veil, first.lockup), (0.0, 1.0, 1.0));
-        assert_eq!(tl.letter(0.0, 7), 1.0);
-        assert_eq!(tl.line(0.0, 5), 1.0);
-        // Nothing travels, at any time.
+        // Nothing moves or fades, at any time: on, then off.
         for i in 0..=50 {
-            let f = tl.at(tl.total() * i as f32 / 50.0);
-            assert_eq!(f.travel, 0.0);
+            let f = tl.at(tl.total() * 1.1 * i as f32 / 50.0);
+            assert_eq!((f.travel, f.lift), (0.0, 0.0));
+            assert!(f.veil == 0.0 || f.veil == 1.0, "{f:?}");
             assert_eq!(f.veil, f.lockup);
         }
         assert_eq!(tl.at(tl.total()).veil, 0.0);
-        assert!(tl.total() <= 2.0);
+        assert!(tl.total() <= 1.8);
     }
 }

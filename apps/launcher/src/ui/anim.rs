@@ -97,11 +97,33 @@ pub fn page_slide(ctx: &Context) -> f32 {
     if s.travel == 0.0 || s.reduced {
         return 0.0;
     }
-    let t = motion::ease_out_expo(motion::progress(page_age(ctx), motion::SLOW));
+    s.travel * motion::SLIDE * (1.0 - page_turn(ctx))
+}
+
+/// How solid the page on show is while it slides in from a tab (it fades in
+/// as it travels); 1 for the first page, whose rows come in one by one.
+pub fn page_fade(ctx: &Context) -> f32 {
+    let s = state(ctx);
+    if s.travel == 0.0 || s.reduced {
+        return 1.0;
+    }
+    page_turn(ctx)
+}
+
+/// How far a page picked from the tabs has come in: 0 to 1 over
+/// `motion::PAGE`, on the spring. Keeps the window drawing until it is in.
+fn page_turn(ctx: &Context) -> f32 {
+    // The preview's page turn stood still at a time, for pictures
+    // (`LARPCITY_PREVIEW_TURN`, in milliseconds).
+    #[cfg(feature = "preview")]
+    if let Some(ms) = std::env::var("LARPCITY_PREVIEW_TURN").ok().and_then(|v| v.parse::<f32>().ok()) {
+        return motion::spring(motion::progress(ms / 1000.0, motion::PAGE));
+    }
+    let t = motion::progress(page_age(ctx), motion::PAGE);
     if t < 1.0 {
         ctx.request_repaint();
     }
-    s.travel * motion::SLIDE * (1.0 - t)
+    motion::spring(t)
 }
 
 /// Seconds since the page on show opened.
@@ -116,6 +138,11 @@ pub fn enter(ctx: &Context) -> f32 {
     let index = s.next;
     s.next += 1;
     put(ctx, s);
+    // A page picked from the tabs comes in as one (`page_fade`): its rows
+    // do not also arrive one by one.
+    if s.travel != 0.0 {
+        return 1.0;
+    }
     let t = motion::entrance((now(ctx) - s.page_since) as f32, index, s.reduced);
     if t < 1.0 {
         ctx.request_repaint();
@@ -135,6 +162,21 @@ pub fn sweep(ctx: &Context, delay: f32, secs: f32) -> f32 {
     } else {
         motion::ease_out(t)
     }
+}
+
+/// [`sweep`] the first time `id` is drawn this session, and whole from
+/// then on: a bar that grows in as its page first shows, not on every
+/// visit.
+pub fn sweep_once(ctx: &Context, id: Id, delay: f32, secs: f32) -> f32 {
+    let id = id.with("swept");
+    if ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+        return 1.0;
+    }
+    let t = sweep(ctx, delay, secs);
+    if t >= 1.0 {
+        ctx.data_mut(|d| d.insert_temp(id, true));
+    }
+    t
 }
 
 /// 0 to 1 toward `on` over `secs`, eased out; egui keeps the window drawing
@@ -208,42 +250,60 @@ struct Figure {
     from: String,
     since: f64,
     page: f64,
+    /// Its count from zero has been seen to the end: a later visit to its
+    /// page shows it at once.
+    counted: bool,
 }
 
-/// `target` as it should show now: counting up from nothing when its page
-/// opens, and from its old value when it changes (`motion::tween_figure`).
+/// `target` as it should show now: counting up from nothing the first time
+/// its page shows (once a session), and from its old value when it changes
+/// (`motion::tween_figure`).
 pub fn figure(ctx: &Context, id: Id, target: &str) -> String {
     let s = state(ctx);
     let now = now(ctx);
     let secs = self::secs(ctx, motion::SLOW);
     let shown = |f: &Figure| {
         let t = motion::ease_out(motion::progress((now - f.since) as f32, secs));
+        if t >= 1.0 {
+            return (f.target.clone(), t);
+        }
         (motion::tween_figure(&f.from, &f.target, t), t)
     };
     let (text, t) = ctx.data_mut(|d| {
         let f = d.get_temp_mut_or_insert_with(id, || Figure {
             target: target.to_owned(),
             from: String::new(),
-            since: now,
+            since: now.max(s.page_since),
             page: s.page_since,
+            counted: false,
         });
-        if f.page != s.page_since {
+        if f.page != s.page_since && !f.counted {
+            // Its page opened (again) before it was ever seen whole: the
+            // count starts with the page.
             *f = Figure {
                 target: target.to_owned(),
                 from: String::new(),
-                since: now.max(s.page_since),
+                since: s.page_since,
                 page: s.page_since,
+                counted: false,
             };
-        } else if f.target != target {
+        }
+        f.page = s.page_since;
+        if f.target != target {
             let (current, _) = shown(f);
             *f = Figure {
                 target: target.to_owned(),
                 from: current,
                 since: now,
                 page: s.page_since,
+                counted: f.counted,
             };
         }
-        shown(f)
+        let out = shown(f);
+        if out.1 >= 1.0 {
+            f.counted = true;
+        }
+        out
     });
     if t < 1.0 {
         ctx.request_repaint();

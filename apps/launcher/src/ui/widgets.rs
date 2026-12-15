@@ -759,13 +759,36 @@ pub fn combo(
     r
 }
 
+/// How far a row's hover wash reaches past what it holds.
+const WASH_PAD: egui::Vec2 = vec2(12.0, 6.0);
+
+/// A row of a page (`add`) that answers the pointer: a faint wash comes up
+/// behind it while the pointer is on it, quickly, and goes as quickly. One
+/// look for every row that uses it; nothing moves, so what is in the row
+/// stays where the eye left it.
+pub fn hover_row<R>(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let wash = ui.painter().add(Shape::Noop);
+    let inner = ui.scope(add);
+    let rect = inner.response.rect.expand2(WASH_PAD);
+    let over = ui.rect_contains_pointer(rect) && ui.is_enabled();
+    let t = anim::toward(ui.ctx(), ui.make_persistent_id(("row-hover", salt)), over, motion::FAST);
+    if t > 0.0 {
+        ui.painter().set(wash, Shape::rect_filled(rect, 3.0, ROW_WASH.gamma_multiply(t)));
+    }
+    inner.inner
+}
+
+/// The wash behind a row under the pointer: a step up from the page.
+const ROW_WASH: Color32 = Color32::from_rgba_premultiplied(0x17, 0x16, 0x15, 0xB0);
+
 /// A setting: its name and what it does on the left, its control on the
-/// right, centred on the text. Comes in with its page.
+/// right, centred on the text. Comes in with its page, and lifts out of it
+/// under the pointer (`hover_row`).
 pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut Ui)) {
     // Its sign for this PC, if it is an option with guidance (`guideui`).
     let guidance = super::guideui::find(ui.ctx(), title);
     let solid = guidance.as_ref().map_or(1.0, |g| super::guideui::dim(ui.ctx(), g));
-    anim::entering(ui, |ui, _| {
+    hover_row(ui, title, |ui| anim::entering(ui, |ui, _| {
         if solid < 1.0 {
             ui.multiply_opacity(solid);
         }
@@ -799,7 +822,7 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             );
             ui.with_layout(Layout::right_to_left(Align::Center), control);
         });
-    });
+    }));
     if let Some(g) = &guidance {
         super::guideui::panel(ui, g);
     }
@@ -1339,18 +1362,15 @@ pub fn scan_line(ui: &mut Ui, width: f32) -> Response {
 pub fn range_meter(ui: &mut Ui, low: f32, average: f32, cap: Option<f32>) -> Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
-    let t = anim::sweep(ui.ctx(), 0.12, motion::SLOW);
+    // Grows in from the left the first time it shows, not on every visit.
+    let t = anim::sweep_once(ui.ctx(), response.id, 0.12, motion::SLOW);
     let p = ui.painter();
     let top = rect.top() + 12.0;
     // A little past the cap (or the average, uncapped), so neither sits on
     // the edge.
     let scale = (cap.unwrap_or(0.0).max(average) * 1.06).max(1.0);
     let x = |v: f32| rect.left() + rect.width() * (v / scale).clamp(0.0, 1.0);
-    p.rect_filled(
-        Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + 1.0)),
-        0.0,
-        HAIRLINE,
-    );
+    theme::rule(p, rect.left(), rect.right(), top, t.max(0.0), HAIRLINE);
     // Steps of 30 fps (60 on a long scale), labelled.
     let step = if scale > 200.0 { 60.0 } else { 30.0 };
     let mut v = 0.0;
@@ -1581,9 +1601,10 @@ pub enum Launch {
     /// No game folder (or no larp.exe): nothing to start.
     NotReady,
     Ready,
-    /// Started, not yet running: a sweep along the button's foot.
+    /// Started, not yet running: a light sweeping across it.
     Launching,
-    /// The game is running: the button stops it.
+    /// The game is running: it says so with the time played and a quiet
+    /// beat, and under the pointer turns to Stop, which stops it.
     Running,
     /// The game closed: ready to play again.
     Stopped,
@@ -1593,8 +1614,8 @@ impl Launch {
     fn words(self) -> &'static str {
         match self {
             Self::NotReady | Self::Ready => "Play",
-            Self::Launching => "Launching",
-            Self::Running => "Stop",
+            Self::Launching => "Starting",
+            Self::Running => "Running",
             Self::Stopped => "Play again",
         }
     }
@@ -1616,10 +1637,26 @@ struct Morph {
 }
 
 /// The Play button through its states: the accent when there is a game to
-/// start, a sweep along its foot while it launches, Stop (with a red lamp)
-/// while it runs, Play again once it stopped. A new state's word slides up
-/// into place as the old one leaves.
+/// start, a light sweeping across it while it starts, Running (with the
+/// time and a lamp beating once a second, Stop under the pointer) while it
+/// runs, Play again once it stopped. A new state's word slides up into
+/// place as the old one leaves.
 pub fn launch_button(ui: &mut Ui, state: Launch) -> Response {
+    launch_button_timed(ui, state, None)
+}
+
+/// The Play button while the game runs, with how long it has run.
+pub fn running_button(ui: &mut Ui, secs: u64) -> Response {
+    launch_button_timed(ui, Launch::Running, Some(secs))
+}
+
+/// A run's time as the Running button shows it: `4:07`, `1:02:03`.
+pub fn run_clock(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, (secs / 60) % 60, secs % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+}
+
+fn launch_button_timed(ui: &mut Ui, state: Launch, elapsed: Option<u64>) -> Response {
     let sense = if state.live() {
         Sense::click()
     } else {
@@ -1676,20 +1713,36 @@ pub fn launch_button(ui: &mut Ui, state: Launch) -> Response {
         Launch::Ready | Launch::Stopped => lerp_colour(TEXT, INK, lit),
         _ => TEXT,
     };
+    // Running: the word turns to Stop under the pointer, and the lamp
+    // beats with the once-a-second redraw of the time (no frames of its own).
+    let stop = if state == Launch::Running { hover } else { 0.0 };
+    let beat = motion::beat(elapsed.unwrap_or(0), anim::reduced(&ctx) || elapsed.is_none());
     let label = |s: Launch, dy: f32, alpha: f32| {
         if alpha <= 0.0 {
             return;
         }
         let c = r.center() + vec2(0.0, dy);
         let colour = ink(s).gamma_multiply(alpha);
-        let words = paint_caps(&clip, c, Align2::CENTER_CENTER, s.words(), 16.0, colour);
         if s == Launch::Running {
-            lamp(
-                &clip,
-                pos2(words.left() - 12.0, c.y),
-                BAD.gamma_multiply(alpha),
-            );
+            let run = alpha * (1.0 - stop);
+            let words = paint_caps(&clip, c - vec2(0.0, 8.0 * stop), Align2::CENTER_CENTER, s.words(), 16.0, TEXT.gamma_multiply(run));
+            let quit = paint_caps(&clip, c + vec2(0.0, 8.0 * (1.0 - stop)), Align2::CENTER_CENTER, "Stop", 16.0, TEXT.gamma_multiply(alpha * stop));
+            let lamp_x = motion::lerp(words.left(), quit.left(), stop) - 12.0;
+            let lit = lerp_colour(GOOD.gamma_multiply(beat), BAD, stop);
+            lamp(&clip, pos2(lamp_x, c.y), lit.gamma_multiply(alpha));
+            if let Some(secs) = elapsed {
+                paint_figure(
+                    &clip,
+                    pos2(r.right() - 12.0, c.y),
+                    Align2::RIGHT_CENTER,
+                    &run_clock(secs),
+                    display(11.0),
+                    WEAK.gamma_multiply(alpha),
+                );
+            }
+            return;
         }
+        paint_caps(&clip, c, Align2::CENTER_CENTER, s.words(), 16.0, colour);
         if s.lit() {
             paint_caps(
                 &clip,
@@ -1716,6 +1769,13 @@ pub fn launch_button(ui: &mut Ui, state: Launch) -> Response {
         );
         match anim::ambient_phase(&ctx, 1.2) {
             Some(phase) => {
+                // A soft light crossing the face, and its edge along the foot.
+                let sheen = r.width() * 0.45;
+                let sx = r.left() - sheen + phase * (r.width() + sheen);
+                let half = sheen / 2.0;
+                let glow = ACCENT.gamma_multiply(0.10);
+                theme::ramp(&clip, Rect::from_min_max(pos2(sx, r.top()), pos2(sx + half, r.bottom())), Color32::TRANSPARENT, glow);
+                theme::ramp(&clip, Rect::from_min_max(pos2(sx + half, r.top()), pos2(sx + sheen, r.bottom())), glow, Color32::TRANSPARENT);
                 let w = foot.width() * 0.35;
                 let x = foot.left() - w + phase * (foot.width() + w);
                 let head = Rect::from_min_max(pos2(x, foot.top()), pos2(x + w, foot.bottom()))
@@ -1757,15 +1817,18 @@ pub fn play_button(ui: &mut Ui, grads: &Gradients, state: PlayState, animate: bo
     )
 }
 
-/// The Stop button while the game runs: the Play button in its Running
-/// state, so one turns into the other.
-pub fn stop_button(ui: &mut Ui) -> Response {
-    launch_button(ui, Launch::Running)
-}
 
 #[cfg(test)]
 mod tests {
-    use super::split_unit;
+    use super::{run_clock, split_unit};
+
+    #[test]
+    fn the_running_button_shows_the_time_short() {
+        assert_eq!(run_clock(0), "0:00");
+        assert_eq!(run_clock(247), "4:07");
+        assert_eq!(run_clock(3723), "1:02:03");
+        assert_eq!(run_clock(36_000), "10:00:00");
+    }
 
     #[test]
     fn a_unit_is_split_off_only_from_the_end() {

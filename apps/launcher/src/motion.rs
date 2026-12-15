@@ -11,6 +11,9 @@ pub const QUICK: f32 = 0.16;
 pub const MOVE: f32 = 0.26;
 /// What draws itself: gauges, bars, charts, and figures counting.
 pub const SLOW: f32 = 0.42;
+/// A page coming in from the side of the tab picked: one movement, short
+/// enough that a quick walk along the tabs never waits on it.
+pub const PAGE: f32 = 0.24;
 
 /// Between one row (or section) of a page coming in and the next.
 pub const STAGGER: f32 = 0.024;
@@ -62,6 +65,45 @@ pub fn ease_out_expo(t: f32) -> f32 {
     }
 }
 
+/// How springy [`spring`] is: a little under critical damping, so it lands
+/// with a settle too small to read as a bounce (well under 1%).
+const SPRING_DAMPING: f32 = 0.86;
+/// Its natural frequency, in radians per unit of `t`: settled by `t` = 1.
+const SPRING_RATE: f32 = 8.6;
+
+/// A spring's step, as iOS moves things in: quick off the mark, easing in
+/// with a tiny settle, exactly 1 at the end. What arrives (the welcome's
+/// parts, a toast, a page) uses it over 250 to 400 ms.
+pub fn spring(t: f32) -> f32 {
+    fn raw(t: f32) -> f32 {
+        let z = SPRING_DAMPING;
+        let w = SPRING_RATE;
+        let wd = w * (1.0 - z * z).sqrt();
+        1.0 - (-z * w * t).exp() * ((wd * t).cos() + z / (1.0 - z * z).sqrt() * (wd * t).sin())
+    }
+    let t = unit(t);
+    if t >= 1.0 {
+        return 1.0;
+    }
+    // What is left at the end is taken up along the way, so it lands on 1.
+    raw(t) + (1.0 - raw(1.0)) * t
+}
+
+/// What arrives with [`spring`] grows into place from this much of its
+/// size, as it fades in: scale and fade, never from nothing.
+pub const ARRIVE_SCALE: f32 = 0.96;
+
+/// The scale of something [`spring`]ing in, `t` (linear) of the way.
+pub fn arrive_scale(t: f32) -> f32 {
+    lerp(ARRIVE_SCALE, 1.0, spring(t))
+}
+
+/// Slow, then fast: what leaves (a toast going, the welcome lifting).
+pub fn ease_in(t: f32) -> f32 {
+    let t = unit(t);
+    t * t * t
+}
+
 /// Slow at both ends: what moves from one place to another.
 pub fn ease_in_out(t: f32) -> f32 {
     let t = unit(t);
@@ -95,6 +137,15 @@ pub fn entrance(elapsed: f32, index: usize, reduced: bool) -> f32 {
 
 // The tokens go from quick to slow.
 const _: () = assert!(FAST < QUICK && QUICK < MOVE && MOVE < SLOW);
+const _: () = assert!(QUICK < PAGE && PAGE < MOVE);
+
+/// How lit a lamp that marks something going (the game running) is in its
+/// `second`th second: a quiet beat, full on the even seconds and dimmed on
+/// the odd ones, so it can follow a once-a-second redraw and needs no
+/// frames of its own. Steady with motion reduced.
+pub fn beat(second: u64, reduced: bool) -> f32 {
+    if reduced || second.is_multiple_of(2) { 1.0 } else { 0.45 }
+}
 
 /// From `a` to `b` by `t`.
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -245,7 +296,7 @@ pub fn tween_figure(from: &str, to: &str, t: f32) -> String {
 mod tests {
     use super::*;
 
-    const CURVES: [fn(f32) -> f32; 4] = [ease_out, ease_out_expo, ease_in_out, overshoot];
+    const CURVES: [fn(f32) -> f32; 6] = [ease_out, ease_out_expo, ease_in_out, overshoot, ease_in, spring];
 
     #[test]
     fn every_curve_starts_at_zero_and_ends_at_one() {
@@ -261,7 +312,7 @@ mod tests {
 
     #[test]
     fn entrances_and_moves_never_go_back() {
-        for curve in [ease_out, ease_out_expo, ease_in_out] {
+        for curve in [ease_out, ease_out_expo, ease_in_out, ease_in] {
             let mut last = 0.0;
             for i in 0..=100 {
                 let v = curve(i as f32 / 100.0);
@@ -275,6 +326,50 @@ mod tests {
         // Ease-in-out is symmetric about the middle.
         assert!((ease_in_out(0.5) - 0.5).abs() < 1e-6);
         assert!((ease_in_out(0.2) + ease_in_out(0.8) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_spring_is_quick_and_settles_with_barely_a_wobble() {
+        assert!(spring(0.25) > 0.6, "{}", spring(0.25));
+        let peak = (0..=400).map(|i| spring(i as f32 / 400.0)).fold(0.0, f32::max);
+        assert!((1.0..1.01).contains(&peak), "{peak}");
+        assert_eq!(spring(1.0), 1.0);
+        assert!((arrive_scale(0.0) - ARRIVE_SCALE).abs() < 1e-6);
+        assert_eq!(arrive_scale(1.0), 1.0);
+    }
+
+    #[test]
+    fn leaving_starts_slowly_and_a_page_is_quicker_than_a_move() {
+        assert!(ease_in(0.3) < 0.1);
+        assert!((ease_in(0.5) - 0.125).abs() < 1e-6);
+        assert!((0.18..=0.24).contains(&PAGE));
+        assert_eq!(duration(PAGE, true), 0.0);
+    }
+
+    #[test]
+    fn a_count_up_is_eased_from_zero_and_lands_on_its_value() {
+        // A figure's count (`ui::anim::figure`) is `tween_figure` along
+        // `ease_out` over SLOW: from zero, most of the way by half the
+        // time, never past its value, and exactly it at the end.
+        let at = |t: f32| tween_figure("", "104.2 fps", ease_out(t));
+        assert_eq!(at(0.0), "0.0 fps");
+        assert_eq!(at(0.5), "91.2 fps");
+        assert_eq!(at(1.0), "104.2 fps");
+        let mut last = 0.0;
+        for i in 0..=20 {
+            let shown = at(i as f32 / 20.0);
+            let v: f64 = shown.trim_end_matches(" fps").parse().unwrap();
+            assert!(v >= last && v <= 104.2, "{i}: {v}");
+            last = v;
+        }
+    }
+
+    #[test]
+    fn the_running_lamp_beats_once_a_second_and_holds_when_reduced() {
+        assert_eq!(beat(0, false), 1.0);
+        assert!(beat(1, false) < 0.6);
+        assert_eq!(beat(2, false), 1.0);
+        assert_eq!(beat(1, true), 1.0);
     }
 
     #[test]

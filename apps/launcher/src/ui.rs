@@ -27,8 +27,10 @@ mod savebanner;
 mod sharecard;
 mod testcard;
 mod freezes;
+mod tabdots;
 mod theme;
 mod timeline;
+mod toast;
 mod whatsnew;
 mod updates;
 mod welcome;
@@ -77,19 +79,6 @@ const PAGES: [(Page, Icon, &str, &str); 8] = [
     (Page::Language, Icon::Globe, "Language", "Ctrl+7"),
     (Page::About, Icon::Info, "About", "Ctrl+8"),
 ];
-
-/// A note that slides in at the bottom right and fades after a while.
-struct Toast {
-    text: String,
-    icon: Icon,
-    colour: Color32,
-    born: f64,
-    /// Its own number, for its place's glide: a new toast below pushes the
-    /// others up smoothly.
-    number: u64,
-}
-
-const TOAST_SECS: f64 = 3.2;
 
 /// What the latest start was: a normal Play, safe mode, or a round of the
 /// mod hunt. Neither of the last two keeps anything of its run (play time,
@@ -151,7 +140,7 @@ pub struct App {
     ini_unreadable: bool,
     grads: Gradients,
     cjk: LateFont,
-    toasts: Vec<Toast>,
+    toasts: Vec<toast::Toast>,
     saved_at: f64,
     cache: Arc<Mutex<Option<CacheStats>>>,
     cache_busy: Arc<AtomicBool>,
@@ -735,30 +724,6 @@ impl App {
 
     fn cache_stats(&self) -> Option<CacheStats> {
         self.cache.lock().ok().and_then(|s| *s)
-    }
-
-    fn toast(&mut self, ctx: &egui::Context, icon: Icon, colour: Color32, text: impl Into<String>) {
-        let born = anim::now(ctx);
-        let text = text.into();
-        // The same note again (Play pressed twice): the one showing stays
-        // longer, without sliding in again or stacking a copy.
-        if let Some(t) = self.toasts.iter_mut().find(|t| t.text == text) {
-            t.born = t.born.max(born - f64::from(anim::secs(ctx, motion::MOVE)));
-            ctx.request_repaint();
-            return;
-        }
-        let number = self.toasts.last().map_or(0, |t| t.number.wrapping_add(1));
-        self.toasts.push(Toast {
-            text,
-            icon,
-            colour,
-            born,
-            number,
-        });
-        if self.toasts.len() > 4 {
-            self.toasts.remove(0);
-        }
-        ctx.request_repaint();
     }
 
     /// Writes `launcher.ini` (and `game-dir.txt` for the batch launchers)
@@ -1433,8 +1398,16 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
-                anim::begin_page(ui.ctx(), self.page_since, self.page_travel);
+                // Under the welcome the page waits unseen (`holds_page`); a
+                // page picked from the tabs slides and fades in as one.
+                let held = self.welcome.holds_page();
+                let since = if held { f64::INFINITY } else { self.page_since };
+                anim::begin_page(ui.ctx(), since, self.page_travel);
+                if held {
+                    ui.set_invisible();
+                }
                 let slide = anim::page_slide(ui.ctx());
+                ui.multiply_opacity(anim::page_fade(ui.ctx()));
                 egui::ScrollArea::vertical()
                     .id_salt(("page", self.page as u8))
                     .auto_shrink(false)
@@ -1618,6 +1591,7 @@ impl App {
             ACCENT,
         );
         let mut go = None;
+        let dots = self.tab_dots();
         for (i, ((page, _, name, keys), rect)) in PAGES.iter().zip(&tabs).enumerate() {
             let response = ui
                 .interact(*rect, Id::unique(("nav", i)), Sense::click())
@@ -1636,6 +1610,8 @@ impl App {
                 lerp_colour(WEAK, TEXT, hover)
             };
             widgets::paint_caps(&p, rect.center(), Align2::CENTER_CENTER, name, 12.0, colour);
+            // Something there wants a look (`tabdots`).
+            tabdots::paint(&p, &ctx, response.id, pos2(rect.right() - pad + 5.0, cy - 6.0), dots.of(*page));
             if hover > 0.0 {
                 // A hairline wiping out from the middle under the pointer.
                 let half = (rect.width() / 2.0 - pad) * hover;
@@ -1866,7 +1842,13 @@ impl App {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let clicked = match launch {
-                    Launch::Running => widgets::stop_button(ui).clicked(),
+                    Launch::Running => {
+                        let secs = match &phase {
+                            Phase::Running { since, .. } => since.elapsed().as_secs(),
+                            _ => 0,
+                        };
+                        widgets::running_button(ui, secs).clicked()
+                    }
                     Launch::Launching => {
                         widgets::play_button(ui, &self.grads, PlayState::Starting, true);
                         // A start that hangs (a save backup on a slow disk,
@@ -1914,92 +1896,6 @@ impl App {
         });
         if start_safe {
             self.launch_safe(&ctx);
-        }
-    }
-
-    /// The notes at the bottom right: each slides in, stays a while and
-    /// fades. The window draws only while one moves.
-    fn paint_toasts(&mut self, ctx: &egui::Context) {
-        let now = anim::now(ctx);
-        self.toasts.retain(|t| now - t.born < TOAST_SECS);
-        if self.toasts.is_empty() {
-            return;
-        }
-        let enter_secs = anim::secs(ctx, motion::MOVE);
-        let leave_secs = anim::secs(ctx, 0.4).max(0.001);
-        let screen = ctx.content_rect();
-        let p = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            Id::unique("toasts"),
-        ));
-        let mut y = screen.bottom() - PLAY_BAR - 16.0;
-        let mut next_change = f64::INFINITY;
-        for toast in self.toasts.iter().rev() {
-            let age = (now - toast.born) as f32;
-            let enter = motion::ease_out_expo(motion::progress(age, enter_secs));
-            let leave = ((TOAST_SECS as f32 - age) / leave_secs).clamp(0.0, 1.0);
-            if enter < 1.0 || leave < 1.0 {
-                next_change = 0.0;
-            } else {
-                next_change = next_change.min(TOAST_SECS - f64::from(leave_secs) - f64::from(age));
-            }
-            let alpha = enter.min(leave);
-            let mut job = egui::text::LayoutJob::single_section(
-                toast.text.clone(),
-                egui::TextFormat::simple(semibold(13.0), TEXT),
-            );
-            job.wrap.max_width = 440.0;
-            let galley = p.layout_job(job);
-            let size = vec2(galley.size().x + 58.0, galley.size().y + 26.0);
-            let x = screen.right() - 20.0 - size.x + (1.0 - enter) * 28.0;
-            // Its bottom glides to its place in the stack (a new one comes
-            // in where it belongs; the ones above move up to make room).
-            let bottom = widgets::glide(ctx, Id::unique(("toast", toast.number)), y, anim::secs(ctx, motion::MOVE));
-            if (bottom - y).abs() > 0.5 {
-                next_change = 0.0;
-            }
-            let rect = Rect::from_min_size(pos2(x, bottom - size.y), size);
-            p.rect_filled(rect, 3.0, RAISED.gamma_multiply(alpha));
-            p.rect_stroke(
-                rect,
-                3.0,
-                Stroke::new(1.0, EDGE.gamma_multiply(alpha)),
-                StrokeKind::Inside,
-            );
-            p.rect_filled(
-                Rect::from_min_size(rect.min, vec2(2.0, rect.height())),
-                egui::CornerRadius {
-                    nw: 3,
-                    sw: 3,
-                    ne: 0,
-                    se: 0,
-                },
-                toast.colour.gamma_multiply(alpha),
-            );
-            let glyph = pos2(rect.left() + 22.0, rect.top() + 13.0 + 9.0);
-            match toast.icon {
-                Icon::Check | Icon::Cross | Icon::Warn => {
-                    widgets::paint_icon(
-                        &p,
-                        toast.icon,
-                        glyph,
-                        11.0,
-                        toast.colour.gamma_multiply(alpha),
-                    );
-                }
-                _ => widgets::lamp(&p, glyph, toast.colour.gamma_multiply(alpha)),
-            }
-            p.galley(
-                pos2(rect.left() + 38.0, rect.top() + 13.0),
-                galley,
-                TEXT.gamma_multiply(alpha),
-            );
-            y -= size.y + 8.0;
-        }
-        if next_change <= 0.0 {
-            ctx.request_repaint();
-        } else if next_change.is_finite() {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(next_change.max(0.0)));
         }
     }
 }

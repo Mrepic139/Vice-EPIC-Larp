@@ -574,6 +574,13 @@ impl App {
         update::newest_newer(&look.found, update::running().as_ref())
     }
 
+    /// [`Self::newer_update`] is there (for the Tools tab's dot), without
+    /// copying it.
+    pub(super) fn update_waiting(&self) -> bool {
+        self.newest_found()
+            .is_some_and(|c| !c.commit.eq_ignore_ascii_case(self.settings.update_skipped.trim()))
+    }
+
     /// The newest zip found that is newer than this build and not the one
     /// the player skipped (`Settings::update_skipped`): what a card offers.
     pub(crate) fn newer_update(&self) -> Option<Candidate> {
