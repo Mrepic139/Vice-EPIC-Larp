@@ -204,7 +204,10 @@ impl App {
         // a move is.
         let rect = self.skyline_hero(ui);
         let inner = rect.shrink2(vec2(28.0, 24.0));
-        ui.scope_builder(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)), |ui| {
+        // A child that leaves the page's cursor under the hero.
+        let mut over = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
+        {
+            let ui = &mut over;
             ui.spacing_mut().item_spacing.y = 8.0;
             glass::status_chip(ui, status);
             let w = inner.width().min(420.0);
@@ -219,7 +222,7 @@ impl App {
                 classic::scan_line(ui, w);
                 ui.label(RichText::new(text).font(body(FOOTNOTE)).color(TEXT));
             }
-        });
+        }
         ui.add_space(glass::SECTION_GAP);
 
         // The band: Ready at the left, the setup at the right.

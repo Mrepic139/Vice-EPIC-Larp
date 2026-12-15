@@ -903,7 +903,10 @@ pub fn icon_row(
             let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
             icon_tile(ui.painter(), r, icon, tint);
             let text_w = (width - 40.0 - 200.0).max(140.0);
-            ui.allocate_ui_with_layout(vec2(text_w, 0.0), Layout::top_down(Align::Min), |ui| {
+            // Placed by its height, so the row centres it.
+            let text_h = if detail.is_empty() { 20.0 } else { 38.0 };
+            ui.allocate_ui_with_layout(vec2(text_w, text_h), Layout::top_down(Align::Min), |ui| {
+                ui.set_height(text_h);
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).truncate());
                 if !detail.is_empty() {

@@ -142,24 +142,6 @@ pub fn rim(out: &mut Vec<Shape>, rect: Rect, radius: f32, top: f32, side: f32, f
     out.push(Shape::mesh(mesh));
 }
 
-/// A rounded rect filled from `top` to `bottom` (a vertical gradient).
-pub fn gradient(out: &mut Vec<Shape>, rect: Rect, radius: f32, top: Color32, bottom: Color32) {
-    let mut pts = Vec::with_capacity(4 * 11);
-    outline(rect, radius, arc_steps(radius), &mut pts);
-    let mut mesh = Mesh::default();
-    let c = rect.center();
-    let at = |y: f32| tokens::mix(top, bottom, (y - rect.top()) / rect.height().max(1.0));
-    mesh.colored_vertex(c, at(c.y));
-    for q in &pts {
-        mesh.colored_vertex(*q, at(q.y));
-    }
-    let n = pts.len() as u32;
-    for k in 0..n {
-        mesh.add_triangle(0, 1 + k, 1 + (k + 1) % n);
-    }
-    out.push(Shape::mesh(mesh));
-}
-
 /// A light on a rounded rect at `at` (inside it), `strength` of white at
 /// its middle, gone by `reach`: a fan from the light to the edge, so it
 /// keeps to the rounded corners.
