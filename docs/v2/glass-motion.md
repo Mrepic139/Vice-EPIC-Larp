@@ -105,15 +105,37 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 88 | Compare change tag: its figures count up from zero | a compare comes on show | STATE |
 | 89 | Compare: the switches that differ fade in after the tags | a compare comes on show | STATE |
 | 90 | Key chip (Controls' key bindings sheet): fill and rim brighten, sinks to 0.97 | hover, press | HOVER, PRESS |
+| 91 | Welcome reel: streaks run in from the edges to the middle | start | 0 to 0.62 s |
+| 92 | Welcome reel: a spark in the middle grows and gives way to the mark | start | 0.1 to 0.52 s |
+| 93 | Welcome reel: the mark assembles tipped back in depth, turns flat and lands a little past its size (spring, about 9%) | start | 0.3 to 1.0 s |
+| 94 | Welcome reel: two rings (Neon, then Sodium) go out from the mark as it lands | start | 0.9 to 1.56 s |
+| 95 | Welcome reel: the glow under the mark pulses, then rests at a third | start | 0.86 to 1.6 s |
+| 96 | Welcome reel: the mark slides aside for the name | start | 0.96 to 1.52 s |
+| 97 | Welcome reel: the name's letters rise one after another from behind a line, past their place and back, with a short trail and a cyan and pink split while they move | start | 1.0 to 1.82 s |
+| 98 | Welcome reel: a light crosses the mark and the name | start | 1.6 to 2.1 s |
+| 99 | Welcome reel: the greeting's title, its line, the status chips and the tip rise in, one after another | start | 1.36 to 2.08 s |
+| 100 | Welcome reel: the night over the city thins as the camera comes down onto it and its lights come on | start | 0 to 2.15 s |
+| 101 | Welcome reel: the words go, the night lifts, the scene settles into the Play hero and the mark and the name travel to the sidebar | start | 2.3 to 2.8 s |
+| 102 | Welcome reel with Reduce motion: a still, then one cross-fade to the page | start | 1.7 s held, 0.3 s fade |
+| 103 | Sidebar tip (the reel's tip, kept after it): fades in | the reel ends | 300 ms (none with Reduce motion) |
 
-**Count: 90** distinct animations drawn by Glass.
+**Count: 103** distinct animations drawn by Glass.
+
+The welcome reel (`welcome::Reel`, drawn by `ui/welcome.rs`) is 2.8 s,
+1.4 s with `welcome=short` in `launcher.ini` (`welcome=0` turns it off);
+a click or a key jumps to its end, and a click on its tip goes where the
+tip shows. It asks for frames only while it plays. Each start it says
+one of 67 lines (`welcome::greetings`) and shows one of 68 tips
+(`welcome::tips`): a line is said only when every fact in it is known,
+and neither repeats one of the last starts' (`welcome_recent` in
+`launcher.ini` keeps the last 16 lines and 12 tips).
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab
-dots, callouts revealing, What's new sinking as it closes, toasts, the scan line, spinners, the welcome. The Play hero is the
+dots, callouts revealing, What's new sinking as it closes, toasts, the scan line, spinners. The Play hero is the
 living skyline, merged from its own branch: its pull, drift and slow
-life, and the Glass welcome flying onto it, are its own and not counted
-here. Its sky follows the PC's clock (night, sunrise, day, dusk; a phase
+life are its own and not counted here (the welcome reel's camera over
+it is, in rows 100 and 101). Its sky follows the PC's clock (night, sunrise, day, dusk; a phase
 comes in with one frame at its start) and, on some days chosen by the
 date, rain: thin streaks and rings in the puddles and on the bay, which
 move only as its slow life does and are a still frame otherwise.
