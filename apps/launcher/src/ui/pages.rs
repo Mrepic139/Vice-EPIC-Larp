@@ -16,6 +16,7 @@ use crate::fmt;
 use crate::gpu;
 use crate::modman;
 use crate::ready::{self, Level};
+use crate::keyref;
 use crate::readysum;
 use crate::run;
 
@@ -1461,46 +1462,101 @@ impl App {
                 run::edit(&ini);
             }
         });
-        card(ui, Icon::Keyboard, "In game", |ui| {
-            for (keys, what) in [
-                (
-                    &["F10"][..],
-                    "Settings menu: graphics, controls, console, frame rate",
-                ),
-                (&["F11"][..], "GG Engine: performance and settings menu"),
-                (
-                    &["F9"][..],
-                    "GG Mod: player, vehicle, weapons, teleport, world, fun",
-                ),
-                (&["F2"][..], "Overlay: frame rate, frame times, memory"),
-                (&["F7"][..], "First-person camera"),
-                (&["F5"][..], "Back on foot"),
-                (&["F6"][..], "Free the mouse cursor"),
-                (&["[", "]"][..], "Mouse sensitivity down and up"),
-                (&["Alt", "Enter"][..], "Fullscreen on and off"),
-                (&["View", "Menu"][..], "Settings menu on a controller"),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.set_min_height(30.0);
-                    // The keys in a column of their own, so the words line up.
-                    ui.allocate_ui_with_layout(
-                        vec2(150.0, 26.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(150.0);
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            for (i, key) in keys.iter().enumerate() {
-                                if i > 0 {
-                                    ui.label(RichText::new("+").size(12.0).color(WEAK));
-                                }
-                                keycap(ui, key);
-                            }
-                        },
-                    );
-                    ui.label(RichText::new(what).color(SOFT));
-                });
+        let (controls_ini, kerosene_ini) = self.key_files(ui.ctx());
+        let launcher_driving = (self.settings.controls == "kbm").then_some(self.settings.keyboard_driving);
+        let reference = keyref::reference(controls_ini.as_deref(), launcher_driving);
+        card(ui, Icon::Keyboard, "Playing", |ui| {
+            let source = if reference.from_file {
+                format!("{} keys from controls.ini, as the game reads it at start.", reference.layout.name())
+            } else {
+                "Classic PC keys, the defaults: there is no controls.ini yet.".to_owned()
+            };
+            ui.label(
+                RichText::new(format!("{source} F10 → Controls changes them."))
+                    .size(12.5)
+                    .color(WEAK),
+            );
+            ui.add_space(4.0);
+            let width = ui.available_width();
+            let gap = 32.0;
+            let col = ((width - gap) / 2.0).max(240.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for (i, (title, lines)) in [("On foot", &reference.on_foot), ("At the wheel", &reference.driving)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if i > 0 {
+                        ui.add_space(gap);
+                    }
+                    ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.set_width(col);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(widgets::caps_job(title, display_strong(11.0), SOFT));
+                        ui.add_space(4.0);
+                        for line in lines.iter() {
+                            key_row(ui, &line.keys, line.sep, line.action, 128.0);
+                        }
+                    });
+                }
+            });
+        });
+        // Kerosene's menu, when it loads.
+        if self.settings.mod_menu && !self.mods_scanned {
+            self.refresh_mods();
+        }
+        let kerosene_on = crate::vetted::VETTED.iter().find(|v| v.name == "Kerosene").is_some_and(|v| {
+            crate::modlib::installed(&crate::modlib::files_of(v, &self.mods)) == crate::modlib::Installed::On
+        });
+        let kerosene = (self.settings.mod_menu && kerosene_on).then(|| keyref::kerosene_keys(kerosene_ini.as_deref()));
+        card(ui, Icon::Keyboard, "Menus and hotkeys", |ui| {
+            let mut rows: Vec<(Vec<String>, String, Option<String>)> = Vec::new();
+            let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
+            row(&["F10"], "Settings menu: graphics, controls, console, frame rate");
+            row(&["F11"], "GG Engine: performance and settings menu");
+            row(&["F9"], "GG Mod: player, vehicle, weapons, teleport, world, fun");
+            if let Some((menu, others)) = &kerosene {
+                let more = others.iter().map(|(what, key)| format!("{key}: {what}")).collect::<Vec<_>>().join("\n");
+                rows.push((vec![menu.clone()], "Kerosene menu".to_owned(), (!more.is_empty()).then(|| format!("Kerosene's other keys, from mods\\Kerosene\\settings.ini:\n{more}"))));
+            }
+            let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
+            row(&["F2"], "Overlay: frame rate, frame times, memory");
+            row(&["F7"], "First-person camera");
+            row(&["F5"], "On-foot keys at the wheel, on and off");
+            row(&["F6"], "Free the mouse cursor, or take it back");
+            row(&["F8"], "Vehicle camera centring: auto, off, on");
+            row(&["[", "]"], "Mouse sensitivity down and up");
+            row(&["Alt", "Enter"], "Fullscreen on and off");
+            row(&["View", "Menu"], "Settings menu on a controller");
+            for (keys, what, tip) in &rows {
+                // "[" and "]" are one each way; the rest are pressed together.
+                let sep = if keys.first().is_some_and(|k| k == "[") { keyref::Sep::Pair } else { keyref::Sep::Chord };
+                let r = key_row(ui, keys, sep, what, 150.0);
+                if let Some(tip) = tip {
+                    r.on_hover_text(tip.as_str());
+                }
             }
         });
+    }
+
+    /// `controls.ini` and Kerosene's `settings.ini` as they are now, read
+    /// at most every 2 s while the Controls page is drawn (it is drawn only
+    /// when something changes).
+    fn key_files(&self, ctx: &egui::Context) -> (Option<String>, Option<String>) {
+        type Read = (f64, Option<String>, Option<String>);
+        let id = egui::Id::unique("controls-key-files");
+        let now = anim::now(ctx);
+        if let Some((at, a, b)) = ctx.data(|d| d.get_temp::<Read>(id))
+            && now - at < 2.0
+            && now >= at
+        {
+            return (a, b);
+        }
+        let read = |p: std::path::PathBuf| std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+        let controls = read(self.paths.root.join("controls.ini"));
+        let kerosene = read(self.mods_folder().join("Kerosene").join("settings.ini"));
+        ctx.data_mut(|d| d.insert_temp(id, (now, controls.clone(), kerosene.clone())));
+        (controls, kerosene)
     }
 
     /// Windows' settings that bear on smooth play, read only, each with
@@ -2128,6 +2184,37 @@ pub(super) fn progress(ui: &mut egui::Ui, width: f32, pct: u32) {
 
 /// Labels in capitals over a hairline, each with its value: the Play
 /// page's list of what the next run starts with.
+/// A row of key caps in a column `keys_w` wide, then what they do; the
+/// row, for a hover.
+fn key_row(ui: &mut egui::Ui, keys: &[String], sep: keyref::Sep, what: &str, keys_w: f32) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.set_min_height(30.0);
+        // The keys in a column of their own, so the words line up.
+        ui.allocate_ui_with_layout(
+            vec2(keys_w, 26.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(keys_w);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (i, key) in keys.iter().enumerate() {
+                    let between = match sep {
+                        keyref::Sep::Set => "",
+                        keyref::Sep::Or => "or",
+                        keyref::Sep::Pair => "/",
+                        keyref::Sep::Chord => "+",
+                    };
+                    if i > 0 && !between.is_empty() {
+                        ui.label(RichText::new(between).size(12.0).color(WEAK));
+                    }
+                    keycap(ui, key);
+                }
+            },
+        );
+        ui.label(RichText::new(what).color(SOFT));
+    })
+    .response
+}
+
 /// What a Get it button downloads, for its hover.
 fn fetch_tip(f: ready::Fetch) -> &'static str {
     match f {
