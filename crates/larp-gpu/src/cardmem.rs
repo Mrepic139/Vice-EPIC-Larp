@@ -157,10 +157,13 @@ struct Look {
     /// The bytes of [`Reservation`]s whose heaps are being made: kept
     /// across a look, until each is committed or given back.
     in_flight: u64,
+    /// Which look this is, counted from the first: a [`PlaceReservation`]
+    /// given back after a newer look gives nothing back ([`release_place`]).
+    look: u64,
 }
 
 static LOOK: Mutex<Look> =
-    Mutex::new(Look { frame: 0, at: None, figures: None, heaps: 0, placed_since: 0, in_flight: 0 });
+    Mutex::new(Look { frame: 0, at: None, figures: None, heaps: 0, placed_since: 0, in_flight: 0, look: 0 });
 
 /// The card's room under the target at the last look, with the count of
 /// looks it is from, in one word ([`room`]): the count in the high 32 bits,
@@ -214,6 +217,14 @@ impl Look {
     /// in the use now; reservations in flight are not, and stay.
     fn reset_charges(&mut self) {
         self.placed_since = 0;
+        self.look = self.look.wrapping_add(1);
+    }
+
+    /// A [`PlaceReservation`] given back: its bytes, if no look came since.
+    fn release(&mut self, res: PlaceReservation) {
+        if res.look == self.look {
+            self.placed_since = self.placed_since.saturating_sub(res.bytes);
+        }
     }
 
     /// A reservation's heap is in: its bytes count as placed this frame.
@@ -562,6 +573,44 @@ pub(crate) fn may_grow(bytes: u64) -> bool {
     let (Some(f), at_look) = look() else { return true };
     let grown = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps.saturating_sub(at_look));
     f.used + grown + bytes <= f.target()
+}
+
+/// Reserves `bytes` against the card-memory placement budget as
+/// [`may_place`] does and returns a token to give back with
+/// [`release_place`] if placing on card memory fails (`crate::staging`).
+///
+/// With no figures, returns a reservation of nothing so placement may proceed.
+pub(crate) fn reserve_place(bytes: u64) -> Option<PlaceReservation> {
+    let Some(host) = crate::host::host_if_initialized() else {
+        return Some(PlaceReservation { look: 0, bytes: 0 });
+    };
+    let mut l = lock_look();
+    refresh(&mut l, host);
+    let res = match admit_in(&mut l, bytes, false) {
+        Admit::Granted => Some(PlaceReservation { look: l.look, bytes }),
+        Admit::Refused => None,
+        Admit::NoFigures => Some(PlaceReservation { look: l.look, bytes: 0 }),
+    };
+    let figures = l.figures;
+    drop(l);
+    keep_empty_if_due(figures);
+    res
+}
+
+/// Gives back an unused placement reservation if the look it was charged
+/// to is still the current one (a newer look has the use without it).
+pub(crate) fn release_place(res: PlaceReservation) {
+    if res.bytes > 0 {
+        lock_look().release(res);
+    }
+}
+
+/// A placement charged by [`reserve_place`], tied to the look it was
+/// charged to so that a release after a fresh look gives nothing back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlaceReservation {
+    look: u64,
+    bytes: u64,
 }
 
 /// Whether a copy of title memory of `bytes` may be made in the card's
@@ -926,14 +975,31 @@ pub(crate) fn add(what: usize, n: u64) {
     COUNT[what].fetch_add(n, Relaxed);
 }
 
+fn format_staging_placements(
+    [card_mapped, upload_fallback, upload_over_budget]: [u64; 3],
+) -> String {
+    format!(
+        "; staging placed: {card_mapped} card-mapped, {upload_fallback} upload fallback, {upload_over_budget} upload \
+         over-budget"
+    )
+}
+
+fn format_no_figures_line(staging: [u64; 3]) -> String {
+    format!(
+        "; the card's budget: the system reports no figures, so nothing is bounded{}",
+        format_staging_placements(staging)
+    )
+}
+
 /// The budget's part of the account's line (`crate::hostmem` `line`), with
 /// `kept` bytes of kept textures and the account `a`; the counts are since
 /// the last call.
 pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
     let c: [u64; COUNTS] = std::array::from_fn(|i| COUNT[i].swap(0, Relaxed));
+    let staging = crate::staging::take_placement_counts();
     let mb = |b: u64| b >> 20;
     let Some(f) = figures() else {
-        return "; the card's budget: the system reports no figures, so nothing is bounded".to_owned();
+        return format_no_figures_line(staging);
     };
     let mut by = [0u64; CLASSES.len()];
     for (pool, bytes) in a.largest(crate::hostmem::Place::Card) {
@@ -962,14 +1028,19 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
             )
         },
     );
+    let staging_text = format_staging_placements(staging);
     format!(
         "; the card's budget: target {} of a budget of {}{}, the use {} it by {}; by class: {classes} (what no pool names \
          is with the required){heaps}; since the last line: {} of {} looks over the target, {} kept textures dropped for \
          it ({} MB), {} textures placed in a heap made past it, {} given a heap of their own; of {} streamed textures \
-         placed {} on 4 KiB, {} MB less than at 64 KiB",
+         placed {} on 4 KiB, {} MB less than at 64 KiB{staging_text}",
         mb(f.target()),
         mb(f.budget),
-        if f.budget < f.system { " (--card-budget)" } else { "" },
+        if f.budget < f.system {
+            " (--card-budget)"
+        } else {
+            ""
+        },
         if f.used > f.target() { "over" } else { "under" },
         mb(f.used.abs_diff(f.target())),
         c[LOOKS_OVER],
@@ -993,7 +1064,7 @@ mod tests {
     /// A look with a budget of 1,000 MB, 700 MB in use: four fifths leave 100 MB.
     fn look() -> Look {
         let figures = Some(Figures { budget: 1000 << 20, system: 1000 << 20, used: 700 << 20 });
-        Look { frame: 0, at: None, figures, heaps: 0, placed_since: 0, in_flight: 0 }
+        Look { frame: 0, at: None, figures, heaps: 0, placed_since: 0, in_flight: 0, look: 0 }
     }
 
     #[test]
@@ -1077,6 +1148,46 @@ mod tests {
         (l.placed_since, l.in_flight) = (0, 0);
         assert_eq!(admit_in(&mut l, 0, false), Admit::Refused);
         assert_eq!((l.placed_since, l.in_flight), (0, 0));
+    }
+
+    /// A placement whose card memory was not made gives its bytes back within its look
+    /// (`crate::staging`), so the room it held is there for the next.
+    #[test]
+    fn failed_place_reservation_refunds_budget_within_same_look() {
+        let mut l = look();
+        assert_eq!(admit_in(&mut l, 64 << 20, false), Admit::Granted);
+        let held = PlaceReservation { look: l.look, bytes: 64 << 20 };
+        assert_eq!(admit_in(&mut l, 64 << 20, false), Admit::Refused);
+        l.release(held);
+        assert_eq!(l.placed_since, 0);
+        assert_eq!(admit_in(&mut l, 40 << 20, false), Admit::Granted);
+        assert_eq!(admit_in(&mut l, 40 << 20, false), Admit::Granted);
+        assert_eq!(admit_in(&mut l, 40 << 20, false), Admit::Refused);
+    }
+
+    /// A release after a new look gives nothing back: the new look's use has none of it, and
+    /// what was charged since is the new look's own.
+    #[test]
+    fn stale_place_reservation_after_reset_does_not_refund_new_look() {
+        let mut l = look();
+        assert_eq!(admit_in(&mut l, 64 << 20, false), Admit::Granted);
+        let stale = PlaceReservation { look: l.look, bytes: 64 << 20 };
+        l.reset_charges();
+        assert_eq!(admit_in(&mut l, 32 << 20, false), Admit::Granted);
+        l.release(stale);
+        assert_eq!(l.placed_since, 32 << 20);
+        assert_eq!(admit_in(&mut l, 84 << 20, false), Admit::Refused);
+    }
+
+    #[test]
+    fn no_figures_line_reports_staging_placements() {
+        let line = format_no_figures_line([3, 1, 2]);
+        assert!(
+            line.contains(
+                "; staging placed: 3 card-mapped, 1 upload fallback, 2 upload over-budget"
+            ),
+            "{line}"
+        );
     }
 
     #[test]
