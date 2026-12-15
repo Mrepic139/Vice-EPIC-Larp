@@ -11,6 +11,9 @@ pub const QUICK: f32 = 0.16;
 pub const MOVE: f32 = 0.26;
 /// What draws itself: gauges, bars, charts, and figures counting.
 pub const SLOW: f32 = 0.42;
+/// A page coming in from the side of the tab picked: one movement, short
+/// enough that a quick walk along the tabs never waits on it.
+pub const PAGE: f32 = 0.22;
 
 /// Between one row (or section) of a page coming in and the next.
 pub const STAGGER: f32 = 0.024;
@@ -62,6 +65,12 @@ pub fn ease_out_expo(t: f32) -> f32 {
     }
 }
 
+/// Slow, then fast: what leaves (a toast going, the welcome lifting).
+pub fn ease_in(t: f32) -> f32 {
+    let t = unit(t);
+    t * t * t
+}
+
 /// Slow at both ends: what moves from one place to another.
 pub fn ease_in_out(t: f32) -> f32 {
     let t = unit(t);
@@ -95,6 +104,21 @@ pub fn entrance(elapsed: f32, index: usize, reduced: bool) -> f32 {
 
 // The tokens go from quick to slow.
 const _: () = assert!(FAST < QUICK && QUICK < MOVE && MOVE < SLOW);
+const _: () = assert!(QUICK < PAGE && PAGE < MOVE);
+
+/// How lit a lamp that marks something going (the game running) is in its
+/// `second`th second: a quiet beat, full on the even seconds and dimmed on
+/// the odd ones, so it can follow a once-a-second redraw and needs no
+/// frames of its own. Steady with motion reduced.
+pub fn beat(second: u64, reduced: bool) -> f32 {
+    if reduced || second.is_multiple_of(2) { 1.0 } else { 0.45 }
+}
+
+/// A figure `t` of the way through its count from zero: the number shown
+/// at that moment, eased out like every count (`tween_figure`).
+pub fn count_up(value: f64, t: f32) -> f64 {
+    value * f64::from(ease_out(t))
+}
 
 /// From `a` to `b` by `t`.
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -245,7 +269,7 @@ pub fn tween_figure(from: &str, to: &str, t: f32) -> String {
 mod tests {
     use super::*;
 
-    const CURVES: [fn(f32) -> f32; 4] = [ease_out, ease_out_expo, ease_in_out, overshoot];
+    const CURVES: [fn(f32) -> f32; 5] = [ease_out, ease_out_expo, ease_in_out, overshoot, ease_in];
 
     #[test]
     fn every_curve_starts_at_zero_and_ends_at_one() {
@@ -261,7 +285,7 @@ mod tests {
 
     #[test]
     fn entrances_and_moves_never_go_back() {
-        for curve in [ease_out, ease_out_expo, ease_in_out] {
+        for curve in [ease_out, ease_out_expo, ease_in_out, ease_in] {
             let mut last = 0.0;
             for i in 0..=100 {
                 let v = curve(i as f32 / 100.0);
@@ -275,6 +299,38 @@ mod tests {
         // Ease-in-out is symmetric about the middle.
         assert!((ease_in_out(0.5) - 0.5).abs() < 1e-6);
         assert!((ease_in_out(0.2) + ease_in_out(0.8) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn leaving_starts_slowly_and_a_page_is_quicker_than_a_move() {
+        assert!(ease_in(0.3) < 0.1);
+        assert!((ease_in(0.5) - 0.125).abs() < 1e-6);
+        assert!((0.18..=0.24).contains(&PAGE));
+        assert_eq!(duration(PAGE, true), 0.0);
+    }
+
+    #[test]
+    fn a_count_up_is_eased_from_zero_and_lands_on_its_value() {
+        assert_eq!(count_up(104.2, 0.0), 0.0);
+        assert!((count_up(104.2, 1.0) - 104.2).abs() < 1e-9);
+        // Eased out: most of the way there by half the time.
+        assert!((count_up(100.0, 0.5) - 87.5).abs() < 1e-4);
+        let mut last = 0.0;
+        for i in 0..=20 {
+            let v = count_up(71.3, i as f32 / 20.0);
+            assert!(v >= last && v <= 71.3 + 1e-9, "{i}: {v}");
+            last = v;
+        }
+        // The figure as written follows the same curve.
+        assert_eq!(tween_figure("", "100 fps", ease_out(0.5)), "88 fps");
+    }
+
+    #[test]
+    fn the_running_lamp_beats_once_a_second_and_holds_when_reduced() {
+        assert_eq!(beat(0, false), 1.0);
+        assert!(beat(1, false) < 0.6);
+        assert_eq!(beat(2, false), 1.0);
+        assert_eq!(beat(1, true), 1.0);
     }
 
     #[test]

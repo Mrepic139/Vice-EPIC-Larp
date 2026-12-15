@@ -1433,8 +1433,16 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
-                anim::begin_page(ui.ctx(), self.page_since, self.page_travel);
+                // Under the welcome the page waits unseen (`holds_page`); a
+                // page picked from the tabs slides and fades in as one.
+                let held = self.welcome.holds_page();
+                let since = if held { f64::INFINITY } else { self.page_since };
+                anim::begin_page(ui.ctx(), since, self.page_travel);
+                if held {
+                    ui.set_invisible();
+                }
                 let slide = anim::page_slide(ui.ctx());
+                ui.multiply_opacity(anim::page_fade(ui.ctx()));
                 egui::ScrollArea::vertical()
                     .id_salt(("page", self.page as u8))
                     .auto_shrink(false)

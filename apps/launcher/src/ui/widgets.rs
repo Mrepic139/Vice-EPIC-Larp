@@ -1339,18 +1339,15 @@ pub fn scan_line(ui: &mut Ui, width: f32) -> Response {
 pub fn range_meter(ui: &mut Ui, low: f32, average: f32, cap: Option<f32>) -> Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
-    let t = anim::sweep(ui.ctx(), 0.12, motion::SLOW);
+    // Grows in from the left the first time it shows, not on every visit.
+    let t = anim::sweep_once(ui.ctx(), response.id, 0.12, motion::SLOW);
     let p = ui.painter();
     let top = rect.top() + 12.0;
     // A little past the cap (or the average, uncapped), so neither sits on
     // the edge.
     let scale = (cap.unwrap_or(0.0).max(average) * 1.06).max(1.0);
     let x = |v: f32| rect.left() + rect.width() * (v / scale).clamp(0.0, 1.0);
-    p.rect_filled(
-        Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + 1.0)),
-        0.0,
-        HAIRLINE,
-    );
+    theme::rule(p, rect.left(), rect.right(), top, t.max(0.0), HAIRLINE);
     // Steps of 30 fps (60 on a long scale), labelled.
     let step = if scale > 200.0 { 60.0 } else { 30.0 };
     let mut v = 0.0;
