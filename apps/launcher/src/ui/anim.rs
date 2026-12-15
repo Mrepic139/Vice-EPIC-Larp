@@ -111,13 +111,19 @@ pub fn page_fade(ctx: &Context) -> f32 {
 }
 
 /// How far a page picked from the tabs has come in: 0 to 1 over
-/// `motion::PAGE`, eased out. Keeps the window drawing until it is in.
+/// `motion::PAGE`, on the spring. Keeps the window drawing until it is in.
 fn page_turn(ctx: &Context) -> f32 {
+    // The preview's page turn stood still at a time, for pictures
+    // (`LARPCITY_PREVIEW_TURN`, in milliseconds).
+    #[cfg(feature = "preview")]
+    if let Some(ms) = std::env::var("LARPCITY_PREVIEW_TURN").ok().and_then(|v| v.parse::<f32>().ok()) {
+        return motion::spring(motion::progress(ms / 1000.0, motion::PAGE));
+    }
     let t = motion::progress(page_age(ctx), motion::PAGE);
     if t < 1.0 {
         ctx.request_repaint();
     }
-    motion::ease_out(t)
+    motion::spring(t)
 }
 
 /// Seconds since the page on show opened.

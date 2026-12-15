@@ -249,6 +249,9 @@ const NAME_SECS: f32 = 0.38;
 const RULE_AT: f32 = 0.46;
 const TITLE_AT: f32 = 0.54;
 const LINE_AT: f32 = 0.64;
+/// How long the title and its line take to arrive (scale and fade, on the
+/// spring).
+const ARRIVE: f32 = 0.34;
 /// When everything starts to lift away, and how long that takes.
 const RESOLVE_AT: f32 = 1.16;
 const LIFT: f32 = 0.42;
@@ -337,7 +340,7 @@ impl Timeline {
         }
         let leaving = motion::progress(t - resolve, LIFT);
         Frame {
-            tile: span(t, 0.0, 0.16, motion::ease_out),
+            tile: span(t, 0.0, 0.30, motion::spring),
             ring: span(t, 0.0, 0.46, motion::ease_in_out),
             sun: span(t, 0.08, 0.50, motion::ease_out),
             skyline: span(t, 0.16, 0.52, motion::ease_out),
@@ -345,10 +348,10 @@ impl Timeline {
             palms: span(t, 0.34, 0.62, motion::ease_out),
             white: span(t, 0.16, 0.44, motion::ease_in_out),
             neon: span(t, 0.34, 0.62, motion::ease_in_out),
-            name: span(t, NAME_AT, NAME_AT + NAME_SECS, motion::ease_out_expo),
+            name: span(t, NAME_AT, NAME_AT + NAME_SECS, motion::spring),
             rule: span(t, RULE_AT, RULE_AT + motion::SLOW, motion::ease_out),
-            title: span(t, TITLE_AT, TITLE_AT + motion::MOVE, motion::ease_out),
-            line: span(t, LINE_AT, LINE_AT + motion::MOVE, motion::ease_out),
+            title: span(t, TITLE_AT, TITLE_AT + ARRIVE, motion::spring),
+            line: span(t, LINE_AT, LINE_AT + ARRIVE, motion::spring),
             lift: motion::ease_in(motion::progress(t - resolve, LIFT * 0.55)),
             travel: motion::ease_in_out(leaving),
             // The page shows through from early in the travel.
@@ -589,7 +592,8 @@ mod tests {
                 (f.lift, last.lift),
                 (f.travel, last.travel),
             ] {
-                assert!(now >= before - 1e-6, "{t}: {f:?}");
+                // The spring's settle is the only give: under 1%.
+                assert!(now >= before - 0.01, "{t}: {f:?}");
             }
             assert!(f.veil <= last.veil + 1e-6 && f.text <= last.text + 1e-6, "{t}");
             last = f;

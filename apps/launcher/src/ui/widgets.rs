@@ -759,13 +759,36 @@ pub fn combo(
     r
 }
 
+/// How far a row's hover wash reaches past what it holds.
+const WASH_PAD: egui::Vec2 = vec2(12.0, 6.0);
+
+/// A row of a page (`add`) that answers the pointer: a faint wash comes up
+/// behind it while the pointer is on it, quickly, and goes as quickly. One
+/// look for every row that uses it; nothing moves, so what is in the row
+/// stays where the eye left it.
+pub fn hover_row<R>(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let wash = ui.painter().add(Shape::Noop);
+    let inner = ui.scope(add);
+    let rect = inner.response.rect.expand2(WASH_PAD);
+    let over = ui.rect_contains_pointer(rect) && ui.is_enabled();
+    let t = anim::toward(ui.ctx(), ui.make_persistent_id(("row-hover", salt)), over, motion::FAST);
+    if t > 0.0 {
+        ui.painter().set(wash, Shape::rect_filled(rect, 3.0, ROW_WASH.gamma_multiply(t)));
+    }
+    inner.inner
+}
+
+/// The wash behind a row under the pointer: a step up from the page.
+const ROW_WASH: Color32 = Color32::from_rgba_premultiplied(0x17, 0x16, 0x15, 0xB0);
+
 /// A setting: its name and what it does on the left, its control on the
-/// right, centred on the text. Comes in with its page.
+/// right, centred on the text. Comes in with its page, and lifts out of it
+/// under the pointer (`hover_row`).
 pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut Ui)) {
     // Its sign for this PC, if it is an option with guidance (`guideui`).
     let guidance = super::guideui::find(ui.ctx(), title);
     let solid = guidance.as_ref().map_or(1.0, |g| super::guideui::dim(ui.ctx(), g));
-    anim::entering(ui, |ui, _| {
+    hover_row(ui, title, |ui| anim::entering(ui, |ui, _| {
         if solid < 1.0 {
             ui.multiply_opacity(solid);
         }
@@ -799,7 +822,7 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             );
             ui.with_layout(Layout::right_to_left(Align::Center), control);
         });
-    });
+    }));
     if let Some(g) = &guidance {
         super::guideui::panel(ui, g);
     }

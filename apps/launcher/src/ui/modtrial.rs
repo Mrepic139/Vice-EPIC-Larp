@@ -155,6 +155,13 @@ impl TrialView {
     fn flow_idle(&self) -> bool {
         matches!(self.flow, Flow::Idle)
     }
+
+    /// For the Mods tab's dot (`tabdots`): a mod on trial, and one a crash
+    /// turned off that waits for an answer.
+    pub(super) fn attention(&self) -> (bool, bool) {
+        let mods = &self.state.mods;
+        (mods.iter().any(|r| r.stage == trial::Stage::Trial), mods.iter().any(|r| r.crashed_off))
+    }
 }
 
 /// What the buttons of the Play page's notice do.

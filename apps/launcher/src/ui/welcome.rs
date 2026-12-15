@@ -267,9 +267,12 @@ impl App {
         let ppp = ctx.pixels_per_point();
         let snap = |v: f32| (v * ppp).round() / ppp;
         let mark = Rect::from_min_size(pos2(snap(mark.left()), snap(mark.top())), vec2(snap(mark.width()), snap(mark.width())));
+        // The tile arrives as everything does: growing into place as it
+        // fades in (`motion::arrive_scale`).
+        let grown = scaled(mark, motion::lerp(motion::ARRIVE_SCALE, 1.0, f.tile));
         markpaint::paint(
             &ctx.layer_painter(layer),
-            mark,
+            grown,
             &Parts {
                 tile: f.tile,
                 ring: f.ring,

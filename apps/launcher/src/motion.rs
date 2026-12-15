@@ -13,7 +13,7 @@ pub const MOVE: f32 = 0.26;
 pub const SLOW: f32 = 0.42;
 /// A page coming in from the side of the tab picked: one movement, short
 /// enough that a quick walk along the tabs never waits on it.
-pub const PAGE: f32 = 0.22;
+pub const PAGE: f32 = 0.24;
 
 /// Between one row (or section) of a page coming in and the next.
 pub const STAGGER: f32 = 0.024;
@@ -63,6 +63,39 @@ pub fn ease_out_expo(t: f32) -> f32 {
     } else {
         1.0 - 2f32.powf(-10.0 * t)
     }
+}
+
+/// How springy [`spring`] is: a little under critical damping, so it lands
+/// with a settle too small to read as a bounce (well under 1%).
+const SPRING_DAMPING: f32 = 0.86;
+/// Its natural frequency, in radians per unit of `t`: settled by `t` = 1.
+const SPRING_RATE: f32 = 8.6;
+
+/// A spring's step, as iOS moves things in: quick off the mark, easing in
+/// with a tiny settle, exactly 1 at the end. What arrives (the welcome's
+/// parts, a toast, a page) uses it over 250 to 400 ms.
+pub fn spring(t: f32) -> f32 {
+    fn raw(t: f32) -> f32 {
+        let z = SPRING_DAMPING;
+        let w = SPRING_RATE;
+        let wd = w * (1.0 - z * z).sqrt();
+        1.0 - (-z * w * t).exp() * ((wd * t).cos() + z / (1.0 - z * z).sqrt() * (wd * t).sin())
+    }
+    let t = unit(t);
+    if t >= 1.0 {
+        return 1.0;
+    }
+    // What is left at the end is taken up along the way, so it lands on 1.
+    raw(t) + (1.0 - raw(1.0)) * t
+}
+
+/// What arrives with [`spring`] grows into place from this much of its
+/// size, as it fades in: scale and fade, never from nothing.
+pub const ARRIVE_SCALE: f32 = 0.96;
+
+/// The scale of something [`spring`]ing in, `t` (linear) of the way.
+pub fn arrive_scale(t: f32) -> f32 {
+    lerp(ARRIVE_SCALE, 1.0, spring(t))
 }
 
 /// Slow, then fast: what leaves (a toast going, the welcome lifting).
@@ -269,7 +302,7 @@ pub fn tween_figure(from: &str, to: &str, t: f32) -> String {
 mod tests {
     use super::*;
 
-    const CURVES: [fn(f32) -> f32; 5] = [ease_out, ease_out_expo, ease_in_out, overshoot, ease_in];
+    const CURVES: [fn(f32) -> f32; 6] = [ease_out, ease_out_expo, ease_in_out, overshoot, ease_in, spring];
 
     #[test]
     fn every_curve_starts_at_zero_and_ends_at_one() {
@@ -299,6 +332,16 @@ mod tests {
         // Ease-in-out is symmetric about the middle.
         assert!((ease_in_out(0.5) - 0.5).abs() < 1e-6);
         assert!((ease_in_out(0.2) + ease_in_out(0.8) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_spring_is_quick_and_settles_with_barely_a_wobble() {
+        assert!(spring(0.25) > 0.6, "{}", spring(0.25));
+        let peak = (0..=400).map(|i| spring(i as f32 / 400.0)).fold(0.0, f32::max);
+        assert!(peak >= 1.0 && peak < 1.01, "{peak}");
+        assert_eq!(spring(1.0), 1.0);
+        assert!((arrive_scale(0.0) - ARRIVE_SCALE).abs() < 1e-6);
+        assert_eq!(arrive_scale(1.0), 1.0);
     }
 
     #[test]

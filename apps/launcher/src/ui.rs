@@ -27,6 +27,7 @@ mod savebanner;
 mod sharecard;
 mod testcard;
 mod freezes;
+mod tabdots;
 mod theme;
 mod timeline;
 mod toast;
@@ -1590,6 +1591,7 @@ impl App {
             ACCENT,
         );
         let mut go = None;
+        let dots = self.tab_dots();
         for (i, ((page, _, name, keys), rect)) in PAGES.iter().zip(&tabs).enumerate() {
             let response = ui
                 .interact(*rect, Id::unique(("nav", i)), Sense::click())
@@ -1608,6 +1610,8 @@ impl App {
                 lerp_colour(WEAK, TEXT, hover)
             };
             widgets::paint_caps(&p, rect.center(), Align2::CENTER_CENTER, name, 12.0, colour);
+            // Something there wants a look (`tabdots`).
+            tabdots::paint(&p, &ctx, response.id, pos2(rect.right() - pad + 5.0, cy - 6.0), dots.of(*page));
             if hover > 0.0 {
                 // A hairline wiping out from the middle under the pointer.
                 let half = (rect.width() / 2.0 - pad) * hover;

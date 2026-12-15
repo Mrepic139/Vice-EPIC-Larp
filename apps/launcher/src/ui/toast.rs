@@ -1,6 +1,6 @@
-//! The notes at the bottom right: each slides in from the corner (in from
-//! the right and up from below), stays a while, then slides out to the
-//! right as it fades. They stack, newest at the foot, and the ones above
+//! The notes at the bottom right: each springs in from the corner (in from
+//! the right and up from below, growing into place as it fades in), stays
+//! a while, then slides out to the right as it fades. They stack, newest at the foot, and the ones above
 //! glide up to make room. A pointer resting on one holds it (and brings one
 //! that was leaving back), so it can be read to the end. The window draws
 //! only while one moves: at rest the next frame is the one where a toast
@@ -39,7 +39,8 @@ impl Toast {
 
 /// How long a note shows, all told (without holds).
 const LIFE: f32 = 3.2;
-/// Its way out.
+/// Its way in (on the spring) and out.
+const ARRIVE: f32 = 0.34;
 const LEAVE: f32 = 0.32;
 /// The most on show at once: past it the oldest goes.
 const MOST: usize = 4;
@@ -61,13 +62,15 @@ pub struct Phase {
 /// motion reduced: it is there, then gone).
 pub fn phase(age: f32, life: f32, enter: f32, leave: f32) -> Phase {
     let leave_at = life - leave;
-    let gone = if leave <= 0.0 {
-        if age >= life { 1.0 } else { 0.0 }
+    let gone = if age >= life {
+        1.0
+    } else if leave <= 0.0 {
+        0.0
     } else {
         motion::ease_in(motion::progress(age - leave_at, leave))
     };
     Phase {
-        enter: motion::ease_out_expo(motion::progress(age, enter)),
+        enter: motion::spring(motion::progress(age, enter)),
         leave: gone,
     }
 }
@@ -99,7 +102,7 @@ impl App {
         // The same note again (Play pressed twice): the one showing stays
         // longer, without sliding in again or stacking a copy.
         if let Some(t) = self.toasts.iter_mut().find(|t| t.text == text) {
-            let enter = f64::from(anim::secs(ctx, motion::MOVE));
+            let enter = f64::from(anim::secs(ctx, ARRIVE));
             let age = f64::from(t.age(born));
             if age > enter {
                 t.born += age - enter;
@@ -132,17 +135,20 @@ impl App {
         if self.toasts.is_empty() {
             return;
         }
-        let enter_secs = anim::secs(ctx, motion::MOVE);
+        let enter_secs = anim::secs(ctx, ARRIVE);
         let leave_secs = anim::secs(ctx, LEAVE);
         let screen = ctx.content_rect();
         let pointer = ctx.pointer_hover_pos();
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("toasts")));
         let mut y = screen.bottom() - PLAY_BAR - 16.0;
         let mut next: Option<f32> = None;
         for toast in self.toasts.iter_mut().rev() {
             let age = toast.age(now);
             let ph = phase(age, LIFE, enter_secs, leave_secs);
-            let alpha = ph.enter * (1.0 - ph.leave);
+            let alpha = ph.enter.min(1.0) * (1.0 - ph.leave);
+            // Each on a layer of its own, so it can grow into place whole,
+            // its words with it.
+            let layer = egui::LayerId::new(egui::Order::Foreground, Id::unique(("toast-layer", toast.number)));
+            let p = ctx.layer_painter(layer);
             let mut job = egui::text::LayoutJob::single_section(
                 toast.text.clone(),
                 egui::TextFormat::simple(semibold(13.0), TEXT),
@@ -155,6 +161,14 @@ impl App {
             // where it belongs; the ones above move up to make room).
             let foot = widgets::glide(ctx, Id::unique(("toast", toast.number)), y, anim::secs(ctx, motion::MOVE));
             let rect = Rect::from_min_size(pos2(x, foot - size.y + (1.0 - ph.enter) * IN_Y), size);
+            let grow = motion::lerp(motion::ARRIVE_SCALE, 1.0, ph.enter);
+            let at = rect.center().to_vec2();
+            ctx.set_transform_layer(
+                layer,
+                egui::emath::TSTransform::from_translation(at)
+                    * egui::emath::TSTransform::from_scaling(grow)
+                    * egui::emath::TSTransform::from_translation(-at),
+            );
 
             // A pointer on it holds it, and brings it back if it was going.
             let over = pointer.is_some_and(|at| rect.contains(at)) && alpha > 0.05;
@@ -261,6 +275,8 @@ mod tests {
         assert_eq!(phase(LIFE, LIFE, E, L).leave, 1.0);
         // In fast (most of the way by half its time), out slow then fast.
         assert!(phase(E / 2.0, LIFE, E, L).enter > 0.9);
+        // It lands exactly in place.
+        assert_eq!(phase(E, LIFE, E, L).enter, 1.0);
     }
 
     #[test]
