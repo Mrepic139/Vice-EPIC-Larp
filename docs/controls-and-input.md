@@ -44,7 +44,7 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 | **Larp Performance Overlay** | **`F2`** | — |
 | **GG Engine menu** (performance, settings, mod rows) | **`F11`** | `RB` + D-Pad Up *(L3 + R3 is the game's Focus, so it is only an option)* |
 | **GG Mod menu** (game mods: player, vehicle, weapons, teleport, world, fun) | **`F9`** *(or `Delete` / `F1`, set in its Settings page)* | `RB` + D-Pad Down |
-| **Analog Trigger Keys (minigames)** | **`F11`** when neither GG menu has it (the GG Engine menu does by default) | — |
+| **Analog Trigger Keys (minigames)** | **`F11`** when neither GG menu has it (the GG Engine menu does by default); else the GG Engine menu's *Controller → Analog trigger keys* row | — |
 | **Borderless Window Toggle** | **`Alt + Enter`** | — |
 
 ### Controls profiles
@@ -76,7 +76,7 @@ When a puzzle shows the **R** stick icon, hold **R** or **Mouse5** and move the 
 Classic PC uses **Mouse4** for left-stick puzzles. Both drag bindings are editable in F10 or with `left_stick_drag` and `right_stick_drag`. The camera pauses during a drag. With both held, the mouse moves only the stick whose key was pressed last and the other stays where it was left, so two-stick puzzles such as hotwiring are set one stick at a time. `stick_drag_range` (default 400 mouse counts) sets how far you move the mouse to reach the edge of the stick's range.
 
 ### Analog Trigger Keys (`F11`)
-F11 opens the GG Engine menu by default. The analog trigger keys have F11 only when neither GG menu uses it (the GG Engine menu moved to another key in its Settings page, or turned off).
+F11 opens the GG Engine menu by default. The analog trigger keys have F11 only when neither GG menu uses it (the GG Engine menu moved to another key in its Settings page, or turned off). While GG Engine has F11, the **Analog trigger keys** row on its **Controller** tab turns them on and off the same way.
 
 A key presses a trigger all the way, but some minigames want a trigger held part of the way: the safe drill wants both triggers held at different pressures. **`F11`** turns the analog trigger keys on (a system sound plays, and a different one when they are turned off). While they are on:
 - the **move right / move left** keys (`D` / `A` by default) raise and lower the **left trigger**, and the **D-pad up / down** keys (`Up` / `Down`, also `1` / `2`) raise and lower the **right trigger**;

@@ -424,8 +424,14 @@ fn apply_analog_trigger_override(
     *right_trigger = right;
 }
 
-/// `F11`: the analog trigger keys on or off; both levels start again from zero.
-fn toggle_analog_triggers() -> bool {
+/// Whether the analog trigger keys are on ([`ANALOG_TRIGGERS`]).
+pub(crate) fn analog_triggers_on() -> bool {
+    ANALOG_TRIGGERS.load(Ordering::Relaxed)
+}
+
+/// `F11` (or the GG Engine menu's Controller row, while F11 opens that
+/// menu): the analog trigger keys on or off; both levels start again from zero.
+pub(crate) fn toggle_analog_triggers() -> bool {
     use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONASTERISK, MB_OK};
     let on = {
@@ -437,7 +443,7 @@ fn toggle_analog_triggers() -> bool {
     unsafe {
         MessageBeep(if on { MB_ICONASTERISK } else { MB_OK });
     }
-    tracing::info!(on, "mouse: analog trigger keys toggled (F11)");
+    tracing::info!(on, "mouse: analog trigger keys toggled");
     on
 }
 

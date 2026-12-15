@@ -67,13 +67,17 @@ pub(super) enum Act {
     ResetPrefs,
     /// Unpins every favorite (asked twice).
     ClearFavorites,
+    /// The analog trigger keys on or off: their own key is F11, which opens
+    /// this menu by default (`gameinput::mouse`).
+    AnalogTriggers,
 }
 
-const ACTS: [Act; 4] = [
+const ACTS: [Act; 5] = [
     Act::OpenF10,
     Act::Restart,
     Act::ResetPrefs,
     Act::ClearFavorites,
+    Act::AnalogTriggers,
 ];
 
 impl Act {
@@ -83,6 +87,7 @@ impl Act {
             Act::Restart => "restart",
             Act::ResetPrefs => "reset_prefs",
             Act::ClearFavorites => "clear_favorites",
+            Act::AnalogTriggers => "analog_triggers",
         }
     }
 
@@ -92,6 +97,7 @@ impl Act {
             Act::Restart => "Restart the game",
             Act::ResetPrefs => "Reset GG Engine preferences",
             Act::ClearFavorites => "Clear favorites",
+            Act::AnalogTriggers => "Analog trigger keys (minigames)",
         }
     }
 
@@ -100,6 +106,8 @@ impl Act {
             Act::OpenF10 => "Open",
             Act::Restart => "Restart",
             Act::ResetPrefs | Act::ClearFavorites => "Reset",
+            Act::AnalogTriggers if crate::modules::gameinput::mouse::analog_triggers_on() => "Turn off",
+            Act::AnalogTriggers => "Turn on",
         }
     }
 
@@ -115,12 +123,15 @@ impl Act {
                 "The GG Engine menu's own look and keys back to their defaults (the game's settings are left as they are). Press twice."
             }
             Act::ClearFavorites => "Unpins every row from Favorites. Press twice.",
+            Act::AnalogTriggers => {
+                "For minigames that want a trigger held part of the way: move right / left raise and lower the left trigger, D-pad up / down the right one. Off at every start; F11 does the same when no GG menu has F11."
+            }
         }
     }
 
     /// Whether it asks for a second press first.
     pub fn asks(self) -> bool {
-        !matches!(self, Act::OpenF10)
+        !matches!(self, Act::OpenF10 | Act::AnalogTriggers)
     }
 }
 
@@ -409,6 +420,7 @@ const CONTROLLER: &[Entry] = &[
     S("+ds_trigger_strength"),
     S("+ds_haptics"),
     S("+haptics_gain"),
+    A(Act::AnalogTriggers),
 ];
 
 const OVERLAY: &[Entry] = &[
@@ -630,6 +642,7 @@ mod tests {
             Entry::Setting("gamma"),
             Entry::Pref(Pref::Accent),
             Entry::Act(Act::Restart),
+            Entry::Act(Act::AnalogTriggers),
             Entry::Perf,
         ] {
             let id = e.id(|_| None).unwrap();

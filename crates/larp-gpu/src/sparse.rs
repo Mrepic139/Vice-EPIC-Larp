@@ -765,6 +765,25 @@ mod span_tests {
     }
 
     #[test]
+    fn a_16gb_card_in_a_32gb_pc_commits_geometry_whole() {
+        // Both sides as Windows reports them, not as installed: DXGI's
+        // DedicatedVideoMemory of a 16 GB card (an RX 9070's included) is a
+        // little under 16,384 MiB, GlobalMemoryStatusEx's total of a 32 GB
+        // PC a little under 32 GiB (firmware keeps some back, more with an
+        // integrated GPU's carve-out).
+        for vram in [15_800u64 << 20, 16_304 << 20, 16_368 << 20] {
+            for ram in [30_000u64 << 20, 31_900 << 20, 32 << 30] {
+                assert!(
+                    geometry_whole_fits(vram, ram),
+                    "vram {} MiB, ram {} MiB",
+                    vram >> 20,
+                    ram >> 20
+                );
+            }
+        }
+    }
+
+    #[test]
     fn rounds_nonempty_width_without_overflow() {
         assert_eq!(round_up_to_chunk(0, 4), Some(4));
         assert_eq!(round_up_to_chunk(4, 4), Some(4));
