@@ -18,6 +18,7 @@ mod glass;
 mod guideui;
 mod holdrow;
 mod hunt;
+mod keysheet;
 mod pages;
 mod perfprofile;
 mod phonemap;
@@ -242,6 +243,8 @@ pub struct App {
     tune: perfprofile::TuneView,
     /// The Tools page's "This PC" readings (`thispc`).
     this_pc: thispc::ThisPcView,
+    /// Glass's key binding editor (`keysheet`).
+    keysheet: keysheet::KeySheet,
 }
 
 /// What the bar at the foot says and offers (`App::bar_state`).
@@ -419,6 +422,7 @@ impl App {
             welcome: welcome::WelcomeView::default(),
             tune: perfprofile::TuneView::default(),
             this_pc: thispc::ThisPcView::default(),
+            keysheet: keysheet::KeySheet::default(),
         };
         app.presence = Some(crate::presence::Presence::start(
             Arc::clone(&app.game),
@@ -1392,6 +1396,8 @@ impl eframe::App for App {
         self.poll_fsr_probe();
         // No tool starts while an update replaces the files it uses.
         self.tool.hold(self.updating());
+        // A key being bound takes the frame's keys before any shortcut.
+        self.keys_capture(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         self.sync_presence();
@@ -1486,6 +1492,7 @@ impl eframe::App for App {
                 });
         }
         self.trial_sheet(&ctx);
+        self.keys_sheet(&ctx);
         self.welcome_frame(&ctx, self.look_shown == config::Look::Glass);
         // The "What's new" card waits for the welcome to end.
         if !self.welcome.covering()

@@ -52,6 +52,7 @@ mod potato;
 mod presence;
 mod prep;
 mod quickresume;
+mod keybind;
 mod keyref;
 mod ready;
 mod readysum;

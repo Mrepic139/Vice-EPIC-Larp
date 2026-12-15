@@ -98,8 +98,9 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 81 | Icon chip (mods, advice, compare): fill and rim brighten | hover | HOVER |
 | 82 | Sign chip (an option's guidance): fill and rim brighten, dot grows, words brighten | hover, or its panel open | HOVER |
 | 83 | Sign chip: chevron turns over | panel opens / closes | STATE |
+| 84 | Key chip (Controls' key bindings sheet): fill and rim brighten, sinks to 0.97 | hover, press | HOVER, PRESS |
 
-**Count: 83** distinct animations drawn by Glass.
+**Count: 84** distinct animations drawn by Glass.
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab
