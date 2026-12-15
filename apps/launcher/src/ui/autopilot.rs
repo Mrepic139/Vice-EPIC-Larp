@@ -342,6 +342,23 @@ impl App {
         !self.autopilot_busy() && autopilot::undoable(&self.settings.autopilot_fixes, i, aside)
     }
 
+    /// What the notice after the last run says, for its problem entry
+    /// (none: Autopilot said nothing).
+    pub(super) fn autopilot_said(&self) -> Option<crate::problems::entry::Autopilot> {
+        let shown = self.autopilot.shown.as_ref()?;
+        let suggested = match &shown.outcome {
+            Outcome::Change(fix) => fix.change(),
+            _ => autopilot::help(&shown.reading, &self.autopilot_pc()),
+        };
+        Some(crate::problems::entry::Autopilot {
+            cause: shown.reading.cause.title().to_owned(),
+            what: shown.reading.what.clone(),
+            suggested,
+            crash: shown.reading.cause.is_crash(),
+            start: matches!(shown.reading.cause, Cause::StartFailed | Cause::MissingFile),
+        })
+    }
+
     /// The notice on the Play page after a run Autopilot read.
     pub(super) fn autopilot_notice(&mut self, ui: &mut egui::Ui) {
         #[cfg(feature = "preview")]

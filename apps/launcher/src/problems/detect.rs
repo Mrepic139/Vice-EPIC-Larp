@@ -2,9 +2,10 @@
 //! the reading of those files: only once the game's process has ended (or
 //! at the launcher's start, when no game runs), never while it plays.
 //!
-//! * A failed start: larp.exe never started, or ended with an error within
-//!   [`START_WINDOW`] of its start, or Autopilot read a start that did not
-//!   get going (a missing DLL, larp stopping at its start).
+//! * A failed start: larp.exe never started, or ended with an error before
+//!   its first frame (no run report, no `freezes.txt` and no `live.txt` of
+//!   the run: [`Signs::frames`]), or Autopilot read a start that did not get
+//!   going (a missing DLL, larp stopping at its start).
 //! * A crash: any other end with an error that the Stop button did not
 //!   make, the graphics device lost (`freezes.txt`), or, for a run the
 //!   launcher did not see end, the play log's crash lines or a
@@ -21,9 +22,6 @@ use larp_core::hitches::{self, Report, State};
 use super::Kind;
 use super::entry::{Autopilot, LOG_LINES, code_words};
 
-/// A run that ends with an error this soon after its start did not get
-/// going, in seconds.
-pub const START_WINDOW: u64 = 20;
 /// How far a file's stamp may be before the run's start (a clock, a
 /// rounding) and still be the run's.
 const SLACK: u64 = 5;
@@ -66,6 +64,9 @@ pub struct Signs<'a> {
     pub autopilot: Option<&'a Autopilot>,
     /// The play log's last line that tells of a crash ([`crash_line`]).
     pub crash_line: Option<&'a str>,
+    /// The run showed frames: larp's run report, or a `freezes.txt` or
+    /// `live.txt` it wrote (both only once frames came).
+    pub frames: bool,
 }
 
 /// The problems a run had, the main one first (none: it went well), and
@@ -81,9 +82,9 @@ pub fn judge(s: &Signs) -> Verdict {
     let (bad_exit, early) = match s.end {
         End::Ran {
             code: Some(c),
-            seconds,
             stopped: false,
-        } if *c != 0 => (Some(*c), *seconds < START_WINDOW),
+            ..
+        } if *c != 0 => (Some(*c), !s.frames),
         _ => (None, false),
     };
     let unwatched = matches!(s.end, End::Unwatched);
@@ -135,7 +136,7 @@ pub fn judge(s: &Signs) -> Verdict {
     if let (Some(c), End::Ran { seconds, .. }) = (bad_exit, s.end) {
         if failed_start {
             v.what.push(format!(
-                "larp.exe ended {seconds} s after its start, with exit code {}.",
+                "larp.exe ended {seconds} s after its start, before its first frame, with exit code {}.",
                 code_words(c)
             ));
         } else {
@@ -171,6 +172,17 @@ pub fn judge(s: &Signs) -> Verdict {
         v.what.push(format!("Autopilot: {}: {}", a.cause, a.what));
     }
     v
+}
+
+/// Whether larp's live figures file (`logs\live.txt`, written from 5 s
+/// after the first frame, deleted when the game closes well) was written
+/// at or after `since`: a run that ended badly left it.
+pub fn live_left(logs: &Path, since: u64) -> bool {
+    std::fs::metadata(logs.join(crate::live::FILE))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .is_some_and(|t| t.as_secs() + SLACK >= since)
 }
 
 /// The play log's last line that tells of a crash, cut to a line's length.
@@ -273,11 +285,14 @@ mod tests {
         a: Option<&Autopilot>,
         line: Option<&str>,
     ) -> Verdict {
+        // As a run shows them: frames from its 20th second.
+        let frames = matches!(end, End::Ran { seconds, .. } if *seconds >= 20);
         judge(&Signs {
             end,
             freezes: f,
             autopilot: a,
             crash_line: line,
+            frames,
         })
     }
 
@@ -310,7 +325,7 @@ mod tests {
         assert_eq!(v.kinds, [Kind::FailedStart]);
         assert_eq!(
             v.what,
-            ["larp.exe ended 2 s after its start, with exit code -1073741515 (0xC0000135)."]
+            ["larp.exe ended 2 s after its start, before its first frame, with exit code -1073741515 (0xC0000135)."]
         );
         let v = judge_of(
             &End::Failed("bin\\larp.exe is missing.".into()),
@@ -337,6 +352,25 @@ mod tests {
             v.what[0],
             "The game stopped at its start: The card lacks a feature larp needs (exit 78)."
         );
+    }
+
+    #[test]
+    fn a_start_has_failed_until_its_first_frame_however_long_it_took() {
+        let signs = |end: &End, frames: bool| {
+            judge(&Signs {
+                end,
+                freezes: None,
+                autopilot: None,
+                crash_line: None,
+                frames,
+            })
+        };
+        let long = ran(0xC000_0005_u32 as i32, 300, false);
+        assert_eq!(signs(&long, false).kinds, [Kind::FailedStart]);
+        let short = ran(0xC000_0005_u32 as i32, 3, false);
+        assert_eq!(signs(&short, true).kinds, [Kind::Crash]);
+        // Stopped from the launcher before a frame: no problem.
+        assert_eq!(signs(&ran(1, 3, true), false), Verdict::default());
     }
 
     #[test]

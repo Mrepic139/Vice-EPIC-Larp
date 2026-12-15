@@ -274,6 +274,7 @@ impl App {
                 );
                 self.run_kind = RunKind::Hunt;
                 self.run_open = true;
+                self.problems_at_launch(Some("mod hunt round"));
                 self.toast(ctx, Icon::Play, GOOD, "Starting the game for this round of the mod hunt");
             }
             Err((back, why)) => {

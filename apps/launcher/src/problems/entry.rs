@@ -676,6 +676,43 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_fixture_of_every_detail_on_every_kind_of_path_is_stripped() {
+        let classic = format!("{}{}", "ghp_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
+        let fine = format!("{}{}", "github_pat_", "11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzWXYZ");
+        let p = Private {
+            folders: vec![
+                (r"C:\Users\Sam".into(), USER_FOLDER),
+                (r"D:\Games\The Game".into(), GAME_FOLDER),
+                (r"\\server\share\Larp".into(), crate::testpc::strip::LARP_FOLDER),
+            ],
+            user: Some("Sam".into()),
+            computer: Some("DESKTOP-TEST".into()),
+        };
+        let mut f = facts();
+        f.log_tail = Ok((
+            "logs\\play.log".into(),
+            vec![
+                r"loaded C:\Users\Sam\AppData\Local\x.dll and D:\Games\The Game\game.exe".into(),
+                r"larp: \\server\share\Larp\bin\larp.exe, copy at \\nas\share\Users\Sam\backup".into(),
+                format!("mail sam.smith@example.com from 192.168.1.20, GH_TOKEN={classic} and {fine}"),
+                "Sam on DESKTOP-TEST".into(),
+            ],
+        ));
+        let text = text(&f, &p, &[]);
+        for gone in ["Sam", "DESKTOP-TEST", r"C:\Users", r"D:\Games", r"\\server\share\Larp", "example.com", "192.168", &classic, &fine] {
+            assert!(!text.contains(gone), "{gone:?} left in\n{text}");
+        }
+        for kept in [
+            r"loaded <user folder>\AppData\Local\x.dll and <game folder>\game.exe",
+            r"larp: \\<larp folder>\bin\larp.exe, copy at \\nas\share\Users\<user>\backup",
+            "mail <e-mail> from <network address>, GH_TOKEN=<token> and <token>",
+            "<user> on <computer>",
+        ] {
+            assert!(text.contains(kept), "{kept:?} in\n{text}");
+        }
+    }
+
+    #[test]
     fn the_logs_end_is_its_last_lines_each_cut() {
         let lines: Vec<String> = (0..1000)
             .map(|i| format!("line {i} {}", "x".repeat(if i == 999 { 2000 } else { 10 })))

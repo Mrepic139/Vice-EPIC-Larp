@@ -156,11 +156,16 @@ pub fn after_run(base: &Base, run: Run, now: u64) -> Recorded {
     };
     let tail: &[String] = log.as_ref().map_or(&[], |l| &l.2);
     let crash_line = detect::crash_line(tail);
+    let frames = run.report.is_some()
+        || freezes.is_some()
+        || tail.iter().any(|l| l.contains(crate::run::FRAME_REPORT))
+        || (!failed && detect::live_left(&base.logs, started));
     let verdict = detect::judge(&Signs {
         end: &run.end,
         freezes: freezes.as_ref().map(|f| &f.0),
         autopilot: run.autopilot.as_ref().ok(),
         crash_line: crash_line.as_deref(),
+        frames,
     });
     if verdict.kinds.is_empty() {
         return match store::mark_seen(&base.logs, &key) {
@@ -215,6 +220,15 @@ pub fn after_run(base: &Base, run: Run, now: u64) -> Recorded {
     keep(base, &facts, &key)
 }
 
+/// A run another part of the window looks at (a round of the mod hunt):
+/// only marked as seen, so a later start does not take it for a run it did
+/// not see end.
+pub fn pass_over(logs: &Path, launched_at: u64) {
+    if let Some((_, started, _)) = play_log(logs, launched_at) {
+        let _ = store::mark_seen(logs, &run_key(Some(started), launched_at));
+    }
+}
+
 /// At the launcher's start, with no game running: the run in `play.log`
 /// when the launcher did not see it end (it was closed, or it crashed).
 /// `session_start`: when this launcher started; a run started since is the
@@ -246,6 +260,7 @@ pub fn catch_up(base: &Base, session_start: u64, now: u64) -> Recorded {
         freezes: freezes.as_ref().map(|f| &f.0),
         autopilot: None,
         crash_line: crash_line.as_deref(),
+        frames: true,
     });
     if verdict.kinds.is_empty() {
         return mark(Recorded::NoProblem);
@@ -420,7 +435,18 @@ mod tests {
             ],
         );
         let b = base(&logs);
-        let got = after_run(&b, run(crashed()), NOW);
+        // It had shown frames: larp's report of them.
+        let mut ran = run(crashed());
+        ran.report = Some(FrameReport {
+            average_fps: 118.2,
+            p99_ms: 14.8,
+            low1_fps: 76.3,
+            on_screen_fps: None,
+            compiled: None,
+            card_busy: None,
+            card_at_limit: None,
+        });
+        let got = after_run(&b, ran, NOW);
         let Recorded::Written { kind, name } = &got else {
             panic!("{got:?}")
         };
@@ -457,6 +483,35 @@ mod tests {
         assert_eq!(after_run(&b, run(crashed()), NOW + 60), Recorded::Seen);
         assert_eq!(catch_up(&b, NOW + 120, NOW + 120), Recorded::Seen);
         assert_eq!(store::count(&logs), 1);
+        let _ = std::fs::remove_dir_all(&logs);
+    }
+
+    #[test]
+    fn an_error_before_the_first_frame_is_a_failed_start_and_live_txt_tells_frames() {
+        let logs = scratch("rec-first-frame");
+        play(&logs, LAUNCH + 2, &["larp: unhandled exception 0xC0000005 at larp.exe+0x1234"]);
+        let b = base(&logs);
+        let got = after_run(&b, run(crashed()), NOW);
+        assert!(matches!(&got, Recorded::Written { kind: Kind::FailedStart, .. }), "{got:?}");
+        let log = std::fs::read_to_string(logs.join(store::LOG_FILE)).unwrap();
+        assert!(log.contains("before its first frame"), "{log}");
+        // The next run left live.txt behind: it had frames, so a crash.
+        play(&logs, LAUNCH + 3600, &["larp: unhandled exception 0xC0000005 at larp.exe+0x1234"]);
+        std::fs::write(logs.join(crate::live::FILE), "pid=1\n").unwrap();
+        let later = Run { launched_at: LAUNCH + 3600, ..run(crashed()) };
+        let got = after_run(&b, later, NOW + 3600);
+        assert!(matches!(&got, Recorded::Written { kind: Kind::Crash, .. }), "{got:?}");
+        let _ = std::fs::remove_dir_all(&logs);
+    }
+
+    #[test]
+    fn a_hunt_round_passed_over_is_not_caught_up_later() {
+        let logs = scratch("rec-pass");
+        std::fs::write(logs.join(store::SEEN_FILE), "").unwrap();
+        play(&logs, LAUNCH + 2, &["larp: unhandled exception 0xC0000005"]);
+        pass_over(&logs, LAUNCH);
+        assert_eq!(catch_up(&base(&logs), NOW, NOW), Recorded::Seen);
+        assert!(!logs.join(store::LOG_FILE).exists());
         let _ = std::fs::remove_dir_all(&logs);
     }
 

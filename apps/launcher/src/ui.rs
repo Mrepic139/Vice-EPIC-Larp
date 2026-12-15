@@ -27,6 +27,7 @@ mod phonemap;
 mod potato;
 mod profiles;
 mod prepcard;
+mod problems;
 mod qol;
 mod history;
 mod undo;
@@ -274,6 +275,8 @@ pub struct App {
     modwatch: modwatch::ModWatchView,
     /// The palette, the shortcut sheet and the other conveniences (`qol`).
     qol: qol::Qol,
+    /// Problem reports: entries, the token and the queue (`problems`).
+    problems: problems::ProblemsView,
 }
 
 /// What the bar at the foot says and offers (`App::bar_state`).
@@ -454,6 +457,7 @@ impl App {
             keysheet: keysheet::KeySheet::default(),
             modwatch: modwatch::ModWatchView::default(),
             qol: qol::Qol::default(),
+            problems: problems::ProblemsView::default(),
         };
         // The page the last start ended on.
         app.qol_at_start();
@@ -518,6 +522,8 @@ impl App {
         app.whatsnew_at_start(cc.egui_ctx.input(|i| i.time), first_start);
         // What an update left, cleaned up; the zips in Downloads, looked at once.
         app.updates_at_start(&cc.egui_ctx);
+        // A run the launcher did not see end, then the problems waiting.
+        app.problems_at_start();
         // Nothing picked yet? Start sweeping the drives straight away, so a
         // suggestion is ready by the time the player looks at the Play page.
         if config::clean_path(&app.settings.game_dir).is_none() {
@@ -1065,6 +1071,7 @@ impl App {
         });
         self.run_kind = RunKind::Normal;
         self.run_open = true;
+        self.problems_at_launch(None);
         if let Some(test) = test {
             self.test_launched(test, self.run_switches.clone().unwrap_or_default());
             self.toast(ctx, Icon::Play, GOOD, "Starting the game for the PC test");
@@ -1101,6 +1108,7 @@ impl App {
         );
         self.run_kind = RunKind::Safe;
         self.run_open = true;
+        self.problems_at_launch(Some("safe mode: every mod off, plain graphics"));
         self.go(Page::Play, ctx);
         self.toast(ctx, Icon::Play, GOOD, "Starting in safe mode: every mod off, plain graphics, this start only");
     }
@@ -1243,6 +1251,10 @@ impl App {
         // called off, before the game is up).
         if self.run_open && !phase.busy() {
             self.run_open = false;
+            // Its problem entry, after Autopilot read it (above: a normal
+            // run seen running; any other start's notice is an older run's).
+            let read = self.run_kind == RunKind::Normal && matches!(self.last_phase, Phase::Running { .. });
+            self.problems_after_start(&phase, self.run_kind == RunKind::Hunt, read);
             match self.run_kind {
                 RunKind::Normal => {}
                 RunKind::Safe => self.safe_run_ended(ctx, &phase),
@@ -1437,6 +1449,7 @@ impl eframe::App for App {
         self.poll_prep(&ctx);
         self.poll_test(&ctx);
         self.poll_updates(&ctx);
+        self.poll_problems();
         self.poll_fsr_probe();
         // No tool starts while an update replaces the files it uses.
         self.tool.hold(self.updating());

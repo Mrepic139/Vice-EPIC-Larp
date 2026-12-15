@@ -398,6 +398,7 @@ impl App {
                 }
                 Some(Err(e)) => {
                     self.updates.fetching = None;
+                    self.problems_failed_update("Not downloaded", &e);
                     self.toast(ctx, Icon::Cross, BAD, format!("Not downloaded: {e}"));
                     self.updates.fetch_failed = Some(e);
                 }
@@ -422,6 +423,7 @@ impl App {
                 Some(Err(e)) => {
                     self.updates.job = None;
                     let text = e.to_string();
+                    self.problems_failed_update("Not updated", &text);
                     self.toast(ctx, Icon::Cross, BAD, format!("Not updated: {text}"));
                     self.updates.failed = Some(text);
                 }
@@ -448,6 +450,7 @@ impl App {
                 "An update did not finish: the files from before it were put back",
             ),
             Some(Err(e)) => {
+                self.problems_failed_update("An update did not finish, and some files could not be put back", &e.to_string());
                 self.updates.unfinished = true;
                 self.toast(
                     ctx,
@@ -484,6 +487,7 @@ impl App {
                     "Updated to {short}, but the new ViceLarp.exe did not start ({e}). Close this window and start ViceLarp.exe again."
                 );
                 self.toast(ctx, Icon::Warn, WARN, text.clone());
+                self.problems_failed_update("The new ViceLarp.exe did not start", &text);
                 self.updates.failed = Some(text);
                 self.updates.installed_now = Some(short);
             }

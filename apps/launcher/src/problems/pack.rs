@@ -1,6 +1,8 @@
 //! "Send problems" without a token: `ProblemsLog.txt` and the entries
-//! waiting to be sent, stripped once more, in a zip saved in `logs\`
-//! (`problems-<stamp>.zip`) for the player to drop into a chat.
+//! waiting to be sent, stripped once more, in a zip saved in Downloads
+//! (`problems-<stamp>.zip`; `logs\` when there is no Downloads folder) for
+//! the player to drop into a chat. The token is never in it: it is not in
+//! `logs\`, and anything that reads as one is stripped.
 
 use std::path::{Path, PathBuf};
 
@@ -79,8 +81,9 @@ pub fn zip(files: &[(String, Vec<u8>)], at: u64) -> Vec<u8> {
     out
 }
 
-/// Saves the zip in `logs` and gives its path; why not, in words.
-pub fn save(logs: &Path, private: &Private, secrets: &[&str], now: u64) -> Result<PathBuf, String> {
+/// Saves the zip of what is in `logs` in `to` and gives its path; why not,
+/// in words.
+pub fn save(logs: &Path, to: &Path, private: &Private, secrets: &[&str], now: u64) -> Result<PathBuf, String> {
     let clean = |bytes: Vec<u8>| {
         strip_secrets(&String::from_utf8_lossy(&bytes), private, secrets).into_bytes()
     };
@@ -96,10 +99,11 @@ pub fn save(logs: &Path, private: &Private, secrets: &[&str], now: u64) -> Resul
     if files.is_empty() {
         return Err("No problems are logged: there is nothing to send.".into());
     }
-    let path = logs.join(zip_name(now));
-    crate::config::write_replacing(&path, zip(&files, now)).map_err(|e| {
+    let path = to.join(zip_name(now));
+    let written = std::fs::create_dir_all(to).and_then(|()| crate::config::write_replacing(&path, zip(&files, now)));
+    written.map_err(|e| {
         strip_secrets(
-            &format!("The zip could not be saved in logs\\ ({e})."),
+            &format!("The zip could not be saved in {} ({e}).", to.display()),
             private,
             secrets,
         )
@@ -154,16 +158,18 @@ mod tests {
     fn send_problems_zips_the_log_and_the_queue_stripped_again() {
         let logs = scratch("pack-save");
         let secret = format!("{}{}", "ghp_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
+        let downloads = logs.join("Downloads");
         assert!(
-            save(&logs, &private(), &[&secret], 0).is_err(),
+            save(&logs, &downloads, &private(), &[&secret], 0).is_err(),
             "nothing logged"
         );
         // Written by hand: an older launcher's entry, a token pasted in.
         std::fs::write(logs.join(store::LOG_FILE), format!("Sam saw {secret}\r\n")).unwrap();
         let name = file_name(1_797_330_660, Kind::Freeze, "0a1b2c3d");
         store::enqueue(&logs, &name, r"froze in C:\Users\Sam\Games").unwrap();
-        let path = save(&logs, &private(), &[&secret], 1_797_330_700).unwrap();
-        assert_eq!(path, logs.join("problems-20261215-103140.zip"));
+        let path = save(&logs, &downloads, &private(), &[&secret], 1_797_330_700).unwrap();
+        assert_eq!(path, downloads.join("problems-20261215-103140.zip"));
+        assert!(!crate::update::zip_name("problems-20261215-103140.zip"), "never taken for an update");
         let (mut z, entries) = Zip::open(&path).unwrap();
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(

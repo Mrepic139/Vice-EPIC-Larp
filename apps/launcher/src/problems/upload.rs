@@ -82,23 +82,6 @@ pub fn headers(req: &Request, token: &Token) -> String {
     out
 }
 
-/// `owner/name` of the repo: `wanted` when it is one (launcher.ini's
-/// `problems_repo`), else [`REPO`].
-pub fn repo_or_default(wanted: &str) -> String {
-    let wanted = wanted.trim();
-    let part = |p: &str| {
-        !p.is_empty()
-            && p.len() <= 100
-            && !p.starts_with('.')
-            && p.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-    };
-    match wanted.split_once('/') {
-        Some((owner, name)) if part(owner) && part(name) => wanted.to_owned(),
-        _ => REPO.to_owned(),
-    }
-}
-
 /// Where an entry goes in the repo: `problems/<yyyy>/<mm>/<file>`.
 pub fn repo_path(name: &str, at: u64) -> String {
     let stamp = crate::config::stamp(at);
@@ -310,52 +293,76 @@ impl Sender {
             return round;
         }
         let mut left = false;
-        for item in store::queued(logs) {
+        'entries: for item in store::queued(logs) {
             if self.tries.get(&item.name).is_some_and(|n| *n >= TRIES_MAX) {
                 left = true;
                 continue;
-            }
-            if self.requests >= SESSION_MAX {
-                round.stop = Stop::SessionCap;
-                return round;
             }
             if game_running() {
                 round.stop = Stop::GameRunning;
                 return round;
             }
-            let Ok(text) = std::fs::read_to_string(&item.path) else {
+            let Ok(mut text) = std::fs::read_to_string(&item.path) else {
                 continue;
             };
-            let req = put(repo, &item.name, item.at, &text);
-            self.requests += 1;
-            let answer = net.send(&req, token);
-            match &answer {
-                Ok(r) if (200..300).contains(&r.status) || already_there(r) => {
-                    match store::mark_sent(logs, &item.name) {
-                        Ok(()) => round.sent.push(item.name.clone()),
-                        Err(e) => {
-                            round.error =
-                                Some(format!("Sent, but not moved to problems-sent ({e})."))
+            let mut name = item.name.clone();
+            let mut renamed = 0;
+            loop {
+                if self.requests >= SESSION_MAX {
+                    round.stop = Stop::SessionCap;
+                    return round;
+                }
+                let req = put(repo, &name, item.at, &text);
+                self.requests += 1;
+                let answer = net.send(&req, token);
+                match &answer {
+                    Ok(r) if (200..300).contains(&r.status) => {
+                        match store::mark_sent(logs, &name) {
+                            Ok(()) => round.sent.push(name.clone()),
+                            Err(e) => {
+                                // Not sent again this session (it would be a
+                                // second copy); the next start tries the move.
+                                self.tries.insert(name.clone(), TRIES_MAX);
+                                round.error = Some(format!("Sent, but not moved to problems-sent ({e})."));
+                            }
                         }
+                        self.tries.remove(&item.name);
+                        continue 'entries;
                     }
-                    self.tries.remove(&item.name);
-                    continue;
-                }
-                Ok(r) => {
-                    if let Some(words) = refusal(repo, r, token) {
-                        round.error = Some(words.clone());
-                        round.stop = Stop::Refused(words);
-                        return round;
+                    // A file of that name is in the repo already: the entry
+                    // goes again under a new id, never over the one there.
+                    Ok(r) if path_taken(r) && renamed < RENAMES_MAX => {
+                        renamed += 1;
+                        let Some((new_name, new_text)) = with_new_id(&name, &text, renamed) else {
+                            round.error = Some(other(r, token));
+                            break;
+                        };
+                        if let Err(e) = store::rename_queued(logs, &name, &new_name, &new_text) {
+                            round.error = Some(format!("The entry could not be renamed in the queue ({e})."));
+                            break;
+                        }
+                        (name, text) = (new_name, new_text);
                     }
-                    round.error = Some(other(r, token));
+                    Ok(r) => {
+                        if let Some(words) = refusal(repo, r, token) {
+                            round.error = Some(words.clone());
+                            round.stop = Stop::Refused(words);
+                            return round;
+                        }
+                        round.error = Some(other(r, token));
+                        break;
+                    }
+                    Err(e) => {
+                        round.error = Some(token.scrub(&format!("Can't reach GitHub: {e}")));
+                        break;
+                    }
                 }
-                Err(e) => round.error = Some(token.scrub(&format!("Can't reach GitHub: {e}"))),
             }
             // Failed: everything waits (GitHub or the network is the
             // likelier cause than the entry), longer each time this entry
             // fails; after its last try it waits for the next start.
-            let n = self.tries.get(&item.name).copied().unwrap_or(0) + 1;
-            self.tries.insert(item.name.clone(), n);
+            let n = self.tries.get(&name).copied().unwrap_or(0) + 1;
+            self.tries.insert(name.clone(), n);
             self.not_before = now + BACKOFF[(n as usize - 1).min(BACKOFF.len() - 1)];
             round.stop = Stop::Later(Some(self.not_before));
             return round;
@@ -365,12 +372,40 @@ impl Sender {
         }
         round
     }
+
+    /// When the next try may be after a failure (0: any time).
+    pub fn not_before(&self) -> u64 {
+        self.not_before
+    }
 }
 
-/// GitHub's answer when a file of that name is there already: the entry
-/// was sent before (its move to `problems-sent` did not happen).
-fn already_there(r: &Response) -> bool {
-    r.status == 422 && r.body.contains("sha")
+/// Times an entry is renamed in a round when its name is taken.
+pub const RENAMES_MAX: u32 = 3;
+
+/// GitHub's answer when a file of that name is in the repo already (`422`
+/// asking for the file's `sha`), or the repo changed under the request
+/// (`409`).
+fn path_taken(r: &Response) -> bool {
+    r.status == 409 || (r.status == 422 && r.body.contains("sha"))
+}
+
+/// The entry under a new id (the `n`th): its file name, and its text with
+/// the id in its head, foot and `file:` lines.
+pub fn with_new_id(name: &str, text: &str, n: u32) -> Option<(String, String)> {
+    let (at, kind, id) = super::parse_file_name(name)?;
+    let new_id = super::short_id(&format!("{id}-{n}"));
+    let new_name = super::file_name(at, kind, &new_id);
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if line.starts_with(super::entry::HEAD) || line.starts_with(super::entry::FOOT) {
+            out.push_str(&line.replacen(&id, &new_id, 1));
+        } else if line.starts_with("file:") {
+            out.push_str(&line.replacen(name, &new_name, 1));
+        } else {
+            out.push_str(line);
+        }
+    }
+    Some((new_name, out))
 }
 
 #[cfg(test)]
@@ -386,6 +421,15 @@ mod tests {
     struct Net {
         sent: Vec<(Request, String)>,
         answers: Vec<Result<Response, String>>,
+    }
+
+    impl Net {
+        fn with(answers: Vec<Result<Response, String>>) -> Net {
+            Net {
+                sent: Vec::new(),
+                answers,
+            }
+        }
     }
 
     impl Transport for Net {
@@ -472,23 +516,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_repo_name_is_taken_from_launcher_ini() {
-        assert_eq!(repo_or_default(""), REPO);
-        assert_eq!(repo_or_default(" Sam/my-problems "), "Sam/my-problems");
-        for bad in [
-            "noslash",
-            "a/b/c",
-            "../x",
-            "a/..",
-            "a b/c",
-            "https://github.com/a/b",
-            "/x",
-        ] {
-            assert_eq!(repo_or_default(bad), REPO, "{bad}");
-        }
-    }
-
-    #[test]
     fn json_strings_are_escaped() {
         assert_eq!(json_string("a\"b\\c\nd\u{1}"), "\"a\\\"b\\\\c\\nd\\u0001\"");
         assert_eq!(
@@ -539,26 +566,55 @@ mod tests {
         let logs = scratch("send-all");
         let names = queue(&logs, 3);
         let t = fake();
-        let mut net = Net::default();
-        // The second was sent before: GitHub has it already.
-        net.answers = vec![
+        // The second's name is taken in the repo: it goes again under a
+        // new id, never over the file there.
+        let mut net = Net::with(vec![
             answer(201, "{}"),
             answer(
                 422,
                 r#"{"message":"Invalid request.\n\n\"sha\" wasn't supplied."}"#,
             ),
             answer(201, "{}"),
-        ];
+            answer(201, "{}"),
+        ]);
         let r = Sender::default().round(&logs, REPO, Some(&t), &|| false, &mut net, 0);
         assert_eq!(r.stop, Stop::Done);
-        assert_eq!(r.sent, names);
+        let (renamed, _) = with_new_id(&names[1], "", 1).unwrap();
+        assert_ne!(renamed, names[1]);
+        assert_eq!(r.sent, [names[0].clone(), renamed.clone(), names[2].clone()]);
         assert!(store::queued(&logs).is_empty());
         assert_eq!(store::sent(&logs).len(), 3);
+        assert_eq!(net.sent.len(), 4);
+        assert!(net.sent[2].0.path.ends_with(&renamed), "{}", net.sent[2].0.path);
         let first = &net.sent[0];
         assert!(first.0.path.ends_with(&names[0]));
         let body = String::from_utf8(first.0.body.clone()).unwrap();
         assert!(body.contains(&base64(b"entry 0\r\n")), "{body}");
+        // A 409 (the repo changed under the request) is a new id too.
+        let more = queue(&logs, 1);
+        net.answers = vec![answer(409, r#"{"message":"conflict"}"#), answer(201, "{}")];
+        let r = Sender::default().round(&logs, REPO, Some(&t), &|| false, &mut net, 0);
+        assert_eq!(r.sent, [with_new_id(&more[0], "", 1).unwrap().0]);
         let _ = std::fs::remove_dir_all(&logs);
+    }
+
+    #[test]
+    fn a_new_id_renames_the_entrys_head_foot_and_file_line_only() {
+        let name = "20261215-103100-crash-0a1b2c3d.txt";
+        let text = format!(
+            "{}0a1b2c3d: crash ====\r\nfile:               {name}\r\nlog says 0a1b2c3d\r\n{}0a1b2c3d ====\r\n",
+            super::super::entry::HEAD,
+            super::super::entry::FOOT
+        );
+        let (new_name, new_text) = with_new_id(name, &text, 1).unwrap();
+        let (_, kind, id) = super::super::parse_file_name(&new_name).unwrap();
+        assert_eq!(kind, Kind::Crash);
+        assert_ne!(id, "0a1b2c3d");
+        assert!(new_name.starts_with("20261215-103100-crash-"));
+        assert_eq!(new_text.matches(&id).count(), 3, "{new_text}");
+        assert!(new_text.contains("log says 0a1b2c3d\r\n"), "other lines stay");
+        assert_ne!(with_new_id(name, &text, 2).unwrap().0, new_name);
+        assert!(with_new_id("notes.txt", &text, 1).is_none());
     }
 
     #[test]
@@ -567,8 +623,7 @@ mod tests {
         queue(&logs, 2);
         let t = fake();
         let mut s = Sender::default();
-        let mut net = Net::default();
-        net.answers = vec![Err("timed out".into())];
+        let mut net = Net::with(vec![Err("timed out".into())]);
         let r = s.round(&logs, REPO, Some(&t), &|| false, &mut net, 1000);
         assert_eq!(r.stop, Stop::Later(Some(1000 + BACKOFF[0])));
         assert_eq!(r.error.as_deref(), Some("Can't reach GitHub: timed out"));
@@ -625,12 +680,11 @@ mod tests {
             (403, "Contents: Read and write"),
             (404, "Repository access"),
         ] {
-            let mut net = Net::default();
             // GitHub's answer quoting the token back: it never gets out.
-            net.answers = vec![answer(
+            let mut net = Net::with(vec![answer(
                 status,
                 &format!(r#"{{"message":"no for {}"}}"#, t.secret()),
-            )];
+            )]);
             let r = Sender::default().round(&logs, REPO, Some(&t), &|| false, &mut net, 0);
             let Stop::Refused(said) = &r.stop else {
                 panic!("{r:?}")

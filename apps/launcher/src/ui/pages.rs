@@ -2039,6 +2039,7 @@ impl App {
         });
 
         self.discord_card(ui);
+        self.problems_card(ui);
 
         card(ui, Icon::Globe, "Advanced", |ui| {
             setting(ui, "Language", "ViceLarp's menus and panels; the game's own text keeps its languages. Fonts: the Language page.", |ui| {
