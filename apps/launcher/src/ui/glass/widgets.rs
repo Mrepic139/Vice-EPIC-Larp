@@ -34,6 +34,8 @@ fn pressed(rect: Rect, t: &Touch) -> Rect {
 /// The Tide ring round a control with the keyboard's focus: it grows out
 /// to the control's radius plus 3 as the focus arrives.
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
+    // Tabbed to below or above the page's view: the page scrolls to it.
+    super::super::qol::keep_in_view(ui, response, rect);
     let t = spring_to(
         ui.ctx(),
         response.id.with("g-focus-ring"),

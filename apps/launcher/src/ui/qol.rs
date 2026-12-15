@@ -841,3 +841,48 @@ impl App {
         });
     }
 }
+
+/// A control the keyboard's Tab has just moved to, on a page (in a
+/// scrolling area) but out of view, or behind Glass's top bar or Play
+/// bar: the page scrolls it to the middle. The sidebar and the Play bar
+/// never scroll the page.
+pub fn keep_in_view(ui: &egui::Ui, response: &egui::Response, rect: egui::Rect) {
+    if !response.gained_focus() || !ui.input(|i| i.key_pressed(egui::Key::Tab)) {
+        return;
+    }
+    if !ui.stack().iter().any(|f| f.kind() == Some(egui::UiKind::ScrollArea)) {
+        return;
+    }
+    let screen = ui.ctx().content_rect();
+    if !in_view(ui.clip_rect(), screen, rect) {
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+    }
+}
+
+/// Whether `rect` is wholly in the part of the page's view `clip` that
+/// Glass's top bar and Play bar leave clear on `screen`.
+pub fn in_view(clip: egui::Rect, screen: egui::Rect, rect: egui::Rect) -> bool {
+    use glass::tokens::{PLAY_BAR_H, TOP_BAR_H};
+    let clear = egui::Rect::from_min_max(
+        egui::pos2(clip.left(), clip.top().max(screen.top() + TOP_BAR_H)),
+        egui::pos2(clip.right(), clip.bottom().min(screen.bottom() - PLAY_BAR_H)),
+    );
+    clear.contains_rect(rect)
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+    use eframe::egui::{Rect, pos2};
+
+    #[test]
+    fn a_control_behind_a_bar_or_past_the_view_is_not_in_view() {
+        let screen = Rect::from_min_max(pos2(0.0, 0.0), pos2(1280.0, 720.0));
+        let clip = Rect::from_min_max(pos2(232.0, 0.0), pos2(1280.0, 720.0));
+        let at = |y: f32| Rect::from_min_max(pos2(900.0, y), pos2(1000.0, y + 30.0));
+        assert!(in_view(clip, screen, at(300.0)));
+        assert!(!in_view(clip, screen, at(900.0)), "below the view");
+        assert!(!in_view(clip, screen, at(650.0)), "behind the Play bar");
+        assert!(!in_view(clip, screen, at(20.0)), "behind the top bar");
+    }
+}
