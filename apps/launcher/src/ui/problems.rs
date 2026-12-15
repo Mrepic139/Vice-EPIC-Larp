@@ -21,7 +21,7 @@ use crate::fmt;
 use crate::problems::detect::End;
 use crate::problems::record::{self, Base, Recorded};
 use crate::problems::upload::{self, Round, Sender, Stop, Transport};
-use crate::problems::{entry, pack, store, token};
+use crate::problems::{pack, store, token};
 use crate::run::Phase;
 use crate::testpc::strip::Private;
 

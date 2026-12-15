@@ -423,6 +423,15 @@ mod tests {
         answers: Vec<Result<Response, String>>,
     }
 
+    impl Net {
+        fn with(answers: Vec<Result<Response, String>>) -> Net {
+            Net {
+                sent: Vec::new(),
+                answers,
+            }
+        }
+    }
+
     impl Transport for Net {
         fn send(&mut self, req: &Request, token: &Token) -> Result<Response, String> {
             self.sent.push((req.clone(), headers(req, token)));
@@ -557,10 +566,9 @@ mod tests {
         let logs = scratch("send-all");
         let names = queue(&logs, 3);
         let t = fake();
-        let mut net = Net::default();
         // The second's name is taken in the repo: it goes again under a
         // new id, never over the file there.
-        net.answers = vec![
+        let mut net = Net::with(vec![
             answer(201, "{}"),
             answer(
                 422,
@@ -568,7 +576,7 @@ mod tests {
             ),
             answer(201, "{}"),
             answer(201, "{}"),
-        ];
+        ]);
         let r = Sender::default().round(&logs, REPO, Some(&t), &|| false, &mut net, 0);
         assert_eq!(r.stop, Stop::Done);
         let (renamed, _) = with_new_id(&names[1], "", 1).unwrap();
@@ -615,8 +623,7 @@ mod tests {
         queue(&logs, 2);
         let t = fake();
         let mut s = Sender::default();
-        let mut net = Net::default();
-        net.answers = vec![Err("timed out".into())];
+        let mut net = Net::with(vec![Err("timed out".into())]);
         let r = s.round(&logs, REPO, Some(&t), &|| false, &mut net, 1000);
         assert_eq!(r.stop, Stop::Later(Some(1000 + BACKOFF[0])));
         assert_eq!(r.error.as_deref(), Some("Can't reach GitHub: timed out"));
@@ -673,12 +680,11 @@ mod tests {
             (403, "Contents: Read and write"),
             (404, "Repository access"),
         ] {
-            let mut net = Net::default();
             // GitHub's answer quoting the token back: it never gets out.
-            net.answers = vec![answer(
+            let mut net = Net::with(vec![answer(
                 status,
                 &format!(r#"{{"message":"no for {}"}}"#, t.secret()),
-            )];
+            )]);
             let r = Sender::default().round(&logs, REPO, Some(&t), &|| false, &mut net, 0);
             let Stop::Refused(said) = &r.stop else {
                 panic!("{r:?}")

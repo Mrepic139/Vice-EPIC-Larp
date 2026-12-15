@@ -354,7 +354,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|e| e.name.clone())
                 .collect::<Vec<_>>(),
-            [b.clone()]
+            std::slice::from_ref(&b)
         );
         assert!(enqueue(&logs, "..\\evil.txt", "x").is_err());
         assert!(mark_sent(&logs, "notes.txt").is_err());
