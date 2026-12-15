@@ -108,7 +108,14 @@ is cut with an ellipsis or wrapped.
 |---|---|---|
 | Open / close | **F9** (or Delete, F1: *Settings → Open with*) | **RB + D-pad Down** (*Settings* can turn it off) |
 | Move, change, pages, back to default, pin to Quick, close | as in GG Engine | as in GG Engine |
+| Search every page | **/** or **F3**, then type; Backspace, Esc ends it | — |
 | Hand over to F10 | F10 | View + Menu |
+
+A search lists the rows of every page (Quick aside, each row once) whose
+name holds each typed word, in any case: letters, digits and a space between
+words. While it is on, Q, E, F and Space are letters; the arrows move and
+change, Enter presses what it found, Esc (or B) ends it and leaves the menu
+open on its page, as does a click on a page's name or closing the menu.
 
 GG Mod is drawn by its own thread ("gg-mod") in the same way and the same
 look as GG Engine, docked on the right by default. Its pages:

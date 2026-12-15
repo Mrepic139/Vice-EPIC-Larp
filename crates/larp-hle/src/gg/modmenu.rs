@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use larp_gpu::overlay::{self, GgSide};
 
 use super::modpage::{self, Job, Listing};
-use super::paint::{self, Chips, Control, Model, RowView, TabView, Theme, ToastKind, ToastView};
+use super::paint::{self, Cap, Chips, Control, Hint, Model, RowView, TabView, Theme, ToastKind, ToastView};
 use super::pointer::{self, Hit, Pointer};
 use super::tabs::{self, SPEEDS};
 use super::{
@@ -504,6 +504,86 @@ fn skip_headers(list: &[Entry], at: usize) -> usize {
         .unwrap_or(at)
 }
 
+/// The keys that start a search: `/` and F3.
+const SEARCH_KEYS: [u8; 2] = [0xBF, 0x72];
+/// The longest search, in letters.
+const SEARCH_MAX: usize = 24;
+/// At most this many rows found.
+const FOUND_MAX: usize = 200;
+
+/// The keys `typed` (each newly down) put into the search `q`: letters,
+/// digits (the number pad's too), a space between words, a dash; Backspace
+/// takes the last back. Whether `q` changed.
+fn search_typed(q: &mut String, typed: &[u8]) -> bool {
+    let mut changed = false;
+    for &v in typed {
+        let c = match v {
+            0x08 => {
+                changed |= q.pop().is_some();
+                continue;
+            }
+            0x41..=0x5A => char::from(v + 0x20),
+            0x30..=0x39 => char::from(v),
+            0x60..=0x69 => char::from(v - 0x60 + b'0'),
+            0x20 if !q.is_empty() && !q.ends_with(' ') => ' ',
+            0xBD | 0x6D => '-',
+            _ => continue,
+        };
+        if q.chars().count() < SEARCH_MAX {
+            q.push(c);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// A row's name as the search reads it.
+fn entry_label(e: Entry, mods: &Listing) -> String {
+    match e {
+        Entry::Pref(p) => p.label().to_owned(),
+        Entry::Act(a) => a.label().to_owned(),
+        Entry::Mod(c) => api::registry().controls.get(c).map(|c| c.label.clone()).unwrap_or_default(),
+        Entry::Disk(modpage::Row::Mod(i)) => mods
+            .mods
+            .get(i)
+            .map(|m| match &m.name {
+                Some(name) => format!("{} {name}", m.file),
+                None => m.file.clone(),
+            })
+            .unwrap_or_default(),
+        Entry::Disk(modpage::Row::Extra(i)) => mods.extras.get(i).map(|x| x.rel.clone()).unwrap_or_default(),
+        Entry::Header(_) | Entry::Disk(_) => String::new(),
+    }
+}
+
+/// The rows of every page but Quick whose name holds each word of `q` (any
+/// case), each once, in the pages' order.
+fn found(q: &str, mods: &Listing) -> Vec<Entry> {
+    let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (t, tab) in TABS.iter().enumerate() {
+        if tab.kind == TabKind::Quick {
+            continue;
+        }
+        for e in listed(t, &[], mods) {
+            if e.heading() || out.contains(&e) {
+                continue;
+            }
+            let label = entry_label(e, mods).to_lowercase();
+            if words.iter().all(|w| label.contains(w.as_str())) {
+                out.push(e);
+                if out.len() >= FOUND_MAX {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The menu's state: what it shows and how it got there (the painting thread
 /// animates towards it).
 struct Gm {
@@ -552,6 +632,10 @@ struct Gm {
     /// and a new one for the painting thread to write there.
     saved_last: String,
     save_last: Option<String>,
+    /// What is searched for, while a search is on (`/` or F3 starts one),
+    /// and the row chosen among what it found.
+    search: Option<String>,
+    search_sel: usize,
 }
 
 /// The key of the menu's file that keeps the page and row it was closed on.
@@ -593,6 +677,25 @@ impl Gm {
             wheel_rest: 0,
             saved_last: String::new(),
             save_last: None,
+            search: None,
+            search_sel: 0,
+        }
+    }
+
+    /// The rows shown now: what the search found while one is on, else the page's.
+    fn shown(&self) -> Vec<Entry> {
+        match &self.search {
+            Some(q) => found(q, &self.mods),
+            None => listed(self.tab, &self.favorites, &self.mods),
+        }
+    }
+
+    /// The chosen row of the rows shown now.
+    fn sel_now(&mut self) -> &mut usize {
+        if self.search.is_some() {
+            &mut self.search_sel
+        } else {
+            &mut self.sel[self.tab]
         }
     }
 
@@ -621,14 +724,18 @@ impl Gm {
     fn click(&mut self, hit: Hit, now: Instant) -> bool {
         self.from_pad = false;
         match hit {
-            Hit::Tab(t) => self.turn_to(t, now),
+            Hit::Tab(t) => {
+                // A page's name ends a search.
+                let searched = self.search.take().is_some();
+                self.turn_to(t, now) || searched
+            }
             Hit::Row(i) => {
-                let list = listed(self.tab, &self.favorites, &self.mods);
+                let list = self.shown();
                 if list.get(i).is_none_or(|e| e.heading()) {
                     return false;
                 }
-                if self.sel[self.tab] != i {
-                    self.sel[self.tab] = i;
+                if *self.sel_now() != i {
+                    *self.sel_now() = i;
                     self.armed = None;
                 }
                 self.act(settings::CONFIRM, now);
@@ -646,17 +753,17 @@ impl Gm {
         if n == 0 {
             return false;
         }
-        let list = listed(self.tab, &self.favorites, &self.mods);
+        let list = self.shown();
         if list.is_empty() {
             return false;
         }
         let heading: Vec<bool> = list.iter().map(|e| e.heading()).collect();
-        let was = skip_headers(&list, self.sel[self.tab]);
+        let was = skip_headers(&list, *self.sel_now());
         let mut at = was;
         for _ in 0..n.unsigned_abs().min(8) {
             at = pointer::wheel_step(&heading, at, n > 0);
         }
-        self.sel[self.tab] = at;
+        *self.sel_now() = at;
         if at != was {
             self.armed = None;
         }
@@ -767,6 +874,7 @@ impl Gm {
         self.armed = None;
         self.rb_page = None;
         self.hover = None;
+        self.search = None;
         if self.pref(Pref::Remember) != 0 {
             self.tab = 0;
         }
@@ -817,6 +925,7 @@ impl Gm {
             until: now + SWALLOW_MAX,
         });
         self.note_last();
+        self.search = None;
         OPEN.store(false, Ordering::Relaxed);
     }
 
@@ -844,6 +953,18 @@ impl Gm {
         let pressed = held & !self.held;
         self.held = held;
         self.pads = pads;
+        // The keys newly down, for a search: only while open, nothing kept
+        // or made for a closed menu.
+        let mut typed = [0u8; 8];
+        let mut n_typed = 0;
+        if self.open {
+            for &v in vks {
+                if n_typed < typed.len() && !self.vks.contains(&v) {
+                    typed[n_typed] = v;
+                    n_typed += 1;
+                }
+            }
+        }
         self.vks.clear();
         self.vks.extend_from_slice(vks);
         if !vks.is_empty() {
@@ -881,6 +1002,23 @@ impl Gm {
             self.close(now, false);
             return false;
         }
+        let typed = &typed[..n_typed];
+        if self.search.is_none() && typed.iter().any(|v| SEARCH_KEYS.contains(v)) {
+            self.search = Some(String::new());
+            self.search_sel = 0;
+            self.armed = None;
+            self.repeat = None;
+            self.version += 1;
+            return true;
+        }
+        let searching = self.search.is_some();
+        if let Some(q) = self.search.as_mut()
+            && search_typed(q, typed)
+        {
+            self.search_sel = 0;
+            self.armed = None;
+            self.version += 1;
+        }
         const DIRECTIONS: u32 = settings::UP | settings::DOWN | settings::LEFT | settings::RIGHT;
         let mut act = pressed & !(settings::TOGGLE | settings::FIRST_PERSON);
         match self.repeat {
@@ -894,6 +1032,16 @@ impl Gm {
                 self.repeat = Some((d, now + REPEAT_EVERY));
             }
             _ => {}
+        }
+        if searching {
+            // Q, E, Space and F are letters of the search now; Esc (B) ends it.
+            act &= !(settings::PREV_PAGE | settings::NEXT_PAGE | settings::RESET | settings::RESET_ALL);
+            if act & settings::BACK != 0 {
+                act &= !settings::BACK;
+                self.search = None;
+                self.armed = None;
+                self.version += 1;
+            }
         }
         if act != 0 {
             let tab = self.tab;
@@ -921,11 +1069,11 @@ impl Gm {
             self.mods_shown();
             return;
         }
-        let list = listed(self.tab, &self.favorites, &self.mods);
+        let list = self.shown();
         if list.is_empty() {
             return;
         }
-        let at = skip_headers(&list, self.sel[self.tab]);
+        let at = skip_headers(&list, *self.sel_now());
         if act & (settings::UP | settings::DOWN) != 0 {
             let len = list.len();
             let step = if act & settings::UP != 0 { len - 1 } else { 1 };
@@ -936,7 +1084,7 @@ impl Gm {
                     break;
                 }
             }
-            self.sel[self.tab] = i;
+            *self.sel_now() = i;
             self.armed = None;
             return;
         }
@@ -1071,7 +1219,8 @@ impl Gm {
             open: self.open,
             opening: self.opening(now),
             tab: self.tab,
-            sel: self.sel[self.tab],
+            sel: if self.search.is_some() { self.search_sel } else { self.sel[self.tab] },
+            search: self.search.clone(),
             tab_age: now.saturating_duration_since(self.tab_moved).as_secs_f32(),
             tab_dir: self.tab_dir,
             prefs: self.prefs,
@@ -1198,6 +1347,8 @@ struct Snap {
     opening: f32,
     tab: usize,
     sel: usize,
+    /// What is searched for, while a search is on.
+    search: Option<String>,
     tab_age: f32,
     tab_dir: f32,
     prefs: [usize; PREFS.len()],
@@ -1286,6 +1437,41 @@ fn view(e: Entry, s: &Snap) -> RowView {
         Entry::Mod(cid) => super::mod_view(cid, &mut v),
     }
     v
+}
+
+/// The page's name while a search is on: what is searched for.
+fn search_title(search: Option<&str>) -> Option<String> {
+    match search? {
+        "" => Some("Search".to_owned()),
+        q => Some(format!("Search: {q}")),
+    }
+}
+
+/// What a search says while it found nothing (or nothing is typed yet).
+fn search_empty_text(q: &str) -> String {
+    if q.trim().is_empty() {
+        "Type to find a row on every page: letters and numbers, Backspace takes one back. Esc ends the search.".to_owned()
+    } else {
+        format!("No row on any page has \"{}\" in its name. Backspace to change it, Esc to end the search.", q.trim())
+    }
+}
+
+/// The footer's hints with the search's: while one is on, the keys it
+/// leaves (a letter is the search's); else the key that starts one, last,
+/// on the keyboard's hints.
+fn search_hints(searching: bool, from_pad: bool, mut hints: Vec<Hint>) -> Vec<Hint> {
+    let key = |t: &str| Cap::Key(t.to_owned());
+    if searching && !from_pad {
+        return vec![
+            Hint { keys: vec![key("↑"), key("↓")], label: "Move".into() },
+            Hint { keys: vec![key("←"), key("→")], label: "Change".into() },
+            Hint { keys: vec![key("Esc")], label: "End search".into() },
+        ];
+    }
+    if !from_pad {
+        hints.push(Hint { keys: vec![key("/")], label: "Search".into() });
+    }
+    hints
 }
 
 /// What a page says while it has no rows.
@@ -1378,7 +1564,10 @@ fn worker() {
                 && began.saturating_duration_since(*at) < Duration::from_millis(250)
         });
         if !fresh {
-            let list = listed(snap.tab, &snap.favorites, &snap.mods);
+            let list = match &snap.search {
+                Some(q) => found(q, &snap.mods),
+                None => listed(snap.tab, &snap.favorites, &snap.mods),
+            };
             let ps = gg_bridge::rows(&["+prompts"])
                 .pop()
                 .flatten()
@@ -1422,9 +1611,11 @@ fn worker() {
         anim.last = Some(began);
         let tau = |base: f32| base * speed;
         let mut moving = false;
-        if anim.tab != Some(snap.tab) {
+        // A search's finds are a page of their own: the highlight starts on them.
+        let page = if snap.search.is_some() { TABS.len() } else { snap.tab };
+        if anim.tab != Some(page) {
             let first = anim.tab.is_none();
-            anim.tab = Some(snap.tab);
+            anim.tab = Some(page);
             anim.sel_at = sel as f32;
             anim.scroll = super::scroll_target(sel, rows.len(), shown_rows, anim.scroll.min(sel as f32));
             if first {
@@ -1462,6 +1653,7 @@ fn worker() {
         let tab = &TABS[snap.tab];
         let controls = rows.iter().filter(|r| r.control != Control::Header).count();
         let count = match tab.kind {
+            _ if snap.search.is_some() => format!("{} found", rows.len()),
             TabKind::Quick => format!("{} pinned", rows.len()),
             TabKind::Settings => format!("{controls} settings"),
             TabKind::Mods => modpage::count_text(&snap.mods),
@@ -1473,14 +1665,15 @@ fn worker() {
                 }
             }
         };
-        let empty = rows.is_empty().then(|| match tab.kind {
-            TabKind::Mods => modpage::empty_text(&snap.mods),
-            kind => empty_text(kind),
+        let empty = rows.is_empty().then(|| match (&snap.search, tab.kind) {
+            (Some(q), _) => search_empty_text(q),
+            (None, TabKind::Mods) => modpage::empty_text(&snap.mods),
+            (None, kind) => empty_text(kind),
         });
         let fps = super::fps();
         let close = KEYS[snap.pref(Pref::Key).min(KEYS.len() - 1)].0;
         let mut footer = if snap.pref(Pref::Hints) == 0 {
-            super::key_hints(snap.from_pad, ps, close)
+            search_hints(snap.search.is_some(), snap.from_pad, super::key_hints(snap.from_pad, ps, close))
         } else {
             Vec::new()
         };
@@ -1504,7 +1697,7 @@ fn worker() {
             tab: snap.tab,
             tab_at: anim.tab_at,
             shift,
-            title: tab.label.to_owned(),
+            title: search_title(snap.search.as_deref()).unwrap_or_else(|| tab.label.to_owned()),
             count,
             rows,
             sel,
@@ -1883,6 +2076,133 @@ mod tests {
         other.restore_last("Performance/3");
         assert_eq!(other.tab, 0, "an F11 page is no page here");
         OPEN.store(false, Ordering::Relaxed);
+    }
+
+    const SLASH: u8 = 0xBF;
+
+    /// One press of each key, as the polls see it: down (with the menu's
+    /// action it holds), then up.
+    fn press_keys(g: &mut Gm, keys: &[(u8, u32)], now: Instant) {
+        for &(vk, held) in keys {
+            g.poll(held, 0, &[vk], now);
+            g.poll(0, 0, &[], now);
+        }
+    }
+
+    #[test]
+    fn typed_keys_make_the_search_and_backspace_takes_one_back() {
+        let mut q = String::new();
+        assert!(search_typed(&mut q, b"DOCK"));
+        assert_eq!(q, "dock");
+        assert!(search_typed(&mut q, &[0x20, 0x20, 0x61, 0x32]));
+        assert_eq!(q, "dock 12", "one space between words; the number pad's digits too");
+        assert!(search_typed(&mut q, &[0x08, 0x08]));
+        assert_eq!(q, "dock ");
+        assert!(!search_typed(&mut q, &[0x10, 0x26, 0x0D, SLASH]), "Shift, arrows, Enter, / type nothing");
+        let mut empty = String::new();
+        assert!(!search_typed(&mut empty, &[0x20, 0x08]), "no space first, nothing to take back");
+        let mut long = String::new();
+        search_typed(&mut long, &[0x41; 40]);
+        assert_eq!(long.chars().count(), SEARCH_MAX);
+    }
+
+    #[test]
+    fn a_search_finds_rows_on_every_page_by_each_word_and_never_a_heading() {
+        let m = api::register_mod("search test mod", "1", "", "");
+        assert!(api::set_page(m, "Vehicle"));
+        let fix = api::add_for_test(m, "Zqx fix the car");
+        assert!(api::set_page(m, "Fun"));
+        let moon = api::add_for_test(m, "Zqx moon gravity");
+        let none = Listing::default();
+        assert_eq!(found("zqx", &none), vec![Entry::Mod(fix), Entry::Mod(moon)]);
+        assert_eq!(found("ZQX  GRAVITY", &none), vec![Entry::Mod(moon)]);
+        assert_eq!(found("dock", &none), vec![Entry::Pref(Pref::Side)], "the Settings page too");
+        assert!(found("", &none).is_empty() && found("   ", &none).is_empty());
+        assert!(found("zqx nowhere", &none).is_empty());
+        // Pinned to Quick, a row is still found once.
+        let mut g = Gm::new(Instant::now());
+        g.favorites.push(Entry::Mod(moon).id().unwrap());
+        g.search = Some("zqx moon".into());
+        assert_eq!(g.shown(), vec![Entry::Mod(moon)]);
+        // The Mods page's files by their names; its headings never.
+        let files = found("asi", &two_mods());
+        assert_eq!(
+            files,
+            vec![Entry::Disk(modpage::Row::Mod(0)), Entry::Disk(modpage::Row::Mod(1)), Entry::Disk(modpage::Row::Extra(0))]
+        );
+    }
+
+    #[test]
+    fn slash_starts_a_search_letters_fill_it_enter_presses_a_find_and_esc_ends_it() {
+        // A press below goes to the menu's file: none is installed meanwhile.
+        let _globals = crate::settings::test_globals();
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.poll(0, 0, &[F9], now);
+        g.poll(0, 0, &[], now);
+        let tab = g.tab;
+        press_keys(&mut g, &[(SLASH, 0)], now);
+        assert_eq!(g.search.as_deref(), Some(""));
+        assert!(g.shown().is_empty(), "nothing typed, nothing shown");
+        // F, E and Space are letters now: nothing pinned, no page turned, nothing reset.
+        press_keys(&mut g, &[(0x46, settings::RESET_ALL), (0x45, settings::NEXT_PAGE), (0x20, settings::RESET)], now);
+        assert_eq!(g.search.as_deref(), Some("fe "));
+        assert_eq!(g.tab, tab);
+        assert!(g.favorites.is_empty());
+        press_keys(&mut g, &[(0x08, 0), (0x08, 0), (0x08, 0)], now);
+        assert_eq!(g.search.as_deref(), Some(""));
+        press_keys(&mut g, &[(0x44, 0), (0x4F, 0), (0x43, 0), (0x4B, 0)], now);
+        assert_eq!(g.search.as_deref(), Some("dock"));
+        assert_eq!(g.shown(), vec![Entry::Pref(Pref::Side)]);
+        assert_eq!(g.snapshot(now).sel, 0);
+        // Enter presses what it found, as on its own page.
+        press_keys(&mut g, &[(0x0D, settings::CONFIRM)], now);
+        assert_eq!(g.pref(Pref::Side), 1);
+        // Esc ends the search, the menu stays open on its page; a second closes it.
+        press_keys(&mut g, &[(0x1B, settings::BACK)], now);
+        assert!(g.search.is_none() && g.open);
+        assert_eq!(g.tab, tab);
+        press_keys(&mut g, &[(0x1B, settings::BACK)], now);
+        assert!(!g.open);
+        // Closing ends a search too, and F3 starts one.
+        g.poll(0, 0, &[F9], now);
+        g.poll(0, 0, &[], now);
+        press_keys(&mut g, &[(0x72, 0), (0x5A, 0)], now);
+        assert_eq!(g.search.as_deref(), Some("z"));
+        g.close(now, false);
+        assert!(g.search.is_none());
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_page_name_clicked_ends_a_search() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.open_menu(now);
+        g.search = Some("x".into());
+        assert!(g.click(Hit::Tab(0), now), "its own page: the search ends");
+        assert!(g.search.is_none());
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_search_shows_its_words_and_keys_and_the_keyboard_hints_offer_it() {
+        assert_eq!(search_title(None), None);
+        assert_eq!(search_title(Some("")).as_deref(), Some("Search"));
+        assert_eq!(search_title(Some("fly")).as_deref(), Some("Search: fly"));
+        assert!(search_empty_text("").contains("Esc ends the search"));
+        assert!(search_empty_text("fly ").contains("\"fly\""));
+        let keys = super::super::key_hints(false, false, "F9");
+        let n = keys.len();
+        let on = search_hints(false, false, keys.clone());
+        assert_eq!(on.len(), n + 1);
+        assert_eq!(on.last().map(|h| h.label.as_str()), Some("Search"));
+        let searching = search_hints(true, false, keys);
+        assert_eq!(searching.last().map(|h| h.label.as_str()), Some("End search"));
+        assert!(searching.iter().all(|h| h.label != "Pin" && h.label != super::super::PAGE_HINT));
+        // A controller's hints are its own: the search is the keyboard's.
+        let pad = super::super::key_hints(true, false, "F9");
+        assert_eq!(search_hints(false, true, pad.clone()), pad);
     }
 
     #[test]
