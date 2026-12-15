@@ -49,6 +49,7 @@ mod pccheck;
 mod perfprofile;
 mod phonemap;
 mod potato;
+mod played;
 mod prefs;
 mod presence;
 mod prep;

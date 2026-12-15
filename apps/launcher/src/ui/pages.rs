@@ -889,6 +889,8 @@ impl App {
                 let (value, caption) = readysum::cache_stat(cache.map(|c| (c.bytes, c.files)));
                 stat(ui, w, Icon::Disk, GOOD, &value, &caption);
             });
+            // Glass: today's play and the days in a row, from the kept runs.
+            self.played_today_line(ui);
         });
         ui.add_space(if super::glass::on() { super::glass::widgets::SECTION_GAP } else { 40.0 });
     }
