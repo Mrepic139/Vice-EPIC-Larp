@@ -877,6 +877,7 @@ pub fn status_chip(ui: &mut Ui, status: Status) -> Response {
 /// and what `trailing` puts at the right, then a chevron when `more`.
 /// The row lights under the pointer and its chevron nudges; the detail is
 /// cut to one line and shown whole on hover. Gives the row's response.
+#[allow(clippy::too_many_arguments)]
 pub fn icon_row(
     ui: &mut Ui,
     salt: impl std::hash::Hash + std::fmt::Debug,

@@ -280,9 +280,9 @@ mod tests {
     fn shadows_are_tinted_and_radii_have_a_hierarchy() {
         let s = shadow(1.0);
         assert!(s.b() > s.r() && s.r() > s.g(), "{s:?}");
-        assert!(R_SHEET > R_GROUP && R_GROUP > R_CONTROL);
+        const { assert!(R_SHEET > R_GROUP && R_GROUP > R_CONTROL) };
         assert_eq!(pill(31.0), 15.5);
         assert_eq!(white(100), Color32::WHITE);
-        const { assert!(GLASS.a() < GLASS_HI.a()) };
+        assert_eq!((GLASS.a(), GLASS_HI.a()), (white(6).a(), white(9).a()));
     }
 }

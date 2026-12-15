@@ -15,7 +15,7 @@ use super::widgets::{self as glass, Status};
 use crate::config;
 use crate::fmt;
 use crate::ready::Level;
-use crate::readysum::{self, Fix, Shaders, Summary};
+use crate::readysum::{Fix, Shaders, Summary};
 use classic::Icon;
 
 /// The hero's height.
@@ -455,6 +455,7 @@ fn status_line(ui: &mut Ui, status: Status, words: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::readysum;
 
     #[test]
     fn the_grid_has_twelve_columns_and_24_px_gutters() {
