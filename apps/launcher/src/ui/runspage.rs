@@ -29,6 +29,8 @@ use crate::motion;
 use crate::run::{self, FrameReport};
 use crate::runs::{self, Run, Verdict};
 
+mod glassview;
+
 fn verdict_colour(verdict: Verdict) -> Color32 {
     match verdict {
         Verdict::Better => GOOD,
@@ -497,6 +499,10 @@ impl App {
                 );
             },
             |ui| {
+                if super::glass::on() {
+                    picked = glassview::advice_rows(ui, &items, settings);
+                    return;
+                }
                 let mut first_button = true;
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
@@ -536,6 +542,7 @@ impl App {
                 }
             },
             |ui| match (latest, other) {
+                _ if super::glass::on() => pick = glassview::compare_body(ui, kept, latest, other, now),
                 (None, _) => icon_line(
                     ui,
                     Icon::Info,
@@ -627,6 +634,7 @@ impl App {
                             .color(WEAK),
                     );
                 }
+                None if super::glass::on() => time_next = glassview::times_empty(ui, timing_next),
                 None => {
                     ui.add(
                         Label::new(
@@ -686,6 +694,10 @@ impl App {
                 );
             },
             |ui| {
+                if super::glass::on() {
+                    glassview::kept_rows(ui, kept, now, compared, &mut pick, &mut share);
+                    return;
+                }
                 for (row, (i, run)) in kept.iter().enumerate().rev().enumerate() {
                     if i != last {
                         divider(ui);

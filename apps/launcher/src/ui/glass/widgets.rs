@@ -296,29 +296,39 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             }
             let width = ui.available_width();
             let control_w = (width * 0.38).clamp(150.0, 300.0);
-            // The words first, from the top; then the control, centred on
-            // them at the right.
+            let lead = super::rows::LEAD;
+            super::rows::set_inset(ui.ctx(), lead);
+            // The words first, from the top, past the row's icon; then the
+            // control, centred on them at the right.
             let top = ui.cursor().min;
-            let words = ui.allocate_ui_with_layout(vec2(width - control_w - 24.0, 0.0), Layout::top_down(Align::Min), |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.spacing_mut().interact_size.y = 18.0;
-                match &guidance {
-                    Some(g) => {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(10.0, 2.0);
-                            ui.label(RichText::new(title).font(body(BODY)).color(TEXT));
-                            super::super::guideui::chip(ui, g);
-                        });
+            let words = ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.set_min_height(ROW_MIN_H - 12.0);
+                ui.add_space(lead);
+                ui.allocate_ui_with_layout(vec2(width - lead - control_w - 24.0, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().interact_size.y = 18.0;
+                    match &guidance {
+                        Some(g) => {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(10.0, 2.0);
+                                ui.label(RichText::new(title).font(body(BODY)).color(TEXT));
+                                super::super::guideui::chip(ui, g);
+                            });
+                        }
+                        None => {
+                            ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).wrap());
+                        }
                     }
-                    None => {
-                        ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).wrap());
+                    if !about.is_empty() {
+                        ui.add(Label::new(RichText::new(about).font(body(FOOTNOTE)).color(TEXT_2)).wrap());
                     }
-                }
-                if !about.is_empty() {
-                    ui.add(Label::new(RichText::new(about).font(body(FOOTNOTE)).color(TEXT_2)).wrap());
-                }
+                });
             });
             let h = words.response.rect.height().max(ROW_MIN_H - 12.0);
+            let (icon, tint) = super::rows::setting_icon(title);
+            let tile = Rect::from_center_size(pos2(top.x + 14.0, top.y + (h.min(64.0)) / 2.0), vec2(28.0, 28.0));
+            icon_tile(ui.painter(), tile, icon, tint);
             let at = Rect::from_min_max(pos2(top.x + width - control_w, top.y), pos2(top.x + width, top.y + h));
             ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(Layout::right_to_left(Align::Center)), control);
         })
@@ -334,7 +344,8 @@ pub fn divider(ui: &mut Ui) {
     ui.add_space(5.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     let t = anim::enter(ui.ctx());
-    theme::rule(ui.painter(), rect.left(), rect.right() + GROUP_PAD, rect.top(), t, SEPARATOR);
+    let inset = super::rows::inset(ui.ctx());
+    theme::rule(ui.painter(), rect.left() + inset, rect.right() + GROUP_PAD, rect.top(), t, SEPARATOR);
     ui.add_space(5.0);
 }
 
@@ -351,6 +362,8 @@ pub fn card_with(ui: &mut Ui, title: &str, trailing: impl FnOnce(&mut Ui), add: 
 
 /// The space between one section and the next.
 pub const SECTION_GAP: f32 = 32.0;
+/// How far a group's footnote starts in, under the group's text.
+pub const GROUP_FOOT_INSET: f32 = GROUP_PAD;
 
 /// A section's head: its title (17 semibold), a one-line subtitle in
 /// secondary text under it, and `trailing` at the right.
@@ -430,6 +443,7 @@ pub fn subtitle(title: &str) -> &'static str {
 /// A grouped inset list round what `add` puts in: glass at level 1, the
 /// list's radius, its inner margin.
 pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    super::rows::set_inset(ui.ctx(), 0.0);
     let bg = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new()
         .inner_margin(Margin::symmetric(GROUP_PAD as i8, 12))

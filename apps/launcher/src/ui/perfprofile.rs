@@ -99,27 +99,45 @@ impl App {
                 detect = true;
             }
         };
-        card_with(ui, Icon::Gauge, "Profile", header, |ui| {
+        let suggest = |ui: &mut egui::Ui, pick: &mut Option<Profile>, not_now: &mut bool| {
             if let Offer::Suggest(p) = offer {
                 let body = match (m.wine, m.rdna4()) {
                     (true, true) => format!("{} Running under Wine/Proton: FSR 4 is left as it is there.", p.about()),
                     (true, false) => format!("{} Running under Wine/Proton.", p.about()),
                     _ => p.about().to_owned(),
                 };
-                let clicked = widgets::notice(
-                    ui,
-                    "autotune",
-                    NoticeTone::Neutral,
-                    &autotune::summary(&m, name.as_deref()),
-                    &body,
-                    &["Apply", "Not now"],
-                );
+                let clicked = if super::glass::on() {
+                    // Glass: a card of its own over the list, lit in Tide.
+                    super::glass::rows::feature_card(
+                        ui,
+                        Icon::Gauge,
+                        &format!("Recommended: {}", p.name()),
+                        &format!("Detected: {}", autotune::detected(&m, name.as_deref())),
+                        &body,
+                        &["Apply", "Not now"],
+                    )
+                } else {
+                    widgets::notice(
+                        ui,
+                        "autotune",
+                        NoticeTone::Neutral,
+                        &autotune::summary(&m, name.as_deref()),
+                        &body,
+                        &["Apply", "Not now"],
+                    )
+                };
                 match clicked {
-                    Some(0) => pick = Some(p),
-                    Some(_) => not_now = true,
+                    Some(0) => *pick = Some(p),
+                    Some(_) => *not_now = true,
                     None => {}
                 }
                 ui.add_space(4.0);
+            }
+        };
+        let glass = super::glass::on();
+        let body = |ui: &mut egui::Ui, pick: &mut Option<Profile>, not_now: &mut bool, undo: &mut bool, keep: &mut bool| {
+            if !glass {
+                suggest(ui, pick, not_now);
             }
             let about = if current == recommended {
                 format!("{} Recommended for this PC.", current.about())
@@ -128,7 +146,7 @@ impl App {
             };
             setting(ui, "Performance profile", &about, |ui| {
                 if let Some(p) = profile_combo(ui, current, recommended) {
-                    pick = Some(p);
+                    *pick = Some(p);
                 }
             });
             if let Some(a) = &self.tune.last {
@@ -150,14 +168,28 @@ impl App {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if button(ui, None, "Undo", false, true).clicked() {
-                        undo = true;
+                        *undo = true;
                     }
                     if button(ui, None, "Keep", false, true).clicked() {
-                        keep = true;
+                        *keep = true;
                     }
                 });
             }
-        });
+        };
+        if glass {
+            // Glass: the suggestion is a card of its own between the
+            // section's head and its list.
+            use super::glass::widgets as gw;
+            super::glass::play::land(ui, "Profile");
+            super::anim::entering(ui, |ui, _| {
+                gw::section_head(ui, "Profile", gw::subtitle("Profile"), header);
+                suggest(ui, &mut pick, &mut not_now);
+                gw::group(ui, |ui| body(ui, &mut pick, &mut not_now, &mut undo, &mut keep));
+            });
+            ui.add_space(gw::SECTION_GAP);
+        } else {
+            card_with(ui, Icon::Gauge, "Profile", header, |ui| body(ui, &mut pick, &mut not_now, &mut undo, &mut keep));
+        }
 
         let ctx = ui.ctx().clone();
         if detect {

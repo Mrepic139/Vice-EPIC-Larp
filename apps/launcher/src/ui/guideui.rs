@@ -151,6 +151,10 @@ fn is_open(ctx: &egui::Context, opt: Opt) -> bool {
 pub fn chip(ui: &mut egui::Ui, e: &Entry) -> egui::Response {
     let sign = e.advice.sign;
     let open = is_open(ui.ctx(), e.opt);
+    if super::glass::on() {
+        let response = super::glass::rows::sign_chip(ui, sign.label(), glass_colour(sign), sign.recommended(), open);
+        return answer(ui, e, open, response);
+    }
     let galley = ui.painter().layout_job(widgets::caps_job(sign.label(), display_strong(9.5), TEXT));
     let size = vec2(galley.size().x + 12.0 + 16.0, 18.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -173,6 +177,23 @@ pub fn chip(ui: &mut egui::Ui, e: &Entry) -> egui::Response {
         p.line(vec![at + vec2(-3.5, -h), at + vec2(0.0, h), at + vec2(3.5, -h)], Stroke::new(1.2, lerp_colour(FAINT, TEXT, hover)));
     }
     widgets::focus_ring(ui, &response, rect.expand2(vec2(4.0, 1.0)), 2.0);
+    answer(ui, e, open, response)
+}
+
+/// A sign's colour in Glass: Tide for the strongest, Signal for the
+/// recommended, the text's own for the rest.
+fn glass_colour(sign: Sign) -> egui::Color32 {
+    use super::glass::tokens as g;
+    match sign {
+        Sign::HighlyRecommended => g::TIDE,
+        Sign::Recommended => g::SIGNAL,
+        Sign::Depends => g::TEXT_2,
+        Sign::Optional | Sign::NotImportant => g::TEXT_3,
+    }
+}
+
+/// A sign's click opens its row's panel (and closes the one open before).
+fn answer(ui: &egui::Ui, e: &Entry, open: bool, response: egui::Response) -> egui::Response {
     if response.clicked() {
         let next = if open { None } else { Some(e.opt) };
         ui.ctx().data_mut(|d| d.insert_temp(open_id(), next));
@@ -198,10 +219,12 @@ pub fn panel(ui: &mut egui::Ui, e: &Entry) {
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     child.multiply_opacity(t);
     let c = colour(e.advice.sign);
+    let glass = super::glass::on();
+    let radius = if glass { super::glass::tokens::R_CONTROL } else { 3.0 };
     let inner = egui::Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0, HAIRLINE))
-        .corner_radius(3.0)
+        .fill(if glass { super::glass::tokens::white(5) } else { PANEL })
+        .stroke(Stroke::new(1.0, if glass { super::glass::tokens::white(9) } else { HAIRLINE }))
+        .corner_radius(radius)
         .inner_margin(egui::Margin { left: 18, right: 14, top: 14, bottom: 14 })
         .show(&mut child, |ui| {
             let room = ui.available_width();
@@ -238,9 +261,15 @@ pub fn panel(ui: &mut egui::Ui, e: &Entry) {
         });
     let frame = inner.response.rect;
     // The sign's colour down the panel's left edge.
+    // (In Glass, a short pill inside its rounded corners.)
+    let bar = if glass {
+        Rect::from_min_size(frame.min + vec2(0.0, radius), vec2(2.0, (frame.height() - 2.0 * radius).max(2.0)))
+    } else {
+        Rect::from_min_size(frame.min, vec2(2.0, frame.height()))
+    };
     child.painter().rect_filled(
-        Rect::from_min_size(frame.min, vec2(2.0, frame.height())),
-        egui::CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 },
+        bar,
+        if glass { egui::CornerRadius::same(1) } else { egui::CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 } },
         if e.advice.sign.recommended() { c } else { EDGE_HI },
     );
     let measured = frame.height();

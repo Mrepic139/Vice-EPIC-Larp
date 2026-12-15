@@ -86,8 +86,20 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 69 | Icon row: chevron nudges 2 px right and brightens | hover | HOVER |
 | 70 | Last run: the runs' averages line rises from its baseline | first shown | `motion::SLOW` |
 | 71 | Ready list row: the page scrolls to the section it names | click | egui's scroll (none with Reduce motion) |
+| 72 | List row (Tools' Updates, Runs, Controls): wash comes up to the group's edges | hover | HOVER |
+| 73 | List row that opens something: chevron nudges 2 px right and brightens | hover | HOVER |
+| 74 | Reading row (About's lists): wash comes up to the group's edges | hover | HOVER |
+| 75 | Key row (Controls): wash comes up within its column, or to the group's edges | hover | HOVER |
+| 76 | Mod row: wash comes up across the list | hover | HOVER |
+| 77 | Compare row (Runs): wash comes up across the group | hover | HOVER |
+| 78 | Compare row: the pair of bars grows in, row after row | first shown | `motion::SLOW` |
+| 79 | Kept run: its bar and 1% low mark grow in, row after row | first shown | `motion::SLOW` |
+| 80 | Stat chip (Mods' head): fill and rim brighten | hover | HOVER |
+| 81 | Icon chip (mods, advice, compare): fill and rim brighten | hover | HOVER |
+| 82 | Sign chip (an option's guidance): fill and rim brighten, dot grows, words brighten | hover, or its panel open | HOVER |
+| 83 | Sign chip: chevron turns over | panel opens / closes | STATE |
 
-**Count: 71** distinct animations drawn by Glass.
+**Count: 83** distinct animations drawn by Glass.
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab
