@@ -34,6 +34,8 @@ fn pressed(rect: Rect, t: &Touch) -> Rect {
 /// The Tide ring round a control with the keyboard's focus: it grows out
 /// to the control's radius plus 3 as the focus arrives.
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
+    // Tabbed to below or above the page's view: the page scrolls to it.
+    super::super::qol::keep_in_view(ui, response, rect);
     let t = spring_to(
         ui.ctx(),
         response.id.with("g-focus-ring"),
@@ -275,7 +277,7 @@ pub fn disclosure(ui: &mut Ui, id: Id, text: &str) -> bool {
 pub fn hover_row<R>(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui) -> R) -> R {
     let wash = ui.painter().add(Shape::Noop);
     let inner = ui.scope(add);
-    let rect = inner.response.rect.expand2(vec2(GROUP_PAD - 6.0, 6.0));
+    let rect = inner.response.rect.expand2(vec2(GROUP_PAD - 6.0, dense(6.0, 3.0)));
     let over = ui.rect_contains_pointer(rect) && ui.is_enabled();
     let t = spring_to(ui.ctx(), ui.make_persistent_id(("g-row", salt)), if over { 1.0 } else { 0.0 }, HOVER);
     if t > 0.01 {
@@ -303,7 +305,7 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             let top = ui.cursor().min;
             let words = ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.set_min_height(ROW_MIN_H - 12.0);
+                ui.set_min_height(dense(ROW_MIN_H, 36.0) - 12.0);
                 ui.add_space(lead);
                 ui.allocate_ui_with_layout(vec2(width - lead - control_w - 24.0, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
@@ -325,7 +327,7 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
                     }
                 });
             });
-            let h = words.response.rect.height().max(ROW_MIN_H - 12.0);
+            let h = words.response.rect.height().max(dense(ROW_MIN_H, 36.0) - 12.0);
             let (icon, tint) = super::rows::setting_icon(title);
             let tile = Rect::from_center_size(pos2(top.x + 14.0, top.y + (h.min(64.0)) / 2.0), vec2(28.0, 28.0));
             icon_tile(ui.painter(), tile, icon, tint);
@@ -341,12 +343,12 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
 /// A hairline between rows, inset from the left and running to the
 /// group's right edge.
 pub fn divider(ui: &mut Ui) {
-    ui.add_space(5.0);
+    ui.add_space(dense(5.0, 1.0));
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     let t = anim::enter(ui.ctx());
     let inset = super::rows::inset(ui.ctx());
     theme::rule(ui.painter(), rect.left() + inset, rect.right() + GROUP_PAD, rect.top(), t, SEPARATOR);
-    ui.add_space(5.0);
+    ui.add_space(dense(5.0, 1.0));
 }
 
 /// A section: its name in sentence case in secondary text, what
@@ -392,6 +394,7 @@ pub fn subtitle(title: &str) -> &'static str {
     match title {
         "AMD FSR" => "AMD's upscaler and frame generation versions on this card",
         "Advanced" => "The launcher's language and the less used switches",
+        "All updates" => "What changed in each build, newest first",
         "Arabic text" => "Shaping and numerals for the Arabic pack",
         "Autopilot" => "Small fixes after a run, only with your yes",
         "Benchmarks" => "Results of the in-game benchmark",
@@ -423,6 +426,7 @@ pub fn subtitle(title: &str) -> &'static str {
         "Profile" => "One switch for a set of graphics values",
         "Ready check" => "What a start needs, checked before you play",
         "Save backups" => "Copies of your saves, newest first",
+        "Settings backups" => "Copies of every settings file, newest first",
         "Shaders" => "Compiled ahead so the game starts smooth",
         "Share" => "A card of your run to post",
         "Start-up" => "What happens as the game starts",
@@ -447,10 +451,10 @@ pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     super::rows::set_inset(ui.ctx(), 0.0);
     let bg = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new()
-        .inner_margin(Margin::symmetric(GROUP_PAD as i8, 12))
+        .inner_margin(Margin::symmetric(GROUP_PAD as i8, dense(12.0, 6.0) as i8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            ui.spacing_mut().item_spacing = vec2(8.0, dense(8.0, 4.0));
             add(ui)
         });
     let rect = inner.response.rect;
@@ -667,7 +671,7 @@ pub fn button(
         let light = t.light();
         let (fill, fg) = match (enabled, primary) {
             (false, _) => (white(4), TEXT_3),
-            (true, true) => (mix(SODIUM, SODIUM_HI, light), SODIUM_INK),
+            (true, true) => (mix(accent(), accent_hi(), light), SODIUM_INK),
             (true, false) => (white((9.0 + 6.0 * light) as u8), TEXT),
         };
         depth::surface(p, r, R_CONTROL, t.level, fill, Tilt::NONE);
@@ -780,11 +784,11 @@ pub fn launch_button(ui: &mut Ui, state: Launch, elapsed: Option<u64>) -> Respon
     let light = t.light();
     let stop = if state == Launch::Running { t.hover } else { 0.0 };
     let glass = mix(white(10 + (5.0 * light) as u8), fade(ALERT, 0.28), stop);
-    let fill = mix(glass, mix(SODIUM, SODIUM_HI, light), lit);
+    let fill = mix(glass, mix(accent(), accent_hi(), light), lit);
     depth::surface(p, r, 12.0, if live { t.level } else { 0.5 }, fill, Tilt::NONE);
     if lit > 0.0 {
         // A warm glow under the lit button.
-        p.add(egui::epaint::RectShape::filled(r.translate(vec2(0.0, 6.0)).shrink(10.0), corner(12.0), fade(SODIUM, 0.20 * lit * (0.6 + 0.4 * light))).with_blur_width(24.0));
+        p.add(egui::epaint::RectShape::filled(r.translate(vec2(0.0, 6.0)).shrink(10.0), corner(12.0), fade(accent(), 0.20 * lit * (0.6 + 0.4 * light))).with_blur_width(24.0));
     }
     let clip = p.with_clip_rect(r.intersect(ui.clip_rect()));
     let ink = |s: Launch| match s {
@@ -911,7 +915,7 @@ pub fn icon_row(
     // keeps its own.
     let sense = if more { Sense::click() } else { Sense::hover() };
     let inner = ui.scope_builder(egui::UiBuilder::new().id_salt(id).sense(sense), |ui| {
-        let h = if detail.is_empty() { ROW_MIN_H } else { 52.0 };
+        let h = if detail.is_empty() { dense(ROW_MIN_H, 36.0) } else { dense(52.0, 44.0) };
         ui.allocate_ui_with_layout(vec2(width, h), Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_height(h);
             ui.spacing_mut().item_spacing.x = 12.0;
