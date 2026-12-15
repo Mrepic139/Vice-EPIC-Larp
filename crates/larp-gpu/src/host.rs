@@ -26601,6 +26601,70 @@ pub(crate) mod pix_test_support {
         assert_eq!(root1_refs.load(Ordering::Relaxed), 2);
     }
 
+    /// The cost of the bind path's bookkeeping at a change of pipeline
+    /// (`crate::draw`'s `bind`: [`HostList::keep_pipeline`], and
+    /// [`HostList::used_pipeline`] at a first bind), on a list that changes
+    /// pipeline 400 times among 48 pipelines (4 root signatures) and is reset
+    /// after each recording. Prints the median ns a change of 7 rounds of 32
+    /// recordings, the reset's share included.
+    ///
+    /// `cargo test --release --target x86_64-pc-windows-gnu -p larp-gpu --lib
+    /// host::pix_test_support::pipeline_change_bookkeeping_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "benchmark: run with --release --ignored --nocapture"]
+    fn pipeline_change_bookkeeping_cost() {
+        const PIPELINES: usize = 48;
+        const CHANGES: usize = 400;
+        const RECORDINGS: usize = 32;
+        let (host_list, _log) = mock_host_list();
+        let roots: Vec<_> = (0..4).map(|_| mock_unknown().0).collect();
+        let psos: Vec<_> = (0..PIPELINES).map(|_| mock_unknown().0).collect();
+        let names: Vec<String> = (0..PIPELINES)
+            .map(|i| format!("[vertex {:016x}, pixel {:016x}]", i * 0x9e37_79b9, i * 0x85eb_ca6b))
+            .collect();
+        // A change goes to another pipeline than the bound one (the bind
+        // path skips the same one).
+        let mut order = Vec::with_capacity(CHANGES);
+        let mut seed = 0x2545_f491_u32;
+        let mut last = usize::MAX;
+        while order.len() < CHANGES {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let at = (seed >> 8) as usize % PIPELINES;
+            if at != last {
+                order.push(at);
+                last = at;
+            }
+        }
+        let mut firsts = 0;
+        let mut rounds: Vec<f64> = (0..7)
+            .map(|_| {
+                firsts = 0;
+                let t = std::time::Instant::now();
+                for _ in 0..RECORDINGS {
+                    for &at in &order {
+                        let pso = std::hint::black_box(&psos[at]);
+                        if host_list.keep_pipeline(pso, &roots[at % roots.len()]) {
+                            host_list.used_pipeline(&names[at]);
+                            firsts += 1;
+                        }
+                    }
+                    host_list.clear();
+                }
+                t.elapsed().as_nanos() as f64 / (RECORDINGS * CHANGES) as f64
+            })
+            .collect();
+        rounds.sort_by(f64::total_cmp);
+        println!(
+            "pipeline change bookkeeping: median {:.1} ns/change (min {:.1}, max {:.1}); {} first binds of {} changes a recording",
+            rounds[3],
+            rounds[0],
+            rounds[6],
+            firsts / RECORDINGS,
+            CHANGES
+        );
+        assert!(firsts / RECORDINGS <= PIPELINES);
+    }
+
     #[test]
     fn sent_objects_dedupes_reuses_handles_reentrancy_panic_and_reuse_bound() {
         // Unused guard never allocates or borrows TLS.
