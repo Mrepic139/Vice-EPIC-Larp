@@ -43,6 +43,36 @@ pub(crate) fn texture_state(state: u32) -> u32 {
     pc_state(state) & !BUFFER_ONLY
 }
 
+/// Whether a host with this DXGI vendor uses the NVIDIA proprietary driver.
+/// Under Wine, prove it with Vulkan's driver ID; DXGI vendor ID also matches Mesa NVK.
+fn nvidia_driver_for_host(wine: bool, vendor: Option<u32>, driver_id: Option<u32>) -> bool {
+    vendor == Some(0x10de)
+        && (!wine || driver_id.is_some_and(crate::vkqueue::is_nvidia_proprietary_driver))
+}
+
+#[cfg(test)]
+mod nvidia_driver_identity_tests {
+    use super::nvidia_driver_for_host;
+    use crate::vkqueue::{DRIVER_ID_MESA_NVK, DRIVER_ID_NVIDIA_PROPRIETARY};
+
+    #[test]
+    fn wine_nvidia_vendor_requires_the_proprietary_vulkan_driver() {
+        assert!(nvidia_driver_for_host(false, Some(0x10de), None));
+        assert!(nvidia_driver_for_host(
+            true,
+            Some(0x10de),
+            Some(DRIVER_ID_NVIDIA_PROPRIETARY),
+        ));
+        assert!(!nvidia_driver_for_host(true, Some(0x10de), Some(DRIVER_ID_MESA_NVK)));
+        assert!(!nvidia_driver_for_host(true, Some(0x10de), None));
+        assert!(!nvidia_driver_for_host(
+            true,
+            Some(0x1002),
+            Some(DRIVER_ID_NVIDIA_PROPRIETARY),
+        ));
+    }
+}
+
 /// The render target slots of a thread's own view heap ([`Host::rtv`]):
 /// as many as a list binds at once.
 const TARGET_SLOTS: u32 = D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT;
@@ -126,6 +156,9 @@ pub(crate) struct Host {
     /// The adapter the device is on, for its memory budget
     /// ([`Host::video_memory`]); `None` if the system does not name it.
     adapter: Option<IDXGIAdapter3>,
+    /// Whether to use proprietary NVIDIA workarounds: DXGI vendor natively,
+    /// Vulkan driver ID under Wine.
+    nvidia_driver: bool,
     /// Whether the adapter reports a Unified Memory Architecture (APU/iGPU).
     /// None if both architecture queries failed and no override resolved it.
     uma: Option<bool>,
@@ -3556,6 +3589,30 @@ fn pipelines_line(s: crate::pipeline::SinceReport) -> Option<String> {
     })
 }
 
+/// The line after the frame line, indented as its continuation, while the
+/// drains (`Host::mips_send`, `crate::texevents::take`, `Host::texture_drain`)
+/// did anything since the last line (`d`: [`crate::texevents::DrainStats::since`]
+/// the totals it last printed): what the submitting thread waited for ahead of
+/// its submissions. The host textures they made, in every build; before them,
+/// in diagnostics builds (the others time nothing there), how many submissions
+/// had a drain ahead and the time those took. Nothing while the drains made
+/// nothing and none took counted time (idle menus stay quiet).
+fn drain_line(d: crate::texevents::DrainStats) -> Option<String> {
+    let made = d.made.saturating_add(d.made_handles);
+    let timed = d.drains > 0 && d.drain_ns > 0;
+    (timed || made > 0).then(|| {
+        let mut line = String::from("  texture drains since the last line: ");
+        if d.drains > 0 {
+            line.push_str(&format!("{} ahead of submissions, {:.1} ms; ", d.drains, d.drain_ns as f64 / 1e6));
+        }
+        line.push_str(&format!("{made} host textures made by them"));
+        if d.made_handles > 0 {
+            line.push_str(&format!(" ({} of them for mip handles)", d.made_handles));
+        }
+        line
+    })
+}
+
 /// The frame line's words for the card's busy share ([`card_clock_line`]).
 fn busy_text(busy: Option<f64>) -> String {
     match busy {
@@ -4938,7 +4995,31 @@ fn create() -> windows::core::Result<Host> {
             .as_ref()
             .and_then(|a| a.GetDesc1().ok())
             .map(|d| d.VendorId);
+        let wine = on_wine();
+        let driver_id = if wine && vendor == Some(0x10de) {
+            match crate::vkqueue::driver_id(&device) {
+                Ok(id) => Some(id),
+                Err(error) => {
+                    tracing::info!(
+                        %error,
+                        "host device: Vulkan driver identity unavailable; proprietary NVIDIA workarounds stay off"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        // Shader lowering uses a vendor-level hardware hint. Driver-only Wine
+        // gates use the proprietary-driver flag below.
         let nvidia = vendor == Some(0x10de);
+        let nvidia_driver = nvidia_driver_for_host(wine, vendor, driver_id);
+        tracing::info!(
+            vendor_id = ?vendor,
+            vulkan_driver_id = ?driver_id,
+            nvidia_driver,
+            "host device: NVIDIA driver identity"
+        );
         larp_shader::emit::set_host_nvidia(nvidia);
         let ps_keep_waterfall_default = ps_keep_waterfall_default_for(
             is_amd,
@@ -5037,6 +5118,7 @@ fn create() -> windows::core::Result<Host> {
             presenter: Mutex::new(None),
             pix_queue_events: [Mutex::default(), Mutex::default()],
             adapter,
+            nvidia_driver,
             uma,
             cache_coherent_uma,
             graphics_queues,
@@ -10968,11 +11050,17 @@ impl Host {
         // The mip handles' first: a handle's slots are made again after its
         // texture's copies, under the same holds.
         let part = std::time::Instant::now();
-        self.mips_send(number);
+        let did_mips = self.mips_send(number);
         texture_part(TEXTURE_MIPS, part);
         let part = std::time::Instant::now();
-        if let Some(drained) = crate::texevents::take() {
+        let did_events = if let Some(drained) = crate::texevents::take() {
             self.texture_drain(number, drained);
+            true
+        } else {
+            false
+        };
+        if did_mips || did_events {
+            crate::texevents::record_drain_submission();
         }
         texture_part(TEXTURE_DRAIN, part);
         let part = std::time::Instant::now();
@@ -11060,6 +11148,8 @@ impl Host {
 
     /// [`Host::texture_send`]'s drain of what the events queued.
     fn texture_drain(&self, number: u64, drained: crate::texevents::Drained) {
+        #[cfg(feature = "diagnostics")]
+        let drain_began = std::time::Instant::now();
         // Slots showing a texture whose memory was released keep it for
         // the lists that may still read them (`crate::texevents::linger`).
         let began = std::time::Instant::now();
@@ -11171,6 +11261,8 @@ impl Host {
         // [`mirrors_made`]).
         crate::submitzones::DRAIN_MIRRORS[0].fetch_add(drained.mirrors.len() as u64, Ordering::Relaxed);
         mirror_aside(drained.mirrors);
+        #[cfg(feature = "diagnostics")]
+        crate::texevents::record_drain_ns(crate::texevents::elapsed_ns(drain_began));
     }
 
     /// [`Host::texture_send`]'s part for the mip handles (`crate::mips`):
@@ -11187,8 +11279,8 @@ impl Host {
     /// exchanged while no drain had sent it), and the slots
     /// showing the handle are made again ([`crate::texevents::hold`] keeps
     /// each on its old texture until the new one's copies run before every
-    /// list that can read it).
-    fn mips_send(&self, number: u64) {
+    /// list that can read it). Whether there was anything to send.
+    fn mips_send(&self, number: u64) -> bool {
         use crate::submitzones::{
             TEXTURE_LOOK, TEXTURE_MIPS_AHEAD, TEXTURE_MIPS_DROP, TEXTURE_MIPS_EXECUTE, TEXTURE_MIPS_PLAN,
             TEXTURE_MIPS_RECORD, TEXTURE_MIPS_REMAKE, texture_part,
@@ -11206,8 +11298,10 @@ impl Host {
         MIP_BATCH_WANTED.store(false, Ordering::Relaxed);
         let rest = crate::mips::take();
         if rest.is_empty() && open.as_ref().is_none_or(|b| b.ops.is_empty()) {
-            return;
+            return false;
         }
+        #[cfg(feature = "diagnostics")]
+        let began = std::time::Instant::now();
         let _zone = larp_tracy::zone!("mips: the handles' copies");
         self.graphics_send(crate::queues::SEND_MIP_HANDLES, |_| false);
         texture_part(TEXTURE_MIPS_AHEAD, part);
@@ -11300,6 +11394,9 @@ impl Host {
             crate::descriptor::remake(slot, crate::descriptor::host::By::Drain);
         }
         texture_part(TEXTURE_MIPS_REMAKE, part);
+        #[cfg(feature = "diagnostics")]
+        crate::texevents::record_drain_ns(crate::texevents::elapsed_ns(began));
+        true
     }
 
     /// Ahead of submission `number`'s lists: the uploads of
@@ -17814,6 +17911,8 @@ struct Meter {
     /// ([`Meter::intervals_line`]).
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
+    /// The drains' totals the last logged line printed from ([`drain_line`]).
+    drains_at_line: crate::texevents::DrainStats,
     /// The caption the window had, once read.
     caption: Option<Vec<u16>>,
     plots: Plots,
@@ -17831,6 +17930,7 @@ impl Meter {
             logged: now,
             presented: None,
             intervals: Vec::new(),
+            drains_at_line: crate::texevents::drain_totals(),
             caption: None,
             plots: Plots::new(),
         }
@@ -18214,6 +18314,10 @@ impl Meter {
             }
             crate::reflex::line();
             if let Some(line) = pipelines_line(crate::pipeline::since_report()) {
+                tracing::info!("{line}");
+            }
+            let drains = crate::texevents::drain_totals();
+            if let Some(line) = drain_line(drains.since(std::mem::replace(&mut self.drains_at_line, drains))) {
                 tracing::info!("{line}");
             }
             crate::list::record_priority_line();
@@ -19126,6 +19230,46 @@ mod meter_tests {
         assert!(private_bytes() > 0);
         let (used, limit) = system_commit().expect("the system's commit");
         assert!(used > 0 && used <= limit, "{used} of {limit}");
+    }
+
+    #[test]
+    fn the_drain_line_says_what_the_drains_did_and_nothing_while_idle() {
+        use crate::texevents::DrainStats;
+        // A diagnostics build's line: 12 drains, 45.6 ms; 2 made by the
+        // texture-event drains and none for mip handles.
+        let busy = DrainStats { drains: 12, drain_ns: 45_600_000, made: 2, made_handles: 0 };
+        assert_eq!(
+            drain_line(busy).as_deref(),
+            Some("  texture drains since the last line: 12 ahead of submissions, 45.6 ms; 2 host textures made by them")
+        );
+        // Made by both: the total, then the mip handles' share of it.
+        let both = DrainStats { made: 2, made_handles: 5, ..busy };
+        assert!(
+            drain_line(both).is_some_and(|l| l.ends_with("; 7 host textures made by them (5 of them for mip handles)")),
+            "{:?}",
+            drain_line(both)
+        );
+        // Quiet: nothing ran, or what ran took no counted time and made nothing.
+        assert_eq!(drain_line(DrainStats::default()), None, "no drain");
+        assert_eq!(drain_line(DrainStats { drains: 40, ..DrainStats::default() }), None, "idle drains");
+        // A drain with no counted time that made a texture, by either, still says so.
+        let made_only = DrainStats { drains: 1, made: 1, ..DrainStats::default() };
+        assert!(drain_line(made_only).is_some_and(|l| l.ends_with("; 1 host textures made by them")));
+        let handles_only = DrainStats { drains: 1, made_handles: 1, ..DrainStats::default() };
+        assert!(
+            drain_line(handles_only)
+                .is_some_and(|l| l.ends_with("; 1 host textures made by them (1 of them for mip handles)")),
+            "{:?}",
+            drain_line(handles_only)
+        );
+        // A build that does not time the drains (no drain counted, no
+        // time): the textures alone, and nothing while none was made.
+        let untimed = DrainStats { made: 2, made_handles: 5, ..DrainStats::default() };
+        assert_eq!(
+            drain_line(untimed).as_deref(),
+            Some("  texture drains since the last line: 7 host textures made by them (5 of them for mip handles)")
+        );
+        assert_eq!(drain_line(DrainStats { drain_ns: 9_000, ..DrainStats::default() }), None, "time, no drain");
     }
 
     #[test]
@@ -22152,12 +22296,12 @@ impl Host {
         self.cache_coherent_uma
     }
 
-    /// Whether the host GPU adapter is a discrete NVIDIA GPU (`VendorId == 0x10de`).
+    /// Whether the host uses NVIDIA's proprietary driver and reports dedicated video memory.
     pub(crate) fn is_discrete_nvidia(&self) -> bool {
         self.adapter
             .as_ref()
             .and_then(|a| unsafe { a.GetDesc1() }.ok())
-            .is_some_and(|d| d.VendorId == 0x10de && d.DedicatedVideoMemory > 0)
+            .is_some_and(|d| self.nvidia_driver && d.DedicatedVideoMemory > 0)
     }
 
     /// Whether the active adapter is a native Windows NVIDIA Blackwell GPU

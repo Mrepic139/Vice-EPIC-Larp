@@ -57,10 +57,10 @@ const STALE: &str = "another build's, replaced at the next save";
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
-/// run), logging, stall and crash diagnostics, this switch itself, the
-/// input, window, pacing and language switches a launcher sets, the start
-/// options of submission and frame generation, and the weather fix's
-/// switch (a hook on the title's weather update; none is read by the
+/// run), logging, shader dumps, stall and crash diagnostics, this switch
+/// itself, the input, window, pacing and language switches a launcher sets,
+/// the start options of submission and frame generation, and the weather
+/// fix's switch (a hook on the title's weather update; none is read by the
 /// translator or a pipeline's description), so changing controls, the
 /// frame-rate cap or one of those options does not make the next start
 /// translate every listed pipeline again.
@@ -99,6 +99,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_INLINE_SMALL_COPIES",
     "LARP_UMA_SINGLE_COPY",
     "LARP_FSR_VERSION",
+    // Shader dump output only; the saved containers are not inputs to a pipeline.
+    "LARP_SHADER_SAVE",
     // Where some render targets' memory comes from (#3285, `placedrt`): a
     // texture is made with the same description either way, so no
     // pipeline's description or translation follows from it.
@@ -1153,7 +1155,7 @@ mod tests {
             "LARP_PIPELINE_BACKGROUND_THREADS", "LARP_WORKER_STACK_MB", "LARP_LOG",
             "LARP_LOG_FILE", "LARP_CARD_TIMES", "LARP_INPUT_SCRIPT", "LARP_WARM_MANIFEST", "LARP_DSP_REVERB",
             "LARP_SUBRENDER_WORKERS", "larp_log", "PATH", "LARPX",
-            "LARP_SHADER_REPLACE", "VKD3D_CONFIG", "LARP_PRELOADX", "Larp_Pipeline_Blobs",
+            "LARP_SHADER_REPLACE", "LARP_SHADER_SAVE", "VKD3D_CONFIG", "LARP_PRELOADX", "Larp_Pipeline_Blobs",
         ];
         let env = blob_env(vars.iter().rev().map(|k| (OsString::from(k), OsString::from("v"))));
         let names: Vec<&[u8]> = env.iter().map(|(k, _)| k.as_slice()).collect();
