@@ -818,7 +818,10 @@ pub fn surface(p: &Painter, rect: Rect, lit: Lit, live: &Live) {
 /// no light from above, the rest as [`over`].
 pub fn spot(p: &Painter, rect: Rect, radius: f32, live: &Live, tint: Color32) {
     if live.spot > 0.01 || live.moving() {
-        p.add(Shape::mesh(over(rect, radius, 0.0, live, tint, 0.0)));
+        let mut mesh = spotlight(rect, radius, live, tint);
+        mesh.append(sheen(rect, radius, live));
+        mesh.append(ripple(rect, radius, live, tint));
+        p.add(Shape::mesh(mesh));
     }
 }
 
@@ -840,7 +843,7 @@ pub fn row_wash(ui: &Ui, id: Id, rect: Rect, t: f32) -> Shape {
     let wash = Shape::rect_filled(rect, corner(tokens::R_CONTROL), tokens::white((5.0 * t).round() as u8));
     let mut live = follow(ui, id, rect, t);
     live.spot *= 0.8;
-    Shape::Vec(vec![wash, Shape::mesh(over(rect, tokens::R_CONTROL, 0.0, &live, tokens::TIDE, 0.0))])
+    Shape::Vec(vec![wash, Shape::mesh(spotlight(rect, tokens::R_CONTROL, &live, tokens::TIDE))])
 }
 
 // ---------------------------------------------------------------- glides ---
