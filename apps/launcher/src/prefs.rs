@@ -1,11 +1,11 @@
 //! The launcher's own conveniences kept in `launcher.ini`: the window's
-//! maximized state, the page it opens on, and Glass's accent. Launcher
-//! settings only: nothing here is passed to the game. A key is written only when it differs from
+//! maximized state, the page it opens on, Glass's accent and the text
+//! size. Launcher settings only: nothing here is passed to the game. A key is written only when it differs from
 //! its default, so a `launcher.ini` from before them reads the same.
 
 /// The keys [`Prefs`] reads and writes (`config::Settings::parse` hands
 /// them over).
-pub const KEYS: &[&str] = &["window_maximized", "last_page", "start_on_play", "accent"];
+pub const KEYS: &[&str] = &["window_maximized", "last_page", "start_on_play", "accent", "text_size"];
 
 /// The pages a start can open on, by their key.
 pub const PAGES: [&str; 8] = ["play", "mods", "runs", "graphics", "controls", "tools", "language", "about"];
@@ -13,6 +13,9 @@ pub const PAGES: [&str; 8] = ["play", "mods", "runs", "graphics", "controls", "t
 /// Glass's accent: the colour of the main action (Play, a section's main
 /// button), by key and name. Sodium is the default.
 pub const ACCENTS: [(&str, &str); 4] = [("sodium", "Sodium"), ("tide", "Tide"), ("neon", "Neon"), ("signal", "Signal")];
+
+/// The launcher's text size, in percent of the size it was made at.
+pub const TEXT_SIZES: [u32; 4] = [90, 100, 115, 130];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prefs {
@@ -24,6 +27,8 @@ pub struct Prefs {
     pub start_on_play: bool,
     /// Glass's accent ([`ACCENTS`]).
     pub accent: String,
+    /// The launcher's text size ([`TEXT_SIZES`]), in both looks.
+    pub text_size: u32,
 }
 
 impl Default for Prefs {
@@ -33,6 +38,7 @@ impl Default for Prefs {
             last_page: "play".into(),
             start_on_play: false,
             accent: "sodium".into(),
+            text_size: 100,
         }
     }
 }
@@ -66,6 +72,11 @@ impl Prefs {
         {
             p.accent = v.to_owned();
         }
+        if let Some(v) = get("text_size").and_then(|v| v.trim().trim_end_matches('%').parse::<u32>().ok())
+            && TEXT_SIZES.contains(&v)
+        {
+            p.text_size = v;
+        }
         p
     }
 
@@ -84,11 +95,19 @@ impl Prefs {
         if self.accent != d.accent {
             put("accent", &self.accent);
         }
+        if self.text_size != d.text_size {
+            put("text_size", &self.text_size.to_string());
+        }
     }
 
     /// The accent's place in [`ACCENTS`].
     pub fn accent_index(&self) -> usize {
         ACCENTS.iter().position(|a| a.0 == self.accent).unwrap_or(0)
+    }
+
+    /// The text size as egui's zoom factor.
+    pub fn zoom(&self) -> f32 {
+        self.text_size as f32 / 100.0
     }
 
     /// The page a start opens on, by its key: Play when asked for, else the
@@ -126,6 +145,7 @@ mod tests {
             last_page: "graphics".into(),
             start_on_play: true,
             accent: "tide".into(),
+            text_size: 130,
         };
         let lines = written(&p);
         let pairs: Vec<(&str, &str)> = lines.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -137,7 +157,7 @@ mod tests {
 
     #[test]
     fn values_out_of_range_keep_the_default() {
-        let p = read(&[("last_page", "C:\\Users"), ("window_maximized", "maybe"), ("start_on_play", "2"), ("accent", "purple")]);
+        let p = read(&[("last_page", "C:\\Users"), ("window_maximized", "maybe"), ("start_on_play", "2"), ("accent", "purple"), ("text_size", "250")]);
         assert_eq!(p, Prefs::default());
     }
 
@@ -170,5 +190,14 @@ mod tests {
         for (i, (key, _)) in ACCENTS.iter().enumerate() {
             assert_eq!(read(&[("accent", key)]).accent_index(), i);
         }
+    }
+
+    #[test]
+    fn the_text_size_is_one_of_four_steps_and_a_zoom() {
+        assert_eq!(read(&[("text_size", "115%")]).text_size, 115);
+        assert_eq!(read(&[("text_size", "120")]).text_size, 100);
+        assert!((Prefs::default().zoom() - 1.0).abs() < 1e-6);
+        assert!((Prefs { text_size: 90, ..Prefs::default() }.zoom() - 0.9).abs() < 1e-6);
+        assert!(!written(&Prefs::default()).iter().any(|(k, _)| k == "text_size"));
     }
 }

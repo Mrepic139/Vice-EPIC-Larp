@@ -16,6 +16,8 @@ pub struct Qol {
     pub preview_dropped: bool,
     /// The settings backups as last read (None: read at the next look).
     pub backups: Option<Vec<crate::setbackup::Kept>>,
+    /// The text size last handed to egui as its zoom (0: none yet).
+    pub zoom: f32,
 }
 
 use eframe::egui::{self, vec2};
@@ -109,6 +111,14 @@ impl App {
         }
         // Glass's accent, as picked (read by its widgets as they paint).
         glass::tokens::set_accent(self.settings.prefs.accent_index());
+        // The text size, as egui's zoom, as far as the window has room:
+        // handed over when it changes only, so Ctrl+Plus and Ctrl+Minus
+        // (egui's own) still work until the window is resized.
+        let zoom = fit_zoom(self.settings.prefs.zoom(), ctx.content_rect().size() * ctx.zoom_factor());
+        if (zoom - self.qol.zoom).abs() > 1e-3 {
+            ctx.set_zoom_factor(zoom);
+            self.qol.zoom = zoom;
+        }
     }
 
     /// As the window closes: the page and the maximized state, kept for the
@@ -121,7 +131,7 @@ impl App {
     }
 
     /// Under the look's switch, in Glass only (Classic stays as it was):
-    /// the accent and the start page.
+    /// the accent, the text size and the start page.
     pub(super) fn look_extras(&mut self, ui: &mut egui::Ui) {
         if !glass::on() {
             return;
@@ -137,6 +147,25 @@ impl App {
             super::widgets::segmented(ui, "qol-accent", &mut self.settings.prefs.accent, &OPTIONS);
         });
         super::widgets::divider(ui);
+        super::widgets::setting(ui, "Launcher text size", "Everything in the launcher, as far as the window has room. The game is not affected.", |ui| {
+            const OPTIONS: [(&str, &str, Option<Icon>); 4] = [("90", "90%", None), ("100", "100%", None), ("115", "115%", None), ("130", "130%", None)];
+            let mut size = self.settings.prefs.text_size.to_string();
+            let mut picked = super::widgets::segmented(ui, "qol-text-size", &mut size, &OPTIONS);
+            let now = (self.qol.zoom * 100.0).round() as u32;
+            if self.qol.zoom > 0.0 && now < self.settings.prefs.text_size {
+                picked = picked.on_hover_text(format!(
+                    "This window has room for {now}%: a larger or maximized window shows {}%.",
+                    self.settings.prefs.text_size
+                ));
+            }
+            if picked.changed()
+                && let Ok(v) = size.parse::<u32>()
+                && crate::prefs::TEXT_SIZES.contains(&v)
+            {
+                self.settings.prefs.text_size = v;
+            }
+        });
+        super::widgets::divider(ui);
         super::widgets::setting(
             ui,
             "Open on Play every start",
@@ -148,9 +177,59 @@ impl App {
     }
 }
 
+/// The smallest window every page is laid out for, in the screen's points
+/// (the window's own minimum, `main.rs`).
+const ROOM: egui::Vec2 = egui::vec2(960.0, 640.0);
+
+/// The zoom for a text size of `want` (1.0 = 100%) in a window of `window`
+/// screen points: a larger size only as far as the window still holds the
+/// pages' smallest layout, in steps of 5%, never under 100%.
+pub fn fit_zoom(want: f32, window: egui::Vec2) -> f32 {
+    if want <= 1.0 || window.x <= 0.0 || window.y <= 0.0 {
+        return want;
+    }
+    let room = (window.x / ROOM.x).min(window.y / ROOM.y);
+    want.min(((room * 20.0 + 1e-3).floor() / 20.0).max(1.0))
+}
+
+/// A window's `[x, y, w, h]` as egui gives it (in its points, which the
+/// text size scales) in the screen's points, as launcher.ini keeps it and
+/// the next start opens it: else a larger text size would shrink the
+/// window at every start.
+pub fn screen_points(r: [f32; 4], zoom: f32) -> [f32; 4] {
+    r.map(|v| v * zoom)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_larger_text_size_stops_where_the_window_has_no_more_room() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        // 1280x720: room for 112.5%, so 110%.
+        assert!(near(fit_zoom(1.3, egui::vec2(1280.0, 720.0)), 1.10));
+        assert!(near(fit_zoom(1.15, egui::vec2(1280.0, 720.0)), 1.10));
+        // 1920x1080 and larger: all of it.
+        assert!(near(fit_zoom(1.3, egui::vec2(1920.0, 1009.0)), 1.3));
+        assert!(near(fit_zoom(1.15, egui::vec2(2560.0, 1400.0)), 1.15));
+        // Smaller sizes always fit; the smallest window gets 100%.
+        assert!(near(fit_zoom(0.9, egui::vec2(960.0, 640.0)), 0.9));
+        assert!(near(fit_zoom(1.3, egui::vec2(960.0, 640.0)), 1.0));
+        assert!(near(fit_zoom(1.0, egui::vec2(0.0, 0.0)), 1.0));
+        assert!(near(fit_zoom(1.3, egui::vec2(800.0, 500.0)), 1.0));
+    }
+
+    #[test]
+    fn the_window_is_kept_in_screen_points_whatever_the_text_size() {
+        // 1280x720 on screen at 130%: egui reports it as 985x554.
+        let seen = [100.0 / 1.3, 50.0 / 1.3, 1280.0 / 1.3, 720.0 / 1.3];
+        let kept = screen_points(seen, 1.3);
+        for (a, b) in kept.iter().zip([100.0, 50.0, 1280.0, 720.0]) {
+            assert!((a - b).abs() < 0.01, "{kept:?}");
+        }
+        assert_eq!(screen_points([1.0, 2.0, 3.0, 4.0], 1.0), [1.0, 2.0, 3.0, 4.0]);
+    }
 
     #[test]
     fn every_page_has_a_key_and_back() {
@@ -159,6 +238,14 @@ mod tests {
         }
         assert_eq!(page_key(Page::Graphics), "graphics");
         assert_eq!(page_of_key("nonsense"), Page::Play);
+    }
+
+    #[test]
+    fn the_text_size_row_offers_every_size() {
+        let src = include_str!("qol.rs");
+        for size in crate::prefs::TEXT_SIZES {
+            assert!(src.contains(&format!("(\"{size}\", \"{size}%\", None)")), "{size}");
+        }
     }
 }
 

@@ -1366,7 +1366,8 @@ impl App {
             return;
         }
         if let (Some(outer), Some(inner)) = (outer, inner) {
-            self.window_now = Some([outer.min.x, outer.min.y, inner.width(), inner.height()]);
+            let r = [outer.min.x, outer.min.y, inner.width(), inner.height()];
+            self.window_now = Some(qol::screen_points(r, ctx.zoom_factor()));
         }
     }
 }
