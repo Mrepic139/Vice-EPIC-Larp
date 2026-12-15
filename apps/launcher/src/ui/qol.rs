@@ -18,6 +18,9 @@ pub struct Qol {
     pub preview_dropped: bool,
     /// The settings backups as last read (None: read at the next look).
     pub backups: Option<Vec<crate::setbackup::Kept>>,
+    /// The settings of the last good run and when it ended, as last read
+    /// (None: read at the next look).
+    pub last_good: Option<Option<(crate::setbackup::Kept, String)>>,
     /// The text size last handed to egui as its zoom (0: none yet).
     pub zoom: f32,
     /// The window was asked to close while this job ran: the question is up.
@@ -511,6 +514,7 @@ impl App {
         }
         self.save_now();
         self.qol.backups = None;
+        self.qol.last_good = None;
         match crate::setbackup::restore(&self.paths.root, &kept.name, &crate::run::now_stamp()) {
             Ok(done) => {
                 if let crate::config::IniRead::Text(text) = crate::config::read_ini(&self.paths.settings_file()) {
@@ -540,6 +544,23 @@ impl App {
         }
     }
 
+    /// A normal run ended: if it played a few minutes and did not crash,
+    /// the settings it started with become the last good run's.
+    pub(super) fn last_good_after_run(&mut self, phase: &crate::run::Phase, counted: bool, played: u64) {
+        let crate::run::Phase::Ended { code, .. } = phase else { return };
+        if !counted || played < crate::setbackup::GOOD_RUN_SECS {
+            return;
+        }
+        let lines: Vec<String> = self.game.lines.lock().map(|l| l.iter().cloned().collect()).unwrap_or_default();
+        if crate::hunt::outcome(*code, self.game.stopped(), &lines) != crate::hunt::Outcome::Clean {
+            return;
+        }
+        match crate::setbackup::run_was_good(&self.paths.root, &crate::run::now_stamp()) {
+            Ok(()) => self.qol.last_good = None,
+            Err(why) => self.game.push(format!("[launcher] the settings of this good run were not kept: {why}")),
+        }
+    }
+
     /// Glass's Tools page: "Back up my settings" and the last backups, each
     /// with Restore. Saves have their own backups above.
     pub(super) fn settings_backups_card(&mut self, ui: &mut egui::Ui) {
@@ -548,10 +569,44 @@ impl App {
         }
         let ctx = ui.ctx().clone();
         let kept = self.qol.backups.get_or_insert_with(|| crate::setbackup::list(&self.paths.root)).clone();
+        let good = self.qol.last_good.get_or_insert_with(|| crate::setbackup::last_good(&self.paths.root)).clone();
         let mut back_up = false;
         let mut put_back = None;
         let busy = self.game.phase().busy();
         super::widgets::card(ui, Icon::Disk, "Settings backups", |ui| {
+            let minutes = crate::setbackup::GOOD_RUN_SECS / 60;
+            match &good {
+                Some((k, when)) => {
+                    let ended = if when.is_empty() { String::new() } else { format!(", ended {when}") };
+                    super::widgets::setting(
+                        ui,
+                        "Your last good run",
+                        &format!(
+                            "The settings your last run of {minutes} minutes or more without a crash started with{ended}. \
+                             If a change makes the game crash, put them back: the settings now are backed up first, \
+                             and your play time and runs stay."
+                        ),
+                        |ui| {
+                            if super::widgets::button(ui, None, "Put back", false, !busy)
+                                .on_hover_text(format!("{}\\{}", crate::setbackup::DIR, crate::setbackup::LAST_GOOD))
+                                .clicked()
+                            {
+                                put_back = Some(k.clone());
+                            }
+                        },
+                    );
+                }
+                None => super::widgets::setting(
+                    ui,
+                    "Your last good run",
+                    &format!(
+                        "Kept by itself after a run of {minutes} minutes or more that ends without a crash: \
+                         the settings it started with, to put back after a change that makes the game crash."
+                    ),
+                    |_| {},
+                ),
+            }
+            super::widgets::divider(ui);
             super::widgets::setting(
                 ui,
                 "Back up my settings",

@@ -648,6 +648,9 @@ impl Settings {
         self.saves_found = now.saves_found.clone();
         self.saves_not_mine = now.saves_not_mine.clone();
         self.fsr_probe = now.fsr_probe.clone();
+        // "Time the next run" is for one run: one asked for now stays, one
+        // on when the backup was made does not come back.
+        self.card_times = now.card_times;
     }
 
     /// One of the AMD FSR card's choices is set (not left to F10): the card

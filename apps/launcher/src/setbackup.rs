@@ -17,6 +17,19 @@ pub const DIR: &str = "settings-backups";
 pub const KEEP: usize = 20;
 pub const LISTED: usize = 5;
 
+/// The settings of the last run that played [`GOOD_RUN_SECS`] or more and
+/// ended without a crash: a folder of its own in [`DIR`], never one of the
+/// [`KEEP`] (not listed with them, not pruned with them).
+pub const LAST_GOOD: &str = "last-good";
+/// The settings the newest normal start began with, until its run ends:
+/// they become [`LAST_GOOD`] if it is a good run.
+const AT_START: &str = ".at-start";
+/// When [`LAST_GOOD`]'s run ended, a stamp, in a file beside its copies
+/// (not an `.ini`, so never put back).
+const WHEN_FILE: &str = "when.txt";
+/// How long a run plays, at least, to count as a good one.
+pub const GOOD_RUN_SECS: u64 = 5 * 60;
+
 fn is_ini(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ini")) && path.is_file()
 }
@@ -90,6 +103,9 @@ impl Kept {
     /// When it was made, as the Tools page says it: "2026-12-15 09:41".
     pub fn when(&self) -> String {
         let s = &self.name;
+        if s == LAST_GOOD {
+            return "your last good run".to_owned();
+        }
         if s.len() < 13 {
             return s.clone();
         }
@@ -145,29 +161,87 @@ pub fn back_up(root: &Path, stamp: &str) -> io::Result<Kept> {
     let base = root.join(DIR);
     fs::create_dir_all(&base)?;
     let name = free_name(stamp, |n| base.join(n).exists());
-    let into = base.join(&name);
-    // Into a folder of its own first, so a backup cut short is never listed
-    // as a whole one.
-    let part = base.join(format!(".{name}.part"));
+    copy_into(root, &files, &base.join(&name))?;
+    for old in list(root).into_iter().skip(KEEP) {
+        let _ = fs::remove_dir_all(base.join(&old.name));
+    }
+    Ok(Kept { name, files: files.len() })
+}
+
+/// Copies `files` (relative to `root`) into the new folder `into`, by way
+/// of a folder of its own first, so a copy cut short is never taken for a
+/// whole one.
+fn copy_into(root: &Path, files: &[PathBuf], into: &Path) -> io::Result<()> {
+    let name = into.file_name().and_then(|n| n.to_str()).unwrap_or("copy");
+    let part = into.with_file_name(format!(".{name}.part"));
     let _ = fs::remove_dir_all(&part);
     let copied = (|| {
-        for rel in &files {
+        for rel in files {
             let to = part.join(rel);
             if let Some(dir) = to.parent() {
                 fs::create_dir_all(dir)?;
             }
             fs::copy(root.join(rel), &to)?;
         }
-        fs::rename(&part, &into)
+        fs::rename(&part, into)
     })();
-    if let Err(e) = copied {
+    if copied.is_err() {
         let _ = fs::remove_dir_all(&part);
-        return Err(e);
     }
-    for old in list(root).into_iter().skip(KEEP) {
-        let _ = fs::remove_dir_all(base.join(&old.name));
+    copied
+}
+
+/// A normal start: the settings it begins with, kept aside (in place of
+/// the last start's) until its run ends ([`run_was_good`]).
+pub fn keep_at_start(root: &Path) -> io::Result<()> {
+    let files = settings_files(root);
+    if files.is_empty() {
+        return Ok(());
     }
-    Ok(Kept { name, files: files.len() })
+    let base = root.join(DIR);
+    fs::create_dir_all(&base)?;
+    let at = base.join(AT_START);
+    let _ = fs::remove_dir_all(&at);
+    copy_into(root, &files, &at)
+}
+
+/// A start whose settings are not to become the last good run's (the PC
+/// test's): the last start's are dropped, so its run promotes nothing.
+pub fn forget_start(root: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(root.join(DIR).join(AT_START)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// A run played [`GOOD_RUN_SECS`] or more and ended without a crash: the
+/// settings it started with become [`LAST_GOOD`], ended at `stamp`. Nothing
+/// changes when no start was kept.
+pub fn run_was_good(root: &Path, stamp: &str) -> io::Result<()> {
+    let base = root.join(DIR);
+    let at = base.join(AT_START);
+    if !at.is_dir() {
+        return Ok(());
+    }
+    fs::write(at.join(WHEN_FILE), stamp)?;
+    let good = base.join(LAST_GOOD);
+    let _ = fs::remove_dir_all(&good);
+    fs::rename(&at, &good)
+}
+
+/// The settings of the last good run, if there are any: as a [`Kept`]
+/// named [`LAST_GOOD`] (for [`restore`]), with when that run ended
+/// (`2026-12-15 21:40`, empty if not known).
+pub fn last_good(root: &Path) -> Option<(Kept, String)> {
+    let dir = root.join(DIR).join(LAST_GOOD);
+    let files = backup_files(&dir).len();
+    if files == 0 {
+        return None;
+    }
+    let stamp = fs::read_to_string(dir.join(WHEN_FILE)).unwrap_or_default();
+    let stamp = stamp.trim();
+    let when = if is_backup_name(stamp) { Kept { name: stamp.to_owned(), files }.when() } else { String::new() };
+    Some((Kept { name: LAST_GOOD.to_owned(), files }, when))
 }
 
 /// The relative paths a backup holds, safe to put back: plain names
@@ -204,11 +278,11 @@ pub struct Restored {
     pub files: usize,
 }
 
-/// Puts the backup `name` back over the settings, after backing up the
-/// ones there now (named after `stamp`). A file the backup does not hold
-/// is left as it is.
+/// Puts the backup `name` (or [`LAST_GOOD`]) back over the settings,
+/// after backing up the ones there now (named after `stamp`). A file the
+/// backup does not hold is left as it is.
 pub fn restore(root: &Path, name: &str, stamp: &str) -> io::Result<Restored> {
-    if !is_backup_name(name) {
+    if !is_backup_name(name) && name != LAST_GOOD {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a settings backup"));
     }
     let from = root.join(DIR).join(name);
@@ -321,6 +395,42 @@ mod tests {
         assert!(!root.join(DIR).exists() || list(&root).is_empty());
         assert!(restore(&root, "../launcher", "20261215-094100").is_err());
         assert!(restore(&root, "20261215-094100", "20261215-094101").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_good_run_keeps_the_settings_it_started_with_apart_from_the_backups() {
+        let root = larp_folder("good");
+        // Nothing kept before a start, and a run with no start kept changes nothing.
+        assert!(last_good(&root).is_none());
+        run_was_good(&root, "20261215-200000").unwrap();
+        assert!(last_good(&root).is_none());
+        // A start keeps its settings; a change during the run is not part of them.
+        keep_at_start(&root).unwrap();
+        put(&root, "options.ini", "fps=240\n");
+        run_was_good(&root, "20261215-210500").unwrap();
+        let (kept, when) = last_good(&root).unwrap();
+        assert_eq!(kept, Kept { name: LAST_GOOD.into(), files: 6 });
+        assert_eq!(when, "2026-12-15 21:05");
+        assert_eq!(kept.when(), "your last good run");
+        assert_eq!(read(&root, "settings-backups/last-good/options.ini"), "fps=144\n");
+        // A crashed run's start is not promoted: the next start replaces it.
+        keep_at_start(&root).unwrap();
+        assert_eq!(read(&root, "settings-backups/.at-start/options.ini"), "fps=240\n");
+        assert_eq!(read(&root, "settings-backups/last-good/options.ini"), "fps=144\n");
+        // Neither is one of the listed (and pruned) backups.
+        assert!(list(&root).is_empty());
+        for i in 0..KEEP + 2 {
+            back_up(&root, &format!("20261216-0000{i:02}")).unwrap();
+        }
+        assert!(root.join("settings-backups/last-good/options.ini").is_file());
+        // Put back, it is the run's settings, after a backup of the ones now;
+        // its time file is never copied out.
+        let done = restore(&root, LAST_GOOD, "20261216-120000").unwrap();
+        assert_eq!(done.files, 6);
+        assert_eq!(read(&root, "options.ini"), "fps=144\n");
+        assert_eq!(read(&root, "settings-backups/20261216-120000/options.ini"), "fps=240\n");
+        assert!(!root.join(WHEN_FILE).exists());
         let _ = fs::remove_dir_all(&root);
     }
 

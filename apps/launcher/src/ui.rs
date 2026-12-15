@@ -1083,6 +1083,18 @@ impl App {
             Ok(_) => self.settings.f10_synced = crate::f10rows::synced_of(&self.settings),
             Err(_) => settings.live_as_env = true,
         }
+        // The settings this run starts with, kept aside: they become the
+        // last good run's if it plays a few minutes without a crash. The PC
+        // test's run starts with its own timing switch on, so it keeps none.
+        self.save_now();
+        let kept = if test.is_some() {
+            crate::setbackup::forget_start(&self.paths.root)
+        } else {
+            crate::setbackup::keep_at_start(&self.paths.root)
+        };
+        if let Err(why) = kept {
+            self.game.push(format!("[launcher] the settings this run starts with were not kept aside: {why}"));
+        }
         run::start_as(
             Arc::clone(&self.game),
             self.paths.clone(),
@@ -1255,6 +1267,7 @@ impl App {
             self.read_card_times();
             self.autopilot_after_run(ctx, &phase, played, figures.is_some(), &autopilot_switches);
             self.modwatch_after_run(&phase, counted, played);
+            self.last_good_after_run(&phase, counted, played);
             self.hunt_offer_after(&phase);
             // A mod on trial that was on for a crash is turned off: that is
             // the answer to this crash, before any hunt.
@@ -1281,13 +1294,18 @@ impl App {
                     Some(text) => self.toast(ctx, Icon::Check, GOOD, format!("Game closed. {text}")),
                     None => self.toast(ctx, Icon::Check, GOOD, "Game closed. See you soon."),
                 },
-                Phase::Ended { zip: Some(_), .. } => {
+                Phase::Ended { zip, .. } => {
                     self.show_output = true;
-                    self.toast(ctx, Icon::Warn, WARN, "The game ended with an error: logs zipped");
-                }
-                Phase::Ended { .. } => {
-                    self.show_output = true;
-                    self.toast(ctx, Icon::Warn, WARN, "The game ended with an error");
+                    let mut text = if zip.is_some() {
+                        "The game ended with an error: logs zipped".to_owned()
+                    } else {
+                        "The game ended with an error".to_owned()
+                    };
+                    // Glass: the way back from a change that crashes it.
+                    if glass::on() && crate::setbackup::last_good(&self.paths.root).is_some() {
+                        text.push_str(". Tools, Settings backups can put back the settings of your last good run.");
+                    }
+                    self.toast(ctx, Icon::Warn, WARN, text);
                 }
                 _ => {}
             }

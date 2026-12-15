@@ -8,7 +8,13 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
-== 2026-12-15.6 | Settings backups keep your play time, tidier pages
+== 2026-12-15.6 | Your last good run's settings, tidier pages
+[New]
+- Tools, Settings backups: your last good run. A run of 5 minutes or
+  more that ends without a crash keeps the settings it started with,
+  apart from the 20 backups. If a change makes the game crash, one click
+  puts them back (the settings now are backed up first, your play time
+  and runs stay), and the crash message says where it is.
 [Fixed]
 - Tools, Settings backups: putting one back keeps today's play time,
   runs, what each setting costs and the What's New already seen. Before,
