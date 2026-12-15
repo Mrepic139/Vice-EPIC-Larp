@@ -8,17 +8,8 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
-== 2026-12-15.4 | Smoother sound, steady night windows
+== 2026-12-15.5 | Saves off the game's thread, stick tuning, your photos
 [New]
-- Tools, Updates: Go back. Puts back the build before this one (the
-  zip kept in updates\), checked like an update, in two clicks. Your
-  cache, saves and settings stay as they are.
-- Tools, Windows check: hardware-accelerated GPU scheduling (AMD asks
-  for it on with FSR frame generation) and how old the graphics driver
-  is, with a link to the card maker's driver page. Read only.
-- Tools, Save backups: a second copy of each backup in a folder you
-  choose, best on another drive, so a dead disk does not take both.
-  The newest copies are kept, as with the first.
 - Controls, with a controller: a dead zone for each stick (for a worn
   stick that drifts) and a curve for aiming and for steering (Fine:
   small moves slower, full tilt as fast as before). Saved into
@@ -31,6 +22,12 @@
 - Play: your photos. The newest five from photo mode (and share
   cards), small, under Ready; a click opens one, Open folder the
   folder. Read only, on a thread of its own.
+- Tools, Windows check: hardware-accelerated GPU scheduling (AMD asks
+  for it on with FSR frame generation) and how old the graphics driver
+  is, with a link to the card maker's driver page. Read only.
+- Tools, Save backups: a second copy of each backup in a folder you
+  choose, best on another drive, so a dead disk does not take both.
+  The newest copies are kept, as with the first.
 [Better]
 - F9, Weapons: the aim test range is gone (its teleport, its targets
   and its corner line), as asked. The aim assist and its four sliders
@@ -40,6 +37,17 @@
   of the run's figures (frame times, rate on screen, card busy).
 - An update or repair that would not fit on the drive says so before
   it writes a file, with how much room it needs.
+[Faster]
+- Saving no longer stops the game while the save is written: the game
+  hands it over and goes on, and it is written in the background, in
+  order. When the game quits, it waits for the save first, so the
+  last save is kept.
+
+== 2026-12-15.4 | Smoother sound, steady night windows
+[New]
+- Tools, Updates: Go back. Puts back the build before this one (the
+  zip kept in updates\), checked like an update, in two clicks. Your
+  cache, saves and settings stay as they are.
 [Fixed]
 - Sound decoding moved off the game's own audio thread, which held it
   up and is heard as crackling while driving. Decoding now runs on its
@@ -58,11 +66,6 @@
 - Two rare GPU crashes: a copy read after its source was let go, and a
   missing buffer for the ray-tracing index count (LarpCity).
 - Upload slots of recording threads that end are given back.
-[Faster]
-- Saving no longer stops the game while the save is written: the game
-  hands it over and goes on, and it is written in the background, in
-  order. When the game quits, it waits for the save first, so the
-  last save is kept.
 
 == 2026-12-15.3 | A living window, Leonida Menu, mod signs
 [New]
