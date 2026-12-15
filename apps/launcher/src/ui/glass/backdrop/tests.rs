@@ -152,7 +152,8 @@ fn strongest(f: &Field) -> usize {
 
 #[test]
 fn each_hour_has_its_colours_from_the_skyline_and_the_accent() {
-    let a = accent();
+    // With Tide picked as the accent.
+    let a = TIDE;
     let night = field(SKIES[0], a);
     // Night: purple, cyan and pink; no sodium bloom.
     let purple = hue(night.blooms[0]);
@@ -162,7 +163,8 @@ fn each_hour_has_its_colours_from_the_skyline_and_the_accent() {
     let pink = hue(night.blooms[2]);
     assert!((315.0..345.0).contains(&pink), "{pink}");
     assert_eq!(night.blooms[3], Color32::TRANSPARENT);
-    assert!((180.0..210.0).contains(&hue(night.aurora[0])), "the aurora's foot in the accent");
+    assert!((180.0..210.0).contains(&hue(night.aurora[0])), "the aurora's foot cool");
+    assert_eq!(field(SKIES[0], tokens::SODIUM).aurora[0], night.aurora[0], "whatever the accent");
     // Sunrise: warm gold leads.
     let dawn = field(SKIES[1], a);
     let lead = dawn.blooms[strongest(&dawn)];
@@ -204,6 +206,11 @@ fn each_hour_has_its_colours_from_the_skyline_and_the_accent() {
     assert!((250.0..270.0).contains(&hue(mine.blooms[1])), "{}", hue(mine.blooms[1]));
     assert_eq!(mine.lights[2], light(other, LIGHT_LUMA));
     assert_eq!(mine.blooms[0], night.blooms[0]);
+    for (picked, _) in tokens::ACCENTS {
+        let f = field(SKIES[0], picked);
+        assert!((hue(f.blooms[1]) - hue(picked)).abs() < 4.0, "{picked:?}");
+        assert_eq!(f.lights[2], light(picked, LIGHT_LUMA));
+    }
 }
 
 #[test]
@@ -396,6 +403,15 @@ fn it_builds_only_what_changed() {
         let now = f as f64 * 0.5;
         b.tick(Tick { focused: false, ..tick(now, true, Some(pos2(9.0, 9.0))) }, &i);
         assert!(!b.build(w, now, &i, &[]));
+    }
+    // The game running, the window in front and the pointer on it (the
+    // play time's tick each second): nothing built, no frame asked for.
+    let playing = Inputs { game_running: true, ..i };
+    for f in 20..40 {
+        let now = f as f64;
+        let pace = b.tick(tick(now, true, Some(pos2(f as f32 * 30.0, 300.0))), &playing);
+        assert_eq!((pace, pace.next_frame()), (Pace::Still, None));
+        assert!(!b.build(w, now, &playing, &[]));
     }
     // The hero scrolled: only its shade.
     let field_ptr = Arc::as_ptr(&b.meshes()[1]);
@@ -591,10 +607,10 @@ fn inks(under: Under) -> &'static [(Color32, f32)] {
 /// with the layers pulled `pull`, the blooms turned for `page`; its
 /// pin-point lights (stars and the far city's rooms, a point or two
 /// across) left out.
-fn lightest(sky: Sky, clock: f32, pull: [f32; 2], page: usize) -> [[f32; 3]; 5] {
+fn lightest(sky: Sky, accent: Color32, clock: f32, pull: [f32; 2], page: usize) -> [[f32; 3]; 5] {
     let (w, h) = (1280.0, 800.0);
     let win = window(w, h);
-    let mut f = field(sky, accent());
+    let mut f = field(sky, accent);
     f.stars = 0.0;
     f.lights = [Color32::TRANSPARENT; 3];
     let spring = Spring { x: pull, v: [0.0, 0.0] };
@@ -661,9 +677,10 @@ fn text_reads_over_every_panel_the_backdrop_shows_through() {
     let before = [rgb3(SIDEBAR_FILL), flat, card(Under::Group), card(Under::Control), flat];
     let mut worst = [[f32::MAX; 3]; 5];
     let mut failed = Vec::new();
-    for sky in SKIES {
-        for (clock, pull, page) in MOMENTS {
-            let light = lightest(sky, clock, pull, page);
+    for (i, sky) in SKIES.into_iter().enumerate() {
+        for (j, (clock, pull, page)) in MOMENTS.into_iter().enumerate() {
+            // Each accent the player may pick, in turn.
+            let light = lightest(sky, tokens::ACCENTS[(i + j) % tokens::ACCENTS.len()].0, clock, pull, page);
             for (u, bg) in light.iter().enumerate() {
                 for (k, &(ink, floor)) in inks(UNDER[u]).iter().enumerate() {
                     let c = contrast(rgb3(ink), *bg);

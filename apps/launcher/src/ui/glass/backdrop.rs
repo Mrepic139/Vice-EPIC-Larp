@@ -1,26 +1,32 @@
 //! Glass's backdrop: the scene behind the whole window, under the sidebar,
 //! the page and the bar at its foot, all of it meshes made in code (no
-//! image, no shader). Back to front: a deep field coloured by the hour
-//! (the skyline's own sky, `ui::skyline::palette`, so the two agree), soft
-//! blooms of light that drift and breathe, an aurora's curtain high up,
-//! faint stars; a distant city on a far horizon, its lights twinkling; a
-//! faint neon grid floor running toward the viewer at the window's foot;
-//! and, nearest, a few soft bokeh discs and, on a rainy day, thin slanting
-//! streaks. Around the Play page's hero the backdrop is dimmed, so it never
-//! fights the skyline.
+//! image, no shader). Back to front: a sky of five stops coloured by the
+//! hour (the skyline's own sky, `ui::skyline::palette`, so the two agree),
+//! deep at the top and hot at the horizon, with a vignette; stars; large
+//! blooms of light that drift, swell and change shape; two aurora curtains
+//! high up; rays from the horizon's glow that sweep and breathe; haze at
+//! three depths, each drifting at its own speed; a far city, its lights
+//! twinkling; a lit grid floor running toward the viewer, its horizon line
+//! bright, the sky and sun shimmering in it; and, nearest, soft bokeh
+//! discs rising and, on a rainy day, slanting streaks. Around the Play
+//! page's hero the backdrop is shaded, so it never fights the skyline, and
+//! under the page's text (and the cards and rows that hold it) a soft,
+//! wide shade keeps every line readable.
 //!
-//! Each layer shifts a few points against the pointer, the nearer ones
+//! Each layer shifts up to 20 points against the pointer, the nearer ones
 //! more, each on its own spring. A page picked moves the blooms a little
-//! and turns their hue, settling in about 600 ms.
+//! and turns their hue, settling in about 600 ms. Its lights take the
+//! player's accent.
 //!
 //! What it costs ([`pace`]): it moves only while the window is in front and
 //! not minimized, the game is not running, motion is not reduced and
 //! `moving_background` is on: 30 frames a second, 10 once the pointer and
 //! the keys have rested 20 s. Otherwise it is one still picture and asks
-//! for no frame at all. The field is built once a size and sky; the moving
-//! layers are rebuilt in place, their buffers kept, only on a frame where
-//! something in them moved. Every point and particle sits in a fixed-size
-//! array made from one seed.
+//! for no frame at all; while the game runs it is built again only if the
+//! window or the page on it changes. The field is built once a size and sky; the moving layers are rebuilt
+//! in place, their buffers kept, only on a frame where something in them
+//! moved. Every point and particle sits in a fixed-size array made from
+//! one seed.
 
 use std::cell::RefCell;
 use std::f32::consts::TAU;
@@ -29,14 +35,15 @@ use std::time::Duration;
 
 use eframe::egui::{self, Color32, Mesh, Painter, Pos2, Rect, Shape, Vec2, layers::ShapeIdx, pos2, vec2};
 
-use super::super::skyline;
+use super::super::{qol, skyline};
 use super::tokens::{self, BAY_NIGHT};
 use crate::motion;
 use crate::skyline_scene::{self as scene, Phase, Rng, Sky};
 
-/// The colour the backdrop's lights take from the user's accent.
+/// The colour the backdrop's lights take from the player's accent (Glass's
+/// accent setting).
 fn accent() -> Color32 {
-    tokens::TIDE
+    tokens::accent()
 }
 
 // ------------------------------------------------------------------ pace ---
@@ -86,7 +93,7 @@ pub struct Watch {
 /// game not running, motion not reduced and the setting on; slower once
 /// nothing has been touched for [`SLOW_AFTER`] seconds.
 pub fn pace(w: Watch) -> Pace {
-    if !w.focused || w.minimized || w.game_running || w.reduce_motion || !w.moving {
+    if !qol::in_front(w.minimized, w.focused) || w.game_running || w.reduce_motion || !w.moving {
         Pace::Still
     } else if w.idle >= SLOW_AFTER {
         Pace::Slow
@@ -168,8 +175,8 @@ struct Mood {
     /// Each bloom's share of [`BLOOM_LUMA`].
     weights: [f32; BLOOMS],
     aurora: f32,
-    /// The aurora's foot in the water line's glow (else the accent), its
-    /// top in the sun's glow (else the sky's).
+    /// The aurora's foot in the water line's glow (else Tide's cool
+    /// green-blue), its top in the sun's glow (else the sky's).
     foot_warm: bool,
     top_sun: bool,
     /// The grid's lines: which bloom's colour they lean to from the
@@ -266,7 +273,7 @@ pub fn field(sky: Sky, accent: Color32) -> Field {
     let wet = if sky.rain { 0.72 } else { 1.0 };
     let deep = |c: [u8; 3], k: f32| tokens::mix(DEEP, rgb(c), k * if sky.rain { 0.85 } else { 1.0 });
     let colours = [rgb(pal.sky[4].1), accent, rgb(pal.sun_glow[0].0), rgb(pal.horizon[1].0), rgb(pal.sky[3].1)];
-    let foot = if m.foot_warm { colours[3] } else { accent };
+    let foot = if m.foot_warm { colours[3] } else { tokens::TIDE };
     let top = if m.top_sun { colours[2] } else { colours[0] };
     let hot = tokens::mix(colours[2], colours[3], m.horizon_warm);
     // The upper stops lean to the violet under them, so the top is never
