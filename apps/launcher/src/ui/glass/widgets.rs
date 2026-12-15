@@ -224,6 +224,14 @@ pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[Choice], widt
     if *value != before {
         r.mark_changed();
     }
+    // Under the pointer the field's rim brightens and a soft light comes up
+    // inside it, as every other control's does.
+    let t = touch::touch(ui, &r, true, 1.0);
+    if t.hover > 0.01 {
+        let p = ui.painter();
+        p.rect_filled(r.rect, corner(R_CONTROL), white((4.0 * t.light()) as u8));
+        p.rect_stroke(r.rect, corner(R_CONTROL), Stroke::new(1.0, white((14.0 * t.hover) as u8)), StrokeKind::Inside);
+    }
     focus_ring(ui, &r, r.rect, R_CONTROL);
     r
 }
@@ -599,6 +607,23 @@ pub fn button(
     }
     focus_ring(ui, &response, rect, R_CONTROL);
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+/// The one button that deletes: Alert-tinted glass that lifts and
+/// warms under the pointer.
+pub fn danger_button(ui: &mut Ui, text: &str) -> Response {
+    let font = strong(14.0);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, ALERT);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 32.0, 32.0), Sense::click());
+    let t = touch::touch(ui, &response, true, 1.0);
+    if ui.is_rect_visible(rect) {
+        let r = pressed(rect, &t);
+        let p = ui.painter();
+        depth::surface(p, r, R_CONTROL, t.level, fade(ALERT, 0.12 + 0.14 * t.light()), Tilt::NONE);
+        p.galley_with_override_text_color(r.center() - galley.size() / 2.0, galley, mix(ALERT, TEXT, 0.3 * t.light()));
+    }
+    focus_ring(ui, &response, rect, R_CONTROL);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A link: Tide, its underline drawing in from the left under the pointer.

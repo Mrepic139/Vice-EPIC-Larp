@@ -2189,6 +2189,9 @@ pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
 /// The one button that deletes: red words in a red hairline, filling a
 /// little under the pointer.
 pub(super) fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    if super::glass::on() {
+        return super::glass::widgets::danger_button(ui, text);
+    }
     let font: FontId = semibold(13.0);
     let w = ui
         .painter()
