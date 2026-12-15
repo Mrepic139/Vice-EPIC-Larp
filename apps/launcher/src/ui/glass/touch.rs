@@ -49,27 +49,16 @@ impl State {
         if self == Self::Pressed { tokens::PRESS_SCALE } else { 1.0 }
     }
 
-    /// How lit its fill and rim are, 0 to 1.
-    pub fn light(self) -> f32 {
-        match self {
-            Self::Rest => 0.0,
-            Self::Hover => 1.0,
-            Self::Pressed => 0.6,
-            Self::Disabled => 0.0,
-        }
-    }
 }
 
 /// A control's touch this frame, eased: `hover` and `press` 0 to 1, the
 /// level and scale to draw it at, and its state.
 #[derive(Clone, Copy, Debug)]
 pub struct Touch {
-    pub state: State,
     pub hover: f32,
     pub press: f32,
     pub level: f32,
     pub scale: f32,
-    pub focus: f32,
 }
 
 impl Touch {
@@ -116,20 +105,13 @@ pub fn touch_id(ui: &Ui, id: Id, response: &Response, enabled: bool, rest: f32) 
         tokens::PRESS,
         spring,
     );
-    let focus = widgets::glide_with(
-        ctx,
-        id.with("g-focus"),
-        if response.has_focus() { 1.0 } else { 0.0 },
-        tokens::HOVER,
-        spring,
-    );
     let (level, mut scale) = blend(if enabled { rest } else { 0.0 }, hover, press);
     // Reduce motion: the states still show, by colour and shadow, but
     // nothing moves or changes size.
     if anim::reduced(ctx) {
         scale = 1.0;
     }
-    Touch { state, hover, press, level, scale, focus }
+    Touch { hover, press, level, scale }
 }
 
 #[cfg(test)]
@@ -154,8 +136,6 @@ mod tests {
         assert_eq!(State::Disabled.level(3.0), 0.0);
         assert_eq!(State::Pressed.scale(), 0.97);
         assert_eq!(State::Hover.scale(), 1.0);
-        assert!(State::Hover.light() > State::Pressed.light());
-        assert_eq!(State::Rest.light(), 0.0);
     }
 
     #[test]

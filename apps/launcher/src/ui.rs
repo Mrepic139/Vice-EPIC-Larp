@@ -1741,7 +1741,7 @@ impl App {
     /// lamp's colour, the state and status, the Play button's state, the
     /// line under them, and whether Safe mode is offered beside Play.
     fn bar_state(&mut self, ctx: &egui::Context, phase: &Phase) -> Bar {
-        let (lamp_colour, state, status) = match status_line(&phase) {
+        let (lamp_colour, state, status) = match status_line(phase) {
             // Idle: whether there is a game to start is the state.
             (_, "Idle", _) if self.ready() => (GOOD, "Ready", String::new()),
             (_, "Idle", _) => (WARN, "Not ready", String::new()),
@@ -1764,7 +1764,7 @@ impl App {
         let hunt_words = self
             .hunt_round_words()
             .filter(|_| phase.busy() && self.run_kind == RunKind::Hunt);
-        let test_hint = self.test_hint(&phase);
+        let test_hint = self.test_hint(phase);
         let away = self.away_line();
         let pace = self.pace_words();
         let detail = match &phase {

@@ -1069,7 +1069,7 @@ pub fn keycap(ui: &mut Ui, key: &str) {
 pub fn stat(ui: &mut Ui, width: f32, icon: Icon, colour: Color32, value: &str, caption: &str) {
     let _ = (icon, colour);
     if glass::on() {
-        return glass::widgets::stat(ui, width, value, caption);
+        return glass::widgets::stat(ui, width, icon, colour, value, caption);
     }
     let (rect, response) = ui.allocate_exact_size(vec2(width, 60.0), Sense::hover());
     let shown = anim::figure(ui.ctx(), response.id.with("figure"), value);

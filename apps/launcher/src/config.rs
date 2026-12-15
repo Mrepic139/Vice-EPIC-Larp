@@ -431,7 +431,7 @@ impl Look {
     pub const ALL: [Look; 2] = [Look::Glass, Look::Classic];
 
     /// Its value in `launcher.ini`.
-    pub fn key(self) -> &'static str {
+    pub const fn key(self) -> &'static str {
         match self {
             Self::Glass => "glass",
             Self::Classic => "classic",
@@ -439,7 +439,7 @@ impl Look {
     }
 
     /// The name the window shows.
-    pub fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Glass => "Glass",
             Self::Classic => "Classic",

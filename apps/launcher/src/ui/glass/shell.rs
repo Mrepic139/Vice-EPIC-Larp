@@ -26,6 +26,41 @@ fn spring_to(ctx: &egui::Context, id: Id, target: f32, secs: f32) -> f32 {
     classic::glide_with(ctx, id, target, secs, motion::spring)
 }
 
+/// The sidebar's groups, in order: a caption (none for the first) and its
+/// pages.
+pub const GROUPS: [(&str, &[Page]); 4] = [
+    ("", &[Page::Play]),
+    ("Library", &[Page::Mods, Page::Runs]),
+    ("Settings", &[Page::Graphics, Page::Controls, Page::Language]),
+    ("More", &[Page::Tools, Page::About]),
+];
+
+/// Space between two groups, and the height of a group's caption.
+const GROUP_GAP: f32 = 8.0;
+const CAPTION_H: f32 = 24.0;
+
+/// Where the sidebar's rows sit, top down from the first: each page with
+/// its row's top, in the sidebar's order; and each caption with its top.
+pub fn nav_layout() -> ([(Page, f32); 8], [(&'static str, f32); 3]) {
+    let mut rows = [(Page::Play, 0.0); 8];
+    let mut captions = [("", 0.0); 3];
+    let (mut y, mut n, mut c) = (0.0, 0, 0);
+    for (g, (caption, pages)) in GROUPS.iter().enumerate() {
+        if g > 0 {
+            y += GROUP_GAP;
+            captions[c] = (*caption, y);
+            c += 1;
+            y += CAPTION_H;
+        }
+        for page in pages.iter() {
+            rows[n] = (*page, y);
+            n += 1;
+            y += SIDEBAR_ROW_H + 2.0;
+        }
+    }
+    (rows, captions)
+}
+
 /// A page's title as the sidebar and the large title say it.
 fn title(page: Page) -> &'static str {
     PAGES.iter().find(|p| p.0 == page).map_or("", |p| p.2)
@@ -121,21 +156,24 @@ impl App {
                 None => format!("ViceLarp, launcher {}", crate::VERSION),
             });
 
-        // The pages.
-        let top = side.top() + 78.0;
+        // The pages, in their groups.
+        let top = side.top() + 74.0;
+        let (rows, captions) = nav_layout();
+        for (caption, y) in captions {
+            p.text(pos2(side.left() + 24.0, top + y + CAPTION_H - 5.0), Align2::LEFT_BOTTOM, caption, strong(CAPTION), TEXT_3);
+        }
         let row_rect = |i: usize| {
-            Rect::from_min_size(
-                pos2(side.left() + 12.0, top + i as f32 * (SIDEBAR_ROW_H + 2.0)),
-                vec2(side.width() - 24.0, SIDEBAR_ROW_H),
-            )
+            Rect::from_min_size(pos2(side.left() + 12.0, top + rows[i].1), vec2(side.width() - 24.0, SIDEBAR_ROW_H))
         };
-        let picked = PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0);
+        let picked = rows.iter().position(|r| r.0 == self.page).unwrap_or(0);
         let pill_y = spring_to(&ctx, Id::unique("g-pill-y"), row_rect(picked).top(), STATE);
         let pill = Rect::from_min_size(pos2(row_rect(0).left(), pill_y), row_rect(0).size());
         depth::surface(&p, pill, R_CONTROL, 1.0, fade(TIDE, 0.16), Tilt::NONE);
         let dots = self.tab_dots();
+        let wanting = self.trial.wanting();
         let mut go = None;
-        for (i, (page, icon, name, keys)) in PAGES.iter().enumerate() {
+        for (i, (page, _)) in rows.iter().enumerate() {
+            let Some((_, icon, name, keys)) = PAGES.iter().find(|p| p.0 == *page) else { continue };
             let rect = row_rect(i);
             let response = ui
                 .interact(rect, Id::unique(("g-nav", i)), Sense::click())
@@ -153,7 +191,13 @@ impl App {
             classic::paint_icon(&p, *icon, pos2(r.left() + 20.0 + nudge, r.center().y), 17.0, icon_ink);
             let font = if selected { strong(BODY) } else { body(BODY) };
             p.text(pos2(r.left() + 40.0 + nudge * 0.5, r.center().y), Align2::LEFT_CENTER, *name, font, ink);
-            tabdots::paint(&p, &ctx, response.id, pos2(r.right() - 14.0, r.center().y), dots.of(*page));
+            let mut dot_x = r.right() - 14.0;
+            if *page == Page::Mods && wanting.total() > 0 {
+                let badge = badge(&p, pos2(r.right() - 10.0, r.center().y), wanting.total());
+                ui.interact(badge, Id::unique("g-mods-badge"), Sense::hover()).on_hover_text(wanting.words());
+                dot_x = badge.left() - 8.0;
+            }
+            tabdots::paint(&p, &ctx, response.id, pos2(dot_x, r.center().y), dots.of(*page));
             glass::focus_ring(ui, &response, rect, R_CONTROL);
             if response.clicked() {
                 go = Some(*page);
@@ -164,8 +208,8 @@ impl App {
                         - (i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowLeft)) as i32
                 });
                 if step != 0 {
-                    let next = (i as i32 + step).rem_euclid(PAGES.len() as i32) as usize;
-                    go = Some(PAGES[next].0);
+                    let next = (i as i32 + step).rem_euclid(rows.len() as i32) as usize;
+                    go = Some(rows[next].0);
                     ui.memory_mut(|m| m.request_focus(Id::unique(("g-nav", next))));
                 }
             }
@@ -358,6 +402,19 @@ impl App {
     }
 }
 
+/// A count in a Tide pill, its right edge at `right_center`. Gives its
+/// rect.
+fn badge(p: &egui::Painter, right_center: egui::Pos2, count: usize) -> Rect {
+    let words = if count > 99 { "99+".to_owned() } else { count.to_string() };
+    let g = p.layout_no_wrap(words, strong(CAPTION - 0.5), TIDE);
+    let w = (g.size().x + 12.0).max(20.0);
+    let rect = Rect::from_min_size(pos2(right_center.x - w, right_center.y - 9.0), vec2(w, 18.0));
+    p.rect_filled(rect, pill(18.0), fade(TIDE, 0.18));
+    p.rect_stroke(rect, pill(18.0), Stroke::new(1.0, fade(TIDE, 0.30)), egui::StrokeKind::Inside);
+    p.galley(rect.center() - g.size() / 2.0, g, TIDE);
+    rect
+}
+
 /// How far the large title has shrunk into the top bar, 0 to 1, by how far
 /// the page has scrolled.
 pub fn collapse(offset: f32) -> f32 {
@@ -375,6 +432,24 @@ fn large_title(ui: &mut Ui, title: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sidebar_holds_every_page_once_in_its_groups() {
+        let (rows, captions) = nav_layout();
+        for (page, _, _, _) in PAGES {
+            assert_eq!(rows.iter().filter(|r| r.0 == page).count(), 1);
+        }
+        let order = rows.map(|r| r.0);
+        assert!(
+            order == [Page::Play, Page::Mods, Page::Runs, Page::Graphics, Page::Controls, Page::Language, Page::Tools, Page::About]
+        );
+        assert_eq!(captions.map(|c| c.0), ["Library", "Settings", "More"]);
+        // Rows step by a row; a group starts 8 px and a caption lower.
+        assert_eq!(rows[0].1, 0.0);
+        assert_eq!(rows[1].1, SIDEBAR_ROW_H + 2.0 + GROUP_GAP + CAPTION_H);
+        assert_eq!(rows[2].1 - rows[1].1, SIDEBAR_ROW_H + 2.0);
+        assert!(captions.windows(2).all(|w| w[0].1 < w[1].1));
+    }
 
     #[test]
     fn the_large_title_shrinks_into_the_bar_as_the_page_scrolls() {

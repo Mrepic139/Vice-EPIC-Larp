@@ -82,12 +82,11 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 65 | Sheet: rises from the bottom | sheet opens | SHEET |
 | 66 | Sheet: page behind dims | sheet opens | SHEET |
 | 67 | Sheet: page behind steps back to 0.98 | sheet opens | SHEET |
-| 68 | What's new sheet: sinks and fades as it goes | closed | existing 220 ms exit |
 
-**Count: 68** distinct animations drawn by Glass.
+**Count: 67** distinct animations drawn by Glass.
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab
-dots, callouts revealing, toasts, the scan line, spinners, the welcome.
+dots, callouts revealing, What's new sinking as it closes, toasts, the scan line, spinners, the welcome.
 
 Sliders: the launcher has none, so Glass has no slider animation.

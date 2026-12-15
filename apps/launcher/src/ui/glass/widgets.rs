@@ -339,19 +339,88 @@ pub fn divider(ui: &mut Ui) {
 /// `trailing` puts beside it, and `add` in a grouped inset list.
 pub fn card_with(ui: &mut Ui, title: &str, trailing: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui)) {
     anim::entering(ui, |ui, _| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            ui.add_space(4.0);
-            ui.add(Label::new(RichText::new(super::sentence(title)).font(strong(FOOTNOTE + 0.5)).color(TEXT_2)).wrap());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                trailing(ui);
-            });
-        });
-        ui.add_space(2.0);
+        section_head(ui, title, subtitle(title), trailing);
         group(ui, add);
     });
-    ui.add_space(RHYTHM + 4.0);
+    ui.add_space(SECTION_GAP);
+}
+
+/// The space between one section and the next.
+pub const SECTION_GAP: f32 = 32.0;
+
+/// A section's head: its title (17 semibold), a one-line subtitle in
+/// secondary text under it, and `trailing` at the right.
+pub fn section_head(ui: &mut Ui, title: &str, sub: &str, trailing: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        ui.add_space(2.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new(super::sentence(title)).font(strong(HEADLINE)).color(TEXT));
+            if !sub.is_empty() {
+                ui.add(Label::new(RichText::new(sub).font(body(FOOTNOTE)).color(TEXT_2)).truncate());
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            trailing(ui);
+        });
+    });
+    ui.add_space(6.0);
+}
+
+/// A section's one-line subtitle, by its title (none for a title not
+/// known here).
+pub fn subtitle(title: &str) -> &'static str {
+    match title {
+        "AMD FSR" => "AMD's upscaler and frame generation versions on this card",
+        "Advanced" => "The launcher's language and the less used switches",
+        "Arabic text" => "Shaping and numerals for the Arabic pack",
+        "Autopilot" => "Small fixes after a run, only with your yes",
+        "Benchmarks" => "Results of the in-game benchmark",
+        "Checked by ViceLarp" => "Mods read and built by ViceLarp itself",
+        "Compare runs" => "Two runs side by side, with what changed",
+        "Credits and license" => "The projects ViceLarp is built on",
+        "Discord status" => "What your friends see while you play",
+        "Display" => "Window, resolution and HDR",
+        "Fixes (need Administrator)" => "Windows changes that need your permission",
+        "Folders and cache" => "Where things are kept, and how big they are",
+        "Font" => "The font of the game's subtitles and menus",
+        "Frame rate" => "The cap and how frames are paced",
+        "Freezes" => "Hitches the last runs logged",
+        "Game folder" => "Where the game is installed",
+        "Game output" => "What larp.exe said during the last start",
+        "Game text" => "The language of the story and the menus",
+        "Getting ready" => "What the first start sets up",
+        "Kept runs" => "Each run's figures, kept when the game closes",
+        "Language" => "ViceLarp's own menus",
+        "Launcher" => "How this window looks and moves",
+        "Look" => "Glass or Classic, switched at once",
+        "Menus and hotkeys" => "The in-game menus and their keys",
+        "Mods" => "The mod menu and what loads with the game",
+        "More mods from GitHub" => "Found by GitHub's search; installed on trial",
+        "Phone map and resume" => "The phone's map and picking up where you left",
+        "Play with" => "Keyboard and mouse, or a controller",
+        "Playing" => "The keys on foot and at the wheel",
+        "Potato mode" => "Smooth over sharp for a weak PC",
+        "Profile" => "One switch for a set of graphics values",
+        "Ready check" => "What a start needs, checked before you play",
+        "Save backups" => "Copies of your saves, newest first",
+        "Shaders" => "Compiled ahead so the game starts smooth",
+        "Share" => "A card of your run to post",
+        "Start-up" => "What happens as the game starts",
+        "Test my PC" => "One benchmark run and a report to send",
+        "This PC" => "What Windows says about this computer",
+        "This session" => "How the next start runs",
+        "Updates" => "Newer builds of ViceLarp",
+        "Upscaling and frame generation" => "Render size and generated frames",
+        "What ViceLarp adds" => "On top of LarpCity",
+        "What to try next" => "From the latest run's own figures",
+        "Where frame time goes" => "The card's time by kind of work",
+        "Windows check" => "Settings in Windows that cost frames",
+        "Your system" => "The card and display found",
+        _ => "",
+    }
 }
 
 /// A grouped inset list round what `add` puts in: glass at level 1, the
@@ -454,8 +523,8 @@ pub fn tilt(ui: &Ui, response: &Response, rect: Rect) -> (Tilt, Pos2) {
 
 /// A figure on a glass tile that tilts toward the pointer: its caption in
 /// secondary text over the figure in tabular digits.
-pub fn stat(ui: &mut Ui, width: f32, value: &str, caption: &str) {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 84.0), Sense::hover());
+pub fn stat(ui: &mut Ui, width: f32, icon: Icon, tint: Color32, value: &str, caption: &str) {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 96.0), Sense::hover());
     let shown = anim::figure(ui.ctx(), response.id.with("figure"), value);
     let (tilt, at) = tilt(ui, &response, rect);
     let lift = spring_to(ui.ctx(), response.id.with("g-lift"), if response.hovered() { 1.0 } else { 0.0 }, HOVER);
@@ -467,12 +536,13 @@ pub fn stat(ui: &mut Ui, width: f32, value: &str, caption: &str) {
     depth::shine(p, rect, R_GROUP, at, tilt);
     let o = rect.min + tilt.content;
     let clip = p.with_clip_rect(rect.intersect(ui.clip_rect()));
+    icon_tile(&clip, Rect::from_min_size(o + vec2(16.0, 16.0), vec2(28.0, 28.0)), icon, recolour(tint));
     let mut job = label_job(caption, strong(FOOTNOTE), TEXT_2);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(width - 28.0);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width - 68.0);
     let g = clip.layout_job(job);
-    clip.galley(o + vec2(16.0, 14.0), g, TEXT_2);
+    clip.galley(o + vec2(54.0, 30.0 - g.size().y / 2.0), g, TEXT_2);
     let (number, unit) = classic::split_unit(&shown);
-    classic::paint_reading(&clip, o + vec2(15.0, 36.0), number, unit, 28.0, TEXT);
+    classic::paint_reading(&clip, o + vec2(15.0, 52.0), number, unit, 26.0, TEXT);
 }
 
 // --------------------------------------------------------------- notice ---
@@ -749,5 +819,175 @@ pub fn launch_button(ui: &mut Ui, state: Launch, elapsed: Option<u64>) -> Respon
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text("Stop the game (it closes without saving)"),
         Launch::Launching => response,
+    }
+}
+
+// ---------------------------------------------------------- list pieces ---
+
+/// A 16 px icon in a 28 px squircle of its tint.
+pub fn icon_tile(p: &egui::Painter, rect: Rect, icon: Icon, tint: Color32) {
+    p.rect_filled(rect, corner(8.0), fade(tint, 0.18));
+    p.rect_stroke(rect, corner(8.0), Stroke::new(1.0, fade(tint, 0.22)), StrokeKind::Inside);
+    classic::paint_icon(p, icon, rect.center(), 15.0, tint);
+}
+
+/// The status a row or chip says, in one of three words and colours, the
+/// same on every page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Ready,
+    NeedsCheck,
+    Problem,
+}
+
+impl Status {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready",
+            Self::NeedsCheck => "Needs check",
+            Self::Problem => "Problem",
+        }
+    }
+
+    pub fn colour(self) -> Color32 {
+        match self {
+            Self::Ready => SIGNAL,
+            Self::NeedsCheck => SODIUM,
+            Self::Problem => ALERT,
+        }
+    }
+}
+
+/// A status chip: a dot and its word.
+pub fn status_chip(ui: &mut Ui, status: Status) -> Response {
+    chip(ui, status.words(), status.colour(), true)
+}
+
+/// A row of an icon list: an icon in its squircle, a title and a detail,
+/// and what `trailing` puts at the right, then a chevron when `more`.
+/// The row lights under the pointer and its chevron nudges; the detail is
+/// cut to one line and shown whole on hover. Gives the row's response.
+pub fn icon_row(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    icon: Icon,
+    tint: Color32,
+    title: &str,
+    detail: &str,
+    more: bool,
+    trailing: impl FnOnce(&mut Ui),
+) -> Response {
+    let width = ui.available_width();
+    let id = ui.make_persistent_id(("g-icon-row", salt));
+    let wash = ui.painter().add(Shape::Noop);
+    let top = ui.cursor().min;
+    let inner = ui.horizontal(|ui| {
+        ui.set_min_height(ROW_MIN_H);
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+        icon_tile(ui.painter(), r, icon, tint);
+        let text_w = (width - 40.0 - 200.0).max(140.0);
+        ui.allocate_ui_with_layout(vec2(text_w, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).truncate());
+            if !detail.is_empty() {
+                ui.add(Label::new(RichText::new(detail).font(body(FOOTNOTE)).color(TEXT_2)).truncate())
+                    .on_hover_text(detail);
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if more {
+                let (r, _) = ui.allocate_exact_size(vec2(12.0, 20.0), Sense::hover());
+                let over = ui.rect_contains_pointer(Rect::from_min_max(top, r.right_bottom()).expand(6.0));
+                let t = spring_to(ui.ctx(), id.with("chev"), if over { 1.0 } else { 0.0 }, HOVER);
+                let nudge = if anim::reduced(ui.ctx()) { 0.0 } else { 2.0 * t };
+                let c = r.center() + vec2(nudge, 0.0);
+                ui.painter().line(
+                    vec![c + vec2(-2.5, -5.0), c + vec2(2.5, 0.0), c + vec2(-2.5, 5.0)],
+                    Stroke::new(1.6, mix(TEXT_3, TEXT_2, t)),
+                );
+            }
+            trailing(ui);
+        });
+    });
+    let rect = inner.response.rect;
+    let lit = rect.expand2(vec2(GROUP_PAD - 6.0, 4.0));
+    let over = ui.rect_contains_pointer(lit);
+    let t = spring_to(ui.ctx(), id.with("wash"), if over { 1.0 } else { 0.0 }, HOVER);
+    if t > 0.01 {
+        ui.painter().set(wash, Shape::rect_filled(lit, corner(R_CONTROL), white((5.0 * t).round() as u8)));
+    }
+    ui.interact(rect, id, Sense::hover())
+}
+
+/// A hairline between icon rows, inset to where the text starts.
+pub fn icon_divider(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(
+        Rect::from_min_max(pos2(rect.left() + 40.0, rect.top()), pos2(rect.right() + GROUP_PAD, rect.bottom())),
+        0.0,
+        SEPARATOR,
+    );
+}
+
+/// A line of `values` (oldest first) in Tide, with a light under it and a
+/// dot on the newest. Nothing for fewer than two.
+pub fn sparkline(ui: &mut Ui, values: &[f32], size: egui::Vec2) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    if values.len() < 2 || !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let (lo, hi) = values.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    let span = (hi - lo).max(1.0);
+    let at = |i: usize, v: f32| {
+        pos2(
+            rect.left() + rect.width() * i as f32 / (values.len() - 1) as f32,
+            rect.bottom() - 3.0 - (rect.height() - 6.0) * (v - lo) / span,
+        )
+    };
+    let t = anim::sweep_once(ui.ctx(), response.id, 0.1, motion::SLOW);
+    let mut line = Vec::with_capacity(values.len());
+    let mut mesh = egui::Mesh::default();
+    for (i, v) in values.iter().enumerate() {
+        let q = at(i, *v);
+        let q = pos2(q.x, motion::lerp(rect.bottom() - 3.0, q.y, t));
+        line.push(q);
+        mesh.colored_vertex(q, fade(TIDE, 0.22));
+        mesh.colored_vertex(pos2(q.x, rect.bottom()), Color32::TRANSPARENT);
+        if i > 0 {
+            let k = 2 * i as u32;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k + 1, k);
+        }
+    }
+    let p = ui.painter();
+    p.add(Shape::mesh(mesh));
+    let last = *line.last().unwrap_or(&rect.center());
+    p.add(Shape::line(line, Stroke::new(1.8, TIDE)));
+    p.circle_filled(last, 3.5, TIDE);
+    p.circle_stroke(last, 6.0, Stroke::new(1.0, fade(TIDE, 0.35)));
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_status_has_its_word_and_colour() {
+        assert_eq!(Status::Ready.colour(), SIGNAL);
+        assert_eq!(Status::NeedsCheck.colour(), SODIUM);
+        assert_eq!(Status::Problem.colour(), ALERT);
+        assert_eq!(Status::NeedsCheck.words(), "Needs check");
+    }
+
+    #[test]
+    fn known_sections_have_a_one_line_subtitle() {
+        for t in ["Game folder", "This session", "Display", "Updates", "Look"] {
+            let s = subtitle(t);
+            assert!(!s.is_empty() && !s.contains('\n') && s.len() < 70, "{t}: {s}");
+        }
+        assert_eq!(subtitle("Something new"), "");
     }
 }

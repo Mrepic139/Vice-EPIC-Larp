@@ -2158,9 +2158,11 @@ impl App {
             "Glass: a sidebar, depth and gentle motion. Classic: the orange-on-black look as it was.",
             |ui| {
                 let mut look = self.settings.look.key().to_owned();
-                let options: Vec<(&str, &str, Option<Icon>)> =
-                    config::Look::ALL.iter().map(|l| (l.key(), l.name(), None)).collect();
-                if segmented(ui, "look", &mut look, &options).changed() {
+                const OPTIONS: [(&str, &str, Option<Icon>); 2] = [
+                    (config::Look::Glass.key(), config::Look::Glass.name(), None),
+                    (config::Look::Classic.key(), config::Look::Classic.name(), None),
+                ];
+                if segmented(ui, "look", &mut look, &OPTIONS).changed() {
                     self.settings.look = config::Look::parse(&look).unwrap_or_default();
                 }
             },

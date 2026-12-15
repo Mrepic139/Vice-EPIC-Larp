@@ -96,6 +96,33 @@ pub(super) struct TrialView {
     pub(super) version: u64,
 }
 
+/// What [`TrialView::wanting`] counts.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(super) struct Wanting {
+    pub(super) updates: usize,
+    pub(super) crashed: usize,
+}
+
+impl Wanting {
+    pub(super) fn total(self) -> usize {
+        self.updates + self.crashed
+    }
+
+    /// The badge's tooltip: "2 updates · 1 turned off after a crash".
+    pub(super) fn words(self) -> String {
+        let mut parts = Vec::new();
+        match self.updates {
+            0 => {}
+            1 => parts.push("1 update".to_owned()),
+            n => parts.push(format!("{n} updates")),
+        }
+        if self.crashed > 0 {
+            parts.push(format!("{} turned off after a crash", self.crashed));
+        }
+        parts.join(" · ")
+    }
+}
+
 /// A mod's row, as far as installs go.
 #[derive(Clone, Default)]
 pub(super) struct Smart {
@@ -124,6 +151,25 @@ pub(super) fn severity_colour(s: Severity) -> Color32 {
 impl TrialView {
     fn record(&self, e: &Entry) -> Option<usize> {
         self.state.find(e.repo.id, &e.repo.full_name)
+    }
+
+    /// The installed mods that want something: a newer release known, or
+    /// a crash turned it off and the player has not answered. For the
+    /// sidebar's badge on Mods (Glass).
+    pub(super) fn wanting(&self) -> Wanting {
+        let mut w = Wanting::default();
+        for r in &self.state.mods {
+            if r.crashed_off {
+                w.crashed += 1;
+            }
+            let name = r.repo.rsplit('/').next().unwrap_or(&r.repo);
+            if let Some(Rel::Known(rels)) = self.releases.get(&r.id)
+                && modget::pick_release(rels, name).is_some_and(|(rel, _)| rel.tag != r.tag)
+            {
+                w.updates += 1;
+            }
+        }
+        w
     }
 
     pub(super) fn known(&self, e: &Entry) -> lib::Known {

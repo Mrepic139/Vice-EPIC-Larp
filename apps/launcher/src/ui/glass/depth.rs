@@ -199,7 +199,7 @@ pub fn surface_shapes(out: &mut Vec<Shape>, rect: Rect, radius: f32, level: f32,
     let e = tokens::elevation(level);
     shadow(out, rect, radius, &e, tilt.shadow);
     out.push(Shape::Rect(RectShape::filled(rect, tokens::corner(radius), fill)));
-    rim(out, rect, radius, 0.14 * e.rim, 0.045, e.shade);
+    rim(out, rect, radius, 0.10 * e.rim, 0.04, e.shade);
 }
 
 /// [`surface_shapes`], painted.
@@ -242,8 +242,7 @@ mod tests {
         assert!((t.shine - TILT_SHINE).abs() < 1e-6);
         // Within the brief's bounds: 4 px of shadow, 2 px of content, a
         // highlight of 6 to 10% white.
-        assert!(TILT_SHADOW <= 4.0 && TILT_CONTENT <= 2.0);
-        assert!((0.06..=0.10).contains(&TILT_SHINE));
+        const { assert!(TILT_SHADOW <= 4.0 && TILT_CONTENT <= 2.0 && TILT_SHINE >= 0.06 && TILT_SHINE <= 0.10) };
         assert_eq!(Tilt::new(vec2(1.0, 1.0), 0.0), Tilt::NONE);
         assert_eq!(Tilt::new(vec2(1.0, 1.0), f32::NAN), Tilt::NONE);
         let half = Tilt::new(vec2(1.0, 0.0), 0.5);

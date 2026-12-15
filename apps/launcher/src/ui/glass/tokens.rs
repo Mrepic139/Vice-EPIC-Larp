@@ -42,9 +42,8 @@ pub const fn white(percent: u8) -> Color32 {
 /// the rim along a surface's top edge.
 pub const GLASS: Color32 = white(6);
 pub const GLASS_HI: Color32 = white(9);
-pub const RIM: Color32 = white(14);
 /// A hairline between rows, inset from the left.
-pub const SEPARATOR: Color32 = white(9);
+pub const SEPARATOR: Color32 = white(7);
 /// The page under a sheet.
 pub const DIM: Color32 = Color32::from_rgba_premultiplied(2, 1, 6, 150);
 
@@ -217,7 +216,7 @@ pub const GUTTER: f32 = 32.0;
 pub const RHYTHM: f32 = 24.0;
 /// The widest the page's column grows (about 80 characters of body text
 /// beside a control).
-pub const COLUMN: f32 = 880.0;
+pub const COLUMN: f32 = 1040.0;
 /// A grouped list's inner margin, and the inset of its separators.
 pub const GROUP_PAD: f32 = 16.0;
 pub const ROW_MIN_H: f32 = 44.0;
@@ -254,7 +253,7 @@ mod tests {
         assert!((half.r() as i32 - want.r() as i32).abs() <= 1, "{half:?} {want:?}");
         assert!((half.a() as i32 - want.a() as i32).abs() <= 1);
         // Glass's own colours and plain white pass through.
-        for c in [BAY_NIGHT, TEXT, TEXT_2, TEXT_3, TIDE, SODIUM, SIGNAL, NEON, Color32::WHITE, GLASS, RIM] {
+        for c in [BAY_NIGHT, TEXT, TEXT_2, TEXT_3, TIDE, SODIUM, SIGNAL, NEON, Color32::WHITE, GLASS, GLASS_HI] {
             assert_eq!(recolour(c), c, "{c:?}");
         }
         // Nearly clear: left alone.
@@ -284,6 +283,6 @@ mod tests {
         assert!(R_SHEET > R_GROUP && R_GROUP > R_CONTROL);
         assert_eq!(pill(31.0), 15.5);
         assert_eq!(white(100), Color32::WHITE);
-        assert!(GLASS.a() < GLASS_HI.a() && GLASS_HI.a() < RIM.a());
+        const { assert!(GLASS.a() < GLASS_HI.a()) };
     }
 }

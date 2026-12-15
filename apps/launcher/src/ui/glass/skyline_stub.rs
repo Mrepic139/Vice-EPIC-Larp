@@ -15,6 +15,11 @@ use super::tokens::*;
 pub fn hero(ui: &Ui, rect: Rect, ready: bool) {
     let p = ui.painter();
     let mut out = Vec::with_capacity(8);
+    // The one coloured ambient Glass allows: a soft Tide light under the hero.
+    out.push(Shape::Rect(
+        eframe::egui::epaint::RectShape::filled(rect.translate(eframe::egui::vec2(0.0, 18.0)).shrink2(eframe::egui::vec2(60.0, 20.0)), corner(R_SHEET), fade(TIDE, 0.10))
+            .with_blur_width(70.0),
+    ));
     depth::surface_shapes(&mut out, rect, R_SHEET, 2.0, GLASS, Tilt::NONE);
     let low = if ready { fade(TIDE, 0.10) } else { fade(SODIUM, 0.08) };
     depth::gradient(&mut out, rect.shrink(1.0), R_SHEET - 1.0, white(5), low);
