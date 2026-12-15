@@ -60,7 +60,7 @@ pub const NVIDIA_GREEN: Color32 = TEXT;
 #[allow(dead_code)]
 pub const INTEL_BLUE: Color32 = TEXT;
 
-const SEMIBOLD: &str = "semibold";
+pub const SEMIBOLD: &str = "semibold";
 const DISPLAY: &str = "display";
 const DISPLAY_LIGHT: &str = "display-light";
 const DISPLAY_STRONG: &str = "display-strong";
@@ -101,6 +101,11 @@ pub fn display_strong(size: f32) -> FontId {
 /// stand in when installed. Whatever is missing falls back along each family
 /// and then to egui's own fonts, so every family is always defined.
 pub fn install_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(classic_fonts());
+}
+
+/// [`install_fonts`]'s faces and families, for Glass to build on.
+pub fn classic_fonts() -> FontDefinitions {
     let faces = crate::faces::launcher_faces();
 
     let mut fonts = FontDefinitions::default();
@@ -167,7 +172,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Monospace, family(&["ui-mono"], &fallback_mono));
-    ctx.set_fonts(fonts);
+    fonts
 }
 
 /// egui's own widgets (drop-downs, text fields, scroll bars, popups and

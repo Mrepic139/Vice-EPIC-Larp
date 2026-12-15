@@ -199,6 +199,11 @@ pub struct Settings {
     /// change at once). A launcher setting only: nothing is passed to the
     /// game. Off by default.
     pub reduce_motion: bool,
+    /// The launcher's look (`look=glass` or `look=classic`): Glass, the
+    /// default, or the orange-on-black Classic look as it was. Switched on
+    /// About, on Tools and at the foot of Glass's sidebar; a launcher
+    /// setting only, nothing is passed to the game.
+    pub look: Look,
     /// The welcome as the window opens (`crate::welcome`): the mark drawing
     /// itself and what the launcher knows, once a start. On by default.
     pub welcome: bool,
@@ -365,6 +370,7 @@ impl Default for Settings {
             card_times: false,
             backup_saves: true,
             reduce_motion: false,
+            look: Look::Glass,
             welcome: true,
             welcome_seen: String::new(),
             text: larp_core::uifont::Choice::default(),
@@ -408,6 +414,44 @@ impl Default for Settings {
             fsr_probe: None,
             unknown: Vec::new(),
         }
+    }
+}
+
+/// How the launcher's window looks (`launcher.ini`, `look`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Look {
+    /// Glass: a sidebar, grouped lists, depth and springs. The default.
+    #[default]
+    Glass,
+    /// The orange-on-black instrument panel, unchanged.
+    Classic,
+}
+
+impl Look {
+    pub const ALL: [Look; 2] = [Look::Glass, Look::Classic];
+
+    /// Its value in `launcher.ini`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Glass => "glass",
+            Self::Classic => "classic",
+        }
+    }
+
+    /// The name the window shows.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Glass => "Glass",
+            Self::Classic => "Classic",
+        }
+    }
+
+    /// A value from `launcher.ini` (any case); `None` for anything else, so
+    /// a hand-edited typo keeps the default.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|l| value.trim().eq_ignore_ascii_case(l.key()))
     }
 }
 
@@ -488,6 +532,7 @@ const KNOWN_KEYS: &[&str] = &[
     "last_search",
     "last_search_for",
     "last_search_found",
+    "look",
     "minimize_while_playing",
     "mod_menu",
     "no_tearing",
@@ -600,6 +645,11 @@ impl Settings {
                 "card_times" => toggle(&mut s.card_times),
                 "backup_saves" => toggle(&mut s.backup_saves),
                 "reduce_motion" => toggle(&mut s.reduce_motion),
+                "look" => {
+                    if let Some(look) = Look::parse(value) {
+                        s.look = look;
+                    }
+                }
                 "welcome" => toggle(&mut s.welcome),
                 "welcome_seen" => s.welcome_seen = value.to_owned(),
                 k if larp_core::uifont::KEYS.contains(&k) => text_kept.push((k.to_owned(), value.to_owned())),
@@ -732,6 +782,7 @@ impl Settings {
         put("card_times", flag(self.card_times));
         put("backup_saves", flag(self.backup_saves));
         put("reduce_motion", flag(self.reduce_motion));
+        put("look", self.look.key());
         put("welcome", flag(self.welcome));
         put(larp_core::uifont::FONT_KEY, self.text.family.map_or("", |f| f.name));
         put(larp_core::uifont::SIZE_KEY, &self.text.size.to_string());
@@ -1973,6 +2024,35 @@ mod tests {
         assert_eq!(back, off);
         assert!(!Settings::default().to_ini().contains("welcome_seen"), "nothing seen: no line");
         assert_eq!(off.environment(&layout()), Settings::default().environment(&layout()));
+    }
+
+    #[test]
+    fn the_look_is_glass_by_default_round_trips_and_is_not_passed_to_the_game() {
+        assert_eq!(Settings::default().look, Look::Glass);
+        let ini = Settings::default().to_ini();
+        assert!(ini.contains("\nlook=glass\n"), "{ini}");
+        let s = Settings {
+            look: Look::Classic,
+            ..Settings::default()
+        };
+        let ini = s.to_ini();
+        let launcher = ini.split("[stats]").next().unwrap_or_default();
+        assert!(launcher.contains("\nlook=classic\n"), "{ini}");
+        assert_eq!(Settings::parse(&ini).look, Look::Classic);
+        assert!(!Settings::parse(&ini).unknown.iter().any(|l| l.starts_with("look")));
+        // Any case; anything else (or none) keeps Glass.
+        assert_eq!(Settings::parse("[launcher]\nlook= Classic \n").look, Look::Classic);
+        assert_eq!(Settings::parse("[launcher]\nlook=neon\n").look, Look::Glass);
+        assert_eq!(Settings::parse("[launcher]\n").look, Look::Glass);
+        assert_eq!(Look::parse("GLASS"), Some(Look::Glass));
+        assert_eq!(Look::parse(""), None);
+        for look in Look::ALL {
+            assert_eq!(Look::parse(look.key()), Some(look));
+        }
+        assert_eq!(
+            s.environment(&layout()),
+            Settings::default().environment(&layout())
+        );
     }
 
     #[test]

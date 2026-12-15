@@ -736,6 +736,9 @@ fn section(
     trailing: impl FnOnce(&mut egui::Ui),
     add: impl FnOnce(&mut egui::Ui),
 ) {
+    if super::glass::on() {
+        return super::glass::widgets::card_with(ui, title, trailing, add);
+    }
     anim::entering(ui, |ui, t| {
         let full = ui.available_width();
         let top = ui.cursor().top();

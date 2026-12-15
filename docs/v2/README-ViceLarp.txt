@@ -648,6 +648,14 @@ only keeps the play time going. Tools > Launcher > "Reduce motion" turns the
 animations off. It is kept in launcher.ini ([launcher], reduce_motion) and
 only changes the launcher's window, not the game.
 
+Two looks: Glass (the default) has the pages in a sidebar at the left, large
+page titles, settings in rounded grouped lists, and controls that lift a little
+under the pointer and sink when pressed. Classic is the orange-on-black look
+above, unchanged. Switch on About, on Tools > Launcher > "Look", or at the foot
+of Glass's sidebar: it changes at once and stays on the same page. It is kept
+in launcher.ini ([launcher], look=glass or look=classic) and only changes the
+launcher's window, not the game.
+
 The old .bat launchers keep working: ViceLarp.exe writes game-dir.txt too.
 In game: F11 GG Engine, F9 GG Mod, F10 settings, F2 overlay, F7 first person,
 Alt+Enter fullscreen.

@@ -186,7 +186,8 @@ fn steps(ui: &mut egui::Ui) {
     ui.label(RichText::new("To turn it on, once:").size(13.0).color(TEXT));
     step(ui, "1", &mut |ui| {
         ui.label(text("Open"));
-        ui.hyperlink_to(
+        super::widgets::link(
+            ui,
             RichText::new("discord.com/developers/applications").size(13.0),
             PORTAL,
         );

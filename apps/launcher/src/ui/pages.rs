@@ -27,7 +27,7 @@ impl App {
     /// Under the game-folder row: a scan sweeping to and fro while the
     /// drives are searched, then a one-click list of the installs found that
     /// are not already chosen.
-    fn detect_strip(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn detect_strip(&mut self, ui: &mut egui::Ui) {
         if self.detect_busy() {
             let scanned = self.detect_scanned();
             let text = if scanned > 0 {
@@ -527,6 +527,9 @@ impl App {
         self.last_run_strip(ui);
         self.stats_row(ui);
 
+        if super::glass::on() {
+            self.glass_game_folder(ui);
+        } else {
         card(ui, Icon::Folder, "Game folder", |ui| {
             ui.label(
                 RichText::new("The folder that holds game_scarlett_master.exe.")
@@ -579,6 +582,7 @@ impl App {
                 );
             }
         });
+        }
 
         self.ready_card(ui);
         self.prep_card(ui);
@@ -720,6 +724,10 @@ impl App {
     /// will be set beside it; while the drives are swept or a move copies,
     /// how far it is.
     fn hero(&mut self, ui: &mut egui::Ui) {
+        if super::glass::on() {
+            self.glass_hero(ui);
+            return;
+        }
         let pace = self.pace_words();
         let frame_gen = self.fg_spec();
         let summary = (self.ready() && self.moving_percent().is_none()).then(|| self.ready_summary(ui.input(|i| i.time)));
@@ -828,14 +836,14 @@ impl App {
 
     /// The ready checks and the shaders, summed up for the hero; `None`
     /// while the checks are still being made.
-    fn ready_summary(&mut self, now: f64) -> Option<readysum::Summary> {
+    pub(super) fn ready_summary(&mut self, now: f64) -> Option<readysum::Summary> {
         self.refresh_ready(now, false);
         let checks = self.ready.lock().ok().and_then(|r| r.as_ref().map(|(_, c)| c.clone()))?;
         Some(readysum::summarize(&checks, self.shader_state(), self.fsr_wanted()))
     }
 
     /// Why each kind of fix can't be pressed now, if it can't.
-    fn fix_blocked(&self) -> FixBlocked {
+    pub(super) fn fix_blocked(&self) -> FixBlocked {
         let busy = self.tool.is_busy() || self.game.phase().busy();
         FixBlocked {
             get: busy.then_some("Wait for the game or the download under way"),
@@ -846,7 +854,7 @@ impl App {
     }
 
     /// Does what a summary line's button says.
-    fn apply_fix(&mut self, ctx: &egui::Context, fix: readysum::Fix) {
+    pub(super) fn apply_fix(&mut self, ctx: &egui::Context, fix: readysum::Fix) {
         match fix {
             readysum::Fix::Get(f) => self.fetch_runtime(f),
             readysum::Fix::Prepare => self.prep_now(ctx),
@@ -859,7 +867,7 @@ impl App {
     /// summary under the title says whether it is prepared): four readouts
     /// in a row, each after a hairline.
     fn stats_row(&mut self, ui: &mut egui::Ui) {
-        let gap = 12.0;
+        let gap = if super::glass::on() { super::glass::play::GRID_GUTTER } else { 12.0 };
         let w = ((ui.available_width() - gap * 3.0) / 4.0).max(140.0);
         let cache = self.cache_stats();
         let (play, sessions, last) = (
@@ -882,7 +890,7 @@ impl App {
                 stat(ui, w, Icon::Disk, GOOD, &value, &caption);
             });
         });
-        ui.add_space(40.0);
+        ui.add_space(if super::glass::on() { super::glass::widgets::SECTION_GAP } else { 40.0 });
     }
 
     /// What a start needs that the launcher can check first, with the
@@ -1877,6 +1885,8 @@ impl App {
                 },
             );
             divider(ui);
+            self.look_row(ui);
+            divider(ui);
             setting(
                 ui,
                 "Welcome at start",
@@ -2074,7 +2084,7 @@ impl App {
                 ),
             ] {
                 ui.horizontal_wrapped(|ui| {
-                    ui.hyperlink_to(RichText::new(who).font(semibold(14.0)), url);
+                    widgets::link(ui, RichText::new(who).font(semibold(14.0)), url);
                     ui.label(RichText::new(format!("— {what}")).color(SOFT));
                 });
             }
@@ -2095,14 +2105,43 @@ impl App {
                 .wrap(),
             );
         });
+        card(ui, Icon::Display, "Look", |ui| {
+            self.look_row(ui);
+        });
         if let Some(e) = &self.save_error {
             bad_line(ui, e);
         }
+    }
+
+    /// The look's switch (About, Tools, and Glass's sidebar): instant, on
+    /// the same page, kept in launcher.ini.
+    pub(super) fn look_row(&mut self, ui: &mut egui::Ui) {
+        setting(
+            ui,
+            "Look",
+            "Glass: a sidebar, depth and gentle motion. Classic: the orange-on-black look as it was.",
+            |ui| {
+                let mut look = self.settings.look.key().to_owned();
+                const OPTIONS: [(&str, &str, Option<Icon>); 2] = [
+                    (config::Look::Glass.key(), config::Look::Glass.name(), None),
+                    (config::Look::Classic.key(), config::Look::Classic.name(), None),
+                ];
+                if segmented(ui, "look", &mut look, &OPTIONS).changed() {
+                    self.settings.look = config::Look::parse(&look).unwrap_or_default();
+                }
+            },
+        );
     }
 }
 
 /// A page's title, large and light, and what the page is for.
 pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
+    if super::glass::on() {
+        // Glass: the large title is the window's (`glass::shell`).
+        ui.add(egui::Label::new(RichText::new(sub).size(15.0).color(SOFT)).wrap());
+        ui.add_space(20.0);
+        return;
+    }
     anim::entering(ui, |ui, _| {
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.add(egui::Label::new(
@@ -2116,6 +2155,9 @@ pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
 /// The one button that deletes: red words in a red hairline, filling a
 /// little under the pointer.
 pub(super) fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    if super::glass::on() {
+        return super::glass::widgets::danger_button(ui, text);
+    }
     let font: FontId = semibold(13.0);
     let w = ui
         .painter()
@@ -2216,7 +2258,7 @@ fn key_row(ui: &mut egui::Ui, keys: &[String], sep: keyref::Sep, what: &str, key
 }
 
 /// What a Get it button downloads, for its hover.
-fn fetch_tip(f: ready::Fetch) -> &'static str {
+pub(super) fn fetch_tip(f: ready::Fetch) -> &'static str {
     match f {
         ready::Fetch::Agility => {
             "Microsoft's Agility SDK 1.620.2 from nuget.org, checked by SHA-256, into D3D12\\ beside larp.exe"
@@ -2234,7 +2276,7 @@ fn fetch_tip(f: ready::Fetch) -> &'static str {
 
 /// Why each kind of summary fix can't be pressed now, if it can't.
 #[derive(Clone, Copy, Default)]
-struct FixBlocked {
+pub(super) struct FixBlocked {
     get: Option<&'static str>,
     prepare: Option<&'static str>,
     check: Option<&'static str>,
@@ -2242,7 +2284,7 @@ struct FixBlocked {
 }
 
 impl FixBlocked {
-    fn of(self, fix: readysum::Fix) -> Option<&'static str> {
+    pub(super) fn of(self, fix: readysum::Fix) -> Option<&'static str> {
         match fix {
             readysum::Fix::Get(_) => self.get,
             readysum::Fix::Prepare => self.prepare,

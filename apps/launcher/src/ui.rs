@@ -14,6 +14,7 @@ mod modlib;
 mod diagram;
 mod modtrial;
 mod discordcard;
+mod glass;
 mod guideui;
 mod holdrow;
 mod hunt;
@@ -26,6 +27,7 @@ mod prepcard;
 mod runspage;
 mod savebanner;
 mod sharecard;
+mod skyline;
 mod testcard;
 mod freezes;
 mod tabdots;
@@ -109,6 +111,9 @@ struct FilesSeen {
 }
 
 pub struct App {
+    /// The look the window is in now (`glass::apply`); a change of
+    /// `settings.look` is applied at the next frame.
+    look_shown: config::Look,
     paths: Paths,
     settings: Settings,
     saved: Settings,
@@ -239,6 +244,16 @@ pub struct App {
     this_pc: thispc::ThisPcView,
 }
 
+/// What the bar at the foot says and offers (`App::bar_state`).
+struct Bar {
+    lamp_colour: Color32,
+    state: &'static str,
+    status: String,
+    launch: Launch,
+    detail: String,
+    safe_button: bool,
+}
+
 struct Moving {
     from: std::path::PathBuf,
     progress: Arc<crate::migrate::Progress>,
@@ -247,8 +262,6 @@ struct Moving {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, paths: Paths) -> Self {
-        install_fonts(&cc.egui_ctx);
-        style(&cc.egui_ctx);
         #[cfg(windows)]
         title_bar::dark(cc);
         // Saves, settings and the root files of the folder played from come first,
@@ -310,7 +323,12 @@ impl App {
             Ok(p) => (p, None),
             Err(e) => (crate::profiles::Store::default(), Some(e)),
         };
+        // The look's fonts and egui's colours (Classic: `install_fonts` and
+        // `style`, as always).
+        glass::apply(&cc.egui_ctx, settings.look);
+        let look_shown = settings.look;
         let mut app = Self {
+            look_shown,
             saved: loaded.unwrap_or_else(|| Settings {
                 game_dir: "\u{0}".into(),
                 ..settings.clone()
@@ -1045,7 +1063,14 @@ impl App {
 
     fn go(&mut self, page: Page, ctx: &egui::Context) {
         if self.page != page {
-            let at = |p: Page| PAGES.iter().position(|q| q.0 == p).unwrap_or(0) as f32;
+            let at = |p: Page| {
+                if glass::on() {
+                    // Glass's sidebar has its own order.
+                    glass::shell::nav_layout().0.iter().position(|q| q.0 == p).unwrap_or(0) as f32
+                } else {
+                    PAGES.iter().position(|q| q.0 == p).unwrap_or(0) as f32
+                }
+            };
             self.page_travel = (at(page) - at(self.page)).signum();
             self.page = page;
             self.page_since = ctx.input(|i| i.time);
@@ -1347,6 +1372,11 @@ impl eframe::App for App {
         // Motion: none with "Reduce motion"; no loops while the game runs.
         let playing = matches!(self.game.phase(), Phase::Running { .. });
         anim::configure(&ctx, self.settings.reduce_motion, !playing);
+        if self.settings.look != self.look_shown {
+            // A switch of look: at once, on the same page.
+            self.look_shown = self.settings.look;
+            glass::apply(&ctx, self.look_shown);
+        }
         self.cjk.poll(&ctx);
         self.follow_phase(&ctx);
         self.poll_moving(&ctx);
@@ -1383,77 +1413,80 @@ impl eframe::App for App {
         }
 
         self.guide_install(&ctx);
-        egui::Panel::top("top_bar")
-            .exact_size(TOP_BAR)
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(BG)
-                    .inner_margin(Margin::symmetric(24, 0)),
-            )
-            .show(ui, |ui| self.top_bar(ui));
+        if self.look_shown == config::Look::Glass {
+            self.glass_frame(ui);
+        } else {
+            egui::Panel::top("top_bar")
+                .exact_size(TOP_BAR)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(BG)
+                        .inner_margin(Margin::symmetric(24, 0)),
+                )
+                .show(ui, |ui| self.top_bar(ui));
 
-        egui::Panel::bottom("play_bar")
-            .exact_size(PLAY_BAR)
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(PANEL)
-                    .inner_margin(Margin::symmetric(24, 0)),
-            )
-            .show(ui, |ui| self.play_bar(ui));
+            egui::Panel::bottom("play_bar")
+                .exact_size(PLAY_BAR)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(PANEL)
+                        .inner_margin(Margin::symmetric(24, 0)),
+                )
+                .show(ui, |ui| self.play_bar(ui));
 
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(Margin::ZERO))
-            .show(ui, |ui| {
-                // Under the welcome the page waits unseen (`holds_page`); a
-                // page picked from the tabs slides and fades in as one.
-                let held = self.welcome.holds_page();
-                let since = if held { f64::INFINITY } else { self.page_since };
-                anim::begin_page(ui.ctx(), since, self.page_travel);
-                if held {
-                    ui.set_invisible();
-                }
-                let slide = anim::page_slide(ui.ctx());
-                ui.multiply_opacity(anim::page_fade(ui.ctx()));
-                egui::ScrollArea::vertical()
-                    .id_salt(("page", self.page as u8))
-                    .auto_shrink(false)
-                    .show(ui, |ui| {
-                        // One column, at most COLUMN wide, in the middle of a
-                        // wide window.
-                        let full = ui.available_width();
-                        let width = (full - 2.0 * SIDE).clamp(320.0, COLUMN);
-                        let side = ((full - width) / 2.0).max(0.0);
-                        ui.add_space(34.0);
-                        ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            ui.add_space((side + slide).max(0.0));
-                            ui.allocate_ui_with_layout(
-                                vec2(width, 0.0),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(width);
-                                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                                    match self.page {
-                                        Page::Play => self.play_page(ui),
-                                        Page::Mods => self.mods_page(ui),
-                                        Page::Runs => self.runs_page(ui),
-                                        Page::Graphics => self.graphics_page(ui),
-                                        Page::Controls => self.controls_page(ui),
-                                        Page::Tools => self.tools_page(ui),
-                                        Page::Language => self.language_page(ui),
-                                        Page::About => self.about_page(ui),
-                                    }
-                                },
-                            );
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(BG).inner_margin(Margin::ZERO))
+                .show(ui, |ui| {
+                    // Under the welcome the page waits unseen (`holds_page`); a
+                    // page picked from the tabs slides and fades in as one.
+                    let held = self.welcome.holds_page();
+                    let since = if held { f64::INFINITY } else { self.page_since };
+                    anim::begin_page(ui.ctx(), since, self.page_travel);
+                    if held {
+                        ui.set_invisible();
+                    }
+                    let slide = anim::page_slide(ui.ctx());
+                    ui.multiply_opacity(anim::page_fade(ui.ctx()));
+                    egui::ScrollArea::vertical()
+                        .id_salt(("page", self.page as u8))
+                        .auto_shrink(false)
+                        .show(ui, |ui| {
+                            // One column, at most COLUMN wide, in the middle of a
+                            // wide window.
+                            let full = ui.available_width();
+                            let width = (full - 2.0 * SIDE).clamp(320.0, COLUMN);
+                            let side = ((full - width) / 2.0).max(0.0);
+                            ui.add_space(34.0);
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                ui.add_space((side + slide).max(0.0));
+                                ui.allocate_ui_with_layout(
+                                    vec2(width, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(width);
+                                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                                        match self.page {
+                                            Page::Play => self.play_page(ui),
+                                            Page::Mods => self.mods_page(ui),
+                                            Page::Runs => self.runs_page(ui),
+                                            Page::Graphics => self.graphics_page(ui),
+                                            Page::Controls => self.controls_page(ui),
+                                            Page::Tools => self.tools_page(ui),
+                                            Page::Language => self.language_page(ui),
+                                            Page::About => self.about_page(ui),
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(24.0);
                         });
-                        ui.add_space(24.0);
-                    });
-            });
-
+                });
+        }
         self.trial_sheet(&ctx);
-        self.welcome_frame(&ctx);
+        self.welcome_frame(&ctx, self.look_shown == config::Look::Glass);
         // The "What's new" card waits for the welcome to end.
         if !self.welcome.covering()
             && let Some(act) = self.whatsnew_card(&ctx)
@@ -1462,6 +1495,12 @@ impl eframe::App for App {
         }
         self.paint_toasts(&ctx);
         self.save_if_changed(&ctx);
+        if self.look_shown == config::Look::Glass {
+            // The focus ring of a field being typed in, and Classic's
+            // colours in what the pages painted, in Glass's palette.
+            glass::widgets::text_focus(&ctx);
+            glass::recolour::frame(&ctx);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1706,32 +1745,11 @@ impl App {
         }
     }
 
-    /// The bar at the foot: a lamp and what the game is doing, what the
-    /// next start will be, and the Play button through its states.
-    fn play_bar(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let phase = self.game.phase();
-        let bar = ui.max_rect();
-        let full = bar.expand2(vec2(24.0, 0.0));
-        let p = ui.painter().clone();
-        p.rect_filled(
-            Rect::from_min_size(full.left_top(), vec2(full.width(), 1.0)),
-            0.0,
-            HAIRLINE,
-        );
-        if matches!(phase, Phase::Preparing) {
-            // A light running along the top edge while the game starts.
-            if let Some(phase) = anim::ambient_phase(&ctx, 1.6) {
-                let w = full.width() * 0.22;
-                let x = full.left() - w + phase * (full.width() + w);
-                let run = Rect::from_min_size(pos2(x, full.top()), vec2(w, 2.0)).intersect(full);
-                if run.width() > 0.0 {
-                    ramp(&p, run, Color32::TRANSPARENT, ACCENT);
-                }
-            }
-        }
-
-        let (lamp_colour, state, status) = match status_line(&phase) {
+    /// What the bar at the foot says and offers, for either look: the
+    /// lamp's colour, the state and status, the Play button's state, the
+    /// line under them, and whether Safe mode is offered beside Play.
+    fn bar_state(&mut self, ctx: &egui::Context, phase: &Phase) -> Bar {
+        let (lamp_colour, state, status) = match status_line(phase) {
             // Idle: whether there is a game to start is the state.
             (_, "Idle", _) if self.ready() => (GOOD, "Ready", String::new()),
             (_, "Idle", _) => (WARN, "Not ready", String::new()),
@@ -1754,7 +1772,7 @@ impl App {
         let hunt_words = self
             .hunt_round_words()
             .filter(|_| phase.busy() && self.run_kind == RunKind::Hunt);
-        let test_hint = self.test_hint(&phase);
+        let test_hint = self.test_hint(phase);
         let away = self.away_line();
         let pace = self.pace_words();
         let detail = match &phase {
@@ -1787,6 +1805,35 @@ impl App {
         // Safe mode, beside Play on the Play page: secondary, and only while
         // a start is possible.
         let safe_button = self.page == Page::Play && matches!(launch, Launch::Ready | Launch::Stopped);
+        Bar { lamp_colour, state, status, launch, detail, safe_button }
+    }
+
+    /// The bar at the foot: a lamp and what the game is doing, what the
+    /// next start will be, and the Play button through its states.
+    fn play_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let phase = self.game.phase();
+        let bar = ui.max_rect();
+        let full = bar.expand2(vec2(24.0, 0.0));
+        let p = ui.painter().clone();
+        p.rect_filled(
+            Rect::from_min_size(full.left_top(), vec2(full.width(), 1.0)),
+            0.0,
+            HAIRLINE,
+        );
+        if matches!(phase, Phase::Preparing) {
+            // A light running along the top edge while the game starts.
+            if let Some(phase) = anim::ambient_phase(&ctx, 1.6) {
+                let w = full.width() * 0.22;
+                let x = full.left() - w + phase * (full.width() + w);
+                let run = Rect::from_min_size(pos2(x, full.top()), vec2(w, 2.0)).intersect(full);
+                if run.width() > 0.0 {
+                    ramp(&p, run, Color32::TRANSPARENT, ACCENT);
+                }
+            }
+        }
+
+        let Bar { lamp_colour, state, status, launch, detail, safe_button } = self.bar_state(&ctx, &phase);
         let mut start_safe = false;
         ui.horizontal_centered(|ui| {
             // Clear of the play button; a long reason (a path) is cut to one
