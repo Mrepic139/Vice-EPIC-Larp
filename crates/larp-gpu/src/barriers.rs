@@ -1086,6 +1086,9 @@ pub(crate) enum Wait {
     /// After the clamp's dispatch, before the executions read its scratch
     /// (`crate::indirect`).
     ClampAfter,
+    /// After a dispatch of the title's distant-window cull ([`WINDOW_CULL`]),
+    /// before anything later reads what it wrote ([`Wait::after_dispatch`]).
+    WindowCull,
     /// Before a copy on the card (`crate::list` `copy_owned`, the texture
     /// and buffer copies of memory the GPU owns).
     CopyBefore,
@@ -1103,10 +1106,27 @@ pub(crate) enum Wait {
     Dump,
 }
 
+/// `CS_DistanceWindowEmissivesCulling`, by its hash: the title's cull of
+/// the lit windows of distant buildings, whose list and counts the draws of
+/// those windows (rooms seen through them at night) read.
+pub(crate) const WINDOW_CULL: &str = "a1f6cdf8874960a9";
+
 impl Wait {
+    /// The wait after a dispatch of the program known by `hash`, if it has
+    /// one: the window cull's. Building windows at night flickered on and
+    /// off, a whole building at once, at a rate that went with the camera's
+    /// place: what the cull wrote was read before it was all there
+    /// (larpcity/larp pull request 5243, issue 3622; taken from larp-amd
+    /// 4.7.4, pull request 1127 by TheDragonClaw-dev).
+    pub(crate) fn after_dispatch(hash: &str) -> Option<Self> {
+        (hash == WINDOW_CULL).then_some(Wait::WindowCull)
+    }
+
     /// The global barrier it is: from the accesses that may have written
     /// what follows reads, to the access that follows.
     /// - After the clamp: its compute writes before; the fetch after.
+    /// - After the window cull: its compute writes before; any access after
+    ///   (its list and counts are read by shaders and as indirect arguments).
     /// - Before a copy: earlier accesses, including copies and uploads
     ///   recorded outside this helper; the copy after, named by its sync.
     /// - Between the two copies through a list buffer: the first copy's
@@ -1131,6 +1151,10 @@ impl Wait {
                 sync: [SYNC_COMPUTE_SHADING, SYNC_EXECUTE_INDIRECT],
                 access: [ACCESS_UNORDERED_ACCESS, ACCESS_INDIRECT_ARGUMENT],
             },
+            Wait::WindowCull => Global {
+                sync: [SYNC_COMPUTE_SHADING, SYNC_ALL],
+                access: [ACCESS_UNORDERED_ACCESS, ACCESS_COMMON],
+            },
             Wait::CopyBefore => Global { sync: [SYNC_ALL, SYNC_COPY], access: [ACCESS_COMMON, ACCESS_COMMON] },
             Wait::CopyBetween => Global { sync: [SYNC_COPY, SYNC_COPY], access: [ACCESS_COPY_SOURCE, ACCESS_COPY_DEST] },
             Wait::CopyAfter => Global { sync: [SYNC_COPY, SYNC_ALL], access: [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON] },
@@ -1151,6 +1175,7 @@ impl Wait {
     fn name(self) -> &'static str {
         match self {
             Wait::ClampAfter => "after a clamp",
+            Wait::WindowCull => "after the window cull",
             Wait::CopyBefore => "before a copy on the card",
             Wait::CopyBetween => "between the copies through a list buffer",
             Wait::CopyAfter => "after a copy on the card",
@@ -1164,6 +1189,7 @@ impl Wait {
     fn site(self) -> usize {
         match self {
             Wait::ClampAfter => stats::SITE_CLAMP_AFTER,
+            Wait::WindowCull => stats::SITE_WINDOW_CULL,
             Wait::CopyBefore => stats::SITE_COPY_BEFORE,
             Wait::CopyBetween => stats::SITE_COPY_BETWEEN,
             Wait::CopyAfter => stats::SITE_COPY_AFTER,
@@ -2533,7 +2559,8 @@ pub(crate) mod stats {
     pub(crate) const TWINS_NOT: usize = 33;
     pub(crate) const SITE_STRUCTURE_COPY_BEFORE: usize = 34;
     pub(crate) const SITE_STRUCTURE_COPY_AFTER: usize = 35;
-    const COUNTERS: usize = 36;
+    pub(crate) const SITE_WINDOW_CULL: usize = 36;
+    const COUNTERS: usize = 37;
 
     static COUNT: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
     /// Entries by their four values (all read, kept or not).
@@ -2726,6 +2753,21 @@ mod scope_hardware_test;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The window cull, and only it, orders its writes before everything
+    /// after it, indirect arguments included.
+    #[test]
+    fn the_window_cull_alone_orders_its_writes_for_everything_after() {
+        let wait = Wait::after_dispatch(WINDOW_CULL).expect("the window cull waits");
+        assert!(wait == Wait::WindowCull);
+        let g = wait.global();
+        assert!(g.global_takes() && g.orders_indirect());
+        assert_eq!(g.sync, [SYNC_COMPUTE_SHADING, SYNC_ALL]);
+        assert_eq!(g.access, [ACCESS_UNORDERED_ACCESS, ACCESS_COMMON]);
+        assert!(Wait::after_dispatch(EXPOSURE_SUMS).is_none());
+        assert!(Wait::after_dispatch("577248728544d74b").is_none());
+        assert!(Wait::after_dispatch("").is_none());
+    }
 
     /// The clears of a barrier's range: each named subresource once (each
     /// takes its own view slot in [`clear_range`], in this order), for all, one
