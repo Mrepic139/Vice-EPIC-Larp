@@ -96,11 +96,18 @@ pub fn ready_rows(folder: Folder, larp_ok: bool, summary: Option<&Summary>) -> V
     }
     for item in s.items.iter().take(ITEMS_SHOWN) {
         let shaders = item.title == "Shaders";
+        // The column is narrow: "not checked" says it all there, and the
+        // whole line is the row's hover text.
+        let (detail, more) = if shaders && s.shaders == Shaders::NotChecked {
+            ("Not checked yet".to_owned(), item.line.clone())
+        } else {
+            (item.line.clone(), item.detail.clone())
+        };
         rows.push(ReadyRow {
             icon: if shaders { Icon::Chip } else { Icon::Shield },
             title: item.title,
-            detail: item.line.clone(),
-            more: item.detail.clone(),
+            detail,
+            more,
             status: status_of(item.level),
             fix: item.fix,
             jump: Some(if shaders { "Shaders" } else { "Ready check" }),
@@ -507,6 +514,14 @@ mod tests {
         assert_eq!(shaders.status, Status::NeedsCheck);
         assert_eq!(shaders.fix, Some(Fix::Prepare));
         assert_eq!(shaders.jump, Some("Shaders"));
+
+        // Not checked: a short line in the narrow column, the whole one on hover.
+        let unchecked = readysum::summarize(&[], Shaders::NotChecked, false);
+        let rows = ready_rows(Folder::Found, true, Some(&unchecked));
+        let shaders = rows.iter().find(|r| r.title == "Shaders").expect("a shaders row");
+        assert_eq!(shaders.detail, "Not checked yet");
+        assert!(shaders.more.contains("build and driver"), "{}", shaders.more);
+        assert_eq!(shaders.fix, Some(Fix::CheckShaders));
     }
 
     #[test]
