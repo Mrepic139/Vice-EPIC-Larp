@@ -718,6 +718,14 @@ pub fn chevron_icon(id: Id) -> impl FnOnce(&Ui, Rect, &egui::style::WidgetVisual
     }
 }
 
+/// Glass's light over a drop-down drawn with egui's own field (none in
+/// Classic).
+pub fn field_light(ui: &Ui, response: &Response) {
+    if glass::on() {
+        glass::widgets::field_light(ui, response);
+    }
+}
+
 /// How far the `index`th row of an open drop-down has unfolded (0 to 1):
 /// rows cascade in from the top as the list opens. `open` keys when it
 /// opened; [`folded`] forgets it once the list closes.
