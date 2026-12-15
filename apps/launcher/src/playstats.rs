@@ -322,6 +322,8 @@ pub struct Facts<'a> {
     pub setup: Vec<String>,
     pub save: Option<Save>,
     pub shaders: Option<ShaderState>,
+    /// The shader cache on disk, its bytes and files, once counted.
+    pub cache: Option<(u64, u64)>,
 }
 
 /// Which of the hero's facts a row is.
@@ -372,9 +374,22 @@ pub fn facts(f: &Facts) -> Vec<Fact> {
     if let Some(s) = &f.save {
         push(Kind::Save, "Newest save", save_name(&s.name), crate::fmt::ago(s.at, f.now), false);
     }
-    if let Some(s) = f.shaders {
-        let value = if s == ShaderState::Ready { "Ready" } else if s.wants_prep() { "Need preparing" } else { "Busy" };
-        push(Kind::Shaders, "Shaders", value.to_owned(), s.words().to_owned(), s.wants_prep());
+    // One row for the shaders: their state where it is known, the cache on
+    // disk (the Play page's figure in Classic) in its line or on its own.
+    let on_disk = f.cache.filter(|&(_, files)| files > 0).map(|(bytes, _)| format!("{} on disk", crate::fmt::bytes(bytes)));
+    match (f.shaders, f.cache) {
+        (Some(s), _) => {
+            let value = if s == ShaderState::Ready { "Ready" } else if s.wants_prep() { "Need preparing" } else { "Busy" };
+            let busy = matches!(s, ShaderState::Checking | ShaderState::Preparing);
+            let detail = on_disk.filter(|_| !busy).unwrap_or_else(|| s.words().to_owned());
+            push(Kind::Shaders, "Shaders", value.to_owned(), detail, s.wants_prep());
+        }
+        (None, Some((bytes, files))) if files > 0 => {
+            let n = if files == 1 { "1 file".to_owned() } else { format!("{} files", crate::fmt::count(files)) };
+            push(Kind::Shaders, "Shader cache", crate::fmt::bytes(bytes), format!("{n} on disk"), false);
+        }
+        (None, Some(_)) => push(Kind::Shaders, "Shader cache", "None yet".to_owned(), "Made as you play".to_owned(), false),
+        (None, None) => {}
     }
     out
 }
@@ -580,6 +595,7 @@ mod tests {
             setup: vec!["Console by card".into(), "AMD FSR".into(), "2x · FSR".into()],
             save: Some(Save { name: "slot3.sav".into(), at: NOW - 7200 }),
             shaders: Some(ShaderState::OutOfDate),
+            cache: Some((3 << 20, 41)),
         };
         let rows = facts(&all);
         let kinds: Vec<Kind> = rows.iter().map(|r| r.kind).collect();
@@ -600,8 +616,19 @@ mod tests {
         assert!(!without(Facts { last_run: None, ..all.clone() }).contains(&Kind::LastRun));
         assert!(!without(Facts { setup: vec![String::new()], ..all.clone() }).contains(&Kind::Setup));
         assert!(!without(Facts { save: None, ..all.clone() }).contains(&Kind::Save));
-        assert!(!without(Facts { shaders: None, ..all.clone() }).contains(&Kind::Shaders));
+        assert!(!without(Facts { shaders: None, cache: None, ..all.clone() }).contains(&Kind::Shaders));
         assert_eq!(without(Facts { save: None, ..all.clone() }).len(), 5);
+        // The shader cache on disk (Classic's fourth figure) keeps a place:
+        // in the shaders' line, or a row of its own while their state is not
+        // known, with direction when there is none yet.
+        let shaders = |f: Facts| facts(&f).into_iter().find(|r| r.kind == Kind::Shaders).map(|r| (r.label, r.value, r.detail));
+        let mb3 = crate::fmt::bytes(3 << 20);
+        assert_eq!(shaders(all.clone()), Some(("Shaders", "Need preparing".into(), format!("{mb3} on disk"))));
+        assert_eq!(shaders(Facts { cache: None, ..all.clone() }).unwrap().2, ShaderState::OutOfDate.words());
+        assert_eq!(shaders(Facts { shaders: Some(ShaderState::Preparing), ..all.clone() }).unwrap().2, "Preparing…");
+        assert_eq!(shaders(Facts { shaders: None, ..all.clone() }), Some(("Shader cache", mb3, "41 files on disk".into())));
+        assert_eq!(shaders(Facts { shaders: None, cache: Some((0, 0)), ..all.clone() }), Some(("Shader cache", "None yet".into(), "Made as you play".into())));
+        assert_eq!(without(Facts { shaders: None, cache: Some((0, 0)), ..all.clone() }).len(), 6);
         // A run with no figures says nothing.
         let mut blank = run(1, NOW, 60);
         blank.report.average_fps = 0.0;

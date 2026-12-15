@@ -400,6 +400,8 @@ impl App {
     /// The hero in Glass: the skyline and, in front of it, the player's
     /// time, his week, his game's facts and the buttons. Gives its rect.
     pub(in crate::ui) fn hero_dashboard(&mut self, ui: &mut Ui) -> Rect {
+        #[cfg(feature = "preview")]
+        let started = std::time::Instant::now();
         let w = ui.available_width();
         let (rect, _) = ui.allocate_exact_size(vec2(w, height(w)), Sense::hover());
         let reduced = self.settings.reduce_motion;
@@ -456,6 +458,7 @@ impl App {
             setup,
             save,
             shaders,
+            cache: self.cache_stats().map(|c| (c.bytes, c.files)),
         });
         let launch = match &phase {
             Phase::Running { .. } => Launch::Running,
@@ -547,6 +550,12 @@ impl App {
             Some(Action::Prepare) => self.prep_now(&ctx),
             Some(Action::Safe) => self.launch_safe(&ctx),
             None => {}
+        }
+        // PREVIEW ONLY: what the whole hero (scene, panels, buttons) took
+        // this frame, with `LARPCITY_PREVIEW_FRAMES`.
+        #[cfg(feature = "preview")]
+        if std::env::var_os("LARPCITY_PREVIEW_FRAMES").is_some() {
+            eprintln!("hero {:.3} ms", started.elapsed().as_secs_f64() * 1000.0);
         }
         rect
     }
