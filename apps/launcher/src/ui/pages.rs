@@ -1769,9 +1769,8 @@ impl App {
                 ui,
                 "Back up saves before every start and after every new save",
                 &format!(
-                    "Copies the game's saves into save-backups\\ beside them, newest {} kept: before the game \
-                     starts, and while you play each time the game has written a new save. This is what protects \
-                     your progress from a mod or a crash.",
+                    "Copies the game's saves into save-backups\\ beside them, newest {} kept, before each \
+                     start and after each new save. This protects your progress from a mod or a crash.",
                     crate::saves::KEEP
                 ),
                 |ui| {
@@ -1870,8 +1869,7 @@ impl App {
             setting(
                 ui,
                 "Reduce motion",
-                "Turns the launcher's animations off: pages, figures, switches and notices change at once. \
-                 Only this window; the game is not affected.",
+                "No launcher animations; the game is not affected.",
                 |ui| {
                     toggle(ui, &mut self.settings.reduce_motion);
                 },
@@ -1880,7 +1878,7 @@ impl App {
             setting(
                 ui,
                 "Welcome at start",
-                "As ViceLarp opens, the mark draws itself and a few lines say what happened since last time, for about two seconds. Any click or key ends it, and Play works all through it.",
+                "Two seconds on what changed since last time. Any click or key ends it; Play always works.",
                 |ui| {
                     toggle(ui, &mut self.settings.welcome);
                 },
@@ -1996,11 +1994,11 @@ impl App {
             for (i, (title, line)) in [
                 (
                     "RX 9000 (RDNA 4) support",
-                    "The larp-amd fixes for amdxc64 shader crashes, page faults after tile copies and the frame-rate collapse after respawn at 4K.",
+                    "The larp-amd fixes: amdxc64 shader crashes, page faults after tile copies, the 4K frame-rate collapse after respawn.",
                 ),
                 (
                     "Rendering fixes",
-                    "No black textures after a texture is placed again, no NaN blotches in water, wave32 ballots counted whole on AMD's 64-lane waves, and more from the forks below.",
+                    "No black re-placed textures, no NaN blotches in water, whole wave32 ballots on AMD's 64-lane waves, and more.",
                 ),
                 (
                     "Over 60 fps",
@@ -2008,7 +2006,7 @@ impl App {
                 ),
                 (
                     "Faster starts",
-                    "Input held only for the pipelines the first frames draw, kept world-load pipelines, merged DirectStorage reads, no shader compiled twice, and controls or frame-rate changes no longer re-check every shader.",
+                    "Only the first frames' pipelines hold input, world-load pipelines kept, merged DirectStorage reads, no shader compiled twice.",
                 ),
                 (
                     "GG Engine",
@@ -2016,7 +2014,7 @@ impl App {
                 ),
                 (
                     "This launcher",
-                    "The card's console, FSR or DLSS, frame generation, controls and fixes in one window, with logs zipped when a run ends badly.",
+                    "Console, upscaler, frame generation, controls and fixes in one window; logs zipped when a run ends badly.",
                 ),
             ]
             .into_iter()

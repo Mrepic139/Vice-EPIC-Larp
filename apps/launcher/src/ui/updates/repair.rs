@@ -260,7 +260,8 @@ impl App {
     }
 
     /// Repair install's rows in the Updates card.
-    pub(super) fn repair_rows(&mut self, ui: &mut egui::Ui) {
+    /// `accent`: no other button of the Updates section has the accent.
+    pub(super) fn repair_rows(&mut self, ui: &mut egui::Ui, accent: bool) {
         let ctx = ui.ctx().clone();
         let blocked = self.repair_blocked();
         let free = blocked.is_none() && !self.repair_busy();
@@ -269,15 +270,16 @@ impl App {
         setting(
             ui,
             "Repair install",
-            "Checks every file of this build against its list and puts back any that are \
-             missing or damaged, from this build's zip. Your cache, saves and settings are \
-             never touched.",
+            "Puts back any file of this build that is missing or damaged, from its zip. Your \
+             cache, saves and settings are never touched.",
             |ui| {
                 let label = if again { "Check again" } else { "Check files" };
                 check = button(ui, None, label, false, free)
-                    .on_hover_text(
-                        "Reads every file of this build; nothing is changed without your click",
-                    )
+                    .on_hover_text(match blocked {
+                        Some(why) => why,
+                        None if !free => "Wait for the repair under way",
+                        None => "Reads every file of this build against its list; nothing is changed without your click",
+                    })
                     .clicked();
             },
         );
@@ -307,7 +309,7 @@ impl App {
             ok_line(ui, words);
         }
         if let Some(checked) = r.checked.clone() {
-            self.repair_answer(ui, &ctx, &checked, free);
+            self.repair_answer(ui, &ctx, &checked, free, accent);
         }
         if let Some(Err(why)) = &ended {
             bad_line(ui, why);
@@ -355,6 +357,7 @@ impl App {
         ctx: &egui::Context,
         checked: &Checked,
         free: bool,
+        accent: bool,
     ) {
         let short = checked.build.as_ref().map(|b| update::short(&b.commit).to_owned());
         if checked.stopped {
@@ -468,7 +471,7 @@ impl App {
                 }
                 let mut go = false;
                 ui.horizontal_wrapped(|ui| {
-                    go = button(ui, None, &what, true, free)
+                    go = button(ui, None, &what, accent, free)
                         .on_hover_text(
                             "Checks the zip first, then swaps in those files alone; if one cannot \
                              be replaced, every file is put back",
@@ -495,7 +498,7 @@ impl App {
                 let mut go = false;
                 ui.horizontal_wrapped(|ui| {
                     let label = format!("Download and {}", what.to_lowercase());
-                    go = button(ui, None, &label, true, free)
+                    go = button(ui, None, &label, accent, free)
                         .on_hover_text(format!(
                             "Downloads it into the Larp folder's {} folder from {}",
                             github::FOLDER,
@@ -525,7 +528,7 @@ impl App {
                 } else if self.updates.fetching.is_none() {
                     let mut get = false;
                     ui.horizontal_wrapped(|ui| {
-                        get = button(ui, None, &format!("Download {short}"), true, free)
+                        get = button(ui, None, &format!("Download {short}"), accent, free)
                             .on_hover_text(format!(
                                 "{} from {}, checked by size and SHA-256",
                                 r.megabytes(),

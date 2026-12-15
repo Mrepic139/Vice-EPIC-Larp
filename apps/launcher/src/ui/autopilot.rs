@@ -569,9 +569,8 @@ impl App {
             setting(
                 ui,
                 "Make changes without asking",
-                "After a run that crashed or ran slow, Autopilot names the cause on the Play page and offers \
-                 one change for the next start. Off: the change waits for your Apply. On: Autopilot makes it \
-                 by itself. Every change has Undo.",
+                "After a crash or a slow run, Autopilot offers one change for the next start. Off: it waits \
+                 for your Apply. On: it makes it. Every change has Undo.",
                 |ui| {
                     toggle(ui, &mut self.settings.autopilot_apply);
                 },
