@@ -327,6 +327,11 @@ impl App {
         // What the file holds: nothing is written until something changes
         // (a first start writes the file at once).
         let loaded = (!first_start && ini_unreadable.is_none()).then(|| settings.clone());
+        // The play tally's first start: it begins with the runs kept, once
+        // (`crate::playstats`).
+        if ini_unreadable.is_none() {
+            settings.tally.seed(&settings.runs, settings.sessions, fmt::now(), crate::played::utc_offset());
+        }
         if settings.game_dir.is_empty()
             && let Ok(text) = std::fs::read_to_string(paths.game_dir_file())
             && let Some(dir) = text.lines().next().and_then(config::clean_path)
@@ -1026,6 +1031,12 @@ impl App {
 
     /// Starts the game, past the Shaders card's gate.
     fn launch_game(&mut self, ctx: &egui::Context) {
+        self.launch_game_as(ctx, run::Mode::Normal);
+    }
+
+    /// [`Self::launch_game`] in `mode`: a normal start, or one with Quick
+    /// Resume's offer on for this start only (the Glass hero's Resume).
+    fn launch_game_as(&mut self, ctx: &egui::Context, mode: run::Mode) {
         if self.still_moving(ctx)
             || self.update_holds_play(ctx)
             || self.import_holds_play(ctx)
@@ -1037,7 +1048,7 @@ impl App {
         }
         // The PC test's run has "Where frame time goes" on, before its
         // switches are read.
-        let test = self.test_before_launch();
+        let test = if mode == run::Mode::Normal { self.test_before_launch() } else { None };
         // Nothing is asked of the card while the game starts and runs.
         self.fsr_probe.stop();
         // Read now, as larp.exe takes them at its start: what the F10 menu
@@ -1057,10 +1068,11 @@ impl App {
             Ok(_) => self.settings.f10_synced = crate::f10rows::synced_of(&self.settings),
             Err(_) => settings.live_as_env = true,
         }
-        run::start(
+        run::start_as(
             Arc::clone(&self.game),
             self.paths.clone(),
             settings,
+            mode,
             self.wake.clone(),
         );
         self.game.push(match rows {
@@ -1077,7 +1089,27 @@ impl App {
             self.toast(ctx, Icon::Play, GOOD, "Starting the game for the PC test");
             return;
         }
+        if mode == run::Mode::Resume {
+            self.toast(ctx, Icon::Play, GOOD, "Starting the game: GG Extras offers your spot once you are in free roam");
+            return;
+        }
         self.toast(ctx, Icon::Play, GOOD, "Starting the game");
+    }
+
+    /// The Glass hero's Resume: the game started as Play starts it, with
+    /// Quick Resume's offer on for this start only, so GG Extras asks once
+    /// the player is in free roam whether to go back to the spot it kept
+    /// (`run::Mode::Resume`). Like safe mode it does not wait on a shader
+    /// prep; while the PC test waits to start the game it leaves it be.
+    fn launch_resume(&mut self, ctx: &egui::Context) {
+        if !self.can_start_now(ctx) {
+            return;
+        }
+        if self.test_starting() {
+            self.toast(ctx, Icon::Clock, ACCENT, "The PC test starts the game next: Resume once it is done");
+            return;
+        }
+        self.launch_game_as(ctx, run::Mode::Resume);
     }
 
     /// Whether a start past Play's gate (safe mode, a round of the mod hunt)
@@ -1167,6 +1199,8 @@ impl App {
                 self.settings.play_seconds += played;
                 self.settings.sessions += 1;
                 self.settings.last_played = fmt::now();
+                let end = self.settings.last_played;
+                self.settings.tally.add(self.settings.sessions, end.saturating_sub(played), end, crate::played::utc_offset());
             }
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);

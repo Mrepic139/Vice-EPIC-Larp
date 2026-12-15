@@ -97,7 +97,7 @@ impl App {
 
     /// The button: the test starts as Play does, the shaders first when
     /// they need it.
-    fn start_test(&mut self, ctx: &egui::Context) {
+    pub(super) fn start_test(&mut self, ctx: &egui::Context) {
         if self.testpc.previewing() {
             self.toast(ctx, Icon::Info, WEAK, "Preview build: nothing is started");
             return;

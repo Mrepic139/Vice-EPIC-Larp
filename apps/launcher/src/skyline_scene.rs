@@ -285,6 +285,15 @@ const SPECS: [Spec; 3] = [
     Spec { layer: NEAR, width: (0.08, 0.15), height: (0.13, 0.27), floor: 1.0, storey: 0.03, lit: 0.17 },
 ];
 
+/// Where the sun stands across the scene (share of the width).
+pub const SUN_AT: f32 = 0.53;
+
+/// One floor's height in `layer`'s towers, as a share of the scene's
+/// height (their windows' grid; none for the sky and the front).
+pub fn storey(layer: usize) -> Option<f32> {
+    SPECS.iter().find(|s| s.layer == layer).map(|s| s.storey)
+}
+
 fn hue(rng: &mut Rng) -> Hue {
     let r = rng.unit();
     if r < 0.64 {
@@ -306,7 +315,9 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
     let h = h.max(48.0);
     let horizon = (h * HORIZON).round();
     let reach = SHIFT[0] + SPARE;
-    let sun = (w * 0.7, horizon - h * 0.13, h * 0.17);
+    // The sun (the moon's disc by night) a little right of downtown, where
+    // the hero's two panels leave the scene open.
+    let sun = (w * SUN_AT, horizon - h * 0.13, h * 0.17);
     // The ripple starts where the camera looks: the middle of the water line.
     let focus = (w * 0.5, horizon);
     let far_corner = ((w * 0.5 + reach).powi(2) + horizon.powi(2)).sqrt();

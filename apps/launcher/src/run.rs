@@ -301,14 +301,21 @@ pub enum Mode {
     /// menu's file (no text style, no console picked by the card), not
     /// Quick Resume's switch. The save backups are made as always.
     Safe,
+    /// With the player's settings, and Quick Resume's offer on for this
+    /// start only (the Glass hero's Resume): GG Extras asks, once in free
+    /// roam, whether to go back to the spot it kept. The switch on the
+    /// Play page is left as it is.
+    Resume,
 }
 
-/// Starts the game on a thread of its own and returns at once.
-pub fn start(game: Arc<Game>, layout: Layout, settings: Settings, wake: Wake) {
-    start_as(game, layout, settings, Mode::Normal, wake);
+/// Whether a start in `mode` writes Quick Resume's switch on, the Play
+/// page's switch being `offered`: as the switch is, or on for a Resume.
+/// Safe mode writes nothing (`run` skips it).
+pub fn offers_resume(mode: Mode, offered: bool) -> bool {
+    offered || mode == Mode::Resume
 }
 
-/// [`start`], in `mode`.
+/// Starts the game on a thread of its own, in `mode`, and returns at once.
 pub fn start_as(game: Arc<Game>, layout: Layout, settings: Settings, mode: Mode, wake: Wake) {
     if game.phase().busy() {
         return;
@@ -450,7 +457,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake:
 
     // GG Extras reads it; in safe mode no mod loads, and nothing is written.
     if !safe {
-        let _ = crate::quickresume::write_flag(crate::quickresume::offered());
+        let _ = crate::quickresume::write_flag(offers_resume(mode, crate::quickresume::offered()));
     }
     // A plan left switched by a launcher that ended mid-run goes back first.
     for line in [
@@ -868,6 +875,16 @@ pub fn empty_dir(dir: &Path) -> (usize, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_offers_the_kept_spot_for_its_start_only() {
+        // Resume writes the offer on whatever the Play page's switch says;
+        // a normal start writes the switch as it is.
+        assert!(offers_resume(Mode::Resume, false));
+        assert!(offers_resume(Mode::Resume, true));
+        assert!(!offers_resume(Mode::Normal, false));
+        assert!(offers_resume(Mode::Normal, true));
+    }
 
     #[test]
     fn the_window_sleeps_through_lines_it_is_not_in_front_for() {

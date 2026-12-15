@@ -38,8 +38,9 @@ pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// The local day of a moment (seconds since 1970, UTC).
-fn day(at: u64, offset: i64) -> i64 {
+/// The local day of a moment (seconds since 1970, UTC), the clock
+/// `offset` seconds ahead of UTC.
+pub fn day(at: u64, offset: i64) -> i64 {
     (at as i64 + offset).div_euclid(86_400)
 }
 

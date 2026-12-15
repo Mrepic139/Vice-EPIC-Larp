@@ -190,7 +190,27 @@ runs its lights are out and only its sky is drawn.
 | 166 | Welcome reel with Reduce motion: a still, then one cross-fade to the page | start | 1.7 s held, 0.3 s fade |
 | 167 | Sidebar tip (the reel's tip, kept after it): fades in | the reel ends | 300 ms (none with Reduce motion) |
 
-**Count: 167** distinct animations drawn by Glass.
+| 168 | Play hero: the whole scene, its rounded frame with it, turns about 3 degrees toward the pointer (perspective; the far side shorter) | pointer moves over the window | follows the pull; comes in over 0.6 s once the hero is in view |
+| 169 | Play hero: time played counts up from zero | page shows | 1.25 s (`ease_out_expo`) after 0.12 s, once per show |
+| 170 | Play hero: the last seven days' bars grow up, day after day | page shows | 0.55 s spring each, 60 ms apart |
+| 171 | Play hero: the time panel, the facts panel and each button rise 10 pt and fade in, one after another | page shows | 0.45 s each, 80 ms apart |
+| 172 | Play hero facts: each row rises 6 pt and fades in, row after row | page shows | 0.4 s each, 50 ms apart |
+| 173 | Play hero panels: float up to 8 pt against the pointer, in front of the city's nearest layer | pointer moves over the window | follows the pull |
+| 174 | Play hero panels: their soft shadows move the other way | pointer moves over the window | follows the pull |
+| 175 | Play hero panel: a holographic glint (Tide to Neon to Sodium) follows the pointer across the glass | hover | 2 × HOVER in and out |
+| 176 | Play hero button (Play, Resume, Prepare shaders, Runs, Test my PC, Safe mode): lit as Glass's other controls (spotlight, sheen, ripple, spring back, lift: rows 91 to 95), with the sun's light on its edge | hover, press | as rows 91 to 95 |
+| 177 | Play hero button that starts something (Play, Resume, Prepare shaders): a flash blooms under it and sparks fly out (rows 97 and 108) | press | 450 ms, 600 ms |
+| 178 | Play hero: the big figure's sides and the week's bars (standing in depth on a glass shelf) turn with the pointer, their sides seen from its side | pointer moves over the window | follows the pull |
+| 179 | Play hero scene: the towers' window grids glimmer, a few rooms go dark and light again | the scene's slow life (pointer on the hero) | 14 s cycle (ambient, 30 fps at most) |
+| 180 | Play hero scene: neon signs breathe; now and then a tube flickers | slow life | 7 s breath, 11 s cycle |
+| 181 | Play hero scene: high clouds drift across | slow life | continuous (ambient) |
+| 182 | Play hero scene: two searchlights sweep from downtown | slow life | 33 s cycle |
+| 183 | Play hero scene: a plane crosses high up, its strobe flashing | slow life | 46 s crossing, 1.4 s strobe |
+| 184 | Play hero scene: a helicopter circles over the bay, its searchlight on the water | slow life | 57 s loop |
+| 185 | Play hero scene: the towers' and signs' light shimmers on the water | slow life | continuous (ambient) |
+| 186 | Play hero highlights (today, the last 7 days, the longest session, the first day): each rises 4 pt and fades in, cell after cell; their times count up after the big figure | page shows | 0.4 s each, 70 ms apart; count 1.25 s after 0.27 s |
+
+**Count: 186** distinct animations drawn by Glass.
 
 Rows 91 to 109 are the light and motion over the controls (`glass/fx.rs`).
 With Reduce motion there is no ripple, sparks, flash, sheen, squash, lift
@@ -214,6 +234,12 @@ one of 72 lines (`welcome::greetings`) and shows one of 71 tips
 (`welcome::tips`): a line is said only when every fact in it is known,
 and neither repeats one of the last starts' (`welcome_recent` in
 `launcher.ini` keeps the last 16 lines and 12 tips).
+
+Rows 168 to 186 are the Play hero's dashboard and scene: the detail and
+tilt added to the living skyline and the dashboard over it. The slow life
+only moves while the pointer rests on the hero in a focused window, at 30
+frames a second at most, never while the game runs; with Reduce motion
+the hero is a still frame with no tilt.
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab

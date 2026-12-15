@@ -309,6 +309,9 @@ pub struct Settings {
     pub sessions: u32,
     /// When the last run ended, in seconds since 1970 (0: never).
     pub last_played: u64,
+    /// Play time day by day, the longest session and since when they are
+    /// counted (`crate::playstats`): the Glass hero's figures.
+    pub tally: crate::playstats::Tally,
     /// The last run's frame-time figures as the Play page shows them
     /// (empty: none reported yet).
     pub last_report: String,
@@ -420,6 +423,7 @@ impl Default for Settings {
             play_seconds: 0,
             sessions: 0,
             last_played: 0,
+            tally: crate::playstats::Tally::default(),
             last_report: String::new(),
             runs: Vec::new(),
             mod_runs: Vec::new(),
@@ -530,6 +534,7 @@ const KNOWN_KEYS: &[&str] = &[
     "compile_threads",
     "console",
     "controls",
+    "counted_runs",
     "direct_mouse",
     "discord_app_id",
     "discord_status",
@@ -537,6 +542,7 @@ const KNOWN_KEYS: &[&str] = &[
     "env",
     "even_pacing",
     "fg_async",
+    "first_played",
     "frame_generation",
     "frame_generator",
     "frame_rate",
@@ -555,6 +561,7 @@ const KNOWN_KEYS: &[&str] = &[
     "last_search",
     "last_search_for",
     "last_search_found",
+    "longest_session_s",
     "look",
     "minimize_while_playing",
     "mod_menu",
@@ -567,6 +574,7 @@ const KNOWN_KEYS: &[&str] = &[
     "perf_profile",
     "phone_map",
     "play_seconds",
+    "played_day",
     "potato",
     "potato_backup",
     "power_plan",
@@ -581,6 +589,7 @@ const KNOWN_KEYS: &[&str] = &[
     "run",
     "sessions",
     "skip_intro",
+    "tally_since",
     "update_skipped",
     "upscaler",
     "upscaler_scale",
@@ -720,6 +729,15 @@ impl Settings {
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
                 "last_played" => s.last_played = value.parse().unwrap_or(0),
+                "tally_since" => s.tally.since = value.parse().unwrap_or(0),
+                "first_played" => s.tally.first_played = value.parse().unwrap_or(0),
+                "longest_session_s" => s.tally.longest = value.parse().unwrap_or(0),
+                "counted_runs" => s.tally.counted = value.parse().unwrap_or(0),
+                "played_day" => {
+                    if let Some(day) = crate::playstats::Tally::parse_day(value) {
+                        s.tally.keep_day(day);
+                    }
+                }
                 "last_report" => s.last_report = value.to_owned(),
                 "run" => s.runs.extend(crate::runs::Run::parse_line(value)),
                 "mod_run" => {
@@ -888,6 +906,17 @@ impl Settings {
         put("play_seconds", &self.play_seconds.to_string());
         put("sessions", &self.sessions.to_string());
         put("last_played", &self.last_played.to_string());
+        if self.tally.since > 0 {
+            put("tally_since", &self.tally.since.to_string());
+            if self.tally.first_played > 0 {
+                put("first_played", &self.tally.first_played.to_string());
+            }
+            put("longest_session_s", &self.tally.longest.to_string());
+            put("counted_runs", &self.tally.counted.to_string());
+            for day in self.tally.day_lines() {
+                put("played_day", &day);
+            }
+        }
         if !self.last_report.is_empty() {
             put("last_report", &self.last_report);
         }
@@ -2028,6 +2057,50 @@ mod tests {
         };
         assert!(!Settings::parse(&s.to_ini()).backup_saves);
         assert!(Settings::parse(&Settings::default().to_ini()).backup_saves);
+    }
+
+    #[test]
+    fn the_play_tally_is_kept_in_stats_and_read_back() {
+        let mut s = Settings { play_seconds: 454_440, sessions: 23, last_played: 1_797_000_000, ..Settings::default() };
+        s.tally = crate::playstats::Tally {
+            since: 1_796_600_000,
+            first_played: 1_793_000_000,
+            longest: 13_260,
+            counted: 23,
+            days: vec![(20_795, 3_600), (20_797, 8_040)],
+        };
+        let text = s.to_ini();
+        let stats = &text[text.find("[stats]").expect("a stats section")..];
+        for key in ["tally_since=1796600000", "first_played=1793000000", "longest_session_s=13260", "counted_runs=23", "played_day=20795:3600", "played_day=20797:8040"] {
+            assert!(stats.contains(key), "{key} in {stats}");
+        }
+        let back = Settings::parse(&text);
+        assert_eq!(back.tally, s.tally);
+        assert_eq!((back.play_seconds, back.sessions), (454_440, 23));
+        // Every key is one this build knows: none is kept as unknown.
+        assert!(back.unknown.is_empty(), "{:?}", back.unknown);
+        for key in ["tally_since", "first_played", "longest_session_s", "counted_runs", "played_day"] {
+            assert!(KNOWN_KEYS.contains(&key), "{key}");
+        }
+        // Never seeded: nothing written, and a fresh file reads as never seeded.
+        let fresh = Settings::default().to_ini();
+        assert!(!fresh.contains("tally_since") && !fresh.contains("played_day"));
+        assert_eq!(Settings::parse(&fresh).tally, crate::playstats::Tally::default());
+        // A first run not seen by the tally: no first_played line.
+        let mut later = s.clone();
+        later.tally.first_played = 0;
+        assert!(!later.to_ini().contains("first_played"));
+        assert_eq!(Settings::parse(&later.to_ini()).tally.first_played, 0);
+        // Broken or too many day lines: the broken ones skipped, the newest
+        // fourteen kept.
+        let mut odd = String::from("[stats]\ntally_since=5\nplayed_day=oops\nplayed_day=20000:99999999\n");
+        for d in 0..20 {
+            odd.push_str(&format!("played_day={}:60\n", 20_000 + d));
+        }
+        let back = Settings::parse(&odd);
+        assert_eq!(back.tally.days.len(), crate::playstats::DAYS_KEPT);
+        assert_eq!(back.tally.days.last(), Some(&(20_019, 60)));
+        assert!(back.unknown.is_empty());
     }
 
     #[test]

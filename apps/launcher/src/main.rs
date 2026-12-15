@@ -47,6 +47,7 @@ mod oldname;
 mod profiles;
 mod palette;
 mod pccheck;
+mod playstats;
 mod perfprofile;
 mod phonemap;
 mod potato;

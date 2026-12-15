@@ -860,29 +860,6 @@ mod setup_tests {
     }
 }
 
-impl App {
-    /// Under Glass's play figures: "Played today: 1 h 05 min · 3 days in a
-    /// row", from the kept runs only; nothing when they hold nothing for it.
-    pub(super) fn played_today_line(&mut self, ui: &mut egui::Ui) {
-        if !glass::on() {
-            return;
-        }
-        let runs: Vec<(u64, u64)> = self.settings.runs.iter().map(|r| (r.ended, r.seconds)).collect();
-        let Some(words) = crate::played::words(crate::played::played(&runs, crate::fmt::now(), crate::played::utc_offset())) else {
-            return;
-        };
-        use glass::tokens::*;
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
-            super::widgets::paint_icon(ui.painter(), Icon::Clock, r.center(), 14.0, TEXT_2);
-            ui.label(egui::RichText::new(words).font(body(FOOTNOTE)).color(TEXT_2))
-                .on_hover_text("From the last runs kept on the Runs page");
-        });
-    }
-}
-
 /// A control the keyboard's Tab has just moved to, on a page (in a
 /// scrolling area) but out of view, or behind Glass's top bar or Play
 /// bar: the page scrolls it to the middle. The sidebar and the Play bar
