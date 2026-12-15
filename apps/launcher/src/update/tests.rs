@@ -1023,3 +1023,160 @@ fn the_running_launcher_is_moved_aside_replaced_and_restarted() {
     assert!(!old.exists());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// ------------------------------------------- real builds, end to end ---
+
+/// Every file under `root` with its SHA-256, by path from the root.
+fn hashed(root: &Path) -> BTreeMap<String, [u8; 32]> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![root.to_owned()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                stack.push(path);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+                out.insert(rel, sha256::digest(&std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+/// The installed build's manifest: path to SHA-256, and `build.txt`'s own.
+fn manifest_of(root: &Path) -> BTreeMap<String, [u8; 32]> {
+    let text = std::fs::read_to_string(root.join(MANIFEST_FILE)).expect("manifest.sha256");
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let (hex, name) = l.split_once(" *").or_else(|| l.split_once("  ")).expect("manifest line");
+            (name.trim().replace('\\', "/"), sha256::parse_hex(hex.trim()).expect("hex"))
+        })
+        .collect()
+}
+
+/// A player's folder as it looks after weeks of play: every kind of file
+/// the launcher, the game, larp.exe and the mods write, and things the
+/// player put there by hand.
+fn players_things(root: &Path, off_mod: Option<&str>) -> Vec<String> {
+    let mut made = Vec::new();
+    let mut add = |rel: &str, data: Vec<u8>| {
+        put(root, rel, &data);
+        made.push(rel.to_owned());
+    };
+    let ini = "[launcher]\ngame_dir=D:\\Games\\Larp\\game\nlook=classic\nperf_profile=high-fps\n\
+               autotune_seen=1\nfps_cap=144\nupscaler=fsr\nfsr_version=newest\nframe_gen=2\n\
+               language=ar\narabic_font=Cairo\nreduce_motion=1\nwelcome_seen=2026-12-14.3\n";
+    add("launcher.ini", ini.as_bytes().to_vec());
+    add("options.ini", b"[graphics]\nrender_scale=0.67\nhdr=1\n".to_vec());
+    add("controls.ini", b"profile=custom\nsprint=LShift\njump=Space\n".to_vec());
+    add("mod-queue.ini", b"[queue]\nadd=extras/MyMod.asi\n".to_vec());
+    add("bin/larp.ini", b"[larp]\nshader_threads=6\n".to_vec());
+    add("game-dir.txt", b"D:\\Games\\Larp\\game".to_vec());
+    // Big and binary, so a copy that rewrote them would show.
+    let big: Vec<u8> = (0..3_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    add("cache/shaders/pipelines.bin", big.clone());
+    add("cache/shaders/driver-7f3a.bin", big[..400_000].to_vec());
+    add("data/runs/run-23.txt", b"avg=104.2\nlow1=71.3\np99=14.10\n".to_vec());
+    add("data/timeline/2026-12-14.txt", b"backed up slot 1\n".to_vec());
+    add("saves/SaveGame1.sav", big[..250_000].to_vec());
+    add("saves/SaveGame2.sav", big[7..90_007].to_vec());
+    add("save-backups/2026-12-14_2131/SaveGame1.sav", big[..250_000].to_vec());
+    add("logs/play.log", b"[info] started\n[info] 144 fps cap\n".to_vec());
+    add("logs/freezes.txt", b"12:01:33 stall 410 ms in streaming\n".to_vec());
+    add("mods/Kerosene/settings.ini", b"[menu]\nkey=F3\ntheme=2\n".to_vec());
+    add("mods/Kerosene/teleports.json", b"[{\"name\":\"home\",\"x\":1,\"y\":2}]".to_vec());
+    add("mods/MyOwnMod.asi", b"MZ a mod the player added".to_vec());
+    add("mods/MyOwnMod/config.json", b"{\"on\":true}".to_vec());
+    add("extras/MyMod.asi", b"MZ another".to_vec());
+    add("screenshots/photo-0001.png", big[..120_000].to_vec());
+    add("notes.txt", b"the player's own notes".to_vec());
+    drop(add);
+    // A packaged mod the player turned off: its file renamed to `.off`.
+    if let Some(name) = off_mod {
+        let from = under(root, name);
+        let to = under(root, &modman::disabled_name(name));
+        std::fs::rename(&from, &to).expect("turn the mod off");
+    }
+    made
+}
+
+/// Real ViceLarp zips, oldest first, in `VICELARP_UPDATE_ZIPS` (separated by
+/// `;`): the first installed into an empty folder, the player's files added,
+/// then each newer one installed over it as the Tools page does. After each:
+/// every packaged file is what the manifest says, the player's files are
+/// byte for byte as they were, a mod turned off is still off, and nothing of
+/// the update is left behind. Run with
+/// `VICELARP_UPDATE_ZIPS='a.zip;b.zip' cargo test ... -- --ignored real_builds`.
+#[test]
+#[ignore = "needs real ViceLarp zips"]
+fn real_builds_update_in_place_and_keep_everything_of_the_players() {
+    let Ok(list) = std::env::var("VICELARP_UPDATE_ZIPS") else {
+        panic!("set VICELARP_UPDATE_ZIPS");
+    };
+    let zips: Vec<PathBuf> = list.split(';').filter(|s| !s.is_empty()).map(PathBuf::from).collect();
+    assert!(zips.len() >= 2, "two zips or more");
+    let base = scratch("real-builds");
+    let root = base.join("Larp");
+    std::fs::create_dir_all(&root).unwrap();
+
+    let first = install(&zips[0], &root, &Progress::default()).expect("first build installs");
+    eprintln!("installed {} ({} files)", first.build.commit, first.replaced);
+    assert_eq!(recover(&root), None);
+    sweep(&root);
+    // Turn off a mod the package ships, if it ships one.
+    let off = manifest_of(&root)
+        .keys()
+        .find(|k| k.starts_with("mods/") && modman::classify(k.rsplit('/').next().unwrap()).is_some_and(|(_, on)| on))
+        .cloned();
+    let mine = players_things(&root, off.as_deref());
+    let kept = hashed(&root);
+
+    for zip in &zips[1..] {
+        let progress = Progress::default();
+        let done = install(zip, &root, &progress).unwrap_or_else(|e| panic!("{}: {e}", zip.display()));
+        eprintln!("updated to {} ({} files replaced)", done.build.commit, done.replaced);
+        assert_eq!(recover(&root), None, "nothing to undo after a clean update");
+        sweep(&root);
+        let now = hashed(&root);
+        // The player's files: there, and the same bytes.
+        for rel in &mine {
+            assert_eq!(now.get(rel), kept.get(rel), "player's file changed: {rel}");
+        }
+        // The packaged files: as the new manifest says (a turned-off mod
+        // under its `.off` name).
+        let manifest = manifest_of(&root);
+        for (rel, sha) in &manifest {
+            let at = if off.as_deref() == Some(rel.as_str()) {
+                assert!(!now.contains_key(rel), "the mod turned off came back on: {rel}");
+                modman::disabled_name(rel)
+            } else {
+                rel.clone()
+            };
+            assert_eq!(now.get(&at), Some(sha), "packaged file wrong: {at}");
+        }
+        // Nothing of the update left: no staging, journal or set-aside file.
+        assert!(!root.join(STAGING).exists(), "staging left");
+        assert!(!root.join(JOURNAL).exists(), "journal left");
+        assert!(now.keys().all(|k| !k.ends_with(ASIDE) && !k.ends_with(UNDONE)), "set-aside files left");
+        // Every file is either the package's or the player's.
+        for rel in now.keys() {
+            let known = manifest.contains_key(rel)
+                || rel == BUILD_FILE
+                || rel == MANIFEST_FILE
+                || mine.contains(rel)
+                || off.as_ref().is_some_and(|o| *rel == modman::disabled_name(o))
+                || kept.contains_key(rel);
+            assert!(known, "a file came from nowhere: {rel}");
+        }
+        // Installing the same zip again changes nothing.
+        let again = install(zip, &root, &Progress::default()).expect("same build again");
+        // Only the manifest, which cannot list its own SHA-256, is written
+        // again, the same bytes.
+        assert!(again.replaced <= 1, "the same build replaced {} files", again.replaced);
+        sweep(&root);
+        assert_eq!(hashed(&root), now, "installing the same build again changed the folder");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
