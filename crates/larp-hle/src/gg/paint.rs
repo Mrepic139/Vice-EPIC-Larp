@@ -2759,6 +2759,61 @@ mod tests {
         middle.side = 2;
         middle.lay = layout_for(Layout::fit(out((1920, 1080)), 1.0), middle.tabs.iter().map(|t| t.label.as_str()), false, &mut g);
         shots.push(("engine-1080-middle".into(), (1920, 1080), middle));
+        let at_1080 = |m: &mut Model, g: &mut Cached<_>| {
+            let card = m.card.is_some();
+            m.lay = layout_for(Layout::fit(out((1920, 1080)), 1.0), m.tabs.iter().map(|t| t.label.as_str()), card, g);
+        };
+        // The pointer on a row below the chosen one and on a page's name.
+        let mut hover = engine.clone();
+        hover.hover_row = Some(4);
+        hover.hover_tab = Some(3);
+        at_1080(&mut hover, &mut g);
+        shots.push(("mouse-hover".into(), (1920, 1080), hover));
+        // Favorites: rows pinned from other pages, each with its star.
+        let mut favs = engine.clone();
+        favs.tab = 6;
+        favs.tab_at = 6.0;
+        favs.title = "Favorites".into();
+        favs.count = "4 settings".into();
+        favs.rows = engine.rows.iter().take(6).step_by(2).cloned().chain([engine.rows[1].clone()]).collect();
+        for r in &mut favs.rows {
+            r.star = true;
+        }
+        favs.sel = 0;
+        favs.sel_at = 0.0;
+        at_1080(&mut favs, &mut g);
+        shots.push(("favourites".into(), (1920, 1080), favs));
+        // GG Mod searching every page for what is typed.
+        let mut search = mods.clone();
+        search.title = "Search: speed".into();
+        search.count = "3 found".into();
+        search.toasts.clear();
+        search.rows = [
+            ("Vehicle top speed", Control::Choice { n: 6, at: 2, slider: true }, "150%"),
+            ("Game speed", Control::Choice { n: 5, at: 2, slider: true }, "1x"),
+            ("Walk speed", Control::Choice { n: 5, at: 1, slider: true }, "0.5x"),
+        ]
+        .into_iter()
+        .map(|(label, control, value)| {
+            let mut r = row(label, control);
+            r.value = value.into();
+            r.fill = 0.4;
+            r
+        })
+        .collect();
+        search.sel = 1;
+        search.sel_at = 1.0;
+        search.hints = [("Move", &["↑", "↓"][..]), ("Change", &["←", "→"]), ("End search", &["Esc"])]
+            .into_iter()
+            .map(|(label, keys)| Hint { keys: keys.iter().map(|k| Cap::Key((*k).into())).collect(), label: label.into() })
+            .collect();
+        at_1080(&mut search, &mut g);
+        shots.push(("search".into(), (1920, 1080), search));
+        // Glass opacity at 80%.
+        let mut glass = engine.clone();
+        glass.opacity = 0.8;
+        at_1080(&mut glass, &mut g);
+        shots.push(("opacity-80".into(), (1920, 1080), glass));
         for (name, o, m) in &shots {
             let mut base = None;
             let (w, h, px) = paint(m, &mut g, &mut base);
