@@ -422,6 +422,8 @@ impl App {
         // it fades where it is.
         let hero = self.welcome.skyline.hero_rect(ctx);
         let size = hero.map_or(vec2((area.width() - 64.0).clamp(320.0, 1060.0), skyline::HEIGHT), |r| r.size());
+        // The same sky as the hero's: the time of day, and the day's rain.
+        self.welcome.skyline.read_clock(ctx);
         let g = self.welcome.skyline.geometry(size, ctx.pixels_per_point());
         let cover = skyline::cover(area, size);
         let high = cover.translate(vec2(0.0, (1.0 - shot.fly) * area.height() * SKY_HIGH));
@@ -440,7 +442,7 @@ impl App {
         };
         skyline::SkylineState::draw(&p, &g, &mut self.welcome.skyline.intro, &cam);
         if hero.is_some() {
-            skyline::caption(&p, cam.frame, &title, &detail, shot.caption * shot.opacity);
+            skyline::caption(&p, cam.frame, &title, &detail, shot.caption * shot.opacity, self.welcome.skyline.sky());
         }
 
         // The lockup in the sky over the city: the mark, and the name

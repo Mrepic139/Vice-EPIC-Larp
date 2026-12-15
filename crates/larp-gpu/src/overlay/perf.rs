@@ -139,12 +139,13 @@ fn session(t: u32) -> u32 {
 }
 
 /// Frame generation now: frames shown for each of the title's (0: off), its name, whether it is
-/// AMD's (one added to each), and whether Streamline or AMD's swap chain presents the generated
-/// frames (our presents then count only the title's).
+/// AMD's (one added to each), and whether AMD's swap chain presents the generated frames (our
+/// presents then count only the title's). Streamline's generated presents are counted with
+/// ours ([`presented_more`]).
 pub(crate) fn generation() -> (u32, &'static str, bool, bool) {
     if crate::slfg::live() {
         let n = crate::slfg::shown_per_frame();
-        return if n > 1 { (n, "DLSS", false, true) } else { (0, "", false, true) };
+        return if n > 1 { (n, "DLSS", false, false) } else { (0, "", false, false) };
     }
     match crate::dlssfg::running() {
         Some(g) => (
@@ -166,6 +167,18 @@ static PRESENTS: AtomicU64 = AtomicU64::new(0);
 /// A swap chain present was made.
 pub(crate) fn presented() {
     PRESENTS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Additional swap chain presents made by a frame generator (such as
+/// Streamline DLSS-G) on top of the title's own present.
+pub(crate) fn presented_more(count: u64) {
+    add_generated(&PRESENTS, count);
+}
+
+fn add_generated(counter: &AtomicU64, count: u64) {
+    if count > 0 {
+        counter.fetch_add(count, Ordering::Relaxed);
+    }
 }
 
 /// Frames put on screen since the start: [`presents`], and the frames AMD's
@@ -512,18 +525,6 @@ mod sampler {
         format!("{:.1} / {:.1} GB", gb(used), gb(total))
     }
 
-    /// Available and total physical RAM, sampled only when the F2 panel refreshes.
-    fn physical_memory() -> Option<(u64, u64)> {
-        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-
-        // SAFETY: MEMORYSTATUSEX is plain data filled by the Win32 call.
-        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-        // SAFETY: dwLength is initialized to the exact structure size.
-        let ok = unsafe { GlobalMemoryStatusEx(&mut status) } != 0;
-        ok.then_some((status.ullAvailPhys, status.ullTotalPhys))
-    }
-
     impl Sampler {
         fn panel(&self) -> Panel {
             // The title's frames: the last second's rate, large, and its
@@ -536,13 +537,13 @@ mod sampler {
                 }
                 (n, sum) = (n + 1, sum + ms);
             }
-            let (each, _, _, streamline) = super::generation();
-            let shown = if streamline {
-                // (Streamline presents the generated frames itself: the title's rate times them.)
+            let (each, _, _, own_presents) = super::generation();
+            let shown = if own_presents {
+                // (AMD's swap chain presents the generated frames itself: the title's rate times them.)
                 (each > 1 && n > 0).then(|| f64::from(n) * 1000.0 / f64::from(sum) * f64::from(each))
             } else {
                 match (self.presents.front(), self.presents.back()) {
-                    (Some(&(t0, c0)), Some(&(t1, c1))) if each > 0 && t1 > t0 => {
+                    (Some(&(t0, c0)), Some(&(t1, c1))) if each > 1 && t1 > t0 => {
                         Some((c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64())
                     }
                     _ => None,
@@ -615,11 +616,11 @@ mod sampler {
             }
             // System physical RAM (used / installed), separate from the
             // process's committed private memory below.
-            if let Some((available, total)) = physical_memory() {
-                let used = total.saturating_sub(available);
+            if let Some(mem) = crate::host::physical_memory() {
+                let used = mem.total_bytes.saturating_sub(mem.available_bytes);
                 rows.push(line(
                     "RAM",
-                    memory_usage_text(used, total),
+                    memory_usage_text(used, mem.total_bytes),
                     Tone::Value,
                 ));
             }
@@ -664,7 +665,7 @@ mod sampler {
 
     #[cfg(test)]
     mod tests {
-        use super::{memory_usage_text, physical_memory};
+        use super::memory_usage_text;
 
         #[test]
         fn memory_usage_text_shows_used_and_total_in_gib() {
@@ -674,10 +675,24 @@ mod sampler {
 
         #[test]
         fn physical_memory_reports_sane_totals() {
-            let (available, total) =
-                physical_memory().expect("GlobalMemoryStatusEx should report physical memory");
-            assert!(total > 0);
-            assert!(available <= total);
+            let mem = crate::host::physical_memory()
+                .expect("GlobalMemoryStatusEx should report physical memory");
+            assert!(mem.total_bytes > 0);
+            assert!(mem.available_bytes <= mem.total_bytes);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presented_more_tracks_generated_swapchain_presents() {
+        let counter = AtomicU64::new(1);
+        add_generated(&counter, 0);
+        assert_eq!(counter.load(Ordering::Relaxed), 1);
+        add_generated(&counter, 2);
+        assert_eq!(counter.load(Ordering::Relaxed), 1 + 2);
     }
 }

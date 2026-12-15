@@ -1092,7 +1092,6 @@ fn players_things(root: &Path, off_mod: Option<&str>) -> Vec<String> {
     add("extras/MyMod.asi", b"MZ another".to_vec());
     add("screenshots/photo-0001.png", big[..120_000].to_vec());
     add("notes.txt", b"the player's own notes".to_vec());
-    drop(add);
     // A packaged mod the player turned off: its file renamed to `.off`.
     if let Some(name) = off_mod {
         let from = under(root, name);

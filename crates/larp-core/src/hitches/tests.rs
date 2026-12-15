@@ -538,6 +538,63 @@ fn the_file_is_read_leniently_and_only_as_version_one() {
 }
 
 #[test]
+fn every_hitch_leaves_a_mark_and_the_last_ones_are_kept() {
+    let mut ring = Ring::new();
+    let mut compile = with(record(700_000), &[(Counter::PipelineWaitUs, 600_000), (Counter::PipelinesCompiled, 1)]);
+    compile.at_ms = 1_000;
+    ring.push(compile);
+    let mut load = with(record(60_000), &[(Counter::FileReadUs, 50_000), (Counter::Draws, 10)]);
+    load.at_ms = 2_000;
+    load.draws_before = 12;
+    ring.push(load);
+    let marks: Vec<Mark> = ring.marks().copied().collect();
+    assert_eq!(
+        marks,
+        vec![
+            Mark { at_ms: 1_000, us: 700_000, cause: Cause::ShaderCompile, world: true },
+            Mark { at_ms: 2_000, us: 60_000, cause: Cause::DiskRead, world: false },
+        ]
+    );
+    assert!(marks[0].is_freeze() && !marks[1].is_freeze());
+    // Past MARKS the oldest go; the counts are of all of them, and the
+    // room is taken once.
+    for i in 0..MARKS as u64 + 10 {
+        let mut r = record(55_000);
+        r.at_ms = 10_000 + i;
+        ring.push(r);
+    }
+    assert_eq!(ring.count(), MARKS as u64 + 12);
+    assert_eq!(ring.marks().count(), MARKS);
+    assert_eq!(ring.marks().next().map(|m| m.at_ms), Some(10_000 + 10));
+    assert_eq!(ring.marks.capacity(), MARKS);
+    let report = Report::of(&ring, State::Ended);
+    assert_eq!(report.marks.len(), MARKS);
+    assert_eq!(parse(&text(&report)).map(|r| r.marks), Some(report.marks));
+}
+
+#[test]
+fn marks_are_read_leniently_and_a_file_without_them_has_none() {
+    let read = parse(
+        "version=1\nmarks=12:60000:texture_streaming:w 40:0:unknown:w 50:70000:the_weather:w x:1:unknown:w          90:80000:pipeline_creation:l 95:90000:unknown 96:70000\n",
+    )
+    .expect("version 1");
+    assert_eq!(
+        read.marks,
+        vec![
+            Mark { at_ms: 12, us: 60_000, cause: Cause::Streaming, world: true },
+            Mark { at_ms: 90, us: 80_000, cause: Cause::PipelineCreation, world: false },
+            Mark { at_ms: 95, us: 90_000, cause: Cause::Unknown, world: true },
+        ]
+    );
+    // A file from before the marks: its records stay, and no marks.
+    let mut old = text(&sample());
+    old = old.lines().filter(|l| !l.starts_with("marks=")).map(|l| format!("{l}\n")).collect();
+    let read = parse(&old).expect("version 1");
+    assert!(read.marks.is_empty());
+    assert_eq!(read.records.len(), 3);
+}
+
+#[test]
 fn nothing_personal_or_line_breaking_gets_into_the_file() {
     let mut report = sample();
     report.build = Some("build\r\nfreezes=99|x".to_owned());
@@ -574,6 +631,8 @@ longest_us=3412500
 cause.shader_compile=1|3412500
 cause.disk_read=1|96000
 cause.unknown_cpu=1|1204000
+# every hitch (the last 512), in the run's order: at_ms:us:cause:w (in the world) or l (a load or a menu)
+marks=751200:3412500:shader_compile:w 1023900:1204000:unknown_cpu:w 1260050:96000:disk_read:l
 # the 16 longest and the last 24, in the run's order; times are into the run, since the first frame
 # at 0:12:31 a frame of 3412.5 ms (the one before 8.3 ms, median 8.3 ms), in the world: shader compile (96% of the frame); pipelines: title threads waited 3280.1 ms in 2 waits, 2 compiled by the driver and 0 made from the cache meanwhile (3105.0 ms in the driver for those waited for), 14 still queued; shaders translated for 41.0 ms; card: waited for 12.0 ms, the present took 0.4 ms, submissions prepared for 61.2 ms, the card idle 3301.0 ms; card memory 9120 of 15100 MB, streamed pool 3310 of 3990 MB, 21800 MB of commit left; seen while it stood (32 looks): making a pipeline in 30, waiting for submissions to land in 1
 freeze=at_ms=751200|us=3412500|before_us=8300|median_us=8300|scene=world|cause=shader_compile|share=96|draws_before=4000|pipeline_waits=2|pipeline_wait_us=3280100|pipelines_compiled=2|pipeline_driver_us=3105000|shader_translate_us=41000|submit_us=61200|gpu_wait_us=12000|card_idle_us=3301000|present_us=400|draws=5211|vram_used_mb=9120|vram_budget_mb=15100|pool_used_mb=3310|pool_budget_mb=3990|pressure=0|pipelines_queued=14|commit_free_mb=21800|card_clock=1|seen=32|seen_pipeline_make=30|seen_line_wait=1

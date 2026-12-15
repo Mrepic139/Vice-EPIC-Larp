@@ -603,6 +603,202 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
     Scene { w, h, horizon, sun, haze, towers, lights, palms, stars, glints, bridge, promenade, road, cars }
 }
 
+// ---------------------------------------------------------- time of day ---
+
+/// The time of day the skyline shows, from the PC's own clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Phase {
+    /// The city lit, the low neon sun (the hero's first look).
+    #[default]
+    Night,
+    /// Sunrise: a warm low sun, a lighter sky, fewer lit windows.
+    Dawn,
+    /// A soft blue haze, most windows dark.
+    Day,
+    /// Sunset: the sun on the water line, the city lighting up.
+    Dusk,
+}
+
+/// Where each phase starts, in seconds after local midnight: dawn at 5:30,
+/// day at 8:00, dusk at 17:30, night at 20:00.
+pub const DAWN_AT: u32 = 5 * 3600 + 1800;
+pub const DAY_AT: u32 = 8 * 3600;
+pub const DUSK_AT: u32 = 17 * 3600 + 1800;
+pub const NIGHT_AT: u32 = 20 * 3600;
+const DAY_SECS: u32 = 86_400;
+
+/// The phase at `secs` after local midnight.
+pub fn phase_at(secs: u32) -> Phase {
+    match secs % DAY_SECS {
+        s if s < DAWN_AT => Phase::Night,
+        s if s < DAY_AT => Phase::Dawn,
+        s if s < DUSK_AT => Phase::Day,
+        s if s < NIGHT_AT => Phase::Dusk,
+        _ => Phase::Night,
+    }
+}
+
+/// Seconds from `secs` after local midnight to the next phase's start
+/// (at least one).
+pub fn until_next_phase(secs: u32) -> u32 {
+    let s = secs % DAY_SECS;
+    let next = [DAWN_AT, DAY_AT, DUSK_AT, NIGHT_AT].into_iter().find(|&b| b > s).unwrap_or(DAY_SECS + DAWN_AT);
+    (next - s).max(1)
+}
+
+/// What the sky over the city is like: the time of day, and whether it rains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Sky {
+    pub phase: Phase,
+    pub rain: bool,
+}
+
+/// The day the weather belongs to: the local date (days since 1970) of the
+/// moment, counted from dawn, so a rainy evening's night stays rainy until
+/// the next dawn.
+pub fn weather_day(days: i64, secs: u32) -> i64 {
+    if secs % DAY_SECS < DAWN_AT { days - 1 } else { days }
+}
+
+/// Whether it rains over the city on `day` (a [`weather_day`]): about one
+/// day in six, all day long, the same on every PC. No forecast is asked
+/// for: it is chosen from the date alone.
+pub fn rains_on(day: i64) -> bool {
+    let mut r = Rng::new(SEED ^ (day as u64).wrapping_mul(0xA24B_AED4_963E_E407));
+    r.next().is_multiple_of(6)
+}
+
+/// The sky at local `secs` after midnight of `days` since 1970.
+pub fn sky_at(days: i64, secs: u32) -> Sky {
+    Sky { phase: phase_at(secs), rain: rains_on(weather_day(days, secs)) }
+}
+
+/// Days since 1970 of a date (Howard Hinnant's days_from_civil).
+pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let (m, d) = (i64::from(m), i64::from(d));
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// The PC's local clock: days since 1970 and seconds since midnight, as
+/// Windows' own clock reads (its time zone and summer time included).
+#[cfg(windows)]
+pub fn local_now() -> (i64, u32) {
+    // SAFETY: a plain query that fills in a SYSTEMTIME.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let days = days_from_civil(i64::from(t.wYear), u32::from(t.wMonth), u32::from(t.wDay));
+    (days, u32::from(t.wHour) * 3600 + u32::from(t.wMinute) * 60 + u32::from(t.wSecond))
+}
+
+/// Off Windows (the preview and the tests): UTC stands in for the local
+/// clock.
+#[cfg(not(windows))]
+pub fn local_now() -> (i64, u32) {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    ((secs / 86_400) as i64, (secs % 86_400) as u32)
+}
+
+/// PREVIEW ONLY (`LARPCITY_PREVIEW_SKYLINE`, for screenshots): a phase
+/// and/or rain to show in place of the clock's, as words split by commas:
+/// `night`, `dawn` (or `sunrise`), `day`, `dusk`, `rain`, `dry`.
+#[cfg(any(test, feature = "preview"))]
+pub fn preview_sky(text: &str) -> (Option<Phase>, Option<bool>) {
+    let mut out = (None, None);
+    for word in text.split(',').map(|w| w.trim().to_ascii_lowercase()) {
+        match word.as_str() {
+            "night" => out.0 = Some(Phase::Night),
+            "dawn" | "sunrise" => out.0 = Some(Phase::Dawn),
+            "day" => out.0 = Some(Phase::Day),
+            "dusk" | "sunset" => out.0 = Some(Phase::Dusk),
+            "rain" => out.1 = Some(true),
+            "dry" => out.1 = Some(false),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A raindrop's streak: where across it falls (scene points), where in
+/// its fall it starts (0 to 1), how fast (falls a second), how long its
+/// streak is and how bright.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drop {
+    pub x: f32,
+    pub start: f32,
+    pub speed: f32,
+    pub length: f32,
+    pub level: f32,
+}
+
+/// A ripple where rain lands in a puddle on the promenade or on the bay:
+/// its middle, its widest reach, how long one ring takes and when it
+/// starts (0 to 1 of that).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Splash {
+    pub x: f32,
+    pub y: f32,
+    pub reach: f32,
+    pub period: f32,
+    pub start: f32,
+}
+
+/// The rain over a scene, the same every time for the same scene.
+pub fn rain(scene: &Scene) -> (Vec<Drop>, Vec<Splash>) {
+    let mut rng = Rng::new(SEED ^ 0x5241_494E);
+    let (w, h) = (scene.w, scene.h);
+    let reach = SHIFT[0] + SPARE;
+    let drops = (0..((w / 9.0) as usize).clamp(40, 220))
+        .map(|_| Drop {
+            x: rng.range(-reach, w + reach + h * 0.2),
+            start: rng.unit(),
+            speed: rng.range(1.1, 1.6),
+            length: rng.range(0.05, 0.09) * h,
+            level: rng.range(0.35, 1.0),
+        })
+        .collect();
+    let mut splashes = Vec::new();
+    // Puddles on the promenade, clear of the caption at the left.
+    for _ in 0..7 {
+        splashes.push(Splash {
+            x: rng.range(0.42, 0.97) * w,
+            y: scene.promenade + rng.range(2.5, 9.0),
+            reach: rng.range(5.0, 9.0),
+            period: rng.range(1.3, 2.1),
+            start: rng.unit(),
+        });
+    }
+    // Rings on the bay, wider nearer the shore.
+    for _ in 0..9 {
+        let at = rng.range(0.25, 0.9);
+        splashes.push(Splash {
+            x: rng.range(0.3, 0.98) * w,
+            y: scene.horizon + (scene.promenade - 4.0 - scene.horizon) * at,
+            reach: 3.0 + 7.0 * at,
+            period: rng.range(1.4, 2.4),
+            start: rng.unit(),
+        });
+    }
+    (drops, splashes)
+}
+
+/// How far a drop has fallen at `t` (the ambient clock): 0 at the top of
+/// its fall to 1 at its foot, round again.
+pub fn fall(drop: &Drop, t: f32) -> f32 {
+    (drop.start + drop.speed * t * 0.55).rem_euclid(1.0)
+}
+
+/// A ripple at `t`: how far its ring has spread (0 to 1) and how bright it
+/// still is.
+pub fn splash_at(s: &Splash, t: f32) -> (f32, f32) {
+    let p = (s.start + t / s.period.max(0.1)).rem_euclid(1.0);
+    (p, (1.0 - p).powf(1.5))
+}
+
 // ------------------------------------------------------------- movement ---
 
 /// The pointer's place over the window as a pull, -1 to 1 each way from
@@ -699,6 +895,80 @@ pub fn ripple(k: usize, n: usize, t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_phase_follows_the_local_clock() {
+        let at = |h: u32, m: u32| h * 3600 + m * 60;
+        assert_eq!(phase_at(0), Phase::Night);
+        assert_eq!(phase_at(at(5, 29)), Phase::Night);
+        assert_eq!(phase_at(at(5, 30)), Phase::Dawn);
+        assert_eq!(phase_at(at(7, 59)), Phase::Dawn);
+        assert_eq!(phase_at(at(8, 0)), Phase::Day);
+        assert_eq!(phase_at(at(13, 0)), Phase::Day);
+        assert_eq!(phase_at(at(17, 30)), Phase::Dusk);
+        assert_eq!(phase_at(at(19, 59) + 59), Phase::Dusk);
+        assert_eq!(phase_at(at(20, 0)), Phase::Night);
+        assert_eq!(phase_at(at(23, 59) + 59), Phase::Night);
+        // The next change: one repaint, then, not a poll.
+        assert_eq!(until_next_phase(at(5, 0)), 1800);
+        assert_eq!(until_next_phase(at(12, 0)), at(5, 30));
+        assert_eq!(until_next_phase(at(21, 0)), at(8, 30));
+        assert_eq!(until_next_phase(DAWN_AT), DAY_AT - DAWN_AT);
+        for s in (0..DAY_SECS).step_by(97) {
+            let wait = until_next_phase(s);
+            assert!((1..=DAY_SECS).contains(&wait));
+            assert_eq!(phase_at(s + wait - 1), phase_at(s), "{s}");
+            assert_ne!(phase_at((s + wait) % DAY_SECS), phase_at(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn rain_is_chosen_by_the_date_alone_and_now_and_then() {
+        // The same day, the same weather, every time and all day long.
+        let day = days_from_civil(2026, 12, 15);
+        assert_eq!(day, 20_802);
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        for d in day..day + 50 {
+            assert_eq!(rains_on(d), rains_on(d));
+            let morning = sky_at(d, DAWN_AT + 60);
+            assert_eq!(morning.rain, sky_at(d, NIGHT_AT + 60).rain);
+            // The small hours belong to the day before.
+            assert_eq!(sky_at(d + 1, 3600).rain, morning.rain);
+        }
+        // Now and then: some days of a year, not most.
+        let wet = (day..day + 365).filter(|&d| rains_on(d)).count();
+        assert!((30..100).contains(&wet), "{wet}");
+        assert!((day..day + 30).any(|d| !rains_on(d)));
+    }
+
+    #[test]
+    fn the_preview_can_pick_a_phase_and_rain() {
+        assert_eq!(preview_sky("dawn"), (Some(Phase::Dawn), None));
+        assert_eq!(preview_sky("sunrise"), (Some(Phase::Dawn), None));
+        assert_eq!(preview_sky(" Day , rain"), (Some(Phase::Day), Some(true)));
+        assert_eq!(preview_sky("rain"), (None, Some(true)));
+        assert_eq!(preview_sky("dusk,dry"), (Some(Phase::Dusk), Some(false)));
+        assert_eq!(preview_sky("1"), (None, None));
+    }
+
+    #[test]
+    fn the_rain_stays_in_its_place_and_its_rings_fade_as_they_spread() {
+        let s = generate(SEED, 1060.0, 320.0, 22.0);
+        let (drops, splashes) = rain(&s);
+        assert_eq!(rain(&s), (drops.clone(), splashes.clone()));
+        assert!((40..=220).contains(&drops.len()));
+        assert!(splashes.iter().all(|p| p.y > s.horizon && p.y < s.h && p.x > 0.0 && p.x < s.w));
+        // The caption's corner (the left of the promenade) is kept clear.
+        assert!(splashes.iter().filter(|p| p.y > s.promenade).all(|p| p.x > 0.4 * s.w));
+        for i in 0..200 {
+            let t = i as f32 * 0.07;
+            assert!((0.0..1.0).contains(&fall(&drops[i % drops.len()], t)));
+            let (spread, bright) = splash_at(&splashes[i % splashes.len()], t);
+            assert!((0.0..1.0).contains(&spread) && (0.0..=1.0).contains(&bright));
+        }
+        let p = Splash { x: 0.0, y: 0.0, reach: 5.0, period: 2.0, start: 0.0 };
+        assert!(splash_at(&p, 0.2).1 > splash_at(&p, 1.6).1);
+    }
 
     #[test]
     fn the_same_seed_makes_the_same_city_and_another_a_different_one() {

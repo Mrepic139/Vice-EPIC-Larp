@@ -1645,6 +1645,7 @@ impl App {
         }
         divider(ui);
         let ini = self.paths.root.join("controls.ini");
+        let mut edit = false;
         rows::list_row(
             ui,
             "key-bindings",
@@ -1654,7 +1655,13 @@ impl App {
             "controls.ini, as the game reads it at start.",
             false,
             |ui| {
-                if button(ui, Some(Icon::Log), "Edit key bindings", false, true)
+                if button(ui, None, "Edit", false, true)
+                    .on_hover_text("Press a key to bind it, here in the launcher")
+                    .clicked()
+                {
+                    edit = true;
+                }
+                if button(ui, Some(Icon::Log), "Open file", false, true)
                     .on_hover_text(ini.display().to_string())
                     .clicked()
                 {
@@ -1662,6 +1669,9 @@ impl App {
                 }
             },
         );
+        if edit {
+            self.keys_sheet_open();
+        }
     }
 
     /// `controls.ini` and Kerosene's `settings.ini` as they are now, read

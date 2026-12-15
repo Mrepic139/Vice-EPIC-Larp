@@ -303,6 +303,9 @@ pub struct Settings {
     /// The last runs' figures and switches, the newest last
     /// ([`crate::runs::KEPT`] at most).
     pub runs: Vec<crate::runs::Run>,
+    /// The mods each normal run started with and whether it crashed, the
+    /// newest last ([`crate::modwatch::KEPT`] at most): Autopilot for mods.
+    pub mod_runs: Vec<crate::modwatch::ModRun>,
     /// The window's place and size, `x,y,width,height` in points.
     pub window: String,
     /// "Test my PC" (`crate::testpc`): the test whose game runs or ran, or
@@ -404,6 +407,7 @@ impl Default for Settings {
             last_played: 0,
             last_report: String::new(),
             runs: Vec::new(),
+            mod_runs: Vec::new(),
             window: String::new(),
             pc_test: String::new(),
             saves_searched: 0,
@@ -539,6 +543,7 @@ const KNOWN_KEYS: &[&str] = &[
     "look",
     "minimize_while_playing",
     "mod_menu",
+    "mod_run",
     "no_tearing",
     "not_mine",
     "offer_resume",
@@ -690,6 +695,11 @@ impl Settings {
                 "last_played" => s.last_played = value.parse().unwrap_or(0),
                 "last_report" => s.last_report = value.to_owned(),
                 "run" => s.runs.extend(crate::runs::Run::parse_line(value)),
+                "mod_run" => {
+                    if let Some(r) = crate::modwatch::ModRun::parse_line(value) {
+                        crate::modwatch::keep(&mut s.mod_runs, r);
+                    }
+                }
                 "window" if parse_window(value).is_some() => s.window = value.to_owned(),
                 "pc_test" => s.pc_test = value.to_owned(),
                 "last_search" => s.saves_searched = value.parse().unwrap_or(0),
@@ -863,10 +873,13 @@ impl Settings {
         if !self.welcome_seen.is_empty() {
             put("welcome_seen", &one_line(&self.welcome_seen));
         }
-        if !self.runs.is_empty() {
+        if !self.runs.is_empty() || !self.mod_runs.is_empty() {
             out.push_str("\n[runs]\n");
             for run in &self.runs {
                 let _ = writeln!(out, "run={}", run.to_line());
+            }
+            for run in &self.mod_runs {
+                let _ = writeln!(out, "mod_run={}", run.to_line());
             }
         }
         if self.saves_searched > 0 || !self.saves_not_mine.is_empty() {
@@ -1983,6 +1996,34 @@ mod tests {
         };
         assert!(!Settings::parse(&s.to_ini()).backup_saves);
         assert!(Settings::parse(&Settings::default().to_ini()).backup_saves);
+    }
+
+    #[test]
+    fn the_mods_of_each_run_are_kept_with_the_runs() {
+        let mut s = Settings::default();
+        assert!(!s.to_ini().contains("mod_run="), "nothing to keep: no line");
+        for n in 1..=(crate::modwatch::KEPT as u32 + 3) {
+            crate::modwatch::keep(
+                &mut s.mod_runs,
+                crate::modwatch::ModRun {
+                    number: n,
+                    ended: 1_800_000_000 + u64::from(n),
+                    seconds: 300,
+                    crashed: n % 2 == 0,
+                    mods: vec!["a.asi".into(), "B b.dll".into()],
+                    kept: n == 5,
+                },
+            );
+        }
+        let text = s.to_ini();
+        assert!(text.contains("[runs]\nmod_run=n=4|"), "{text}");
+        assert!(text.contains("mod_run=n=5|ended=1800000005|secs=300|end=ok|mods=a.asi/B b.dll|kept=1\n"), "{text}");
+        let back = Settings::parse(&text);
+        assert_eq!(back.mod_runs, s.mod_runs);
+        assert!(back.unknown.is_empty(), "{:?}", back.unknown);
+        // A line this build cannot read is left out, not kept as unknown.
+        let back = Settings::parse("[runs]\nmod_run=n=x|end=?\n");
+        assert!(back.mod_runs.is_empty() && back.unknown.is_empty());
     }
 
     #[test]

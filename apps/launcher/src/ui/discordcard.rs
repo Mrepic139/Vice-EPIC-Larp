@@ -172,8 +172,24 @@ impl App {
     }
 }
 
-/// How to get an Application ID, in three steps.
+/// How to get an Application ID, in three steps. In Glass they sit under
+/// the rows' words (past the icons) and as close as lines of text.
 fn steps(ui: &mut egui::Ui) {
+    if super::glass::on() {
+        ui.horizontal_top(|ui| {
+            ui.add_space(super::glass::rows::LEAD);
+            ui.vertical(|ui| {
+                ui.spacing_mut().interact_size.y = 18.0;
+                ui.spacing_mut().item_spacing.y = 6.0;
+                step_list(ui);
+            });
+        });
+        return;
+    }
+    step_list(ui);
+}
+
+fn step_list(ui: &mut egui::Ui) {
     let step = |ui: &mut egui::Ui, n: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;

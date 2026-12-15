@@ -19,6 +19,8 @@ mod glass;
 mod guideui;
 mod holdrow;
 mod hunt;
+mod keysheet;
+mod modwatch;
 mod pages;
 mod perfprofile;
 mod phonemap;
@@ -246,6 +248,10 @@ pub struct App {
     tune: perfprofile::TuneView,
     /// The Tools page's "This PC" readings (`thispc`).
     this_pc: thispc::ThisPcView,
+    /// Glass's key binding editor (`keysheet`).
+    keysheet: keysheet::KeySheet,
+    /// Autopilot for mods: the mods of each run, and its card (`modwatch`).
+    modwatch: modwatch::ModWatchView,
     /// The palette, the shortcut sheet and the other conveniences (`qol`).
     qol: qol::Qol,
 }
@@ -425,6 +431,8 @@ impl App {
             welcome: welcome::WelcomeView::default(),
             tune: perfprofile::TuneView::default(),
             this_pc: thispc::ThisPcView::default(),
+            keysheet: keysheet::KeySheet::default(),
+            modwatch: modwatch::ModWatchView::default(),
             qol: qol::Qol::default(),
         };
         // The page the last start ended on.
@@ -440,6 +448,11 @@ impl App {
                 *p = phase.clone();
             }
             app.last_phase = phase;
+        }
+        // The stand-in run's stutter map (preview builds only).
+        #[cfg(feature = "preview")]
+        if std::env::var_os("LARPCITY_PREVIEW_FREEZES").is_some() {
+            crate::freezes::preview_into(&app.paths.logs());
         }
         #[cfg(feature = "preview")]
         if let Some(phase) = preview::safe() {
@@ -1007,6 +1020,8 @@ impl App {
         // What of the multiplier asked for runs on this card, kept with the run.
         runs::with_fg_runs(&mut switches, self.card.as_ref().map(|c| c.vendor));
         self.run_switches = Some(switches);
+        // The mods that load, for Autopilot for mods when the run ends.
+        self.modwatch_at_start();
         // The graphics rows go into the F10 menu's file, where F10 changes
         // them during the run; as variables (fixed for the run) only where
         // the file could not be written.
@@ -1112,11 +1127,13 @@ impl App {
         if was_running && !running && self.run_kind != RunKind::Normal {
             self.started_at = None;
             self.run_switches = None;
+            self.modwatch_not_counted();
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
             self.count_cache();
         } else if was_running && !running {
             let mut played = 0;
+            let counted = self.started_at.is_some();
             if let Some(since) = self.started_at.take() {
                 played = since.elapsed().as_secs();
                 self.settings.play_seconds += played;
@@ -1160,6 +1177,7 @@ impl App {
             let test = self.test_game_ended(ctx, &phase, played);
             self.read_card_times();
             self.autopilot_after_run(ctx, &phase, played, figures.is_some(), &autopilot_switches);
+            self.modwatch_after_run(&phase, counted, played);
             self.hunt_offer_after(&phase);
             // A mod on trial that was on for a crash is turned off: that is
             // the answer to this crash, before any hunt.
@@ -1402,6 +1420,8 @@ impl eframe::App for App {
         self.poll_fsr_probe();
         // No tool starts while an update replaces the files it uses.
         self.tool.hold(self.updating());
+        // A key being bound takes the frame's keys before any shortcut.
+        self.keys_capture(&ctx);
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         self.qol_track(&ctx);
@@ -1497,6 +1517,7 @@ impl eframe::App for App {
                 });
         }
         self.trial_sheet(&ctx);
+        self.keys_sheet(&ctx);
         self.welcome_frame(&ctx, self.look_shown == config::Look::Glass);
         // The "What's new" card waits for the welcome to end.
         if !self.welcome.covering()

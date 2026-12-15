@@ -4,7 +4,7 @@ A [Kerosene](https://github.com/ACDevkit/Kerosene) addon made for LarpCity V2. K
 spawner, 1,400+ teleport locations, weather, wardrobe...); GG Extras adds its own pages under **Addons > GG Extras**,
 and (from 1.1.0) fills LarpCity's own **GG Mod** menu (**F9**, or **RB + D-pad Down** on a controller). 1.2.0 adds
 [Photo mode](#photo-mode) and a [Benchmark](#benchmark) run; 1.3.0 a mouse [aim assist](#aim-assist-and-realism), recoil
-and a Realism page.
+and a Realism page; 1.4.0 [live tuning sliders for the aim assist and an aim test range](#tuning-the-aim-assist-and-the-aim-test-range).
 
 Everything here is new code, and none of it has been checked in game yet. Rows marked **EXP** work in theory and use
 natives Kerosene already uses. Rows marked **N/A** explain why the game doesn't allow it yet. No button pretends.
@@ -20,7 +20,7 @@ GG Mod is LarpCity's game mod menu, separate from GG Engine (F11, the performanc
 |---|---|
 | Player | God mode, Heal and restore vitals, Never wanted, Clear wanted level, Wanted level + Set wanted level, Police ignore you, Everyone ignores you, No ragdoll, Invisible, Unlimited stamina, Fast run + Run speed |
 | Vehicle | Repair and clean, Indestructible, Auto repair, Engine power, Speed boost, Stop, Flip upright, Fix tyres, Engine on, Seatbelt, Into the nearest vehicle |
-| Weapons | Infinite ammo, Weapon set + Give weapon set, Aim assist: slow near targets, Aim assist: soft pull, Aim assist strength, Aim assist cone. See [Aim assist and Realism](#aim-assist-and-realism) |
+| Weapons | Infinite ammo, Weapon set + Give weapon set, Aim assist: slow near targets, Aim assist: soft pull, Aim slowdown strength, Aim pull strength, Aim assist cone, Aim assist range, Aim assist now, Go to aim test range, Leave test range, Set test range here. See [Aim assist and Realism](#aim-assist-and-realism) and [Tuning](#tuning-the-aim-assist-and-the-aim-test-range) |
 | Teleport | Resume where you left off (Yes, resume / No, start here; see below), Teleport to waypoint, Auto teleport to waypoint (the same switch as in F3), Blink forward, Sky drop, Drop to ground, Back to where I died, Teleport to last vehicle, Save this spot, Go to saved spot, Go back |
 | World | Hour +1 / -1, Morning, Noon, Evening, Midnight, Freeze clock, Follow PC clock, Weather + Apply / Keep / Normal, Traffic, Pedestrians, No random police, Clear the area |
 | Fun | Super jump, Launch, Gravity, Slow motion, Pedestrians flee |
@@ -168,8 +168,10 @@ with a GG or Kerosene menu open.
 |---|---|
 | Aim assist: slow near targets | The look slows a little (to 55 % at most, at full strength, with the crosshair on the target) while the crosshair is near someone who is **fighting you** and whom you can see. It never locks on. On foot always; in a vehicle only while you aim |
 | Aim assist: soft pull | While you hold aim, the crosshair drifts towards the attacker nearest the crosshair inside the cone: at most 14 degrees a second at full strength, fading in over 0.3 s, stopping at the edge of the body. It never snaps and never passes the target. A target behind cover is left alone (a line probe from the camera, the one Kerosene checked in game) |
-| Aim assist strength | 0.1 to 1 (0.5): how much the look slows and how firmly the pull draws |
-| Aim assist cone | 2 to 12 degrees (6) around the crosshair. Targets are looked for 1.5 to 80 m away, eight times a second |
+| Aim slowdown strength | 0.1 to 1 (0.5): how much the look slows on a target. 0.5 slows it to 78 %, 1 to 55 % (never slower) |
+| Aim pull strength | 0.1 to 1 (0.5): how firmly the pull draws. 0.5 turns up to 7 degrees a second, 1 up to 14 (never faster) |
+| Aim assist cone | 2 to 12 degrees (6) around the crosshair |
+| Aim assist range | 10 to 80 m (80): nobody further away is assisted. Targets are looked for from 1.5 m, eight times a second |
 | Recoil | Each shot kicks the view up and a little to one side, by weapon class (pistol, revolver, SMG, rifle, repeater, machine gun, shotgun, sniper, heavy), over a few frames; the view comes part of the way back when you stop shooting. Up to 50 % stronger while you move, 25 % weaker crouched, 15 % weaker aiming |
 | Recoil amount | 0.25 to 2 (1) |
 | Weapon sway | While you aim on foot the view sways within half a degree, more while you move, less crouched; it comes back to where you aim when you let go |
@@ -178,6 +180,45 @@ with a GG or Kerosene menu open.
 | Damage affects driving | An engine below 40 % health cuts out for one or two seconds now and then (more often the worse it is), and a body below 70 % pulls the steering to one side. Repairing the vehicle cures both; leaving it or switching this off hands it back straight and running |
 
 Traffic and pedestrian density are on the World page already.
+
+### Tuning the aim assist and the aim test range
+
+New in 1.4.0, on **F9 > Weapons** under the two aim assist switches. Like them, all **EXP**.
+
+**The sliders** take effect on the next frame: no restart, no menu to close first. LarpCity keeps them between runs, as
+it keeps every F9 row. 1.3.0's single *Aim assist strength* is now two sliders, *Aim slowdown strength* and *Aim pull
+strength*, each starting at 0.5 (1.3.0's default; a strength you had changed starts at 0.5 again). A value outside a
+slider's range (an edited file) is held to the range, so no setting can slow the look below 55 % or pull faster than 14
+degrees a second, well inside what LarpCity's `look_assist` itself allows.
+
+**Aim assist now** says what the four sliders do (for example "Slow 0.50 (look to 78 % on target), pull 0.50 (up to 7
+deg/s), cone 6 deg, range 80 m") and whether the assist is acting this moment. For five seconds after you move a
+slider, the same line shows in the top right corner, where the benchmark counts down, with a dot: `(*) engaged` while
+the assist slows or pulls your look, `( ) idle` while it has nobody to work on, `( ) off` with both switches off.
+
+**The aim test range**: a place to try the sliders out.
+
+| Row | What it does |
+|---|---|
+| Go to aim test range (EXP) | Takes you (and your vehicle) to an open, quiet spot: an airfield in the country, or your own spot (below). It lands the way every GG Extras teleport lands, and is refused while a teleport or a benchmark is under way or in photo mode |
+| Leave test range | Back where you were before the range, facing the same way |
+| Set test range here | Where you stand now becomes the range from then on. Kept in `gg-extras.ini` (`aim_range=`) |
+
+On the range:
+
+- **Anyone counts as a target**, not only people fighting you, so the assist has someone to work on. Peds you spawn
+  there with Kerosene's spawner (F3) are targets too.
+- **Three targets** are put at 10, 25 and 50 m in front of you, standing still, unhurt and ignoring what happens around
+  them, if ViceHook can spawn peds (they wear your own character's model). Kerosene's changelog (0.3.0) reports
+  ViceHook's spawning failing on this game build (Kerosene spawns through its own code, which an addon can't call). If it
+  fails, you are told, and the range works without them: spawn a few with Kerosene instead.
+- **The corner line stays** while you are there, with the distance to whatever is under the crosshair: "Aim: slow 0.50
+  pull 0.50 cone 6 range 80 m | (*) engaged | crosshair 25 m". Line up the crosshair on a target to see how far away it
+  is, and set **Aim assist range** around it.
+
+The targets are deleted when you leave the range, when you go more than 250 m from it any other way (you are told), on
+Kerosene's Turn Everything Off, and when GG Extras is switched off. The range never reads or writes a save; the only
+thing written is the spot *Set test range here* keeps.
 
 What was left out, and why:
 
@@ -191,6 +232,8 @@ What was left out, and why:
   simply aren't reduced.
 - **Health numbers**: Harder falls takes its damage as a share of the ped's maximum health. If this game counts a ped
   as dead well above 0, a fall kills from a lower height than the table says.
+- **Test range targets with another model**: the only ped model GG Extras can be sure the game has loaded is your own.
+  Kerosene's ped list names models, and turning a name into the game's model key needs Kerosene's own code.
 
 ## Install
 
@@ -201,7 +244,9 @@ What was left out, and why:
    `extras\`.
 3. Start the game (or press **Insert** in game). Press **F9** for GG Mod, or open Kerosene's menu: **Addons > GG Extras**.
 
-To remove it, delete `GG-Extras.asi`. Its saved values are in `Larp\mods\Kerosene\addons\io.github.larpcity.gg-extras\`.
+To remove it, delete `GG-Extras.asi`. Its saved values are in `Larp\mods\Kerosene\addons\io.github.larpcity.gg-extras\`
+(`gg-extras.ini`: the benchmark's start, the free camera's type and the aim test range's spot). The F9 rows' values are
+LarpCity's, in its `menu_style.ini`.
 
 Mods never trigger a shader recompile: the pipeline cache depends on the game, the GPU driver and LarpCity's translator,
 not on what is in `mods\`.
@@ -212,9 +257,11 @@ not on what is in `mods\`.
 - Linux / MSYS2 check build: `./build-mingw.sh` (MinGW-w64).
 - Tests: `build.bat test` (MSVC), or `bash test/run.sh` (MinGW; the Windows parts run under Wine). They need no game:
   `test/feel_math_test.cpp` checks the aim assist, recoil and Realism arithmetic (`gg_feel_math.h`, which has no game
-  calls), and `test/host.cpp` loads `GG-Extras.asi` with a fake Kerosene, a fake ViceHook and a fake GG Engine table
-  and drives those rows through a made-up world (no player, dead, cutscene, menu, no nearby-peds list, a target behind
-  a wall, a larp without `look_assist`...).
+  calls; from 1.4.0 also that every slider value stays inside the assist's and `look_assist`'s limits, and that more
+  on a slider never does less), and `test/host.cpp` loads `GG-Extras.asi` with a fake Kerosene, a fake ViceHook and a
+  fake GG Engine table and drives those rows through a made-up world (no player, dead, cutscene, menu, no nearby-peds
+  list, a target behind a wall, a larp without `look_assist`, the sliders moved mid-play, the test range refused while
+  teleporting or benchmarking, its targets made and deleted, ViceHook unable to spawn...).
 
 Both build from this folder inside the LarpCity source tree: they read LarpCity's `include/gg_engine.h` (the GG Mod
 interface). GG Extras checks the table's version and `GG_HAS` before each entry, so it still loads in a LarpCity with
@@ -226,7 +273,7 @@ version 3 entries it uses:
 | `bench_begin(seconds, scene)` | Opens the 60-second window once the car is moving (or after the 3-2-1); `scene` is "auto-drive, clear, 12:00" or "manual drive" |
 | `bench_left()` | Polled while the window runs: 0 means it has filled |
 | `bench_end()` | Writes the result once `bench_left` reads 0; before that, a stop ends the window and nothing is written |
-| `bench_say(text)` | The "Benchmark in 3, drive" line in the countdown's corner |
+| `bench_say(text)` | The "Benchmark in 3, drive" line in the countdown's corner; from 1.4.0 also the aim assist's line while you tune it or are on the aim test range (never during a benchmark) |
 | `overlay_hidden(on)` | LarpCity's panels hidden while photo mode is on |
 | `photo()` | Take photo |
 | `photo_filter(n)` | The Filter row |
@@ -265,5 +312,9 @@ All of them are described in `include/gg_engine.h` and `docs/gg-engine.md`. The 
   a wall is let go of within that time.
 - Damage affects driving: the game may start a cut engine again as soon as you accelerate; the cut is put back every
   half second until its time is up.
+- Aim test range: the default spot comes from community map data and is not checked in game; if it is a poor place
+  (a roof, a road), stand somewhere better and press *Set test range here*. The corner line needs LarpCity V2 with GG
+  Engine version 3; with an older one only *Aim assist now* in F9 says the values. Leaving takes you back on foot or in
+  whatever you are in then, to the spot you started from.
 
 Credits and licences: [NOTICE.md](NOTICE.md).

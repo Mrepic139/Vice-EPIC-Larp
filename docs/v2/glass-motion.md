@@ -98,14 +98,24 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 81 | Icon chip (mods, advice, compare): fill and rim brighten | hover | HOVER |
 | 82 | Sign chip (an option's guidance): fill and rim brighten, dot grows, words brighten | hover, or its panel open | HOVER |
 | 83 | Sign chip: chevron turns over | panel opens / closes | STATE |
+| 84 | Stutter map (Runs): the marks grow up from the band | first shown | `motion::SLOW` |
+| 85 | Stutter map: the band warms where the run hitched | first shown | `motion::SLOW` |
+| 86 | Stutter map: a cause chip under the pointer picks out its marks, the others fade back | hover | HOVER |
+| 87 | Compare change tag (Runs): springs in from 0.96 and fades in, tag after tag | a compare comes on show | STATE |
+| 88 | Compare change tag: its figures count up from zero | a compare comes on show | STATE |
+| 89 | Compare: the switches that differ fade in after the tags | a compare comes on show | STATE |
+| 90 | Key chip (Controls' key bindings sheet): fill and rim brighten, sinks to 0.97 | hover, press | HOVER, PRESS |
 
-**Count: 83** distinct animations drawn by Glass.
+**Count: 90** distinct animations drawn by Glass.
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab
 dots, callouts revealing, What's new sinking as it closes, toasts, the scan line, spinners, the welcome. The Play hero is the
 living skyline, merged from its own branch: its pull, drift and slow
 life, and the Glass welcome flying onto it, are its own and not counted
-here.
+here. Its sky follows the PC's clock (night, sunrise, day, dusk; a phase
+comes in with one frame at its start) and, on some days chosen by the
+date, rain: thin streaks and rings in the puddles and on the bay, which
+move only as its slow life does and are a still frame otherwise.
 
 Sliders: the launcher has none, so Glass has no slider animation.
