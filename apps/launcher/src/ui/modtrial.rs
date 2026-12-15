@@ -774,9 +774,28 @@ impl App {
         let mut cancel = false;
         let sure_id = Id::unique(("mod-sheet-sure", id));
         let mut sure = ctx.data(|d| d.get_temp::<bool>(sure_id)).unwrap_or(false);
-        let modal = egui::Modal::new(Id::unique("mod-sheet"))
-            .frame(egui::Frame::new().fill(PANEL).stroke(egui::Stroke::new(1.0, EDGE)).corner_radius(8.0).inner_margin(22.0))
-            .backdrop_color(Color32::from_black_alpha(170))
+        // Glass: a sheet rising from the bottom over the page stepping back.
+        let glass = super::glass::on();
+        let shown = if glass { super::glass::sheet::shown(ctx, Id::unique(("mod-sheet", id)), None) } else { 1.0 };
+        let modal = if glass {
+            use super::glass::{sheet, tokens};
+            egui::Modal::new(Id::unique("mod-sheet"))
+                .area(egui::Modal::default_area(Id::unique("mod-sheet")).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, sheet::offset(shown))))
+                .frame(
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(0x1C, 0x18, 0x31))
+                        .stroke(egui::Stroke::new(1.0, tokens::white(12)))
+                        .corner_radius(tokens::R_SHEET)
+                        .shadow(egui::Shadow { offset: [0, 18], blur: 60, spread: 0, color: tokens::shadow(0.6) })
+                        .inner_margin(26.0),
+                )
+                .backdrop_color(sheet::backdrop(shown))
+        } else {
+            egui::Modal::new(Id::unique("mod-sheet"))
+                .frame(egui::Frame::new().fill(PANEL).stroke(egui::Stroke::new(1.0, EDGE)).corner_radius(8.0).inner_margin(22.0))
+                .backdrop_color(Color32::from_black_alpha(170))
+        };
+        let modal = modal
             .show(ctx, |ui| {
                 ui.set_width(w - 44.0);
                 ui.spacing_mut().item_spacing.y = 5.0;
@@ -863,6 +882,9 @@ impl App {
                 });
             });
         ctx.data_mut(|d| d.insert_temp(sure_id, sure));
+        if glass {
+            super::glass::sheet::step_back(ctx, shown);
+        }
         if modal.should_close() {
             cancel = true;
         }

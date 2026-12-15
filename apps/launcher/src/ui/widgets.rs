@@ -1377,6 +1377,15 @@ fn button_with(
     }
 }
 
+/// A link to a web page (egui's, in Classic; Glass draws its underline
+/// in under the pointer).
+pub fn link(ui: &mut Ui, text: RichText, url: &str) -> Response {
+    if glass::on() {
+        return glass::widgets::link(ui, text, url);
+    }
+    ui.hyperlink_to(text, url)
+}
+
 // --------------------------------------------------------- busy and scan ---
 
 /// A ring of ticks with one lit, stepping round, for work under way (still,

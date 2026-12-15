@@ -1921,6 +1921,8 @@ impl App {
                 },
             );
             divider(ui);
+            self.look_row(ui);
+            divider(ui);
             setting(
                 ui,
                 "Welcome at start",
@@ -2118,7 +2120,7 @@ impl App {
                 ),
             ] {
                 ui.horizontal_wrapped(|ui| {
-                    ui.hyperlink_to(RichText::new(who).font(semibold(14.0)), url);
+                    widgets::link(ui, RichText::new(who).font(semibold(14.0)), url);
                     ui.label(RichText::new(format!("— {what}")).color(SOFT));
                 });
             }
@@ -2139,9 +2141,30 @@ impl App {
                 .wrap(),
             );
         });
+        card(ui, Icon::Display, "Look", |ui| {
+            self.look_row(ui);
+        });
         if let Some(e) = &self.save_error {
             bad_line(ui, e);
         }
+    }
+
+    /// The look's switch (About, Tools, and Glass's sidebar): instant, on
+    /// the same page, kept in launcher.ini.
+    pub(super) fn look_row(&mut self, ui: &mut egui::Ui) {
+        setting(
+            ui,
+            "Look",
+            "Glass: a sidebar, depth and gentle motion. Classic: the orange-on-black look as it was.",
+            |ui| {
+                let mut look = self.settings.look.key().to_owned();
+                let options: Vec<(&str, &str, Option<Icon>)> =
+                    config::Look::ALL.iter().map(|l| (l.key(), l.name(), None)).collect();
+                if segmented(ui, "look", &mut look, &options).changed() {
+                    self.settings.look = config::Look::parse(&look).unwrap_or_default();
+                }
+            },
+        );
     }
 }
 

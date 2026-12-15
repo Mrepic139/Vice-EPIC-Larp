@@ -173,7 +173,15 @@ impl App {
         let now = anim::now(ctx);
         let age = (now - self.whatsnew.since) as f32;
         let reduced = anim::reduced(ctx);
-        let come = if reduced { 1.0 } else { motion::ease_out_expo(motion::progress(age, 0.42)) };
+        let glass = super::glass::on();
+        let come = if reduced {
+            1.0
+        } else if glass {
+            // Glass: a sheet rising from the bottom on the spring.
+            motion::spring(motion::progress(age, super::glass::tokens::SHEET))
+        } else {
+            motion::ease_out_expo(motion::progress(age, 0.42))
+        };
         let go = match self.whatsnew.leaving {
             Some(at) => 1.0 - motion::progress((now - at) as f32, anim::secs(ctx, LEAVE)),
             None => 1.0,
@@ -186,14 +194,22 @@ impl App {
         let screen = ctx.content_rect();
         let w = WIDTH.min(screen.width() - 64.0).max(360.0);
         let h = (screen.height() - 96.0).clamp(380.0, 680.0);
-        let rise = (1.0 - come) * 46.0 + (1.0 - go) * 14.0;
+        let rise = if glass {
+            super::glass::sheet::offset(come) + (1.0 - go) * 14.0
+        } else {
+            (1.0 - come) * 46.0 + (1.0 - go) * 14.0
+        };
         let area = egui::Modal::default_area(Id::unique("whatsnew")).anchor(Align2::CENTER_CENTER, vec2(0.0, rise));
         let update = matches!(content, Content::Update(..));
         let mut act = None;
         let modal = egui::Modal::new(Id::unique("whatsnew"))
             .area(area)
             .frame(egui::Frame::NONE)
-            .backdrop_color(Color32::from_black_alpha((170.0 * shown) as u8))
+            .backdrop_color(if glass {
+                super::glass::sheet::backdrop(shown)
+            } else {
+                Color32::from_black_alpha((170.0 * shown) as u8)
+            })
             .show(ctx, |ui| {
                 ui.multiply_opacity(shown);
                 let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
@@ -207,6 +223,10 @@ impl App {
             });
         if act.is_none() && modal.should_close() {
             act = Some(Act::Close);
+        }
+        if glass {
+            // The page steps back behind the sheet.
+            super::glass::sheet::step_back(ctx, shown);
         }
         // Leaving: gone once its exit has run.
         if let Some(at) = self.whatsnew.leaving
@@ -242,6 +262,20 @@ impl App {
 /// The card: its glow, its body and its header band.
 fn paint_frame(ui: &egui::Ui, rect: Rect, age: f32, reduced: bool) {
     let p = ui.painter();
+    if super::glass::on() {
+        // Glass: a sheet at the top elevation, its header band a step up,
+        // the mark's own glow behind the mark.
+        use super::glass::{depth, tokens};
+        depth::surface(p, rect, tokens::R_SHEET, 4.0, Color32::from_rgb(0x1C, 0x18, 0x31), depth::Tilt::NONE);
+        let band = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER));
+        p.rect_filled(band, CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 }, tokens::white(4));
+        p.rect_filled(Rect::from_min_size(pos2(rect.left(), band.bottom() - 1.0), vec2(rect.width(), 1.0)), 0.0, tokens::SEPARATOR);
+        let mark = pos2(rect.left() + PAD + 30.0, band.top() + 58.0);
+        for i in 0..8 {
+            p.circle_filled(mark, 70.0 - i as f32 * 8.0, LOGO_PINK.gamma_multiply(0.014));
+        }
+        return;
+    }
     // A warm glow round it, and a shadow under it.
     for i in (1..=6).rev() {
         let grow = i as f32 * 5.0;

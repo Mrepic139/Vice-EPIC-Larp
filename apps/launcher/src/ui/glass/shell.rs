@@ -65,10 +65,12 @@ impl App {
                     .show(ui, |ui| {
                         let full = ui.available_width();
                         let width = (full - 2.0 * GUTTER).clamp(320.0, COLUMN);
-                        ui.add_space(TOP_BAR_H - 6.0);
+                        // A page picked in the sidebar comes in from the side
+                        // of the sidebar it was picked on: from below or above.
+                        ui.add_space((TOP_BAR_H - 6.0 + slide).max(0.0));
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            ui.add_space((GUTTER + slide).max(0.0));
+                            ui.add_space(GUTTER);
                             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
                                 ui.set_width(width);
                                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
