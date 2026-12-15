@@ -20,6 +20,7 @@ use eframe::egui::{
     self, Color32, FontData, FontFamily, Stroke, Vec2, epaint::text::VariationCoords,
 };
 
+pub mod backdrop;
 pub mod depth;
 pub mod play;
 pub mod recolour;

@@ -204,6 +204,11 @@ pub struct Settings {
     /// About, on Tools and at the foot of Glass's sidebar; a launcher
     /// setting only, nothing is passed to the game.
     pub look: Look,
+    /// Glass's backdrop moves (`moving_background=on`, the default): it
+    /// drifts and follows the pointer while the window is in front, and is
+    /// a still picture while the game runs or with this off. A launcher
+    /// setting only, nothing is passed to the game.
+    pub moving_background: bool,
     /// The welcome as the window opens (`crate::welcome`): the mark drawing
     /// itself and what the launcher knows, once a start. On by default.
     pub welcome: bool,
@@ -374,6 +379,7 @@ impl Default for Settings {
             backup_saves: true,
             reduce_motion: false,
             look: Look::Glass,
+            moving_background: true,
             welcome: true,
             welcome_seen: String::new(),
             text: larp_core::uifont::Choice::default(),
@@ -540,6 +546,7 @@ const KNOWN_KEYS: &[&str] = &[
     "minimize_while_playing",
     "mod_menu",
     "mod_run",
+    "moving_background",
     "no_tearing",
     "not_mine",
     "offer_resume",
@@ -655,6 +662,7 @@ impl Settings {
                         s.look = look;
                     }
                 }
+                "moving_background" => toggle(&mut s.moving_background),
                 "welcome" => toggle(&mut s.welcome),
                 "welcome_seen" => s.welcome_seen = value.to_owned(),
                 k if larp_core::uifont::KEYS.contains(&k) => text_kept.push((k.to_owned(), value.to_owned())),
@@ -793,6 +801,7 @@ impl Settings {
         put("backup_saves", flag(self.backup_saves));
         put("reduce_motion", flag(self.reduce_motion));
         put("look", self.look.key());
+        put("moving_background", if self.moving_background { "on" } else { "off" });
         put("welcome", flag(self.welcome));
         put(larp_core::uifont::FONT_KEY, self.text.family.map_or("", |f| f.name));
         put(larp_core::uifont::SIZE_KEY, &self.text.size.to_string());
@@ -2092,6 +2101,37 @@ mod tests {
         }
         assert_eq!(
             s.environment(&layout()),
+            Settings::default().environment(&layout())
+        );
+    }
+
+    #[test]
+    fn the_moving_background_is_on_by_default_round_trips_and_is_not_passed_to_the_game() {
+        assert!(Settings::default().moving_background);
+        let ini = Settings::default().to_ini();
+        // Under [launcher], beside the look, as on or off.
+        let launcher = ini.split("[stats]").next().unwrap_or_default();
+        assert!(launcher.contains("\nlook=glass\nmoving_background=on\n"), "{ini}");
+        let off = Settings {
+            moving_background: false,
+            ..Settings::default()
+        };
+        let ini = off.to_ini();
+        assert!(ini.contains("\nmoving_background=off\n"), "{ini}");
+        let back = Settings::parse(&ini);
+        assert!(!back.moving_background);
+        assert_eq!(back, off);
+        assert!(!back.unknown.iter().any(|l| l.starts_with("moving_background")));
+        assert!(Settings::parse(&Settings::default().to_ini()).moving_background);
+        // As the other switches are read: on and off, 1 and 0, any case;
+        // anything else (or none) keeps it on.
+        for (text, want) in [("off", false), ("0", false), (" OFF ", false), ("on", true), ("1", true), ("maybe", true)] {
+            let s = Settings::parse(&format!("[launcher]\nmoving_background={text}\n"));
+            assert_eq!(s.moving_background, want, "{text}");
+        }
+        assert!(Settings::parse("[launcher]\n").moving_background);
+        assert_eq!(
+            off.environment(&layout()),
             Settings::default().environment(&layout())
         );
     }
