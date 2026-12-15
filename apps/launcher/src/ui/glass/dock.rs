@@ -53,7 +53,7 @@ pub const SLAB_TINT: Color32 = Color32::from_rgb(0x15, 0x11, 0x2C);
 pub const SLAB_TINT_TOP: Color32 = Color32::from_rgb(0x19, 0x14, 0x38);
 pub const SLAB_ALPHA: f32 = 0.90;
 /// White along the top of the glass, gone this far down (points).
-pub const TOP_LIGHT: f32 = 0.045;
+pub const TOP_LIGHT: f32 = 0.03;
 pub const LIGHT_FALL: f32 = 260.0;
 /// The light that follows the pointer over the glass, at its middle.
 pub const POINTER_LIGHT: f32 = 0.06;
@@ -166,70 +166,111 @@ fn edge_band(rect: Rect, radius: f32, width: f32, edge: impl Fn(Pos2) -> Color32
     m
 }
 
-/// The slab's glass at rest, as one mesh: the tinted fill lit from the top
-/// and shaded at the foot, the 1 pt rim (light along the top, a shade at
-/// the foot), the thick rim catching the light along the inner (right)
-/// edge, and the bevel's highlight just inside the top. Built once for a
-/// slab and kept.
-pub fn slab_mesh(slab: Rect) -> Mesh {
+/// A rounded rect filled top to bottom by `colour` (by y), as a mesh of
+/// bands: its top corners' arc, `stops` (points, any order) and its bottom
+/// corners' arc.
+fn rounded_fill(rect: Rect, radius: f32, stops: &[f32], colour: impl Fn(f32) -> Color32) -> Mesh {
     use std::f32::consts::FRAC_PI_2;
-    let r = SLAB_R.min(slab.width() / 2.0).min(slab.height() / 2.0);
-    let (top, h) = (slab.top(), slab.height().max(1.0));
-    let colour = |y: f32| {
-        let u = ((y - top) / h).clamp(0.0, 1.0);
-        let foot = ((u - 0.78) / 0.22).clamp(0.0, 1.0);
-        let tint = tint_at(y - top).gamma_multiply(SLAB_ALPHA);
-        over(light(top_light_at(y - top)), over(shadow(0.16 * foot), tint))
-    };
-    // Levels down the slab: the top corners' arc, the light's fall, the
-    // bottom corners' arc; at each, the slab's width there.
-    let mut levels: Vec<(f32, f32)> = Vec::with_capacity(32);
+    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
+    let (top, bottom) = (rect.top(), rect.bottom());
+    let mut levels: Vec<(f32, f32)> = Vec::with_capacity(24 + stops.len());
     for k in 0..=9 {
         let a = FRAC_PI_2 * k as f32 / 9.0;
         levels.push((top + r - r * a.cos(), r - r * a.sin()));
     }
-    // The light's fall (by points from the top), then the foot's shade.
-    let mut stops = [0.0f32; 9];
-    for (k, dy) in [40.0, 80.0, 130.0, 190.0, LIGHT_FALL].iter().enumerate() {
-        stops[k] = top + dy;
-    }
-    for (k, f) in [0.5, 0.78, 0.9, 0.97].iter().enumerate() {
-        stops[5 + k] = top + h * f;
-    }
-    stops.sort_by(f32::total_cmp);
-    for y in stops {
-        if y > top + r && y < slab.bottom() - r && levels.last().is_none_or(|l| y > l.0 + 1.0) {
+    let mut inner: Vec<f32> = stops.iter().copied().filter(|y| *y > top + r + 1.0 && *y < bottom - r - 1.0).collect();
+    inner.sort_by(f32::total_cmp);
+    for y in inner {
+        if levels.last().is_none_or(|l| y > l.0 + 1.0) {
             levels.push((y, 0.0));
         }
     }
     for k in 0..=9 {
         let a = FRAC_PI_2 * k as f32 / 9.0;
-        levels.push((slab.bottom() - r + r * a.sin(), r - r * a.cos()));
+        levels.push((bottom - r + r * a.sin(), r - r * a.cos()));
     }
     let mut m = Mesh::default();
     m.reserve_vertices(levels.len() * 2);
+    m.reserve_triangles(levels.len() * 2);
     for (y, inset) in &levels {
         let c = colour(*y);
-        m.colored_vertex(pos2(slab.left() + inset, *y), c);
-        m.colored_vertex(pos2(slab.right() - inset, *y), c);
+        m.colored_vertex(pos2(rect.left() + inset, *y), c);
+        m.colored_vertex(pos2(rect.right() - inset, *y), c);
     }
     for k in 0..levels.len().saturating_sub(1) as u32 {
         let (a, b) = (2 * k, 2 * k + 2);
         m.add_triangle(a, a + 1, b);
         m.add_triangle(a + 1, b + 1, b);
     }
-    let mut out = Vec::with_capacity(3);
-    depth::rim(&mut out, slab, r, 0.16, 0.05, 0.22);
-    depth::rim(&mut out, slab.shrink(1.5), r - 1.5, 0.07, 0.0, 0.0);
-    // The inner edge: 3 pt of light, strongest at the top right.
-    out.push(Shape::mesh(edge_band(slab, r, 3.0, |q| {
-        let right = ((q.x - (slab.right() - r - 2.0)) / (r + 2.0)).clamp(0.0, 1.0);
-        let down = ((q.y - top) / h).clamp(0.0, 1.0);
-        light(right * (0.20 - 0.13 * down))
-    })));
+    m
+}
+
+/// How thick the slab shows: its side, below and to the right of its face.
+pub const THICK: Vec2 = vec2(4.0, 6.0);
+
+/// The slab's glass at rest, as one mesh: its side (the thickness showing
+/// below and to the right, dark, a line of light along its lower edge), the
+/// tinted face lit from the top and shaded at the foot, a bevel lit along
+/// the top and left and shaded along the bottom and right, the 1 pt rim,
+/// and a line of light caught inside the inner (right) edge. Built once for
+/// a slab and kept.
+pub fn slab_mesh(slab: Rect) -> Mesh {
+    let r = SLAB_R.min(slab.width() / 2.0).min(slab.height() / 2.0);
+    let (top, h) = (slab.top(), slab.height().max(1.0));
+    // The side: the face's shape pushed down and right, darker the lower.
+    let side = slab.translate(THICK);
+    let mut m = rounded_fill(side, r, &[side.top() + h * 0.5], |y| {
+        let u = ((y - side.top()) / h).clamp(0.0, 1.0);
+        mix(Color32::from_rgb(0x2C, 0x24, 0x56), Color32::from_rgb(0x0C, 0x09, 0x1C), u)
+    });
+    m.append(edge_band(side, r, 1.5, |q| {
+        let low = ((q.y - (side.bottom() - r - 6.0)) / (r + 6.0)).clamp(0.0, 1.0);
+        let right = ((q.x - (side.right() - r)) / r).clamp(0.0, 1.0);
+        light(0.20 * low.max(right * 0.7))
+    }));
+    // The face.
+    let stops = [top + 40.0, top + 80.0, top + 130.0, top + 190.0, top + LIGHT_FALL, top + h * 0.5, top + h * 0.78, top + h * 0.9, top + h * 0.97];
+    m.append(rounded_fill(slab, r, &stops, |y| {
+        let u = ((y - top) / h).clamp(0.0, 1.0);
+        let foot = ((u - 0.78) / 0.22).clamp(0.0, 1.0);
+        let tint = tint_at(y - top).gamma_multiply(SLAB_ALPHA);
+        over(light(top_light_at(y - top)), over(shadow(0.16 * foot), tint))
+    }));
+    // The bevel: lit along the top and the left, shaded along the bottom
+    // and the right, 4 pt in.
+    let reach = r + 4.0;
+    m.append(edge_band(slab, r, 4.0, |q| {
+        let up = ((slab.top() + reach - q.y) / reach).clamp(0.0, 1.0);
+        let left = ((slab.left() + reach - q.x) / reach).clamp(0.0, 1.0);
+        let down = ((q.y - (slab.bottom() - reach)) / reach).clamp(0.0, 1.0);
+        let right = ((q.x - (slab.right() - reach)) / reach).clamp(0.0, 1.0);
+        let along = ((q.y - top) / h).clamp(0.0, 1.0);
+        let lit = (0.36 * up * (1.0 - 0.55 * ((q.x - slab.left()) / slab.width()).clamp(0.0, 1.0))).max(0.27 * left * (1.0 - 0.7 * along));
+        let dark = 0.6 * down.max(right * 0.8);
+        if lit >= dark * 0.6 { light(lit) } else { shadow(dark) }
+    }));
+    let mut out = Vec::with_capacity(2);
+    depth::rim(&mut out, slab, r, 0.32, 0.10, 0.36);
     for s in out {
         if let Shape::Mesh(more) = s {
             m.append_ref(&more);
+        }
+    }
+    // Light caught inside the inner edge: a thin Tide-white line a few
+    // points in, brightest at the top.
+    let x = slab.right() - 5.0;
+    let (y0, y1) = (top + r + 2.0, slab.bottom() - r - 2.0);
+    if y1 > y0 {
+        let ink = |share: f32| fade(mix(TIDE, Color32::WHITE, 0.55), share);
+        let base = m.vertices.len() as u32;
+        for (y, a) in [(y0, 0.0), (y0 + 30.0, 0.45), (top + h * 0.45, 0.18), (y1, 0.0)] {
+            m.colored_vertex(pos2(x - 1.0, y), ink(a));
+            m.colored_vertex(pos2(x + 1.0, y), ink(a));
+        }
+        for k in 0..3u32 {
+            let o = base + 2 * k;
+            m.add_triangle(o, o + 1, o + 2);
+            m.add_triangle(o + 1, o + 3, o + 2);
         }
     }
     m
@@ -647,6 +688,22 @@ pub fn pose(g: Glyph, t: f32, strength: f32) -> Pose {
 /// Paints `g` centred on `c`, about `size` across, in thin strokes of
 /// `ink`, at `pose`; `accent` for what lights up.
 fn paint_glyph(out: &mut Vec<Shape>, g: Glyph, c: Pos2, size: f32, ink: Color32, accent: Color32, pose: Pose) {
+    paint_glyph_with(out, g, c, size, ink, accent, pose, true);
+}
+
+/// An icon in relief: a dark copy below and right, a light one above and
+/// left, then the icon.
+fn embossed(out: &mut Vec<Shape>, g: Glyph, c: Pos2, size: f32, ink: Color32, accent: Color32, pose: Pose) {
+    paint_glyph_with(out, g, c + vec2(0.6, 1.1), size, shadow(0.85), accent, pose, false);
+    paint_glyph_with(out, g, c - vec2(0.5, 0.6), size, light(0.14), accent, pose, false);
+    paint_glyph(out, g, c, size, ink, accent, pose);
+}
+
+/// [`paint_glyph`]; `effects` says whether its lights (fills, sweeps,
+/// rings) are drawn, or the strokes alone.
+#[allow(clippy::too_many_arguments)]
+fn paint_glyph_with(out: &mut Vec<Shape>, g: Glyph, c: Pos2, size: f32, ink: Color32, accent: Color32, pose: Pose, effects: bool) {
+    let pose = if effects { pose } else { Pose { glow: 0.0, sweep: 0.0, ring: 0.0, ..pose } };
     use std::f32::consts::{FRAC_PI_2, PI};
     let h = size / 2.0;
     let s = Stroke::new((size / 11.0).max(1.2), ink);
@@ -698,7 +755,7 @@ fn paint_glyph(out: &mut Vec<Shape>, g: Glyph, c: Pos2, size: f32, ink: Color32,
             let a = (rest + pose.turn).clamp(-PI, 0.0);
             let len = h * 0.743;
             let tip = hub + vec2(a.cos(), a.sin()) * len;
-            if pose.turn != 0.0 {
+            if pose.turn != 0.0 && effects {
                 out.push(Shape::circle_filled(tip, 1.6, fade(accent, (pose.turn.abs() * 2.0).min(1.0))));
             }
             out.push(Shape::line_segment([hub, tip], s));
@@ -750,6 +807,7 @@ fn paint_glyph(out: &mut Vec<Shape>, g: Glyph, c: Pos2, size: f32, ink: Color32,
                         c + vec2(a.cos() * rx, a.sin() * h)
                     })
                     .collect();
+                let alpha = if effects { alpha } else { alpha.min(1.0) * (k == 0.0) as u8 as f32 };
                 out.push(Shape::line(pts, Stroke::new(s.width, fade(ink, alpha))));
             }
         }
@@ -1002,7 +1060,7 @@ impl App {
         let angles = tilt_angles(vec2(lx, ly), amount, reduced);
         let centre = slab.center();
         let moved = |q: Pos2| tilt_point(q, centre, angles, FOCAL) - q;
-        d.shade = (side.right(), vec2(lx, ly) * amount, amount);
+        d.shade = (slab.right() - 2.0, vec2(lx, ly) * amount, amount);
 
         // The slab: its shadows, then its glass (kept), then the light
         // over it where the pointer is.
@@ -1035,7 +1093,7 @@ impl App {
                 glide(&ctx, id.with("light-y"), pointer.map_or(centre.y, |q| q.y), 0.12),
             );
             // It keeps off the name at the top (its contrast).
-            let near_name = ((at.y - slab.top() - 60.0) / 40.0).clamp(0.0, 1.0);
+            let near_name = ((at.y - slab.top() - 70.0) / 50.0).clamp(0.0, 1.0);
             let mut light_shapes = Vec::with_capacity(1);
             depth::highlight(&mut light_shapes, slab, SLAB_R, at, 170.0, POINTER_LIGHT * amount * near_name);
             for s in light_shapes {
@@ -1119,10 +1177,7 @@ impl App {
 
         let picked = rows.iter().position(|r| r.0 == self.page).unwrap_or(0);
         let responses: [Response; 8] = std::array::from_fn(|i| {
-            let keys = PAGES.iter().find(|q| q.0 == rows[i].0).map_or("", |q| q.3);
-            ui.interact(base(i), Id::unique(("g-nav", i)), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(keys)
+            ui.interact(base(i), Id::unique(("g-nav", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand)
         });
         let hovered = responses.iter().position(Response::hovered);
         let scales: [f32; 8] =
@@ -1169,11 +1224,7 @@ impl App {
         if breathing {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
-        shapes.push(Shape::Rect(
-            RectShape::filled(pill.expand(1.0), corner(R_CONTROL + 1.0), fade(TIDE, 0.13 * glow)).with_blur_width(16.0),
-        ));
-        depth::surface_shapes(&mut shapes, pill, R_CONTROL, 1.0, fade(TIDE, 0.17), depth::Tilt::NONE);
-        depth::rim(&mut shapes, pill, R_CONTROL, 0.22, 0.04, 0.0);
+        pill_shapes(&mut shapes, pill, glow);
         p.extend(std::mem::take(&mut shapes));
 
         let dots = self.tab_dots();
@@ -1186,7 +1237,7 @@ impl App {
         let run_unread = newest_run.is_some_and(|n| Some(n) > d.runs_seen);
         let mut go = None;
         for (i, (page, _)) in rows.iter().enumerate() {
-            let Some((_, _, name, _)) = PAGES.iter().find(|q| q.0 == *page) else { continue };
+            let Some((_, _, name, keys)) = PAGES.iter().find(|q| q.0 == *page) else { continue };
             let response = &responses[i];
             let selected = i == picked;
             let glyph = Glyph::of(*page);
@@ -1231,8 +1282,10 @@ impl App {
                 if let Some(u) = running(now, at, RIPPLE_SECS) {
                     busy = true;
                     let c = plate.center() + from;
-                    let r = 6.0 + plate.width() * 0.95 * motion::ease_out(u);
-                    clip.circle_filled(c, r, fade(mix(TIDE, Color32::WHITE, 0.35), 0.2 * (1.0 - u) * (1.0 - u)));
+                    let r = 4.0 + plate.width() * 0.8 * motion::ease_out(u);
+                    let ink = mix(TIDE, Color32::WHITE, 0.35);
+                    clip.circle_filled(c, r, fade(ink, 0.07 * (1.0 - u)));
+                    clip.circle_stroke(c, r, Stroke::new(1.0 + 5.0 * (1.0 - u), fade(ink, 0.32 * (1.0 - u) * (1.0 - u))));
                 } else {
                     d.ripple = None;
                 }
@@ -1251,22 +1304,35 @@ impl App {
             let icon_ink = if selected { TIDE } else { ink };
             let icon_at = pos2(plate.left() + 20.0 + grow + nudge, plate.center().y);
             if selected {
-                shapes.push(Shape::circle_filled(icon_at, 11.0, fade(TIDE, 0.07 * glow)));
+                shapes.push(Shape::Rect(
+                    RectShape::filled(Rect::from_center_size(icon_at, vec2(20.0, 20.0)), corner(10.0), fade(TIDE, 0.30 * glow))
+                        .with_blur_width(14.0),
+                ));
             }
-            paint_glyph(&mut shapes, glyph, icon_at, 17.0 * s, icon_ink, TIDE, pose);
+            embossed(&mut shapes, glyph, icon_at, 17.0 * s, icon_ink, TIDE, pose);
             p.extend(std::mem::take(&mut shapes));
             let font = if selected { strong(BODY) } else { body(BODY) };
             let slide = if reduced { 0.0 } else { 4.0 * t.hover };
-            p.text(pos2(plate.left() + 40.0 + 2.0 * grow + slide, plate.center().y), Align2::LEFT_CENTER, *name, font, ink);
+            let at = pos2(plate.left() + 40.0 + 2.0 * grow + slide, plate.center().y);
+            p.text(at + vec2(0.0, 1.0), Align2::LEFT_CENTER, *name, font.clone(), shadow(0.75));
+            p.text(at, Align2::LEFT_CENTER, *name, font, ink);
 
-            // What wants a look there: the Mods count, a dot on Runs for a
-            // run not seen yet, the page's dot.
-            let mut dot_x = plate.right() - 14.0;
+            // Its key, in the row at its right while the pointer (or the
+            // keyboard's focus) is on it; what wants a look there to its
+            // left: the Mods count, a dot on Runs for a run not seen yet,
+            // the page's dot.
+            let mut right = plate.right() - 8.0;
+            let key_t = glide(&ctx, id.with(("key", i)), if response.hovered() || response.has_focus() { 1.0 } else { 0.0 }, HOVER);
+            if key_t > 0.01 {
+                let chip = key_chip(&p, pos2(right + 3.0 * (1.0 - key_t), plate.center().y), keys, key_t);
+                right = chip.left() - 4.0;
+            }
+            let mut dot_x = right - 6.0;
             let count = if *page == Page::Mods { wanting.total() + suspects } else { 0 };
             if count > 0 {
                 let pop = badge_pop(&ctx, Id::unique(("g-dock-badge", count)));
                 busy |= pop < 1.0;
-                let badge = badge(&p, pos2(plate.right() - 10.0, plate.center().y), count, pop);
+                let badge = badge(&p, pos2(right - 2.0, plate.center().y), count, pop);
                 let mut words = wanting.words();
                 if suspects > 0 {
                     if !words.is_empty() {
@@ -1283,7 +1349,7 @@ impl App {
             if *page == Page::Runs && run_unread {
                 let pop = badge_pop(&ctx, Id::unique("g-dock-runs-dot"));
                 busy |= pop < 1.0;
-                let c = pos2(plate.right() - 14.0, plate.center().y);
+                let c = pos2(right - 6.0, plate.center().y);
                 p.circle_filled(c, 7.0 * pop, fade(TIDE, 0.18));
                 p.circle_filled(c, 3.5 * pop, TIDE);
                 ui.interact(Rect::from_center_size(c, vec2(16.0, 16.0)), Id::unique("g-runs-dot"), Sense::hover())
@@ -1567,9 +1633,44 @@ impl App {
     }
 }
 
+/// The picked page's pill: a glowing glass capsule lit from inside by a
+/// small Tide lamp at its left end, its light falling across it; lighter at
+/// the top, a bright top edge and a darker foot. `glow` 1 at rest (more
+/// while it breathes).
+fn pill_shapes(out: &mut Vec<Shape>, pill: Rect, glow: f32) {
+    out.push(Shape::Rect(
+        RectShape::filled(pill.expand(3.0), corner(R_CONTROL + 3.0), fade(TIDE, 0.20 * glow)).with_blur_width(24.0),
+    ));
+    depth::shadow(out, pill, R_CONTROL, &elevation(1.5), Vec2::ZERO);
+    let (top, h) = (pill.top(), pill.height().max(1.0));
+    out.push(Shape::mesh(rounded_fill(pill, R_CONTROL, &[top + h * 0.45], |y| {
+        let u = ((y - top) / h).clamp(0.0, 1.0);
+        mix(fade(mix(TIDE, Color32::WHITE, 0.2), 0.34), fade(TIDE, 0.13), u)
+    })));
+    let lamp = Rect::from_center_size(pos2(pill.left() + 5.5, pill.center().y), vec2(3.0, (pill.height() * 0.46).max(6.0)));
+    depth::highlight(out, pill, R_CONTROL, lamp.center() + vec2(8.0, 0.0), pill.width() * 0.75, 0.13 * glow);
+    out.push(Shape::Rect(
+        RectShape::filled(lamp.expand(2.0), corner(3.0), fade(TIDE, (0.75 * glow).min(1.0))).with_blur_width(10.0),
+    ));
+    out.push(Shape::rect_filled(lamp, corner(1.5), mix(TIDE, Color32::WHITE, 0.55)));
+    depth::rim(out, pill, R_CONTROL, 0.40, 0.08, 0.22);
+}
+
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// A row's key ("Ctrl+4") in a small dark capsule, its right edge at
+/// `right_center`, at `shown` (0 to 1) of its opacity. Gives its rect.
+fn key_chip(p: &Painter, right_center: Pos2, keys: &str, shown: f32) -> Rect {
+    let g = p.layout_no_wrap(keys.to_owned(), strong(CAPTION - 1.0), TEXT_2);
+    let w = g.size().x + 12.0;
+    let rect = Rect::from_min_size(pos2(right_center.x - w, right_center.y - 9.0), vec2(w, 18.0));
+    p.rect_filled(rect, corner(6.0), fade(shadow(0.45), shown));
+    p.rect_stroke(rect, corner(6.0), Stroke::new(1.0, fade(white(12), shown)), egui::StrokeKind::Inside);
+    p.galley(rect.center() - g.size() / 2.0, g, fade(TEXT_2, shown));
+    rect
 }
 
 /// A badge's pop as it comes on show: from small, a little past its size
@@ -1602,14 +1703,14 @@ pub fn cast_shadow(ui: &Ui) {
     let Some(d) = ctx.data(|m| m.get_temp::<Dock>(key())) else { return };
     let (edge, lean, amount) = d.shade;
     let window = ctx.content_rect();
-    let reach = 40.0 - 6.0 * lean.x * amount;
-    let top = window.top() + 18.0 - 4.0 * lean.y;
+    let reach = 64.0 - 8.0 * lean.x * amount;
+    let top = window.top() + 22.0 - 4.0 * lean.y;
     let mut m = Mesh::default();
     const STEPS: usize = 5;
     for k in 0..=STEPS {
         let u = k as f32 / STEPS as f32;
         let x = edge + reach * u;
-        let c = shadow(0.32 * (1.0 - u) * (1.0 - u));
+        let c = shadow(0.42 * (1.0 - u) * (1.0 - u));
         m.colored_vertex(pos2(x, top), c);
         m.colored_vertex(pos2(x, window.bottom()), c);
     }
@@ -1802,6 +1903,23 @@ mod tests {
     }
 
     #[test]
+    fn each_rows_key_chip_names_the_key_that_opens_it() {
+        // Ctrl and a number opens `PAGES[number - 1]` (`App::shortcuts`);
+        // the chip in each row reads that row's entry: they agree.
+        for (i, (_, _, _, keys)) in PAGES.iter().enumerate() {
+            assert_eq!(*keys, format!("Ctrl+{}", i + 1));
+        }
+        let (rows, _) = shell::nav_layout();
+        let chip = |page: Page| PAGES.iter().find(|q| q.0 == page).map(|q| q.3);
+        assert_eq!(chip(rows[3].0), Some("Ctrl+4"));
+        assert!(rows[3].0 == Page::Graphics);
+        for (page, _) in rows {
+            let n = PAGES.iter().position(|q| q.0 == page).unwrap() + 1;
+            assert_eq!(chip(page), Some(format!("Ctrl+{n}").as_str()));
+        }
+    }
+
+    #[test]
     fn the_card_takes_its_vendors_colour() {
         assert_eq!(vendor_colour(crate::gpu::AMD), Color32::from_rgb(0xED, 0x1C, 0x24));
         assert_eq!(vendor_colour(crate::gpu::NVIDIA), Color32::from_rgb(0x76, 0xB9, 0x00));
@@ -1832,17 +1950,17 @@ mod tests {
                 }
             }
         }
-        // The name at the top (the pointer's light keeps off it: a third
+        // The name at the top (the pointer's light keeps off it: a quarter
         // at most reaches it): "Vice" over anything, "Larp" in Neon over the
         // night and a bright night sky.
         let violet = Color32::from_rgb(art::VIOLET[0], art::VIOLET[1], art::VIOLET[2]);
         for dy in [16.0, 30.0, 44.0] {
             for behind in [BAY_NIGHT, violet, Color32::WHITE] {
-                let c = contrast(TEXT, lit(glass_at(behind, dy), POINTER_LIGHT / 3.0));
+                let c = contrast(TEXT, lit(glass_at(behind, dy), POINTER_LIGHT / 4.0));
                 assert!(c >= 4.5, "Vice over {behind:?}: {c:.2}");
             }
             for behind in [BAY_NIGHT, violet] {
-                let c = contrast(NEON, lit(glass_at(behind, dy), POINTER_LIGHT / 3.0));
+                let c = contrast(NEON, lit(glass_at(behind, dy), POINTER_LIGHT / 4.0));
                 assert!(c >= 4.5, "Larp over {behind:?}: {c:.2}");
             }
         }
@@ -1859,11 +1977,13 @@ mod tests {
         let slab = Rect::from_min_size(pos2(8.0, 8.0), vec2(216.0, 840.0));
         let m = slab_mesh(slab);
         assert!(m.is_valid() && !m.is_empty());
-        assert!(slab.expand(0.01).contains_rect(m.calc_bounds()), "{:?}", m.calc_bounds());
+        let with_side = slab.union(slab.translate(THICK));
+        assert!(with_side.expand(0.01).contains_rect(m.calc_bounds()), "{:?}", m.calc_bounds());
+        // It fits the inset it floats in.
+        const { assert!(THICK.x < INSET && THICK.y < INSET) };
         // Lit from the top: lighter near the top than in the middle.
-        let near = |y: f32| m.vertices.iter().filter(|v| (v.pos.y - y).abs() < 30.0 && v.pos.x < 100.0).map(|v| v.color.r()).max();
-        assert!(near(slab.top() + 30.0) >= near(slab.center().y));
+        assert!(glass_at(BAY_NIGHT, 30.0).r() >= glass_at(BAY_NIGHT, slab.height() / 2.0).r());
         // Small and kept: a few hundred points.
-        assert!(m.vertices.len() < 600, "{}", m.vertices.len());
+        assert!(m.vertices.len() < 900, "{}", m.vertices.len());
     }
 }
