@@ -514,15 +514,15 @@ impl App {
         match crate::setbackup::restore(&self.paths.root, &kept.name, &crate::run::now_stamp()) {
             Ok(done) => {
                 if let crate::config::IniRead::Text(text) = crate::config::read_ini(&self.paths.settings_file()) {
-                    let mut back = crate::config::Settings::parse(&text);
-                    let now = &self.settings;
-                    back.play_seconds = now.play_seconds;
-                    back.sessions = now.sessions;
-                    back.last_played = now.last_played;
-                    back.last_report = now.last_report.clone();
-                    back.runs = now.runs.clone();
-                    back.window = now.window.clone();
+                    let on_disk = crate::config::Settings::parse(&text);
+                    let mut back = on_disk.clone();
+                    back.keep_records_of(&self.settings);
                     self.settings = back;
+                    // launcher.ini now holds the backup's older play time
+                    // and runs: written again at once with today's, so a
+                    // start right after (as the toast asks) reads them.
+                    self.saved = on_disk;
+                    self.save_now();
                 }
                 self.toast(
                     ctx,

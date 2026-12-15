@@ -618,6 +618,38 @@ const KNOWN_KEYS: &[&str] = &[
 const UNKNOWN_KEPT: usize = 200;
 
 impl Settings {
+    /// Puts `now`'s records over these settings: the play time, the runs and
+    /// what was learned from them, what the welcome and What's New last
+    /// showed, the save search and the FSR check. A settings backup put back
+    /// brings back the choices made then, never an older play time or fewer
+    /// runs. The choices, Autopilot's changes to them included, stay.
+    pub fn keep_records_of(&mut self, now: &Settings) {
+        self.play_seconds = now.play_seconds;
+        self.sessions = now.sessions;
+        self.last_played = now.last_played;
+        self.tally = now.tally.clone();
+        self.last_report = now.last_report.clone();
+        self.runs = now.runs.clone();
+        self.costs = now.costs.clone();
+        self.mod_runs = now.mod_runs.clone();
+        self.window = now.window.clone();
+        self.pc_test = now.pc_test.clone();
+        self.welcome_recent = now.welcome_recent.clone();
+        self.welcome_seen = now.welcome_seen.clone();
+        self.whats_new_seen = now.whats_new_seen.clone();
+        self.autotune_seen = now.autotune_seen.clone();
+        self.prep_away_seen = now.prep_away_seen.clone();
+        self.prep_failed = now.prep_failed.clone();
+        self.prep_failed_why = now.prep_failed_why.clone();
+        self.update_skipped = now.update_skipped.clone();
+        self.github_checked = now.github_checked;
+        self.saves_searched = now.saves_searched;
+        self.saves_searched_for = now.saves_searched_for.clone();
+        self.saves_found = now.saves_found.clone();
+        self.saves_not_mine = now.saves_not_mine.clone();
+        self.fsr_probe = now.fsr_probe.clone();
+    }
+
     /// One of the AMD FSR card's choices is set (not left to F10): the card
     /// shows then on any card, so that a choice made with a Radeon in can be
     /// put back after the card is changed.
@@ -1589,6 +1621,51 @@ mod tests {
 
     fn get<'a>(env: &'a [(String, String)], k: &str) -> Option<&'a str> {
         env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn a_backup_put_back_keeps_the_play_time_and_runs_of_now() {
+        // What a backup taken a week ago holds: older choices, older records.
+        let then = Settings {
+            frame_rate: "60".into(),
+            upscaler: "fsr".into(),
+            play_seconds: 3_600,
+            sessions: 2,
+            whats_new_seen: "2026-12-08.1".into(),
+            ..Settings::default()
+        };
+        let now = Settings {
+            frame_rate: "uncap".into(),
+            upscaler: "dlss".into(),
+            play_seconds: 90_000,
+            sessions: 31,
+            last_played: 1_796_774_399,
+            tally: crate::playstats::Tally { since: 1_796_000_000, longest: 9_000, counted: 31, ..Default::default() },
+            runs: vec![kept_run(31, 120.0)],
+            costs: crate::costs::Learned::parse_line("upscaler|dlss|fsr|2|0.100000|0.050000|1796774399")
+                .into_iter()
+                .collect(),
+            whats_new_seen: "2026-12-15.5".into(),
+            window: "120,80,1180,780".into(),
+            ..Settings::default()
+        };
+        assert_eq!(now.costs.len(), 1);
+        let mut back = Settings::parse(&then.to_ini());
+        back.keep_records_of(&now);
+        // The choices are the backup's...
+        assert_eq!(back.frame_rate, "60");
+        assert_eq!(back.upscaler, "fsr");
+        // ...and nothing played, run, learned or seen since is lost.
+        assert_eq!(back.play_seconds, 90_000);
+        assert_eq!(back.sessions, 31);
+        assert_eq!(back.last_played, now.last_played);
+        assert_eq!(back.tally, now.tally);
+        assert_eq!(back.runs, now.runs);
+        assert_eq!(back.costs, now.costs);
+        assert_eq!(back.whats_new_seen, "2026-12-15.5");
+        assert_eq!(back.window, now.window);
+        // Written out and read again (the next start), it is the same.
+        assert_eq!(Settings::parse(&back.to_ini()), back);
     }
 
     #[test]
