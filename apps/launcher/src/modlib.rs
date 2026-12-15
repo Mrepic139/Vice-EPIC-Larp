@@ -1338,11 +1338,13 @@ pub fn tally(states: impl IntoIterator<Item = Installed>) -> (usize, usize) {
 /// Why a tested mod's Install can't be pressed now, if it can't, for its
 /// hover: a download waits for the game or the tool under way; one that
 /// comes in the zip needs its `missing` file in this copy of ViceLarp.
-pub fn install_blocked(download: bool, busy: bool, missing: Option<&str>) -> Option<String> {
+/// Each reason comes with a word or two shown beside the button.
+pub fn install_blocked(download: bool, busy: bool, missing: Option<&str>) -> Option<(&'static str, String)> {
     match (download, busy, missing) {
-        (true, true, _) => Some("Wait for the game or the download under way to finish".to_owned()),
-        (false, _, Some(file)) => Some(format!(
-            "{file} is not in this copy of ViceLarp: unzip the whole release over the Larp folder, then install it here"
+        (true, true, _) => Some(("Busy", "Wait for the game or the download under way to finish".to_owned())),
+        (false, _, Some(file)) => Some((
+            "File missing",
+            format!("{file} is not in this copy of ViceLarp: unzip the whole release over the Larp folder, then install it here"),
         )),
         _ => None,
     }
@@ -1615,10 +1617,11 @@ mod tests {
         assert_eq!(install_blocked(true, false, None), None);
         assert_eq!(install_blocked(false, true, None), None);
         assert_eq!(
-            install_blocked(true, true, None).as_deref(),
-            Some("Wait for the game or the download under way to finish")
+            install_blocked(true, true, None),
+            Some(("Busy", "Wait for the game or the download under way to finish".to_owned()))
         );
-        let why = install_blocked(false, false, Some("extras\\MissionSkipper.asi")).unwrap_or_default();
+        let (word, why) = install_blocked(false, false, Some("extras\\MissionSkipper.asi")).unwrap_or_default();
+        assert_eq!(word, "File missing");
         assert!(why.starts_with("extras\\MissionSkipper.asi is not in this copy of ViceLarp"), "{why}");
     }
 

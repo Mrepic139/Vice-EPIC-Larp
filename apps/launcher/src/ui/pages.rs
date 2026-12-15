@@ -855,13 +855,13 @@ impl App {
         }
     }
 
-    /// Time played, sessions, when last, and whether the shaders are
-    /// prepared: four readouts in a row, each after a hairline.
+    /// Time played, sessions, when last, and the shader cache on disk (the
+    /// summary under the title says whether it is prepared): four readouts
+    /// in a row, each after a hairline.
     fn stats_row(&mut self, ui: &mut egui::Ui) {
         let gap = 12.0;
         let w = ((ui.available_width() - gap * 3.0) / 4.0).max(140.0);
         let cache = self.cache_stats();
-        let shaders = self.shader_state();
         let (play, sessions, last) = (
             fmt::play_time(self.settings.play_seconds),
             fmt::count(u64::from(self.settings.sessions)),
@@ -878,7 +878,7 @@ impl App {
                 };
                 stat(ui, w, Icon::Play, ACCENT, &sessions, runs);
                 stat(ui, w, Icon::Spark, ACCENT, &last, "last played");
-                let (value, caption) = readysum::shader_stat(&shaders, cache.map(|c| (c.bytes, c.files)));
+                let (value, caption) = readysum::cache_stat(cache.map(|c| (c.bytes, c.files)));
                 stat(ui, w, Icon::Disk, GOOD, &value, &caption);
             });
         });

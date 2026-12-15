@@ -816,7 +816,7 @@ fn filter_chip(ui: &mut egui::Ui, text: &str, count: usize, on: bool) -> egui::R
 struct RowState {
     actions: Vec<Action>,
     /// `None`: Install can be pressed now; else why not.
-    blocked: Option<String>,
+    blocked: Option<(&'static str, String)>,
     /// What Install does, for its tooltip.
     install_tip: String,
     /// It is being downloaded now.
@@ -1085,7 +1085,7 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, smart: &Sma
                     let mut s = slot(ui, INSTALL, "install");
                     let r = button_wide(&mut s, None, words, first, free, SLOTS[INSTALL]);
                     let tip = match (&st.blocked, st.getting) {
-                        (Some(why), _) => why.as_str(),
+                        (Some((_, why)), _) => why.as_str(),
                         (None, true) => "Downloading it now",
                         (None, false) => st.install_tip.as_str(),
                     };
@@ -1093,6 +1093,20 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, smart: &Sma
                     mark(r.rect);
                     if r.clicked() {
                         todo = Some(Do::Install(v));
+                    }
+                    // Why not, readable without a hover: beside the switch,
+                    // or beside the button when there is none.
+                    if let (Some((word, why)), false) = (&st.blocked, st.getting) {
+                        let switched = st.actions.iter().any(|a| matches!(a, Action::Switch(_)));
+                        let room = if switched { slots[SPARE] } else { slots[SPARE].union(slots[SWITCH]) };
+                        let mut s = ui.new_child(
+                            UiBuilder::new()
+                                .id_salt(row.key.with("why"))
+                                .max_rect(room)
+                                .layout(Layout::right_to_left(Align::Center)),
+                        );
+                        let w = s.label(RichText::new(*word).size(12.0).color(WEAK)).on_hover_text(why.as_str());
+                        mark(w.rect);
                     }
                 }
                 Action::Switch(target) => {

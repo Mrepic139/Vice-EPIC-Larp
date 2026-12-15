@@ -140,24 +140,16 @@ pub fn headline(text: &str) -> &str {
     text[..cut].trim_end_matches('.').trim()
 }
 
-/// The Play page's shader figure: what it says and its caption. `cache`:
-/// the shader cache's bytes and files, once counted.
-pub fn shader_stat(shaders: &Shaders, cache: Option<(u64, u64)>) -> (String, String) {
-    let size = |c: Option<(u64, u64)>| match c {
-        Some((bytes, files)) if files > 0 => format!("shaders · {} cache", crate::fmt::bytes(bytes)),
-        _ => "shaders".to_owned(),
-    };
-    match shaders {
-        Shaders::Ready => ("Prepared".into(), size(cache)),
-        Shaders::Never => ("Not prepared".into(), size(cache)),
-        Shaders::Stale(_) => ("Out of date".into(), size(cache)),
-        Shaders::Preparing => ("Preparing".into(), size(cache)),
-        Shaders::Checking => ("Checking".into(), size(cache)),
-        Shaders::NotChecked | Shaders::Failed(_) | Shaders::Unknown => match cache {
-            Some((_, 0)) => ("Not prepared".into(), "shaders · cache empty".into()),
-            Some((bytes, _)) => (crate::fmt::bytes(bytes), "shader cache · not checked".into()),
-            None => ("...".into(), "counting the shader cache".into()),
-        },
+/// The Play page's fourth figure: the shader cache on disk (whether it is
+/// prepared is the summary's to say). `cache`: its bytes and files, once
+/// counted.
+pub fn cache_stat(cache: Option<(u64, u64)>) -> (String, String) {
+    match cache {
+        Some((bytes, files)) if files > 0 => {
+            (crate::fmt::bytes(bytes), format!("shader cache · {} files", crate::fmt::count(files)))
+        }
+        Some(_) => ("None yet".into(), "shader cache on disk".into()),
+        None => ("...".into(), "counting the shader cache".into()),
     }
 }
 
@@ -245,11 +237,9 @@ mod tests {
     }
 
     #[test]
-    fn the_shader_figure_never_says_empty_alone() {
-        assert_eq!(shader_stat(&Shaders::NotChecked, Some((0, 0))), ("Not prepared".into(), "shaders · cache empty".into()));
-        assert_eq!(shader_stat(&Shaders::Ready, Some((2048, 3))), ("Prepared".into(), "shaders · 2.0 KB cache".into()));
-        assert_eq!(shader_stat(&Shaders::Never, None), ("Not prepared".into(), "shaders".into()));
-        assert_eq!(shader_stat(&Shaders::NotChecked, Some((2048, 3))).1, "shader cache · not checked");
-        assert_eq!(shader_stat(&Shaders::Unknown, None).0, "...");
+    fn the_cache_figure_says_what_is_on_disk() {
+        assert_eq!(cache_stat(Some((0, 0))), ("None yet".into(), "shader cache on disk".into()));
+        assert_eq!(cache_stat(Some((2048, 3))), ("2.0 KB".into(), "shader cache · 3 files".into()));
+        assert_eq!(cache_stat(None).0, "...");
     }
 }
