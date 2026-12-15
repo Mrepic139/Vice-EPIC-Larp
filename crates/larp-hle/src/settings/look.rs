@@ -47,6 +47,8 @@ pub(super) enum Item {
     Style,
     Console,
     See,
+    /// The PC's time after the play time at the bottom of the menu.
+    Clock,
     /// The size of the new look's text.
     Text,
     /// NVIDIA's shader heap.
@@ -90,7 +92,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.language", &["language", "game_text", "game_text_names", "+font", "+font_size", "+numerals", "+text_shadow"]),
             ("look.section.weather", &["weather_fix"]),
             ("look.section.output", &["+stretch"]),
-            ("look.section.menu", &["*style", "*see", "*text", "*export", "*import", "*recommend", "*restart"]),
+            ("look.section.menu", &["*style", "*see", "*text", "*clock", "*export", "*import", "*recommend", "*restart"]),
         ],
     ),
     (
@@ -191,6 +193,9 @@ fn tabs(s: &State) -> Vec<Tab> {
                             if k == "*text" {
                                 return Some(Item::Text);
                             }
+                            if k == "*clock" {
+                                return Some(Item::Clock);
+                            }
                             if k == "*heap" {
                                 return Some(Item::Heap);
                             }
@@ -270,6 +275,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
         Item::See => Some((menu::SEES.len(), menu::SEES.iter().position(|&v| v == menu::see(s)).unwrap_or(0))),
         Item::Console if !menu::console_fixed() => Some((2, usize::from(menu::series_s(s)))),
         Item::KeyboardDriving => Some((2, usize::from(mouse::keyboard_driving_wanted()))),
+        Item::Clock => Some((2, usize::from(menu::clock(s)))),
         _ => None,
     }
 }
@@ -307,6 +313,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
             }
         }
         Item::KeyboardDriving => menu::set_keyboard_driving(s, to != 0),
+        Item::Clock => menu::set_clock(s, to != 0),
         Item::Restart | Item::Export | Item::Import | Item::Recommend => {}
     }
 }
@@ -471,6 +478,7 @@ fn act_item(s: &mut State, item: Option<&Item>, act: u32, armed: bool) {
                 menu::switch_console(s);
             }
         }
+        Some(Item::Clock) => menu::set_clock(s, act & RESET != 0 || !menu::clock(s)),
         Some(Item::KeyboardDriving) => {
             // Reset is the default (on, except in Modern PC), never plain "off":
             // one press of Space on this row used to switch W / S driving off for good.
@@ -773,6 +781,17 @@ fn item_line(s: &State, item: Item, pending_any: &mut bool) -> Line {
                 pending: false,
             }
         }
+        Item::Clock => {
+            let on = menu::clock(s);
+            Line::Row {
+                label: t("look.clock.label").to_owned(),
+                value: t(if on { "menu.choice.on" } else { "menu.choice.off" }).to_owned(),
+                values: vec![t("menu.choice.off").to_owned(), t("menu.choice.on").to_owned()],
+                control: Control::Switch(on),
+                dim: false,
+                pending: false,
+            }
+        }
         Item::Text => Line::Row {
             label: t("look.text.label").to_owned(),
             value: t(text_size(s).1).to_owned(),
@@ -898,6 +917,15 @@ fn item_help(s: &State, item: Option<&Item>) -> (String, String, Vec<(String, bo
             t("look.restart.label").to_owned(),
             t("look.restart.about").to_owned(),
             Vec::new(),
+            Vec::new(),
+        ),
+        Some(Item::Clock) => (
+            t("look.clock.label").to_owned(),
+            t("look.clock.about").to_owned(),
+            vec![
+                (t("menu.choice.off").to_owned(), !menu::clock(s)),
+                (t("menu.choice.on").to_owned(), menu::clock(s)),
+            ],
             Vec::new(),
         ),
         Some(Item::KeyboardDriving) => (
@@ -2113,6 +2141,39 @@ pub(super) mod tests {
         );
     }
 
+    /// The clock row sits in the menu section with its words, a press
+    /// switches it, Space puts it back on, and GG Engine finds it by name.
+    #[test]
+    fn the_menu_section_has_the_clock_switch_and_a_press_turns_it() {
+        let general = LAYOUT.iter().flat_map(|(_, sections)| sections.iter());
+        let menu_section = general.clone().find(|(name, _)| *name == "look.section.menu").expect("menu section");
+        assert!(menu_section.1.contains(&"*clock"));
+        for key in ["look.clock.label", "look.clock.about"] {
+            assert_ne!(larp_core::i18n::text(key), key, "{key} has no text");
+        }
+        let dir = std::env::temp_dir().join(format!("larp-look-clock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let mut s = State {
+            path: dir.join("settings.ini"),
+            file: super::super::file::File::parse(""),
+            opts: Vec::new(), menu: menu::Menu::default(), manager: None, live: false, applied: false,
+        };
+        let found = gg_item(&s, "*clock");
+        let at_first = values_of(&s, &Item::Clock);
+        act_item(&mut s, Some(&Item::Clock), CONFIRM, false);
+        let after_press = (menu::clock(&s), values_of(&s, &Item::Clock));
+        act_item(&mut s, Some(&Item::Clock), RESET, false);
+        let after_reset = menu::clock(&s);
+        set_to(&mut s, Item::Clock, 0);
+        let set_off = menu::clock(&s);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(found, Some(Item::Clock)));
+        assert_eq!(at_first, Some((2, 1)));
+        assert_eq!(after_press, (false, Some((2, 0))));
+        assert!(after_reset);
+        assert!(!set_off);
+    }
+
     /// A `+key` the layout names that is no start option would leave its row out silently.
     #[test]
     fn every_start_key_of_the_layout_is_a_start_option() {
@@ -2280,6 +2341,7 @@ pub(super) fn gg_item(s: &State, key: &str) -> Option<Item> {
         "*style" => Item::Style,
         "*see" => Item::See,
         "*text" => Item::Text,
+        "*clock" => Item::Clock,
         "*heap" => Item::Heap,
         "*recommend" => Item::Recommend,
         "*restart" => Item::Restart,
@@ -2325,7 +2387,7 @@ pub(super) fn gg_row(s: &State, item: Item) -> Option<GgRow> {
     let live = match item {
         Item::Opt(o) => s.opts[o].env.is_none() && matches!(s.opts[o].when(s.live), When::Now | When::Reset),
         Item::Start(i) => start_live(super::extra::STARTS[i].key),
-        Item::Style | Item::See | Item::Text | Item::KeyboardDriving => true,
+        Item::Style | Item::See | Item::Text | Item::Clock | Item::KeyboardDriving => true,
         _ => false,
     };
     let index = values_of(s, &item).map(|(_, at)| at);

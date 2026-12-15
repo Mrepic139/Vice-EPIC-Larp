@@ -14,6 +14,8 @@
     "controls.driving.ready": "Включено: W / S — газ и тормоз за рулём.",
     "controls.keyboard_driving.label": "Вождение с клавиатуры",
     "controls.saved.keyboard_driving": "Вождение с клавиатуры -> {0} (сохранено в {1}).",
+    "look.clock.about": "Время на ПК после времени сеанса и общего времени игры внизу этого меню.",
+    "look.clock.label": "Часы рядом со временем игры",
     "look.color.black": "Чёрный",
     "look.color.brown": "Коричневый",
     "look.color.forest": "Лесной зелёный",

@@ -16,6 +16,8 @@
         "controls.driving.ready": "Ativada: W / S são acelerador e freio ao volante.",
         "controls.keyboard_driving.label": "Direção pelo teclado",
         "controls.saved.keyboard_driving": "Direção pelo teclado -> {0} (salvo em {1}).",
+        "look.clock.about": "A hora do seu PC depois do tempo da sessão e do total, no rodapé deste menu.",
+        "look.clock.label": "Relógio ao lado do tempo de jogo",
         "look.color.black": "Preto",
         "look.color.brown": "Marrom",
         "look.color.forest": "Verde floresta",

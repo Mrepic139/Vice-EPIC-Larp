@@ -16,6 +16,8 @@
         "controls.driving.ready": "Włączone: W / S to gaz i hamulec za kierownicą.",
         "controls.keyboard_driving.label": "Sterowanie jazdą z klawiatury",
         "controls.saved.keyboard_driving": "Sterowanie jazdą z klawiatury -> {0} (zapisano w {1}).",
+        "look.clock.about": "Godzina z komputera po czasie sesji i łącznym czasie gry, na dole tego menu.",
+        "look.clock.label": "Zegar obok czasu gry",
         "look.color.black": "Czarny",
         "look.color.brown": "Brązowy",
         "look.color.forest": "Leśna zieleń",

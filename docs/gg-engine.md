@@ -36,6 +36,14 @@ row, and the key hints.
 | Close | Esc or the open key | B / Circle |
 | Hand over to F10 | F10 | View + Menu |
 
+The mouse works in both GG menus while one is open (the cursor is let go
+then): the pointer lights the row or page name under it, a left click on a
+page name opens that page, a left click on a row chooses it and presses it as
+Enter does (a switch flips, a choice steps on, an action that asks asks
+first), and the wheel moves the highlight a row a notch, stopping at either
+end. A click beside the panel, or on a heading, does nothing. The keys and
+the controller work as before.
+
 Clicking both sticks (L3 + R3) is the game's Focus, so it no longer opens
 the menu unless chosen in GG settings; a kept "on" from before reads as RB +
 D-pad Up.
@@ -54,10 +62,10 @@ a key to bind); F10 pressed in GG Engine closes it and opens F10.
 | **Performance** | Frame-rate cap, sync interval, frame generation and its generator / backend / FSR FG version / MFG unlocker, upscaler and mode, scaling mode, resolution, Reflex, Anti-Lag 2, swap buffers, pipeline wait, stream and card budgets, heap, console profile, host wave, released slots. |
 | **Camera & driving** | First person, vehicle auto-centre, mouse sensitivity, invert Y, wheel invert, keyboard driving. |
 | **Controller** | Controls (auto / keyboard and mouse / pad), prompts, DualSense lightbar, adaptive triggers and strength, haptics and gain. |
-| **Overlay** | Performance panel size (F2), the panel at start, the corner panel (shown, corner, scale, opacity, colour, detail), the advisor, the F10 menu's style, text size and transparency. |
+| **Overlay** | Performance panel size (F2), the panel at start, the corner panel (shown, corner, scale, opacity, colour, detail), the advisor, the F10 menu's style, text size, transparency and clock. |
 | **Favorites** | Rows pinned from any tab. |
 | **Mods** | Each registered mod with its controls, then every DLL larp loaded from the mods folders. |
-| **GG settings** | Accent colour (Sunset, the launcher's amber and the default; Violet, Ocean, Lime, Gold, Crimson, Ice), animation (Smooth, Normal, Fast, Off), dock side (right, left, middle), size, glass opacity, FPS / GPU chips, key hints, change notices, the open key, the controller chord (RB + D-pad Up, L3 + R3 or off), reopening on the last tab, the start hint; clear favorites, reset these preferences. |
+| **GG settings** | Accent colour (Sunset, the launcher's amber and the default; Violet, Ocean, Lime, Gold, Crimson, Ice), animation (Smooth, Normal, Fast, Off), dock side (right, left, middle), size, glass opacity, FPS / GPU chips, key hints, change notices, the open key, the controller chord (RB + D-pad Up, L3 + R3 or off), reopening on the last tab and row, the start hint; clear favorites, reset these preferences. |
 
 A row shows its state the way F10 does: greyed when the setting is not used
 as things stand (or fixed by an environment variable), a **RESTART** badge
@@ -68,7 +76,10 @@ left out.
 
 Changes are written to the same files F10 writes (`settings.ini`,
 `menu_style.ini`, `controls.ini`), at once. The menu's own preferences and
-favorites are kept as `gg_*` keys in `menu_style.ini`.
+favorites are kept as `gg_*` keys in `menu_style.ini`; with *Reopen on the
+last tab* on, `gg_last` keeps the tab and row it was closed on (GG Mod's:
+`ggmod_last`), written by the menu's painting thread when it closes there
+for the first time, so the next start opens there too.
 
 ## How it is drawn
 
@@ -97,7 +108,14 @@ is cut with an ellipsis or wrapped.
 |---|---|---|
 | Open / close | **F9** (or Delete, F1: *Settings → Open with*) | **RB + D-pad Down** (*Settings* can turn it off) |
 | Move, change, pages, back to default, pin to Quick, close | as in GG Engine | as in GG Engine |
+| Search every page | **/**, then type; Backspace, Esc ends it | — |
 | Hand over to F10 | F10 | View + Menu |
+
+A search lists the rows of every page (Quick aside, each row once) whose
+name holds each typed word, in any case: letters, digits and a space between
+words. While it is on, Q, E, F and Space are letters; the arrows move and
+change, Enter presses what it found, Esc (or B) ends it and leaves the menu
+open on its page, as does a click on a page's name or closing the menu.
 
 GG Mod is drawn by its own thread ("gg-mod") in the same way and the same
 look as GG Engine, docked on the right by default. Its pages:
@@ -108,7 +126,7 @@ look as GG Engine, docked on the right by default. Its pages:
 | **Player**, **Vehicle**, **Weapons**, **Teleport**, **World**, **Fun**, **Missions**, **Photo**, **Benchmark** | The rows mods put there with `set_page`. With two or more mods on a page, each mod's rows sit under its name. Benchmark also has V2's own row: *Run benchmark (60 s, you drive)*, which needs no mod (a 3-2-1, then 60 seconds of your driving measured; the row again or Esc stops it, and a stopped run writes nothing). |
 | **Addons** | Pages a mod named itself (any other name given to `set_page`), each under the mod's name. |
 | **Mods** | The mod files in your mods folders, each with a switch (a warning sign and the trial's count for a mod the launcher has on record), and the mod files of the release's `extras\` that could be added. A loaded mod cannot leave a running game, so a press only notes the change in `mod-queue.ini` beside `launcher.ini`; the launcher makes it when the game has closed (at its start and when a run ends) and says what it did. A second press takes the change back. The folders are read when the page comes into view and after a press, on a thread of their own, never on a timer. |
-| **Settings** | Open with, the controller chord, dock side (right, left, middle), size, glass opacity, animation, FPS / GPU chips, key hints, change notices, reopening on the last page, the start hint; open GG Engine, clear Quick, reset these preferences. |
+| **Settings** | Open with, the controller chord, dock side (right, left, middle), size, glass opacity, animation, FPS / GPU chips, key hints, change notices, reopening on the last page and row, the start hint; open GG Engine, clear Quick, reset these preferences. |
 
 A page no mod fills says how to fill it: GG Extras (the Kerosene addon in the
 release zip's `extras\`, see [`mods/gg-extras`](../mods/gg-extras/README.md))

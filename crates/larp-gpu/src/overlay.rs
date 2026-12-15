@@ -363,6 +363,12 @@ fn gg_mod_at(size: (u32, u32), out: (u32, u32)) -> (u32, u32) {
     docked(size, out, GG_MOD_SIDE.load(Ordering::Relaxed))
 }
 
+/// Where a GG picture `size` sits on an output `out` docked to `side`, its top
+/// left in the output's pixels: what the GG menus' pointer is measured from.
+pub fn gg_origin(size: (u32, u32), out: (u32, u32), side: GgSide) -> (u32, u32) {
+    docked(size, out, side as u8)
+}
+
 /// Where a picture `size` docks on an output `out` at `side` ([`GgSide`]'s values).
 ///
 /// A picture as tall as the output is a side panel: it sits against its edge.
@@ -1578,6 +1584,8 @@ mod tests {
         assert_eq!(docked((538, 1080), out, 0), (0, 0));
         assert_eq!(docked((538, 1080), out, 1), (1920 - 538, 0));
         assert_eq!(docked((538, 1080), out, 2), ((1920 - 538) / 2, 0));
+        // The GG menus' pointer measures from the same corner.
+        assert_eq!(super::gg_origin((538, 1080), out, super::GgSide::Right), (1920 - 538, 0));
         // A smaller picture: 12 pixels in at 1080p, in the middle of the height.
         assert_eq!(docked((500, 700), out, 0), (12, 190));
         assert_eq!(docked((500, 700), out, 1), (1920 - 500 - 12, 190));

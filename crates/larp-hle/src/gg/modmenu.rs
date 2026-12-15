@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 use larp_gpu::overlay::{self, GgSide};
 
 use super::modpage::{self, Job, Listing};
-use super::paint::{self, Chips, Control, Model, RowView, TabView, Theme, ToastKind, ToastView};
+use super::paint::{self, Cap, Chips, Control, Hint, Model, RowView, TabView, Theme, ToastKind, ToastView};
+use super::pointer::{self, Hit, Pointer};
 use super::tabs::{self, SPEEDS};
 use super::{
     ARMED_FOR, Anim, REPEAT_AFTER, REPEAT_EVERY, SWALLOW_MAX, Swallow, Toast, api, gdi, push_toast,
@@ -173,7 +174,7 @@ impl Pref {
             Pref::Stats => "The live frame rate and GPU load in GG Mod's header.",
             Pref::Hints => "The keys (or buttons) along the bottom of GG Mod.",
             Pref::Toasts => "A short notice in GG Mod for each change and its new value.",
-            Pref::Remember => "Open on the page GG Mod was closed on, else on Quick.",
+            Pref::Remember => "Open on the page and row GG Mod was closed on, after the next start too; else on Quick.",
             Pref::StartHint => "A notice at the top of the screen when the game starts, naming GG Mod's key.",
         }
     }
@@ -503,6 +504,87 @@ fn skip_headers(list: &[Entry], at: usize) -> usize {
         .unwrap_or(at)
 }
 
+/// The key that starts a search: `/`. Not F3, which opens Kerosene's own
+/// menu, so pressing it here would open both.
+const SEARCH_KEYS: [u8; 1] = [0xBF];
+/// The longest search, in letters.
+const SEARCH_MAX: usize = 24;
+/// At most this many rows found.
+const FOUND_MAX: usize = 200;
+
+/// The keys `typed` (each newly down) put into the search `q`: letters,
+/// digits (the number pad's too), a space between words, a dash; Backspace
+/// takes the last back. Whether `q` changed.
+fn search_typed(q: &mut String, typed: &[u8]) -> bool {
+    let mut changed = false;
+    for &v in typed {
+        let c = match v {
+            0x08 => {
+                changed |= q.pop().is_some();
+                continue;
+            }
+            0x41..=0x5A => char::from(v + 0x20),
+            0x30..=0x39 => char::from(v),
+            0x60..=0x69 => char::from(v - 0x60 + b'0'),
+            0x20 if !q.is_empty() && !q.ends_with(' ') => ' ',
+            0xBD | 0x6D => '-',
+            _ => continue,
+        };
+        if q.chars().count() < SEARCH_MAX {
+            q.push(c);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// A row's name as the search reads it.
+fn entry_label(e: Entry, mods: &Listing) -> String {
+    match e {
+        Entry::Pref(p) => p.label().to_owned(),
+        Entry::Act(a) => a.label().to_owned(),
+        Entry::Mod(c) => api::registry().controls.get(c).map(|c| c.label.clone()).unwrap_or_default(),
+        Entry::Disk(modpage::Row::Mod(i)) => mods
+            .mods
+            .get(i)
+            .map(|m| match &m.name {
+                Some(name) => format!("{} {name}", m.file),
+                None => m.file.clone(),
+            })
+            .unwrap_or_default(),
+        Entry::Disk(modpage::Row::Extra(i)) => mods.extras.get(i).map(|x| x.rel.clone()).unwrap_or_default(),
+        Entry::Header(_) | Entry::Disk(_) => String::new(),
+    }
+}
+
+/// The rows of every page but Quick whose name holds each word of `q` (any
+/// case), each once, in the pages' order.
+fn found(q: &str, mods: &Listing) -> Vec<Entry> {
+    let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (t, tab) in TABS.iter().enumerate() {
+        if tab.kind == TabKind::Quick {
+            continue;
+        }
+        for e in listed(t, &[], mods) {
+            if e.heading() || out.contains(&e) {
+                continue;
+            }
+            let label = entry_label(e, mods).to_lowercase();
+            if words.iter().all(|w| label.contains(w.as_str())) {
+                out.push(e);
+                if out.len() >= FOUND_MAX {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The menu's state: what it shows and how it got there (the painting thread
 /// animates towards it).
 struct Gm {
@@ -543,7 +625,22 @@ struct Gm {
     jobs: Vec<Job>,
     /// One more at every press the menu took (the painting thread reads the rows again).
     version: u64,
+    /// The row or page name under the mouse pointer.
+    hover: Option<Hit>,
+    /// A fine wheel's turn short of a notch.
+    wheel_rest: i32,
+    /// The page and row the menu's file has as the last (`super::last_value`),
+    /// and a new one for the painting thread to write there.
+    saved_last: String,
+    save_last: Option<String>,
+    /// What is searched for, while a search is on (`/` starts one),
+    /// and the row chosen among what it found.
+    search: Option<String>,
+    search_sel: usize,
 }
+
+/// The key of the menu's file that keeps the page and row it was closed on.
+const LAST_KEY: &str = "ggmod_last";
 
 impl Gm {
     fn new(now: Instant) -> Gm {
@@ -577,7 +674,101 @@ impl Gm {
             mods: Arc::new(Listing::default()),
             jobs: Vec::new(),
             version: 0,
+            hover: None,
+            wheel_rest: 0,
+            saved_last: String::new(),
+            save_last: None,
+            search: None,
+            search_sel: 0,
         }
+    }
+
+    /// The rows shown now: what the search found while one is on, else the page's.
+    fn shown(&self) -> Vec<Entry> {
+        match &self.search {
+            Some(q) => found(q, &self.mods),
+            None => listed(self.tab, &self.favorites, &self.mods),
+        }
+    }
+
+    /// The chosen row of the rows shown now.
+    fn sel_now(&mut self) -> &mut usize {
+        if self.search.is_some() {
+            &mut self.search_sel
+        } else {
+            &mut self.sel[self.tab]
+        }
+    }
+
+    /// Turns to page `to` (a click on its name): whether it turned.
+    fn turn_to(&mut self, to: usize, now: Instant) -> bool {
+        if to == self.tab || to >= TABS.len() {
+            return false;
+        }
+        self.tab_dir = if to > self.tab { 1.0 } else { -1.0 };
+        self.tab = to;
+        self.tab_moved = now;
+        self.armed = None;
+        self.mods_shown();
+        true
+    }
+
+    /// The mouse pointer moved onto `hit`: whether what it lights changed.
+    fn point(&mut self, hit: Hit) -> bool {
+        let to = matches!(hit, Hit::Row(_) | Hit::Tab(_)).then_some(hit);
+        std::mem::replace(&mut self.hover, to) != to
+    }
+
+    /// A click on `hit`: a page's name turns to that page, a row is chosen and
+    /// pressed as Enter presses it, anything else (a heading, the panel's
+    /// other parts, the game beside it) is left alone. Whether it took the click.
+    fn click(&mut self, hit: Hit, now: Instant) -> bool {
+        self.from_pad = false;
+        match hit {
+            Hit::Tab(t) => {
+                // A page's name ends a search.
+                let searched = self.search.take().is_some();
+                self.turn_to(t, now) || searched
+            }
+            Hit::Row(i) => {
+                let list = self.shown();
+                if list.get(i).is_none_or(|e| e.heading()) {
+                    return false;
+                }
+                if *self.sel_now() != i {
+                    *self.sel_now() = i;
+                    self.armed = None;
+                }
+                self.act(settings::CONFIRM, now);
+                true
+            }
+            Hit::Panel | Hit::Outside => false,
+        }
+    }
+
+    /// The wheel turned `delta`: the highlight moves a row a notch (the list
+    /// scrolls with it), and stops at either end. Whether it moved.
+    fn wheel(&mut self, delta: i32) -> bool {
+        self.from_pad = false;
+        let n = pointer::notches(&mut self.wheel_rest, delta);
+        if n == 0 {
+            return false;
+        }
+        let list = self.shown();
+        if list.is_empty() {
+            return false;
+        }
+        let heading: Vec<bool> = list.iter().map(|e| e.heading()).collect();
+        let was = skip_headers(&list, *self.sel_now());
+        let mut at = was;
+        for _ in 0..n.unsigned_abs().min(8) {
+            at = pointer::wheel_step(&heading, at, n > 0);
+        }
+        *self.sel_now() = at;
+        if at != was {
+            self.armed = None;
+        }
+        at != was
     }
 
     fn pref(&self, p: Pref) -> usize {
@@ -595,6 +786,9 @@ impl Gm {
         }
         KEY_VK.store(KEYS[self.pref(Pref::Key).min(KEYS.len() - 1)].1, Ordering::Relaxed);
         CHORD_ON.store(self.pref(Pref::Chord) == 0, Ordering::Relaxed);
+        if let Some(v) = gg_bridge::value(LAST_KEY) {
+            self.restore_last(&v);
+        }
         self.favorites = gg_bridge::value("ggmod_favorites")
             .map(|v| {
                 v.split(',')
@@ -612,6 +806,31 @@ impl Gm {
             };
             format!("GG Mod ready: press {key}{pad}")
         })
+    }
+
+    /// The page and row the menu was last closed on, from its file's `text`,
+    /// with "Reopen on the last page" on.
+    fn restore_last(&mut self, text: &str) {
+        self.saved_last = text.trim().to_owned();
+        if self.pref(Pref::Remember) == 0
+            && let Some((tab, row)) = super::parse_last(text, TABS.iter().map(|t| t.label))
+        {
+            self.tab = tab;
+            self.sel[tab] = row;
+        }
+    }
+
+    /// Closing: the page and row to keep for the next start, if they changed
+    /// (written by the painting thread, never by the game's input).
+    fn note_last(&mut self) {
+        if self.pref(Pref::Remember) != 0 {
+            return;
+        }
+        let v = super::last_value(TABS[self.tab].label, self.sel[self.tab]);
+        if v != self.saved_last {
+            self.saved_last.clone_from(&v);
+            self.save_last = Some(v);
+        }
     }
 
     fn set_pref(&mut self, p: Pref, to: usize) {
@@ -655,6 +874,8 @@ impl Gm {
         self.repeat = None;
         self.armed = None;
         self.rb_page = None;
+        self.hover = None;
+        self.search = None;
         if self.pref(Pref::Remember) != 0 {
             self.tab = 0;
         }
@@ -697,12 +918,15 @@ impl Gm {
         self.repeat = None;
         self.armed = None;
         self.rb_page = None;
+        self.hover = None;
         self.swallow = swallow.then(|| Swallow {
             actions: self.held,
             pads: self.pads,
             vks: self.vks.clone(),
             until: now + SWALLOW_MAX,
         });
+        self.note_last();
+        self.search = None;
         OPEN.store(false, Ordering::Relaxed);
     }
 
@@ -730,6 +954,18 @@ impl Gm {
         let pressed = held & !self.held;
         self.held = held;
         self.pads = pads;
+        // The keys newly down, for a search: only while open, nothing kept
+        // or made for a closed menu.
+        let mut typed = [0u8; 8];
+        let mut n_typed = 0;
+        if self.open {
+            for &v in vks {
+                if n_typed < typed.len() && !self.vks.contains(&v) {
+                    typed[n_typed] = v;
+                    n_typed += 1;
+                }
+            }
+        }
         self.vks.clear();
         self.vks.extend_from_slice(vks);
         if !vks.is_empty() {
@@ -767,6 +1003,23 @@ impl Gm {
             self.close(now, false);
             return false;
         }
+        let typed = &typed[..n_typed];
+        if self.search.is_none() && typed.iter().any(|v| SEARCH_KEYS.contains(v)) {
+            self.search = Some(String::new());
+            self.search_sel = 0;
+            self.armed = None;
+            self.repeat = None;
+            self.version += 1;
+            return true;
+        }
+        let searching = self.search.is_some();
+        if let Some(q) = self.search.as_mut()
+            && search_typed(q, typed)
+        {
+            self.search_sel = 0;
+            self.armed = None;
+            self.version += 1;
+        }
         const DIRECTIONS: u32 = settings::UP | settings::DOWN | settings::LEFT | settings::RIGHT;
         let mut act = pressed & !(settings::TOGGLE | settings::FIRST_PERSON);
         match self.repeat {
@@ -780,6 +1033,16 @@ impl Gm {
                 self.repeat = Some((d, now + REPEAT_EVERY));
             }
             _ => {}
+        }
+        if searching {
+            // Q, E, Space and F are letters of the search now; Esc (B) ends it.
+            act &= !(settings::PREV_PAGE | settings::NEXT_PAGE | settings::RESET | settings::RESET_ALL);
+            if act & settings::BACK != 0 {
+                act &= !settings::BACK;
+                self.search = None;
+                self.armed = None;
+                self.version += 1;
+            }
         }
         if act != 0 {
             let tab = self.tab;
@@ -807,11 +1070,11 @@ impl Gm {
             self.mods_shown();
             return;
         }
-        let list = listed(self.tab, &self.favorites, &self.mods);
+        let list = self.shown();
         if list.is_empty() {
             return;
         }
-        let at = skip_headers(&list, self.sel[self.tab]);
+        let at = skip_headers(&list, *self.sel_now());
         if act & (settings::UP | settings::DOWN) != 0 {
             let len = list.len();
             let step = if act & settings::UP != 0 { len - 1 } else { 1 };
@@ -822,7 +1085,7 @@ impl Gm {
                     break;
                 }
             }
-            self.sel[self.tab] = i;
+            *self.sel_now() = i;
             self.armed = None;
             return;
         }
@@ -957,7 +1220,8 @@ impl Gm {
             open: self.open,
             opening: self.opening(now),
             tab: self.tab,
-            sel: self.sel[self.tab],
+            sel: if self.search.is_some() { self.search_sel } else { self.sel[self.tab] },
+            search: self.search.clone(),
             tab_age: now.saturating_duration_since(self.tab_moved).as_secs_f32(),
             tab_dir: self.tab_dir,
             prefs: self.prefs,
@@ -972,6 +1236,8 @@ impl Gm {
             armed: self.armed.map(|(a, _)| a),
             mods: self.mods.clone(),
             version: self.version,
+            hover: self.hover,
+            save_last: self.save_last.take(),
         }
     }
 }
@@ -1010,14 +1276,9 @@ pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
         let jobs = std::mem::take(&mut g.jobs);
         (block, changed || g.open, g.open && !was_open, hint, engine, jobs)
     };
-    if !jobs.is_empty() {
-        modpage::send(jobs, files_done);
-    }
+    hand_over(jobs, engine);
     if opened {
         super::close_for_other();
-    }
-    if engine {
-        super::open_from_other();
     }
     if let Some(hint) = hint {
         super::toast_for(&hint, ToastKind::Info, Duration::from_millis(4200));
@@ -1026,6 +1287,50 @@ pub fn input(held: u32, pads: u32, vks: &[u8]) -> bool {
         wake();
     }
     block
+}
+
+/// What a press left to do outside the menu's lock: the file thread's jobs,
+/// and the GG Engine menu opened (its row was pressed).
+fn hand_over(jobs: Vec<Job>, engine: bool) {
+    if !jobs.is_empty() {
+        modpage::send(jobs, files_done);
+    }
+    if engine {
+        super::open_from_other();
+    }
+}
+
+/// The pointer on this menu, while it is open (`super::window_message`).
+pub(super) fn pointer_on(ev: Pointer) {
+    let Some(hits) = pointer::hits(1) else { return };
+    let now = Instant::now();
+    let (changed, jobs, engine) = {
+        let mut guard = lock();
+        let Some(g) = guard.as_mut().filter(|g| g.open) else {
+            return;
+        };
+        let hit = ev.hit(&hits).unwrap_or(Hit::Outside);
+        let (changed, pressed) = match ev {
+            Pointer::Move { .. } => (g.point(hit), false),
+            Pointer::Press { .. } => {
+                let lit = g.point(hit);
+                let took = g.click(hit, now);
+                (lit || took, took)
+            }
+            Pointer::Wheel(delta) => {
+                let moved = g.wheel(delta);
+                (moved, moved)
+            }
+        };
+        if pressed {
+            g.version += 1;
+        }
+        (changed, std::mem::take(&mut g.jobs), std::mem::take(&mut g.want_engine))
+    };
+    hand_over(jobs, engine);
+    if changed {
+        wake();
+    }
 }
 
 /// From the file thread, a job done: the Mods page as it is on the disk now
@@ -1043,6 +1348,8 @@ struct Snap {
     opening: f32,
     tab: usize,
     sel: usize,
+    /// What is searched for, while a search is on.
+    search: Option<String>,
     tab_age: f32,
     tab_dir: f32,
     prefs: [usize; PREFS.len()],
@@ -1053,6 +1360,9 @@ struct Snap {
     armed: Option<Act>,
     mods: Arc<Listing>,
     version: u64,
+    hover: Option<Hit>,
+    /// The page and row closed on, to keep in the menu's file.
+    save_last: Option<String>,
 }
 
 impl Snap {
@@ -1130,6 +1440,41 @@ fn view(e: Entry, s: &Snap) -> RowView {
     v
 }
 
+/// The page's name while a search is on: what is searched for.
+fn search_title(search: Option<&str>) -> Option<String> {
+    match search? {
+        "" => Some("Search".to_owned()),
+        q => Some(format!("Search: {q}")),
+    }
+}
+
+/// What a search says while it found nothing (or nothing is typed yet).
+fn search_empty_text(q: &str) -> String {
+    if q.trim().is_empty() {
+        "Type to find a row on every page: letters and numbers, Backspace takes one back. Esc ends the search.".to_owned()
+    } else {
+        format!("No row on any page has \"{}\" in its name. Backspace to change it, Esc to end the search.", q.trim())
+    }
+}
+
+/// The footer's hints with the search's: while one is on, the keys it
+/// leaves (a letter is the search's); else the key that starts one, last,
+/// on the keyboard's hints.
+fn search_hints(searching: bool, from_pad: bool, mut hints: Vec<Hint>) -> Vec<Hint> {
+    let key = |t: &str| Cap::Key(t.to_owned());
+    if searching && !from_pad {
+        return vec![
+            Hint { keys: vec![key("↑"), key("↓")], label: "Move".into() },
+            Hint { keys: vec![key("←"), key("→")], label: "Change".into() },
+            Hint { keys: vec![key("Esc")], label: "End search".into() },
+        ];
+    }
+    if !from_pad {
+        hints.push(Hint { keys: vec![key("/")], label: "Search".into() });
+    }
+    hints
+}
+
 /// What a page says while it has no rows.
 fn empty_text(kind: TabKind) -> String {
     match kind {
@@ -1177,9 +1522,16 @@ fn worker() {
             std::thread::park_timeout(Duration::from_millis(500));
             continue;
         };
+        if let Some(v) = &snap.save_last {
+            // Here, not on the game's input thread: the file is written.
+            gg_bridge::set_value(LAST_KEY, Some(v));
+        }
         if !snap.open && snap.opening <= 0.0 {
             anim.last = None;
-            last = None;
+            if last.take().is_some() {
+                // Closed: nothing left to point at.
+                pointer::publish(1, None);
+            }
             if showing {
                 overlay::hide_gg_mod();
                 showing = false;
@@ -1213,7 +1565,10 @@ fn worker() {
                 && began.saturating_duration_since(*at) < Duration::from_millis(250)
         });
         if !fresh {
-            let list = listed(snap.tab, &snap.favorites, &snap.mods);
+            let list = match &snap.search {
+                Some(q) => found(q, &snap.mods),
+                None => listed(snap.tab, &snap.favorites, &snap.mods),
+            };
             let ps = gg_bridge::rows(&["+prompts"])
                 .pop()
                 .flatten()
@@ -1257,9 +1612,11 @@ fn worker() {
         anim.last = Some(began);
         let tau = |base: f32| base * speed;
         let mut moving = false;
-        if anim.tab != Some(snap.tab) {
+        // A search's finds are a page of their own: the highlight starts on them.
+        let page = if snap.search.is_some() { TABS.len() } else { snap.tab };
+        if anim.tab != Some(page) {
             let first = anim.tab.is_none();
-            anim.tab = Some(snap.tab);
+            anim.tab = Some(page);
             anim.sel_at = sel as f32;
             anim.scroll = super::scroll_target(sel, rows.len(), shown_rows, anim.scroll.min(sel as f32));
             if first {
@@ -1297,6 +1654,7 @@ fn worker() {
         let tab = &TABS[snap.tab];
         let controls = rows.iter().filter(|r| r.control != Control::Header).count();
         let count = match tab.kind {
+            _ if snap.search.is_some() => format!("{} found", rows.len()),
             TabKind::Quick => format!("{} pinned", rows.len()),
             TabKind::Settings => format!("{controls} settings"),
             TabKind::Mods => modpage::count_text(&snap.mods),
@@ -1308,14 +1666,15 @@ fn worker() {
                 }
             }
         };
-        let empty = rows.is_empty().then(|| match tab.kind {
-            TabKind::Mods => modpage::empty_text(&snap.mods),
-            kind => empty_text(kind),
+        let empty = rows.is_empty().then(|| match (&snap.search, tab.kind) {
+            (Some(q), _) => search_empty_text(q),
+            (None, TabKind::Mods) => modpage::empty_text(&snap.mods),
+            (None, kind) => empty_text(kind),
         });
         let fps = super::fps();
         let close = KEYS[snap.pref(Pref::Key).min(KEYS.len() - 1)].0;
         let mut footer = if snap.pref(Pref::Hints) == 0 {
-            super::key_hints(snap.from_pad, ps, close)
+            search_hints(snap.search.is_some(), snap.from_pad, super::key_hints(snap.from_pad, ps, close))
         } else {
             Vec::new()
         };
@@ -1339,10 +1698,18 @@ fn worker() {
             tab: snap.tab,
             tab_at: anim.tab_at,
             shift,
-            title: tab.label.to_owned(),
+            title: search_title(snap.search.as_deref()).unwrap_or_else(|| tab.label.to_owned()),
             count,
             rows,
             sel,
+            hover_row: match snap.hover {
+                Some(Hit::Row(i)) => Some(i),
+                _ => None,
+            },
+            hover_tab: match snap.hover {
+                Some(Hit::Tab(t)) => Some(t),
+                _ => None,
+            },
             sel_at: anim.sel_at,
             scroll: anim.scroll,
             chips: (snap.pref(Pref::Stats) == 0).then(|| Chips {
@@ -1365,6 +1732,7 @@ fn worker() {
                 _ => GgSide::Middle,
             };
             overlay::show_gg_mod(painter(w, h, px), side);
+            pointer::publish(1, Some(super::hits_of(&model, (w, h), out, side, g)));
             last = Some(model);
             showing = true;
         }
@@ -1643,6 +2011,201 @@ mod tests {
         assert_eq!(skip_headers(&list, 3), 4);
         assert!(list.iter().all(|e| e.id().is_none()), "a file's row is not pinned");
         assert!(listed(mods_tab(), &[], &Listing::default()).is_empty());
+    }
+
+    #[test]
+    fn a_click_on_the_mods_page_turns_to_it_reads_the_disk_and_a_heading_takes_no_click() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.open_menu(now);
+        assert!(g.click(Hit::Tab(mods_tab()), now));
+        assert_eq!(g.jobs, vec![Job::Scan], "the page came into view");
+        g.jobs.clear();
+        g.mods = two_mods();
+        assert!(!g.click(Hit::Row(0), now), "a heading");
+        assert!(g.jobs.is_empty());
+        assert!(g.click(Hit::Row(2), now));
+        assert_eq!(g.jobs, vec![Job::Flip { file: "B.asi".into(), on_now: false }]);
+        assert!(!g.click(Hit::Outside, now));
+        assert!(g.open);
+        // The wheel passes the heading between the files and the extras.
+        g.sel[mods_tab()] = 2;
+        assert!(g.wheel(-120));
+        assert_eq!(g.sel[mods_tab()], 4);
+        assert!(!g.wheel(-120), "the end");
+        assert!(g.wheel(120 * 5));
+        assert_eq!(g.sel[mods_tab()], 1, "the top row under its heading");
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_settings_rows_take_a_click_and_the_gg_engine_row_hands_over() {
+        // Its changes go to the menu's file: none is installed meanwhile.
+        let _globals = crate::settings::test_globals();
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.open_menu(now);
+        let t = TABS.iter().position(|t| t.kind == TabKind::Settings).unwrap();
+        assert!(g.click(Hit::Tab(t), now));
+        let side = SETTINGS.iter().position(|e| *e == Entry::Pref(Pref::Side)).unwrap();
+        assert!(g.click(Hit::Row(side), now));
+        assert_eq!(g.pref(Pref::Side), 1);
+        let engine = SETTINGS.iter().position(|e| *e == Entry::Act(Act::OpenEngine)).unwrap();
+        assert!(g.click(Hit::Row(engine), now));
+        assert!(g.want_engine && !g.open);
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn it_reopens_at_the_next_start_on_the_page_and_row_it_was_closed_on() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.open_menu(now);
+        let teleport = TABS.iter().position(|t| t.label == "Teleport").unwrap();
+        g.turn_to(teleport, now);
+        g.sel[teleport] = 2;
+        g.close(now, true);
+        assert_eq!(g.snapshot(now).save_last.as_deref(), Some("Teleport/2"));
+        assert_eq!(g.snapshot(now).save_last, None);
+        let mut next = Gm::new(now);
+        next.restore_last("Teleport/2");
+        next.open_menu(now);
+        assert_eq!((next.tab, next.sel[teleport]), (teleport, 2));
+        // Kept apart from the GG Engine's: its own key, its own page names.
+        assert_ne!(LAST_KEY, super::super::LAST_KEY);
+        let mut other = Gm::new(now);
+        other.restore_last("Performance/3");
+        assert_eq!(other.tab, 0, "an F11 page is no page here");
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    const SLASH: u8 = 0xBF;
+
+    /// One press of each key, as the polls see it: down (with the menu's
+    /// action it holds), then up.
+    fn press_keys(g: &mut Gm, keys: &[(u8, u32)], now: Instant) {
+        for &(vk, held) in keys {
+            g.poll(held, 0, &[vk], now);
+            g.poll(0, 0, &[], now);
+        }
+    }
+
+    #[test]
+    fn typed_keys_make_the_search_and_backspace_takes_one_back() {
+        let mut q = String::new();
+        assert!(search_typed(&mut q, b"DOCK"));
+        assert_eq!(q, "dock");
+        assert!(search_typed(&mut q, &[0x20, 0x20, 0x61, 0x32]));
+        assert_eq!(q, "dock 12", "one space between words; the number pad's digits too");
+        assert!(search_typed(&mut q, &[0x08, 0x08]));
+        assert_eq!(q, "dock ");
+        assert!(!search_typed(&mut q, &[0x10, 0x26, 0x0D, SLASH]), "Shift, arrows, Enter, / type nothing");
+        let mut empty = String::new();
+        assert!(!search_typed(&mut empty, &[0x20, 0x08]), "no space first, nothing to take back");
+        let mut long = String::new();
+        search_typed(&mut long, &[0x41; 40]);
+        assert_eq!(long.chars().count(), SEARCH_MAX);
+    }
+
+    #[test]
+    fn a_search_finds_rows_on_every_page_by_each_word_and_never_a_heading() {
+        let m = api::register_mod("search test mod", "1", "", "");
+        assert!(api::set_page(m, "Vehicle"));
+        let fix = api::add_for_test(m, "Zqx fix the car");
+        assert!(api::set_page(m, "Fun"));
+        let moon = api::add_for_test(m, "Zqx moon gravity");
+        let none = Listing::default();
+        assert_eq!(found("zqx", &none), vec![Entry::Mod(fix), Entry::Mod(moon)]);
+        assert_eq!(found("ZQX  GRAVITY", &none), vec![Entry::Mod(moon)]);
+        assert_eq!(found("dock", &none), vec![Entry::Pref(Pref::Side)], "the Settings page too");
+        assert!(found("", &none).is_empty() && found("   ", &none).is_empty());
+        assert!(found("zqx nowhere", &none).is_empty());
+        // Pinned to Quick, a row is still found once.
+        let mut g = Gm::new(Instant::now());
+        g.favorites.push(Entry::Mod(moon).id().unwrap());
+        g.search = Some("zqx moon".into());
+        assert_eq!(g.shown(), vec![Entry::Mod(moon)]);
+        // The Mods page's files by their names; its headings never.
+        let files = found("asi", &two_mods());
+        assert_eq!(
+            files,
+            vec![Entry::Disk(modpage::Row::Mod(0)), Entry::Disk(modpage::Row::Mod(1)), Entry::Disk(modpage::Row::Extra(0))]
+        );
+    }
+
+    #[test]
+    fn slash_starts_a_search_letters_fill_it_enter_presses_a_find_and_esc_ends_it() {
+        // A press below goes to the menu's file: none is installed meanwhile.
+        let _globals = crate::settings::test_globals();
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.poll(0, 0, &[F9], now);
+        g.poll(0, 0, &[], now);
+        let tab = g.tab;
+        press_keys(&mut g, &[(SLASH, 0)], now);
+        assert_eq!(g.search.as_deref(), Some(""));
+        assert!(g.shown().is_empty(), "nothing typed, nothing shown");
+        // F, E and Space are letters now: nothing pinned, no page turned, nothing reset.
+        press_keys(&mut g, &[(0x46, settings::RESET_ALL), (0x45, settings::NEXT_PAGE), (0x20, settings::RESET)], now);
+        assert_eq!(g.search.as_deref(), Some("fe "));
+        assert_eq!(g.tab, tab);
+        assert!(g.favorites.is_empty());
+        press_keys(&mut g, &[(0x08, 0), (0x08, 0), (0x08, 0)], now);
+        assert_eq!(g.search.as_deref(), Some(""));
+        press_keys(&mut g, &[(0x44, 0), (0x4F, 0), (0x43, 0), (0x4B, 0)], now);
+        assert_eq!(g.search.as_deref(), Some("dock"));
+        assert_eq!(g.shown(), vec![Entry::Pref(Pref::Side)]);
+        assert_eq!(g.snapshot(now).sel, 0);
+        // Enter presses what it found, as on its own page.
+        press_keys(&mut g, &[(0x0D, settings::CONFIRM)], now);
+        assert_eq!(g.pref(Pref::Side), 1);
+        // Esc ends the search, the menu stays open on its page; a second closes it.
+        press_keys(&mut g, &[(0x1B, settings::BACK)], now);
+        assert!(g.search.is_none() && g.open);
+        assert_eq!(g.tab, tab);
+        press_keys(&mut g, &[(0x1B, settings::BACK)], now);
+        assert!(!g.open);
+        // Closing ends a search too. F3 starts none: it is Kerosene's menu key.
+        g.poll(0, 0, &[F9], now);
+        g.poll(0, 0, &[], now);
+        press_keys(&mut g, &[(0x72, 0), (0x5A, 0)], now);
+        assert!(g.search.is_none());
+        press_keys(&mut g, &[(0xBF, 0), (0x5A, 0)], now);
+        assert_eq!(g.search.as_deref(), Some("z"));
+        g.close(now, false);
+        assert!(g.search.is_none());
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_page_name_clicked_ends_a_search() {
+        let now = Instant::now();
+        let mut g = Gm::new(now);
+        g.open_menu(now);
+        g.search = Some("x".into());
+        assert!(g.click(Hit::Tab(0), now), "its own page: the search ends");
+        assert!(g.search.is_none());
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_search_shows_its_words_and_keys_and_the_keyboard_hints_offer_it() {
+        assert_eq!(search_title(None), None);
+        assert_eq!(search_title(Some("")).as_deref(), Some("Search"));
+        assert_eq!(search_title(Some("fly")).as_deref(), Some("Search: fly"));
+        assert!(search_empty_text("").contains("Esc ends the search"));
+        assert!(search_empty_text("fly ").contains("\"fly\""));
+        let keys = super::super::key_hints(false, false, "F9");
+        let n = keys.len();
+        let on = search_hints(false, false, keys.clone());
+        assert_eq!(on.len(), n + 1);
+        assert_eq!(on.last().map(|h| h.label.as_str()), Some("Search"));
+        let searching = search_hints(true, false, keys);
+        assert_eq!(searching.last().map(|h| h.label.as_str()), Some("End search"));
+        assert!(searching.iter().all(|h| h.label != "Pin" && h.label != super::super::PAGE_HINT));
+        // A controller's hints are its own: the search is the keyboard's.
+        let pad = super::super::key_hints(true, false, "F9");
+        assert_eq!(search_hints(false, true, pad.clone()), pad);
     }
 
     #[test]
