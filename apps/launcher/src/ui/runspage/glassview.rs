@@ -433,55 +433,6 @@ fn mini_bar(ui: &mut egui::Ui, report: &FrameReport, most: f64, row: usize, late
     response.on_hover_text("Average on the scale of the fastest run kept; the mark is its 1% low");
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_tone_of_advice_has_its_icon_and_chip() {
-        assert_eq!(tone_look(advice::Tone::Calm), (Icon::Check, Tone::Good, "All good"));
-        assert_eq!(tone_look(advice::Tone::Worse).1, Tone::Bad);
-        assert_eq!(tone_look(advice::Tone::Try).1, Tone::Tide);
-        assert_eq!(tone_look(advice::Tone::Caution).1, Tone::Warn);
-        for tone in [
-            advice::Tone::Try,
-            advice::Tone::Note,
-            advice::Tone::Caution,
-            advice::Tone::Better,
-            advice::Tone::Worse,
-            advice::Tone::Calm,
-        ] {
-            assert!(!tone_look(tone).2.is_empty());
-        }
-    }
-
-    #[test]
-    fn change_tags_count_up_in_turn_and_stand_still_with_reduced_motion() {
-        // Before its turn a tag is not in, and its figure is at zero.
-        assert_eq!(tag_entrance(0.0, 0.28, 0, "+7.4 fps (+7.6%)"), (0.0, "+0.0 fps (+0.0%)".to_owned()));
-        // The second starts a step after the first.
-        let (first, _) = tag_entrance(0.2, 0.28, 0, "+1.0");
-        let (second, _) = tag_entrance(0.2, 0.28, 1, "+1.0");
-        assert!(first > second && second > 0.0);
-        // Half way the figure is on its way up, never past it.
-        let (_, mid) = tag_entrance(0.12 + 0.14, 0.28, 0, "+7.4 fps");
-        let v: f32 = mid.trim_start_matches('+').split(' ').next().unwrap().parse().unwrap();
-        assert!(v > 0.0 && v < 7.4, "{mid}");
-        // Done: the figure exactly.
-        assert_eq!(tag_entrance(5.0, 0.28, 3, "-12.40 ms"), (1.0, "-12.40 ms".to_owned()));
-        // Reduce motion: no time, in at once, from the first frame.
-        assert_eq!(tag_entrance(0.0, 0.0, 9, "+3.2%"), (1.0, "+3.2%".to_owned()));
-    }
-
-    #[test]
-    fn verdicts_read_as_chips() {
-        assert_eq!(verdict_tone(Verdict::Better), Tone::Good);
-        assert_eq!(verdict_tone(Verdict::Worse), Tone::Bad);
-        assert_eq!(verdict_tone(Verdict::Same), Tone::Plain);
-        assert_eq!(verdict_tone(Verdict::Neutral), Tone::Plain);
-    }
-}
-
 /// What each setting costs: a row each, largest change first, the faster
 /// value's gain as its chip; an empty state until a pair of runs teaches one.
 pub(super) fn cost_rows(ui: &mut egui::Ui, rows: &[crate::costs::Shown], next: &[&str]) {
@@ -541,4 +492,53 @@ fn learn_next(ui: &mut egui::Ui, next: &[&str]) {
         "Not learned yet: {names}. Change one of them, and nothing else, before your next run of a few minutes."
     );
     rows::list_row(ui, ("cost", "next"), Icon::Bars, tint(Tone::Plain), "Learn next", &detail, false, |_| {});
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tone_of_advice_has_its_icon_and_chip() {
+        assert_eq!(tone_look(advice::Tone::Calm), (Icon::Check, Tone::Good, "All good"));
+        assert_eq!(tone_look(advice::Tone::Worse).1, Tone::Bad);
+        assert_eq!(tone_look(advice::Tone::Try).1, Tone::Tide);
+        assert_eq!(tone_look(advice::Tone::Caution).1, Tone::Warn);
+        for tone in [
+            advice::Tone::Try,
+            advice::Tone::Note,
+            advice::Tone::Caution,
+            advice::Tone::Better,
+            advice::Tone::Worse,
+            advice::Tone::Calm,
+        ] {
+            assert!(!tone_look(tone).2.is_empty());
+        }
+    }
+
+    #[test]
+    fn change_tags_count_up_in_turn_and_stand_still_with_reduced_motion() {
+        // Before its turn a tag is not in, and its figure is at zero.
+        assert_eq!(tag_entrance(0.0, 0.28, 0, "+7.4 fps (+7.6%)"), (0.0, "+0.0 fps (+0.0%)".to_owned()));
+        // The second starts a step after the first.
+        let (first, _) = tag_entrance(0.2, 0.28, 0, "+1.0");
+        let (second, _) = tag_entrance(0.2, 0.28, 1, "+1.0");
+        assert!(first > second && second > 0.0);
+        // Half way the figure is on its way up, never past it.
+        let (_, mid) = tag_entrance(0.12 + 0.14, 0.28, 0, "+7.4 fps");
+        let v: f32 = mid.trim_start_matches('+').split(' ').next().unwrap().parse().unwrap();
+        assert!(v > 0.0 && v < 7.4, "{mid}");
+        // Done: the figure exactly.
+        assert_eq!(tag_entrance(5.0, 0.28, 3, "-12.40 ms"), (1.0, "-12.40 ms".to_owned()));
+        // Reduce motion: no time, in at once, from the first frame.
+        assert_eq!(tag_entrance(0.0, 0.0, 9, "+3.2%"), (1.0, "+3.2%".to_owned()));
+    }
+
+    #[test]
+    fn verdicts_read_as_chips() {
+        assert_eq!(verdict_tone(Verdict::Better), Tone::Good);
+        assert_eq!(verdict_tone(Verdict::Worse), Tone::Bad);
+        assert_eq!(verdict_tone(Verdict::Same), Tone::Plain);
+        assert_eq!(verdict_tone(Verdict::Neutral), Tone::Plain);
+    }
 }

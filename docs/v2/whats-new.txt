@@ -28,6 +28,9 @@
   the cap) teach what that setting did to your frame rate, and it is
   kept after the runs themselves drop off the page. "Learn next" names
   the big settings not learned yet, to change one at a time.
+- Play: your photos. The newest five from photo mode (and share
+  cards), small, under Ready; a click opens one, Open folder the
+  folder. Read only, on a thread of its own.
 [Better]
 - F9, Weapons: the aim test range is gone (its teleport, its targets
   and its corner line), as asked. The aim assist and its four sliders

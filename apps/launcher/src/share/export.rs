@@ -69,6 +69,11 @@ pub fn folder() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Where [`folder`] is, without making it (the Play page's photos).
+pub fn where_kept() -> Result<PathBuf, String> {
+    pictures().map(|p| p.join(FOLDER))
+}
+
 /// Saves `png` as `name` in [`folder`]; where it went.
 pub fn save(png: &[u8], name: &str) -> Result<PathBuf, String> {
     write_new(&folder()?.join(name), png)

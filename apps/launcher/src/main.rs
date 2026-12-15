@@ -15,6 +15,7 @@ mod cachefind;
 mod cardtimes;
 mod config;
 mod costs;
+mod photos;
 mod crc32;
 mod detect;
 mod f10rows;

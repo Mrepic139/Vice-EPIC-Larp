@@ -1278,6 +1278,23 @@ fn install_why_not(installing: bool, installed: bool, blocked: Option<&'static s
     }
 }
 
+/// The file picker, for a zip, opening in Downloads.
+#[cfg(windows)]
+fn pick_zip(start: Option<&Path>) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new()
+        .set_title("Choose a ViceLarp zip")
+        .add_filter("ViceLarp zip", &["zip"]);
+    if let Some(dir) = start {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.pick_file()
+}
+
+#[cfg(not(windows))]
+fn pick_zip(_start: Option<&Path>) -> Option<PathBuf> {
+    None
+}
+
 #[cfg(test)]
 mod why_tests {
     use super::install_why_not;
@@ -1302,21 +1319,4 @@ mod why_tests {
         assert_eq!(install_why_not(false, true, None), Some("An update is installed: start ViceLarp.exe again first"));
         assert_eq!(install_why_not(false, false, Some("Close the game first")), Some("Close the game first"));
     }
-}
-
-/// The file picker, for a zip, opening in Downloads.
-#[cfg(windows)]
-fn pick_zip(start: Option<&Path>) -> Option<PathBuf> {
-    let mut dialog = rfd::FileDialog::new()
-        .set_title("Choose a ViceLarp zip")
-        .add_filter("ViceLarp zip", &["zip"]);
-    if let Some(dir) = start {
-        dialog = dialog.set_directory(dir);
-    }
-    dialog.pick_file()
-}
-
-#[cfg(not(windows))]
-fn pick_zip(_start: Option<&Path>) -> Option<PathBuf> {
-    None
 }

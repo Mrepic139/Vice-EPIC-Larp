@@ -21,6 +21,7 @@ mod holdrow;
 mod hunt;
 mod keysheet;
 mod sticks;
+mod photostrip;
 mod modwatch;
 mod pages;
 mod perfprofile;
@@ -274,6 +275,8 @@ pub struct App {
     keysheet: keysheet::KeySheet,
     /// Glass's stick dead zone and curve rows (`sticks`).
     sticks: sticks::SticksEdit,
+    /// Glass's "Your photos" on the Play page (`photostrip`).
+    photos: photostrip::PhotoStrip,
     /// Autopilot for mods: the mods of each run, and its card (`modwatch`).
     modwatch: modwatch::ModWatchView,
     /// The palette, the shortcut sheet and the other conveniences (`qol`).
@@ -471,6 +474,7 @@ impl App {
             this_pc: thispc::ThisPcView::default(),
             keysheet: keysheet::KeySheet::default(),
             sticks: sticks::SticksEdit::default(),
+            photos: photostrip::PhotoStrip::default(),
             modwatch: modwatch::ModWatchView::default(),
             qol: qol::Qol::default(),
             problems: problems::ProblemsView::default(),
