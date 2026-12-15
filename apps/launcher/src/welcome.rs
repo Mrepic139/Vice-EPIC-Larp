@@ -8,13 +8,6 @@
 //! `ui::welcome`. Nothing is said that the launcher does not know: a fact it
 //! does not have is not said, and the longer list ([`lines`]) is kept for
 //! the name's tooltip.
-//!
-//! The Glass look plays the longer [`Reel`] instead, with a line picked
-//! from a large pool ([`greetings`]) and a tip ([`tips`]), both rotated so a
-//! start rarely says what a recent one said ([`Recent`]).
-
-pub mod greetings;
-pub mod tips;
 
 use crate::fmt;
 use crate::motion;
@@ -56,21 +49,6 @@ pub struct Facts {
     /// Titles with saves in the data folder (none: not looked yet).
     pub saves: Option<usize>,
     pub shaders: Shaders,
-    /// The local clock's lead on UTC in seconds ([`crate::played::utc_offset`]),
-    /// for the time of day and the day of the week.
-    pub utc_offset: i64,
-    /// Played today and the days in a row, from the kept runs (none: no
-    /// run kept).
-    pub played: Option<crate::played::Played>,
-    /// How long the last kept run was played, in seconds (0: not known).
-    pub last_session: u64,
-    /// The average of the run kept before the last one, in frames a second.
-    pub previous_run: Option<f64>,
-    /// A start can be made now (what the Play bar calls Ready).
-    pub ready: bool,
-    /// The newest "What's new" entry this build brings that was not seen
-    /// yet: its title (none: nothing new, or a first start).
-    pub news: Option<String>,
 }
 
 /// How a line is marked: plainly, as good news, or as worth a look.
@@ -385,108 +363,48 @@ impl Timeline {
     }
 }
 
-// ---------------------------------------------------------------- reel ---
+// -------------------------------------------------------------- cinema ---
 //
-// The Glass look's welcome, a launch reel over the night: light streaks
-// run in to the middle and a spark takes their light, the mark assembles
-// tilted back in depth and lands flat with a ring going out from it and a
-// glow, it slides aside as the name's letters rise one after another from
-// behind a line (each a little past its place and back), a light passes
-// over the mark and the name, the greeting, a line of status and a tip come
-// up under them while the camera comes down onto the city, then the words
-// go and the scene settles into the Play page's hero as the mark goes to
-// its place in the sidebar.
-
-/// How much of the welcome plays (`launcher.ini`: `welcome=1`, `short` or
-/// `0`, and "Reduce motion").
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pace {
-    /// The whole reel.
-    Full,
-    /// The same reel at twice the speed (`welcome=short`).
-    Short,
-    /// Motion reduced: a still, then a short cross-fade to the page.
-    Still,
-}
-
-/// The Glass welcome's clock (see [`Beat`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Reel {
-    pub pace: Pace,
-}
+// The Glass look's welcome: the camera starts high in the night sky, comes
+// down onto the city as its lights come on in a ripple from the middle, the
+// mark draws itself with a light passing over it and the name's letters
+// rise one by one, the greeting fades up, and then the whole scene shrinks
+// into the Play page's hero, where it stays (the mark goes to its place).
 
 /// The letters of the name, in the order they rise.
-pub const LETTERS: usize = 8;
+pub const NAME_LETTERS: usize = 8;
 
-/// `welcome=short` plays the reel this many times as fast.
-const SHORT_SPEED: f32 = 2.0;
-/// When each part of the full reel runs (seconds).
-const STREAKS: (f32, f32) = (0.0, 0.62);
-const SPARK: (f32, f32) = (0.1, 0.52);
-const ASSEMBLE: (f32, f32) = (0.3, 1.0);
-/// The mark lands flat: the ring goes out over SHOCK, the glow pulses.
-const LAND: f32 = 0.9;
-const SHOCK: f32 = 0.66;
-const GLOW: (f32, f32) = (0.86, 1.6);
-/// The glow under the mark once it has pulsed, of its peak.
-pub const GLOW_REST: f32 = 0.32;
-/// The mark moving aside for the name.
-const SLIDE: (f32, f32) = (0.96, 1.52);
-const LETTERS_AT: f32 = 1.0;
-const LETTER_GAP: f32 = 0.045;
-const LETTER_SECS: f32 = 0.5;
-const GLINT: (f32, f32) = (1.6, 2.1);
-const TITLE: (f32, f32) = (1.36, 1.8);
-const LINE: (f32, f32) = (1.46, 1.9);
-const CHIPS: (f32, f32) = (1.56, 2.0);
-const TIP: (f32, f32) = (1.64, 2.08);
-/// The camera coming down onto the city under the reel, and its lights.
-const FLY: (f32, f32) = (0.0, 1.9);
-const DOLLY: (f32, f32) = (0.3, 2.1);
-const LIGHTS: (f32, f32) = (1.1, 2.15);
-/// The night over the city: whole, then thinning as the greeting comes,
-/// to this much of it.
-const VEIL_THIN: (f32, f32) = (1.2, 2.1);
-pub const VEIL_REST: f32 = 0.42;
-/// The words go, and the scene settles into the hero.
-const LEAVE: (f32, f32) = (2.3, 2.44);
-const SETTLE: (f32, f32) = (2.3, 2.8);
-/// The night lifts early in the settle, so the hero lands in its own light.
-const VEIL_GOES: (f32, f32) = (2.3, 2.52);
-/// With motion reduced: the still, then the cross-fade to the page.
-const STILL_FOR: f32 = 1.7;
-const CROSS_FADE: f32 = 0.3;
+/// When the camera, the lights, the mark, the name and the greeting arrive,
+/// and when the scene settles into the hero (seconds).
+const FLY: (f32, f32) = (0.0, 0.8);
+const DOLLY: (f32, f32) = (0.1, 0.85);
+const LIGHTS: (f32, f32) = (0.3, 0.85);
+const SHINE: (f32, f32) = (0.6, 0.92);
+const LETTERS_AT: f32 = 0.42;
+const LETTER_GAP: f32 = 0.035;
+const LETTER_SECS: f32 = 0.3;
+const GREET: (f32, f32) = (0.62, 0.92);
+const GREET_LINE: (f32, f32) = (0.7, 1.0);
+const SETTLE: (f32, f32) = (1.1, 1.6);
+/// With motion reduced: the still, then a cross-fade to the page.
+const STILL_FOR: f32 = 1.0;
+const CROSS_FADE: f32 = 0.35;
 
-/// A spring that goes about 9% past its place and settles back: the mark
-/// landing, and each letter of the name. Exactly 1 at the end.
-pub fn snap(t: f32) -> f32 {
-    fn raw(t: f32) -> f32 {
-        const Z: f32 = 0.6;
-        const W: f32 = 11.0;
-        let wd = W * (1.0 - Z * Z).sqrt();
-        1.0 - (-Z * W * t).exp() * ((wd * t).cos() + Z / (1.0 - Z * Z).sqrt() * (wd * t).sin())
-    }
-    let t = if t.is_nan() { 1.0 } else { t.clamp(0.0, 1.0) };
-    if t >= 1.0 {
-        return 1.0;
-    }
-    raw(t) + (1.0 - raw(1.0)) * t
+/// The Glass welcome's clock (see [`Shot`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cinema {
+    pub reduced: bool,
 }
 
-/// Every part of the Glass welcome at one moment: 0 (not yet) to 1 (in
-/// place) unless said.
+/// Every part of the Glass welcome at one moment, 0 (not yet) to 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Beat {
-    /// The streaks running in (heads from the edge to the middle).
-    pub streaks: f32,
-    /// The spark in the middle: grows, then gives way to the mark (0 to 1
-    /// and back to 0).
-    pub spark: f32,
-    /// The mark's tilt back in depth: 1 tilted, 0 flat.
-    pub tilt: f32,
-    /// The mark's size, on [`snap`] (a little past 1, then 1).
-    pub grow: f32,
-    /// The mark's parts, as `markpaint::Parts` has them.
+pub struct Shot {
+    /// The camera coming down from the sky onto the city, and moving in.
+    pub fly: f32,
+    pub dolly: f32,
+    /// The city's lights coming on, from the middle out.
+    pub lights: f32,
+    /// The mark's parts, as `Frame` has them.
     pub tile: f32,
     pub ring: f32,
     pub sun: f32,
@@ -495,268 +413,102 @@ pub struct Beat {
     pub palms: f32,
     pub white: f32,
     pub neon: f32,
-    /// The ring going out from the mark as it lands (none outside 0 to 1).
-    pub shock: f32,
-    /// The glow under the mark: its pulse, then [`GLOW_REST`].
-    pub glow: f32,
-    /// The mark from the middle to its place beside the name.
-    pub slide: f32,
-    /// Each letter of the name risen, on [`snap`].
-    pub letters: [f32; LETTERS],
-    /// The light passing over the mark and the name: where it is across
-    /// (none outside 0 to 1).
-    pub glint: f32,
-    /// The greeting's title and line, the status chips and the tip.
+    /// The light passing over the mark: where it is across, none outside
+    /// 0 to 1.
+    pub shine: f32,
+    /// Each letter of the name risen.
+    pub letters: [f32; NAME_LETTERS],
     pub title: f32,
     pub line: f32,
-    pub chips: f32,
-    pub tip: f32,
     /// The words' opacity (they go first as the scene settles).
     pub text: f32,
-    /// The night over the city, 1 whole to 0 gone.
-    pub veil: f32,
-    /// The camera coming down onto the city and moving in, and its lights.
-    pub fly: f32,
-    pub dolly: f32,
-    pub lights: f32,
     /// The scene from filling the window (0) to the hero (1), and the mark
     /// from big to its place (1).
     pub settle: f32,
     pub travel: f32,
     /// The hero's own words, fading in as it lands.
     pub caption: f32,
-    /// The whole welcome's opacity (only the still fades).
+    /// The whole welcome's opacity (only the reduced one fades).
     pub opacity: f32,
 }
 
-impl Reel {
-    fn speed(&self) -> f32 {
-        if self.pace == Pace::Short { SHORT_SPEED } else { 1.0 }
-    }
-
+impl Cinema {
     /// When the page under it comes in.
     pub fn resolve_at(&self) -> f32 {
-        match self.pace {
-            Pace::Still => STILL_FOR,
-            _ => SETTLE.0 / self.speed(),
-        }
+        if self.reduced { STILL_FOR } else { SETTLE.0 }
     }
 
-    /// When it is over: nothing of it is drawn from here on.
+    /// When it is over.
     pub fn total(&self) -> f32 {
-        match self.pace {
-            Pace::Still => STILL_FOR + CROSS_FADE,
-            _ => SETTLE.1 / self.speed(),
-        }
+        if self.reduced { STILL_FOR + CROSS_FADE } else { SETTLE.1 }
     }
 
-    /// Everything in its place: the still, and the reel at rest before it
-    /// settles.
-    fn rest() -> Beat {
-        Beat {
-            streaks: 1.0,
-            spark: 0.0,
-            tilt: 0.0,
-            grow: 1.0,
-            tile: 1.0,
-            ring: 1.0,
-            sun: 1.0,
-            skyline: 1.0,
-            grid: 1.0,
-            palms: 1.0,
-            white: 1.0,
-            neon: 1.0,
-            shock: -1.0,
-            glow: GLOW_REST,
-            slide: 1.0,
-            letters: [1.0; LETTERS],
-            glint: -1.0,
-            title: 1.0,
-            line: 1.0,
-            chips: 1.0,
-            tip: 1.0,
-            text: 1.0,
-            veil: VEIL_REST,
-            fly: 1.0,
-            dolly: 1.0,
-            lights: 1.0,
-            settle: 0.0,
-            travel: 0.0,
-            caption: 0.0,
-            opacity: 1.0,
-        }
+    /// The end, as a skip jumps to it: the scene is the hero (so the
+    /// window draws nothing more of the welcome once skipped).
+    #[cfg(test)]
+    pub fn end(&self) -> Shot {
+        let mut end = self.at(self.total());
+        // Skipped, nothing fades: the hero is simply there.
+        end.opacity = if self.reduced { 0.0 } else { end.opacity };
+        end
     }
 
-    pub fn at(&self, t: f32) -> Beat {
-        if self.pace == Pace::Still {
+    pub fn at(&self, t: f32) -> Shot {
+        let within = |(from, to): (f32, f32), ease: fn(f32) -> f32| span(t, from, to, ease);
+        if self.reduced {
             // Nothing moves: the still, then it fades as the page shows.
-            return Beat {
-                opacity: 1.0 - span(t, STILL_FOR, STILL_FOR + CROSS_FADE, motion::ease_in_out),
-                ..Self::rest()
+            return Shot {
+                fly: 1.0,
+                dolly: 1.0,
+                lights: 1.0,
+                tile: 1.0,
+                ring: 1.0,
+                sun: 1.0,
+                skyline: 1.0,
+                grid: 1.0,
+                palms: 1.0,
+                white: 1.0,
+                neon: 1.0,
+                shine: -1.0,
+                letters: [1.0; NAME_LETTERS],
+                title: 1.0,
+                line: 1.0,
+                text: 1.0,
+                settle: 0.0,
+                travel: 0.0,
+                caption: 0.0,
+                opacity: 1.0 - within((STILL_FOR, STILL_FOR + CROSS_FADE), motion::ease_in_out),
             };
         }
-        let t = t * self.speed();
-        let within = |(from, to): (f32, f32), ease: fn(f32) -> f32| span(t, from, to, ease);
-        let mut letters = [0.0; LETTERS];
+        let mut letters = [0.0; NAME_LETTERS];
         for (i, l) in letters.iter_mut().enumerate() {
             let at = LETTERS_AT + i as f32 * LETTER_GAP;
-            *l = span(t, at, at + LETTER_SECS, snap);
+            *l = span(t, at, at + LETTER_SECS, motion::spring);
         }
-        let across = |(from, to): (f32, f32)| {
-            let at = (t - from) / (to - from);
-            if (0.0..1.0).contains(&at) { at } else { -1.0 }
-        };
-        let spark = motion::progress(t - SPARK.0, SPARK.1 - SPARK.0);
-        let pulse = motion::progress(t - GLOW.0, GLOW.1 - GLOW.0);
-        Beat {
-            streaks: motion::progress(t - STREAKS.0, STREAKS.1 - STREAKS.0),
-            // Up quickly, and gone as the mark takes its light.
-            spark: (spark * std::f32::consts::PI).sin().max(0.0) * if spark >= 1.0 { 0.0 } else { 1.0 },
-            tilt: 1.0 - within(ASSEMBLE, motion::ease_out_expo),
-            grow: within(ASSEMBLE, snap),
-            tile: span(t, ASSEMBLE.0, ASSEMBLE.0 + 0.24, motion::ease_out),
-            ring: span(t, 0.34, 0.74, motion::ease_in_out),
-            sun: span(t, 0.4, 0.74, motion::ease_out),
-            skyline: span(t, 0.46, 0.78, motion::ease_out),
-            grid: span(t, 0.5, 0.82, motion::ease_out),
-            palms: span(t, 0.56, 0.84, motion::ease_out),
-            white: span(t, 0.42, 0.7, motion::ease_in_out),
-            neon: span(t, 0.56, 0.86, motion::ease_in_out),
-            shock: across((LAND, LAND + SHOCK)),
-            glow: if t < GLOW.0 {
-                0.0
-            } else if pulse < 0.25 {
-                motion::ease_out(pulse / 0.25)
-            } else {
-                motion::lerp(1.0, GLOW_REST, motion::ease_in_out((pulse - 0.25) / 0.75))
-            },
-            slide: within(SLIDE, motion::ease_in_out),
-            letters,
-            glint: across(GLINT),
-            title: within(TITLE, motion::spring),
-            line: within(LINE, motion::spring),
-            chips: within(CHIPS, motion::spring),
-            tip: within(TIP, motion::spring),
-            text: 1.0 - within(LEAVE, motion::ease_out),
-            veil: motion::lerp(1.0, VEIL_REST, within(VEIL_THIN, motion::ease_in_out)) * (1.0 - within(VEIL_GOES, motion::ease_out)),
+        let shine = (t - SHINE.0) / (SHINE.1 - SHINE.0);
+        Shot {
             fly: within(FLY, motion::ease_in_out),
             dolly: within(DOLLY, motion::ease_out),
             lights: motion::progress(t - LIGHTS.0, LIGHTS.1 - LIGHTS.0),
+            tile: span(t, 0.2, 0.45, motion::spring),
+            ring: span(t, 0.2, 0.55, motion::ease_in_out),
+            sun: span(t, 0.25, 0.55, motion::ease_out),
+            skyline: span(t, 0.3, 0.58, motion::ease_out),
+            grid: span(t, 0.34, 0.62, motion::ease_out),
+            palms: span(t, 0.38, 0.64, motion::ease_out),
+            white: span(t, 0.24, 0.5, motion::ease_in_out),
+            neon: span(t, 0.36, 0.62, motion::ease_in_out),
+            shine: if (0.0..1.0).contains(&shine) { shine } else { -1.0 },
+            letters,
+            title: within(GREET, motion::spring),
+            line: within(GREET_LINE, motion::spring),
+            text: 1.0 - span(t, SETTLE.0, SETTLE.0 + 0.12, motion::ease_out),
             settle: within(SETTLE, motion::ease_in_out),
             travel: within(SETTLE, motion::ease_in_out),
             caption: span(t, SETTLE.1 - 0.2, SETTLE.1, motion::ease_out),
             opacity: 1.0,
         }
     }
-
-    /// Whether a frame at `t` is still wanted: the welcome asks for frames
-    /// only until this says no.
-    pub fn playing(&self, t: f32) -> bool {
-        t.is_finite() && t < self.total()
-    }
-}
-
-// ---------------------------------------------------------- rotation ---
-
-/// What the last starts' welcomes said, newest last, kept in `launcher.ini`
-/// (`welcome_recent`) so the next start picks something else: the lines'
-/// ids and the tips' ids, each list at most its bound long.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Recent {
-    pub lines: Vec<String>,
-    pub tips: Vec<String>,
-}
-
-/// The most lines and tips remembered: a tip is not shown again while it
-/// is among the last [`TIPS_KEPT`].
-pub const LINES_KEPT: usize = 16;
-pub const TIPS_KEPT: usize = 12;
-
-/// An id as kept: lower-case letters, digits and `-`, at most 32 of them.
-fn id_ok(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
-impl Recent {
-    /// From `welcome_recent`'s value (`lines:a,b tips:c,d`); what it does
-    /// not read is left out, and each list is cut to its bound.
-    pub fn parse(value: &str) -> Self {
-        let mut r = Recent::default();
-        for part in value.split_whitespace() {
-            let (list, bound) = match part.split_once(':') {
-                Some(("lines", ids)) => (ids, LINES_KEPT),
-                Some(("tips", ids)) => (ids, TIPS_KEPT),
-                _ => continue,
-            };
-            let ids: Vec<String> = list.split(',').filter(|i| id_ok(i)).map(str::to_owned).collect();
-            let keep = ids[ids.len().saturating_sub(bound)..].to_vec();
-            if part.starts_with("lines:") {
-                r.lines = keep;
-            } else {
-                r.tips = keep;
-            }
-        }
-        r
-    }
-
-    /// The value for `launcher.ini` (empty when there is nothing to keep).
-    pub fn value(&self) -> String {
-        let mut parts = Vec::new();
-        if !self.lines.is_empty() {
-            parts.push(format!("lines:{}", self.lines.join(",")));
-        }
-        if !self.tips.is_empty() {
-            parts.push(format!("tips:{}", self.tips.join(",")));
-        }
-        parts.join(" ")
-    }
-
-    /// This start said `line` and showed `tip`: each goes to the end of its
-    /// list (out of its old place), and the oldest past the bound go.
-    pub fn note(&mut self, line: Option<&str>, tip: Option<&str>) {
-        fn push(list: &mut Vec<String>, id: &str, bound: usize) {
-            if !id_ok(id) {
-                return;
-            }
-            list.retain(|i| i != id);
-            list.push(id.to_owned());
-            let extra = list.len().saturating_sub(bound);
-            list.drain(..extra);
-        }
-        if let Some(id) = line {
-            push(&mut self.lines, id, LINES_KEPT);
-        }
-        if let Some(id) = tip {
-            push(&mut self.tips, id, TIPS_KEPT);
-        }
-    }
-}
-
-/// A start's own number, from its clock, to pick among equals with: two
-/// starts a second apart pick differently.
-pub fn seed(now: u64, nanos: u32) -> u64 {
-    let mut z = now.wrapping_mul(1_000_000_007).wrapping_add(u64::from(nanos)).wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
-/// Picks one of `weights.len()` choices by `seed`, each as likely as its
-/// weight (none when every weight is 0).
-pub fn weighted(weights: &[u32], seed: u64) -> Option<usize> {
-    let total: u64 = weights.iter().map(|w| u64::from(*w)).sum();
-    if total == 0 {
-        return None;
-    }
-    let mut at = seed % total;
-    for (i, w) in weights.iter().enumerate() {
-        let w = u64::from(*w);
-        if at < w {
-            return Some(i);
-        }
-        at -= w;
-    }
-    None
 }
 
 #[cfg(test)]
@@ -780,7 +532,6 @@ mod tests {
             game_found: true,
             saves: Some(1),
             shaders: Shaders::Ready,
-            ..Facts::default()
         }
     }
 
@@ -1025,162 +776,84 @@ mod tests {
     }
 
     #[test]
-    fn the_reel_runs_its_length_and_then_asks_for_nothing() {
-        let full = Reel { pace: Pace::Full };
-        let total = full.total();
-        assert!((2.2..=2.8).contains(&total), "{total}");
-        assert!(full.playing(0.0) && full.playing(total - 0.01));
-        assert!(!full.playing(total) && !full.playing(total + 5.0));
-        assert!(!full.playing(f32::INFINITY) && !full.playing(f32::NAN));
-        assert!(full.resolve_at() < total);
-        let short = Reel { pace: Pace::Short };
-        assert_eq!(short.total(), total / 2.0);
-        assert_eq!(short.resolve_at(), full.resolve_at() / 2.0);
-        // At its end the mark and the name are in the bar, the scene is
-        // the hero, and nothing is over the page.
-        for reel in [full, short] {
-            let end = reel.at(reel.total());
-            assert_eq!((end.settle, end.travel, end.caption, end.opacity), (1.0, 1.0, 1.0, 1.0));
-            assert_eq!((end.veil, end.text), (0.0, 0.0));
-            assert_eq!((end.shock, end.glint, end.spark), (-1.0, -1.0, 0.0));
-            assert_eq!(end.letters, [1.0; LETTERS]);
+    fn the_cinema_comes_down_lights_the_city_then_draws_the_mark_and_greets() {
+        let c = Cinema { reduced: false };
+        assert!((1.4..=2.0).contains(&c.total()));
+        let first = c.at(0.0);
+        assert_eq!((first.fly, first.lights, first.tile, first.title, first.settle), (0.0, 0.0, 0.0, 0.0, 0.0));
+        assert_eq!(first.letters, [0.0; NAME_LETTERS]);
+        assert_eq!(first.shine, -1.0);
+        // Beat one: the camera is down and the lights are on before the
+        // greeting is whole.
+        let down = c.at(0.86);
+        assert_eq!((down.fly, down.lights), (1.0, 1.0));
+        // Beat two: the mark is whole, the light passes over it, the
+        // letters rise one after another.
+        let mark = c.at(0.7);
+        assert_eq!((mark.ring, mark.white, mark.neon, mark.tile), (1.0, 1.0, 1.0, 1.0));
+        assert!((0.0..1.0).contains(&mark.shine));
+        let rising = c.at(0.55);
+        for w in rising.letters.windows(2) {
+            assert!(w[0] >= w[1], "{:?}", rising.letters);
         }
+        assert!(rising.letters[0] > rising.letters[NAME_LETTERS - 1]);
+        // Beat three: the greeting, all of it, before the scene settles.
+        let greet = c.at(c.resolve_at());
+        assert_eq!((greet.title, greet.line, greet.text, greet.settle, greet.travel), (1.0, 1.0, 1.0, 0.0, 0.0));
+        assert_eq!(greet.letters, [1.0; NAME_LETTERS]);
+        // Beat four: the words go first, then the scene lands in the hero.
+        let going = c.at(c.resolve_at() + 0.15);
+        assert_eq!(going.text, 0.0);
+        assert!(going.settle > 0.0 && going.settle < 1.0);
     }
 
     #[test]
-    fn the_reel_builds_in_order_and_nothing_goes_back() {
-        let reel = Reel { pace: Pace::Full };
-        let first = reel.at(0.0);
-        assert_eq!((first.tile, first.grow, first.slide, first.settle, first.travel), (0.0, 0.0, 0.0, 0.0, 0.0));
-        assert_eq!((first.title, first.line, first.chips, first.tip), (0.0, 0.0, 0.0, 0.0));
-        assert_eq!((first.veil, first.tilt, first.text), (1.0, 1.0, 1.0));
-        assert_eq!(first.letters, [0.0; LETTERS]);
-        let mut last = first;
-        let steps = 700;
-        for i in 1..=steps {
-            let t = reel.total() * i as f32 / steps as f32;
-            let b = reel.at(t);
+    fn the_cinema_never_goes_back_and_ends_as_the_hero() {
+        let c = Cinema { reduced: false };
+        let mut last = c.at(0.0);
+        for i in 1..=400 {
+            let t = c.total() * i as f32 / 400.0;
+            let s = c.at(t);
             for (now, before) in [
-                (b.streaks, last.streaks),
-                (b.tile, last.tile),
-                (b.ring, last.ring),
-                (b.sun, last.sun),
-                (b.skyline, last.skyline),
-                (b.grid, last.grid),
-                (b.palms, last.palms),
-                (b.white, last.white),
-                (b.neon, last.neon),
-                (b.slide, last.slide),
-                (b.title, last.title),
-                (b.line, last.line),
-                (b.chips, last.chips),
-                (b.tip, last.tip),
-                (b.fly, last.fly),
-                (b.dolly, last.dolly),
-                (b.lights, last.lights),
-                (b.settle, last.settle),
-                (b.travel, last.travel),
-                (b.caption, last.caption),
+                (s.fly, last.fly),
+                (s.dolly, last.dolly),
+                (s.lights, last.lights),
+                (s.tile, last.tile),
+                (s.ring, last.ring),
+                (s.title, last.title),
+                (s.line, last.line),
+                (s.settle, last.settle),
+                (s.travel, last.travel),
+                (s.caption, last.caption),
             ] {
-                // The springs' settle is the only give: under 1%.
-                assert!(now >= before - 0.01, "{t}: {b:?}");
+                assert!(now >= before - 0.01, "{t}: {s:?}");
             }
-            assert!(b.tilt <= last.tilt + 1e-6 && b.veil <= last.veil + 1e-6 && b.text <= last.text + 1e-6, "{t}");
-            // The snaps go a little past their place, never far.
-            for v in b.letters.iter().chain([&b.grow]) {
-                assert!((0.0..1.12).contains(v), "{t}: {b:?}");
-            }
-            last = b;
+            assert!(s.text <= last.text + 1e-6);
+            assert_eq!(s.opacity, 1.0);
+            last = s;
         }
-        // The mark lands before the name rises, the letters one after
-        // another, the name before the words.
-        let landing = reel.at(LAND);
-        assert!(landing.grow > 0.9 && landing.tilt < 0.1, "{landing:?}");
-        assert_eq!(landing.letters[0], 0.0);
-        let rising = reel.at(1.2);
-        assert!(rising.letters[0] > rising.letters[LETTERS - 1]);
-        assert_eq!(rising.title, 0.0);
-        // Everything is in place before it settles.
-        let rest = reel.at(reel.resolve_at());
-        assert_eq!((rest.tile, rest.grow, rest.slide, rest.white, rest.neon, rest.tilt), (1.0, 1.0, 1.0, 1.0, 1.0, 0.0));
-        assert_eq!((rest.title, rest.line, rest.chips, rest.tip, rest.text), (1.0, 1.0, 1.0, 1.0, 1.0));
-        assert_eq!(rest.letters, [1.0; LETTERS]);
-        assert_eq!((rest.settle, rest.travel), (0.0, 0.0));
-        // The words are gone before the scene is half way to the hero.
-        let leaving = reel.at(LEAVE.1);
-        assert_eq!(leaving.text, 0.0);
-        assert!(leaving.settle < 0.5);
+        let end = c.at(c.total());
+        assert_eq!((end.settle, end.travel, end.lights, end.dolly, end.fly, end.caption), (1.0, 1.0, 1.0, 1.0, 1.0, 1.0));
+        assert_eq!(end.text, 0.0);
+        // A skip lands on exactly that.
+        assert_eq!(c.end(), end);
     }
 
     #[test]
-    fn with_motion_reduced_the_reel_is_a_still_and_a_short_cross_fade() {
-        let reel = Reel { pace: Pace::Still };
-        assert!(reel.total() - reel.resolve_at() <= 0.3 + 1e-6);
-        assert!(reel.total() <= 2.2);
-        for i in 0..=110 {
-            let t = reel.total() * 1.1 * i as f32 / 100.0;
-            let b = reel.at(t);
-            // Nothing moves: only the whole of it fades, once.
-            assert_eq!(Beat { opacity: 1.0, ..b }, Reel::rest(), "{t}");
-            if t <= reel.resolve_at() {
-                assert_eq!(b.opacity, 1.0);
-            }
+    fn with_motion_reduced_the_cinema_is_a_still_that_cross_fades() {
+        let c = Cinema { reduced: true };
+        for i in 0..=60 {
+            let s = c.at(c.total() * 1.1 * i as f32 / 60.0);
+            // Nothing moves, nothing draws itself.
+            assert_eq!((s.fly, s.dolly, s.lights, s.settle, s.travel), (1.0, 1.0, 1.0, 0.0, 0.0));
+            assert_eq!(s.letters, [1.0; NAME_LETTERS]);
+            assert_eq!(s.shine, -1.0);
+            assert!((0.0..=1.0).contains(&s.opacity));
         }
-        assert_eq!(reel.at(reel.total()).opacity, 0.0);
-        assert!(!reel.playing(reel.total()));
-    }
-
-    #[test]
-    fn the_snap_goes_a_little_past_and_lands_exactly() {
-        assert_eq!((snap(0.0), snap(1.0), snap(2.0), snap(f32::NAN)), (0.0, 1.0, 1.0, 1.0));
-        let peak = (0..=1000).map(|i| snap(i as f32 / 1000.0)).fold(0.0, f32::max);
-        assert!((1.05..1.12).contains(&peak), "{peak}");
-    }
-
-    #[test]
-    fn what_was_said_is_kept_bounded_and_reads_back() {
-        let mut r = Recent::default();
-        assert_eq!(r.value(), "");
-        for i in 0..40 {
-            r.note(Some(&format!("line-{i}")), Some(&format!("tip-{i}")));
-        }
-        assert_eq!((r.lines.len(), r.tips.len()), (LINES_KEPT, TIPS_KEPT));
-        assert_eq!(r.lines.last().map(String::as_str), Some("line-39"));
-        assert_eq!(r.tips.first().map(String::as_str), Some("tip-28"));
-        assert_eq!(Recent::parse(&r.value()), r);
-        // Said again: it moves to the end, and is there once.
-        r.note(Some("line-30"), None);
-        assert_eq!(r.lines.iter().filter(|l| *l == "line-30").count(), 1);
-        assert_eq!(r.lines.last().map(String::as_str), Some("line-30"));
-        assert_eq!(r.lines.len(), LINES_KEPT);
-        // What is not an id is not kept.
-        let before = r.clone();
-        r.note(Some("Not-an-id"), Some(""));
-        assert_eq!(r, before);
-        // What it cannot read is left out; too many are cut to the newest.
-        let many: Vec<String> = (0..50).map(|i| format!("t{i}")).collect();
-        let odd = Recent::parse(&format!("lines:ok,Bad,a_b,{} tips:{} junk other:x", "x".repeat(40), many.join(",")));
-        assert_eq!(odd.lines, ["ok"]);
-        assert_eq!(odd.tips.len(), TIPS_KEPT);
-        assert_eq!(odd.tips.last().map(String::as_str), Some("t49"));
-        assert_eq!(Recent::parse(""), Recent::default());
-        assert_eq!(Recent::parse("lines: tips:"), Recent::default());
-    }
-
-    #[test]
-    fn picks_follow_their_weights_and_two_starts_differ() {
-        assert_eq!(weighted(&[], 5), None);
-        assert_eq!(weighted(&[0, 0], 5), None);
-        assert_eq!(weighted(&[0, 3, 0], 7), Some(1));
-        let mut counts = [0; 2];
-        for i in 0..4000 {
-            if let Some(at) = weighted(&[3, 1], seed(1_797_364_800 + i, 0)) {
-                counts[at] += 1;
-            }
-        }
-        assert_eq!(counts.iter().sum::<i32>(), 4000);
-        assert!((2800..3200).contains(&counts[0]), "{counts:?}");
-        assert_ne!(seed(1_797_364_800, 0), seed(1_797_364_801, 0));
-        assert_ne!(seed(1_797_364_800, 0), seed(1_797_364_800, 1));
+        assert_eq!(c.at(0.0).opacity, 1.0);
+        assert_eq!(c.at(c.resolve_at()).opacity, 1.0);
+        assert_eq!(c.at(c.total()).opacity, 0.0);
+        assert_eq!(c.end().opacity, 0.0);
+        assert!(c.total() <= 1.6);
     }
 }

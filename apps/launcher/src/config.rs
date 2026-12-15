@@ -207,13 +207,6 @@ pub struct Settings {
     /// The welcome as the window opens (`crate::welcome`): the mark drawing
     /// itself and what the launcher knows, once a start. On by default.
     pub welcome: bool,
-    /// Glass's welcome at twice the speed (`welcome=short`; `welcome=1` or
-    /// `full` plays it whole, `welcome=0` or `off` not at all). Classic's
-    /// welcome is the same either way.
-    pub welcome_short: bool,
-    /// The ids of the greetings and tips the last starts showed
-    /// ([`crate::welcome::Recent`]), so the next start picks others.
-    pub welcome_recent: String,
     /// The driver and build the last start saw ([`crate::welcome::seen`]),
     /// so the welcome can say which of them is new.
     pub welcome_seen: String,
@@ -385,8 +378,6 @@ impl Default for Settings {
             reduce_motion: false,
             look: Look::Glass,
             welcome: true,
-            welcome_short: false,
-            welcome_recent: String::new(),
             welcome_seen: String::new(),
             text: larp_core::uifont::Choice::default(),
             potato: false,
@@ -579,7 +570,6 @@ const KNOWN_KEYS: &[&str] = &[
     "upscaler_scale",
     "vehicle_auto_center",
     "welcome",
-    "welcome_recent",
     "welcome_seen",
     "whats_new_seen",
     "f10_synced",
@@ -670,16 +660,7 @@ impl Settings {
                         s.look = look;
                     }
                 }
-                "welcome" => match value.to_ascii_lowercase().as_str() {
-                    "short" => (s.welcome, s.welcome_short) = (true, true),
-                    "full" => (s.welcome, s.welcome_short) = (true, false),
-                    _ => {
-                        if let Some(v) = parse_flag(value) {
-                            (s.welcome, s.welcome_short) = (v, false);
-                        }
-                    }
-                },
-                "welcome_recent" => s.welcome_recent = crate::welcome::Recent::parse(value).value(),
+                "welcome" => toggle(&mut s.welcome),
                 "welcome_seen" => s.welcome_seen = value.to_owned(),
                 k if larp_core::uifont::KEYS.contains(&k) => text_kept.push((k.to_owned(), value.to_owned())),
                 k if crate::fsrprobe::INI_KEYS.contains(&k) => fsr_kept.push((k.to_owned(), value.to_owned())),
@@ -821,7 +802,7 @@ impl Settings {
         put("backup_saves", flag(self.backup_saves));
         put("reduce_motion", flag(self.reduce_motion));
         put("look", self.look.key());
-        put("welcome", if self.welcome && self.welcome_short { "short" } else { flag(self.welcome) });
+        put("welcome", flag(self.welcome));
         put(larp_core::uifont::FONT_KEY, self.text.family.map_or("", |f| f.name));
         put(larp_core::uifont::SIZE_KEY, &self.text.size.to_string());
         put(larp_core::uifont::NUMERALS_KEY, self.text.numerals.key());
@@ -891,10 +872,6 @@ impl Settings {
         }
         if !self.welcome_seen.is_empty() {
             put("welcome_seen", &one_line(&self.welcome_seen));
-        }
-        let recent = crate::welcome::Recent::parse(&self.welcome_recent).value();
-        if !recent.is_empty() {
-            put("welcome_recent", &recent);
         }
         if !self.runs.is_empty() || !self.mod_runs.is_empty() {
             out.push_str("\n[runs]\n");
@@ -2098,34 +2075,6 @@ mod tests {
         assert_eq!(back, off);
         assert!(!Settings::default().to_ini().contains("welcome_seen"), "nothing seen: no line");
         assert_eq!(off.environment(&layout()), Settings::default().environment(&layout()));
-    }
-
-    #[test]
-    fn the_welcome_can_be_short_and_what_it_said_round_trips_bounded() {
-        let short = Settings::parse("[launcher]\nwelcome=short\n");
-        assert_eq!((short.welcome, short.welcome_short), (true, true));
-        for (value, on) in [("full", true), ("FULL", true), ("1", true), ("0", false), ("off", false)] {
-            let s = Settings::parse(&format!("[launcher]\nwelcome={value}\n"));
-            assert_eq!((s.welcome, s.welcome_short), (on, false), "{value}");
-        }
-        let ini = short.to_ini();
-        assert!(ini.contains("\nwelcome=short\n"), "{ini}");
-        assert_eq!(Settings::parse(&ini), short);
-        // A value it does not know leaves the default: the whole reel.
-        let odd = Settings::parse("[launcher]\nwelcome=sometimes\n");
-        assert_eq!((odd.welcome, odd.welcome_short), (true, false));
-        // What the last starts said: kept in [stats], read back, bounded.
-        assert!(!Settings::default().to_ini().contains("welcome_recent"), "nothing said: no line");
-        let tips: Vec<String> = (0..40).map(|i| format!("tip-{i}")).collect();
-        let s = Settings::parse(&format!("[stats]\nwelcome_recent=lines:a,b,BAD tips:{}\n", tips.join(",")));
-        let recent = crate::welcome::Recent::parse(&s.welcome_recent);
-        assert_eq!(recent.lines, ["a", "b"]);
-        assert_eq!(recent.tips.len(), crate::welcome::TIPS_KEPT);
-        let ini = s.to_ini();
-        let stats = ini.split("[stats]").nth(1).unwrap_or_default();
-        assert!(stats.contains("\nwelcome_recent=lines:a,b tips:tip-28,"), "{ini}");
-        assert_eq!(Settings::parse(&ini), s);
-        assert_eq!(s.environment(&layout()), Settings::default().environment(&layout()));
     }
 
     #[test]

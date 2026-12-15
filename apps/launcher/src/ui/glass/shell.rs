@@ -220,11 +220,6 @@ impl App {
             self.go(page, &ctx);
         }
 
-        // The welcome's tip, kept in the room between the pages and the foot.
-        let room_top = top + rows.last().map_or(0.0, |r| r.1) + SIDEBAR_ROW_H + 16.0;
-        let room_foot = side.bottom() - 20.0 - if self.card.is_some() { 126.0 } else { 70.0 };
-        self.sidebar_tip(ui, Rect::from_min_max(pos2(side.left() + 12.0, room_top), pos2(side.right() - 12.0, room_foot)));
-
         // At the foot: the look's switch, and the card over it.
         let foot = side.bottom() - 20.0;
         let switch_rect = Rect::from_min_max(pos2(side.left() + 16.0, foot - 32.0), pos2(side.right() - 16.0, foot));
