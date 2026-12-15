@@ -665,7 +665,7 @@ pub fn weather_day(days: i64, secs: u32) -> i64 {
 /// for: it is chosen from the date alone.
 pub fn rains_on(day: i64) -> bool {
     let mut r = Rng::new(SEED ^ (day as u64).wrapping_mul(0xA24B_AED4_963E_E407));
-    r.next() % 6 == 0
+    r.next().is_multiple_of(6)
 }
 
 /// The sky at local `secs` after midnight of `days` since 1970.
@@ -706,6 +706,7 @@ pub fn local_now() -> (i64, u32) {
 /// PREVIEW ONLY (`LARPCITY_PREVIEW_SKYLINE`, for screenshots): a phase
 /// and/or rain to show in place of the clock's, as words split by commas:
 /// `night`, `dawn` (or `sunrise`), `day`, `dusk`, `rain`, `dry`.
+#[cfg(any(test, feature = "preview"))]
 pub fn preview_sky(text: &str) -> (Option<Phase>, Option<bool>) {
     let mut out = (None, None);
     for word in text.split(',').map(|w| w.trim().to_ascii_lowercase()) {
@@ -915,7 +916,7 @@ mod tests {
         assert_eq!(until_next_phase(DAWN_AT), DAY_AT - DAWN_AT);
         for s in (0..DAY_SECS).step_by(97) {
             let wait = until_next_phase(s);
-            assert!(wait >= 1 && wait <= DAY_SECS);
+            assert!((1..=DAY_SECS).contains(&wait));
             assert_eq!(phase_at(s + wait - 1), phase_at(s), "{s}");
             assert_ne!(phase_at((s + wait) % DAY_SECS), phase_at(s), "{s}");
         }
