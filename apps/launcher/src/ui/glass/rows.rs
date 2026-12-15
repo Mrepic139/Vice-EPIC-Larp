@@ -147,7 +147,7 @@ pub fn list_row(
 
     let lit = rect.expand2(vec2(GROUP_PAD - 6.0, 4.0));
     if t > 0.01 {
-        ui.painter().set(wash, Shape::rect_filled(lit, corner(R_CONTROL), white((5.0 * t).round() as u8)));
+        ui.painter().set(wash, super::fx::row_wash(ui, id, lit, t));
     }
     if !more {
         return response;
@@ -206,7 +206,7 @@ pub fn wrap_row(
     let over = ui.rect_contains_pointer(lit) && ui.is_enabled();
     let t = spring_to(ui.ctx(), id.with("wash"), if over { 1.0 } else { 0.0 }, HOVER);
     if t > 0.01 {
-        ui.painter().set(wash, Shape::rect_filled(lit, corner(R_CONTROL), white((5.0 * t).round() as u8)));
+        ui.painter().set(wash, super::fx::row_wash(ui, id, lit, t));
     }
     ui.interact(rect, id, Sense::hover())
 }
@@ -365,6 +365,7 @@ pub fn stat_chip(ui: &mut Ui, figure: &str, words: &str, tone: Tone) -> Response
         };
         p.rect_filled(rect, corner(pill(rect.height())), fill);
         p.rect_stroke(rect, corner(pill(rect.height())), Stroke::new(1.0, rim), StrokeKind::Inside);
+        super::fx::chip(ui, p, &response, rect, t, tint);
         let mut x = rect.left() + 12.0;
         if dot > 0.0 {
             p.circle_filled(pos2(x + 3.5, rect.center().y), 3.5 + 0.5 * t, tint);
@@ -396,6 +397,7 @@ pub fn icon_chip(ui: &mut Ui, icon: Option<Icon>, text: &str, tone: Tone) -> Res
         };
         p.rect_filled(rect, corner(pill(rect.height())), fill);
         p.rect_stroke(rect, corner(pill(rect.height())), Stroke::new(1.0, rim), StrokeKind::Inside);
+        super::fx::chip(ui, p, &response, rect, t, tint);
         if let Some(icon) = icon {
             classic::paint_icon(p, icon, pos2(rect.left() + 15.0, rect.center().y), 11.0, if tone == Tone::Plain { TEXT_2 } else { tint });
         }
@@ -414,6 +416,9 @@ pub fn sign_chip(ui: &mut Ui, label: &str, colour: Color32, recommends: bool, op
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let t = spring_to(ui.ctx(), response.id.with("g-sign"), if response.hovered() || open { 1.0 } else { 0.0 }, HOVER);
     let turn = spring_to(ui.ctx(), response.id.with("g-sign-open"), if open { 1.0 } else { 0.0 }, STATE);
+    // It rises under the pointer and ripples when pressed, as a button.
+    let live = super::fx::track(ui, response.id, &response, true, t, 1.0);
+    let rect = rect.translate(super::fx::lift(if response.hovered() { t } else { 0.0 }, 0.0, anim::reduced(ui.ctx())));
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let (fill, rim) = if recommends {
@@ -423,6 +428,7 @@ pub fn sign_chip(ui: &mut Ui, label: &str, colour: Color32, recommends: bool, op
         };
         p.rect_filled(rect, corner(pill(rect.height())), fill);
         p.rect_stroke(rect, corner(pill(rect.height())), Stroke::new(1.0, rim), StrokeKind::Inside);
+        p.add(Shape::mesh(super::fx::over(rect, pill(rect.height()), t, &live.calm(), colour, 0.8)));
         let c = pos2(rect.left() + 12.0, rect.center().y);
         if recommends {
             p.circle_filled(c, 3.5 + 0.5 * t, colour);

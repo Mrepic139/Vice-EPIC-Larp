@@ -15581,7 +15581,18 @@ impl<'a> Lower<'a> {
         let h = self.s.root_srv_handle(super::shader::SLOT_SHIFTS);
         // `slot <= SLOT_STRIDES_COUNT - 1` (`0x1f_ffff`), so `byte <= 0x7f_fffc <= 0x7fff_ffc0`.
         let r = self.s.raw_buffer_load_i32(c, h, byte, 1, 4, true);
-        self.s.m.extract(c, r, 0)
+        let shift = self.s.m.extract(c, r, 0);
+        // `LARP_ADDR_FOLD`: the dword as the host writes it (0, 4, 8, 12 or
+        // `SHIFT_STRUCTURE`, `descriptor/host.rs` `write_shift`), so a
+        // constant offset added to it cannot pass the clamp (`shader.rs`
+        // `op`). A heap offset needs no mask: [`Self::shifted_bounded`]
+        // bounds its sum by `CONSTANTS_REACH` already, and a mask there folds
+        // no clamp (`addr_fold_masks_the_shift_dword_and_leaves_out_the_clamp`).
+        if super::addr_fold() & super::ADDR_FOLD != 0 {
+            let byte = self.s.m.i32(0xff);
+            return self.s.m.bin(c, Bin::And, shift, byte);
+        }
+        shift
     }
 
     /// The byte offset `off` through a raw view that begins `shift` bytes
@@ -23704,6 +23715,34 @@ pub(in crate::emit) mod int_image_load_tests {
         let computed = body("buffer_load_dword v0, v1 offen offset:4");
         let (exact, all) = (lower(ADDR_FOLD, 0, computed), lower(ADDR_FOLD | ADDR_NO_CLAMP, 0, computed));
         assert!(all.len() < exact.len(), "{} bytes without the clamp, {} with", all.len(), exact.len());
+    }
+
+    /// `LARP_ADDR_FOLD` reads a tabled raw view's `t253` (`SLOT_SHIFTS`) dword through
+    /// `& 0xff` (`shift_at`), so a constant offset plus the shift stays below the clamp
+    /// to 2^31 - 64 and the clamp is left out, through a table's UAV and through a
+    /// table's SRV (whose word may also name a heap offset, which needs no mask). A
+    /// merge once dropped the mask: then the clamp stays and the code is no shorter.
+    #[test]
+    fn addr_fold_masks_the_shift_dword_and_leaves_out_the_clamp() {
+        use super::super::{ADDR_FOLD, TEST_ADDR_FOLD};
+        let lower = |fold: u32, body: &[u32]| {
+            let was = super::TEST_HOST_AMD.replace(Some(false));
+            TEST_ADDR_FOLD.set(Some(fold));
+            let dxil = lower_cs_with(&[], body, [1, 1, 1]).dxil;
+            TEST_ADDR_FOLD.set(None);
+            super::TEST_HOST_AMD.set(was);
+            dxil
+        };
+        // buffer_load_dword v0, off, s[8:11] offset:16 (the UAV table's view), and
+        // the same through s[16:19] (the SRV table's).
+        for (what, srsrc) in [("uav", 8), ("srv", 16)] {
+            let body = buffer_load_dword(0, 0, srsrc, false, 16);
+            let (off, on) = (lower(0, &body), lower(ADDR_FOLD, &body));
+            let (k_off, k_on) = (dxil_int_constants(&off), dxil_int_constants(&on));
+            assert!(!k_off.contains(&0xff) && k_on.contains(&0xff), "{what}: the shift dword's mask");
+            assert!(k_off.contains(&0x7fff_ffc0) && !k_on.contains(&0x7fff_ffc0), "{what}: the clamp");
+            assert!(on.len() < off.len(), "{what}: {} bytes folded, {} not", on.len(), off.len());
+        }
     }
 
     #[test]
