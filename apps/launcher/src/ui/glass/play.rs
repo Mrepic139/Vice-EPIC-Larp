@@ -135,6 +135,27 @@ pub fn ready_rows(folder: Folder, larp_ok: bool, summary: Option<&Summary>) -> V
     rows
 }
 
+/// The hero's chip: "Ready", or how many rows of the Ready list (and the
+/// mods row, `mods_look`'s words when it wants a look) need a look or have
+/// a problem, each named in its hover. Beside "Ready to play", a bare
+/// "Needs check" read as if the two disagreed.
+pub fn hero_chip(rows: &[ReadyRow], mods_look: Option<&str>) -> (String, String) {
+    let mut named: Vec<String> =
+        rows.iter().filter(|r| r.status != Status::Ready).map(|r| format!("{}: {}", r.title, r.detail)).collect();
+    if let Some(words) = mods_look {
+        named.push(format!("Mods: {words}"));
+    }
+    let problems = rows.iter().filter(|r| r.status == Status::Problem).count();
+    let words = match (problems, named.len()) {
+        (0, 0) => "Ready".to_owned(),
+        (0, 1) => "1 thing to check".to_owned(),
+        (0, n) => format!("{n} things to check"),
+        (1, _) => "1 problem".to_owned(),
+        (p, _) => format!("{p} problems"),
+    };
+    (words, named.join("\n"))
+}
+
 /// The worst status of `rows` (Ready for none).
 pub fn worst(rows: &[ReadyRow]) -> Status {
     let rank = |s: Status| match s {
@@ -225,7 +246,12 @@ impl App {
         {
             let ui = &mut over;
             ui.spacing_mut().item_spacing.y = 8.0;
-            glass::status_chip(ui, status);
+            let mods_look = mods_row.as_ref().filter(|m| m.wants_look).map(|m| m.detail.as_str());
+            let (chip, named) = hero_chip(&rows, mods_look);
+            let chip = glass::chip(ui, &chip, status.colour(), true);
+            if !named.is_empty() {
+                chip.on_hover_text(named);
+            }
             // What the game's state is, over the scene's shade (`hero`).
             ui.add_space(2.0);
             ui.label(RichText::new(title).font(strong(TITLE)).color(TEXT));
@@ -432,10 +458,14 @@ impl App {
             });
             self.detect_strip(ui);
             glass::icon_divider(ui);
-            let (status, words) = match self.settings.game_exe() {
-                Some(exe) if exe.is_file() => (Status::Ready, format!("Found {}", exe.display())),
-                Some(exe) => (Status::Problem, format!("{} is not there", exe.display())),
-                None => (Status::Problem, "No folder picked yet".to_owned()),
+            // The folder is the row above: the line names the file only.
+            let exe = self.settings.game_exe();
+            let name = exe.as_deref().and_then(|e| e.file_name()).map(|n| n.to_string_lossy().into_owned());
+            let (status, words) = match (&exe, name) {
+                (Some(exe), Some(name)) if exe.is_file() => (Status::Ready, format!("Found {name} in this folder")),
+                (Some(_), Some(name)) => (Status::Problem, format!("{name} is not in this folder")),
+                (Some(exe), None) => (Status::Problem, format!("{} is not there", exe.display())),
+                (None, _) => (Status::Problem, "No folder picked yet".to_owned()),
             };
             status_line(ui, status, &words);
             if !self.paths.larp_exe.is_file() {
@@ -522,6 +552,23 @@ mod tests {
         assert_eq!(shaders.detail, "Not checked yet");
         assert!(shaders.more.contains("build and driver"), "{}", shaders.more);
         assert_eq!(shaders.fix, Some(Fix::CheckShaders));
+    }
+
+    #[test]
+    fn the_hero_chip_counts_what_wants_a_look_and_names_it_on_hover() {
+        let clear = readysum::summarize(&[], Shaders::Ready, false);
+        let rows = ready_rows(Folder::Found, true, Some(&clear));
+        assert_eq!(hero_chip(&rows, None), ("Ready".to_owned(), String::new()));
+        let unchecked = readysum::summarize(&[], Shaders::NotChecked, false);
+        let rows = ready_rows(Folder::Found, true, Some(&unchecked));
+        let (words, named) = hero_chip(&rows, None);
+        assert_eq!(words, "1 thing to check");
+        assert_eq!(named, "Shaders: Not checked yet");
+        let (words, named) = hero_chip(&rows, Some("Kerosene came on before a crash"));
+        assert_eq!(words, "2 things to check");
+        assert!(named.ends_with("\nMods: Kerosene came on before a crash"), "{named}");
+        let rows = ready_rows(Folder::None, true, None);
+        assert_eq!(hero_chip(&rows, None).0, "1 problem");
     }
 
     #[test]

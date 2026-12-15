@@ -16,6 +16,11 @@
   and the other settings files that differ, such as controls.ini or a
   mod's own. After a crash, the cause is most often in that list. Records, the launcher's looks and play
   time are not counted as changes. Glass only.
+[Better]
+- Play: the chip over "Ready to play" says how many things want a look
+  ("1 thing to check") and names them when you point at it, instead of
+  a bare "Needs check" beside "Ready". The game folder's line names the
+  file it found; the folder is right above it.
 
 == 2026-12-15.7 | Your mods on the Mods page
 [Better]
