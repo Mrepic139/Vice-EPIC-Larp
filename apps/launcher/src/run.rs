@@ -315,12 +315,7 @@ pub fn offers_resume(mode: Mode, offered: bool) -> bool {
     offered || mode == Mode::Resume
 }
 
-/// Starts the game on a thread of its own and returns at once.
-pub fn start(game: Arc<Game>, layout: Layout, settings: Settings, wake: Wake) {
-    start_as(game, layout, settings, Mode::Normal, wake);
-}
-
-/// [`start`], in `mode`.
+/// Starts the game on a thread of its own, in `mode`, and returns at once.
 pub fn start_as(game: Arc<Game>, layout: Layout, settings: Settings, mode: Mode, wake: Wake) {
     if game.phase().busy() {
         return;

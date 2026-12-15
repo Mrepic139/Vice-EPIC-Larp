@@ -177,7 +177,7 @@ pub fn glimmer(phase: f32, t: f32) -> f32 {
 /// Neon: it breathes, and once in a long while a tube flickers.
 pub fn neon(phase: f32, t: f32) -> f32 {
     let at = (phase / std::f32::consts::TAU + t / 11.0).rem_euclid(1.0);
-    let flicker = if (0.0..0.035).contains(&at) { if (at * 120.0) as u32 % 2 == 0 { 0.42 } else { 0.9 } } else { 1.0 };
+    let flicker = if (0.0..0.035).contains(&at) { if ((at * 120.0) as u32).is_multiple_of(2) { 0.42 } else { 0.9 } } else { 1.0 };
     (0.88 + 0.12 * (phase + t * 0.9).sin()) * flicker
 }
 

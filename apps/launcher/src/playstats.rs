@@ -156,12 +156,6 @@ impl Tally {
         out
     }
 
-    /// Whether the counting began within the strip's days: the strip and
-    /// the week's figure then say since when.
-    pub fn young(&self, today: i64, offset: i64) -> bool {
-        self.since != 0 && day(self.since, offset) > today - STRIP_DAYS as i64
-    }
-
     /// The days as `launcher.ini` keeps them: `played_day=<day>:<secs>`.
     pub fn day_lines(&self) -> impl Iterator<Item = String> + '_ {
         self.days.iter().map(|(d, s)| format!("{d}:{s}"))
@@ -603,11 +597,9 @@ mod tests {
         let strip = t.strip(today, 0);
         assert_eq!(strip, [None, None, None, None, Some(600), Some(0), Some(1200)]);
         assert_eq!(t.week(today), 1800);
-        assert!(t.young(today, 0));
         let old = Tally { since: NOW - 30 * 86_400, days: vec![(today - 9, 50), (today - 6, 70)], ..Tally::default() };
         assert_eq!(old.strip(today, 0)[0], Some(70));
         assert_eq!(old.week(today), 70);
-        assert!(!old.young(today, 0));
         // Never seeded: no day is counted.
         assert_eq!(Tally::default().strip(today, 0), [None; STRIP_DAYS]);
         assert_eq!(weekday_initial(0), "T");

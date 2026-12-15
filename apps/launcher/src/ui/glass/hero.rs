@@ -793,8 +793,7 @@ fn time_panel(
             p.galley_with_override_text_color(pos2(cell.left() + 12.0, mid - label.size().y / 2.0), label, fade(SOFT, t));
             p.galley_with_override_text_color(pos2(vx, mid - g.size().y / 2.0), g, fade(tint, t));
             let note = match (h.label, h.secs) {
-                ("Today", Some(secs)) => format!("Played today: {}", crate::fmt::play_time(secs)),
-                ("Today", None) => "Not played yet today".to_owned(),
+                ("Today", _) => crate::played::words(*played).unwrap_or_else(|| "Not played yet today".to_owned()),
                 ("Last 7 days", Some(secs)) => format!("Played in the last seven days, today with them: {}", crate::fmt::play_time(secs)),
                 ("Longest", Some(secs)) => format!("Your longest session: {}", crate::fmt::play_time(secs)),
                 ("First played", _) => format!("Your first run through ViceLarp: {}", h.value),
@@ -1032,7 +1031,7 @@ mod tests {
         assert_eq!(float([1.0, -1.0]), vec2(-PANEL_SHIFT[0], PANEL_SHIFT[1]));
         assert_eq!(float([9.0, f32::NAN]), vec2(-PANEL_SHIFT[0], 0.0));
         // Nearer than the palms in front, but only a little.
-        assert!(PANEL_SHIFT[0] <= 10.0 && PANEL_SHIFT[1] <= 4.0);
+        const _: () = assert!(PANEL_SHIFT[0] <= 10.0 && PANEL_SHIFT[1] <= 4.0);
         for w in [664.0f32, 760.0, 984.0, 1400.0] {
             let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(w, HEIGHT));
             let s = slots(rect);

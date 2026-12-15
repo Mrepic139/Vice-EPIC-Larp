@@ -1490,7 +1490,6 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     // The slow life: only under a resting pointer, in a focused window,
     // and when loops may run at all (not while the game runs).
     let frame = ambient_frame(reduce_motion, focused, super::anim::ambient(&ctx), pointer.is_some_and(|p| rect.contains(p)));
-    let alive = frame.is_some();
     if moving {
         state.clock += dt;
         ctx.request_repaint();
@@ -1528,7 +1527,7 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
         let took = started.elapsed().as_micros() as u64;
         DRAW_MICROS.store(took, std::sync::atomic::Ordering::Relaxed);
         if std::env::var_os("LARPCITY_PREVIEW_FRAMES").is_some() {
-            let what = if moving { " moving" } else if alive { " ambient" } else { "" };
+            let what = if moving { " moving" } else if frame.is_some() { " ambient" } else { "" };
             eprintln!("skyline {:.3} ms{what}", took as f64 / 1000.0);
         }
     }
@@ -1800,7 +1799,7 @@ mod tests {
     #[test]
     fn the_slow_life_runs_only_under_the_pointer_and_at_30_frames_at_most() {
         assert_eq!(ambient_frame(false, true, true, true), Some(AMBIENT_FRAME));
-        assert!(AMBIENT_FRAME >= 1.0 / 30.0);
+        const _: () = assert!(AMBIENT_FRAME >= 1.0 / 30.0);
         // Motion reduced, the window not focused, loops off (the game
         // running: `anim::configure`), or the pointer off the hero: still.
         for (reduce, focused, loops, on) in [(true, true, true, true), (false, false, true, true), (false, true, false, true), (false, true, true, false)] {
