@@ -388,7 +388,9 @@ impl App {
         let reduced = self.settings.reduce_motion;
         super::super::skyline::hero(ui, rect, &mut self.welcome.skyline, reduced);
         let ctx = ui.ctx().clone();
-        if !ui.is_rect_visible(rect) {
+        // Under the welcome the page is held unseen: the count and the bars
+        // start once it shows, not under the welcome.
+        if !ui.is_visible() || !ui.is_rect_visible(rect) {
             return rect;
         }
         let id = Id::unique("g-hero");
