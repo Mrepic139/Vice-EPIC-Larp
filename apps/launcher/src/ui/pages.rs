@@ -191,6 +191,13 @@ impl App {
         match ran_line(ran, generation, &self.settings.fsr_version, &self.settings.upscaler) {
             Some(RanLine::Ok(text)) => ok_line(ui, &text),
             Some(RanLine::Warn(text)) => widgets::warn_line(ui, &text),
+            Some(RanLine::Note(text)) if super::glass::on() => {
+                // Glass: under the row's words, past its icon.
+                let lead = super::glass::rows::LEAD as i8;
+                egui::Frame::NONE.inner_margin(egui::Margin { left: lead, ..Default::default() }).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(WEAK)).wrap());
+                });
+            }
             Some(RanLine::Note(text)) => {
                 ui.label(RichText::new(text).size(12.0).color(WEAK));
             }
