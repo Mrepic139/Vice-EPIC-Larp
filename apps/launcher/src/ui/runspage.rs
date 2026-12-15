@@ -30,6 +30,7 @@ use crate::run::{self, FrameReport};
 use crate::runs::{self, Run, Verdict};
 
 mod glassview;
+mod stuttermap;
 
 fn verdict_colour(verdict: Verdict) -> Color32 {
     match verdict {
@@ -212,7 +213,11 @@ impl App {
         let now = fmt::now();
         self.test_card(ui);
         self.share_section(ui);
-        super::freezes::freezes_card(ui, &self.paths.logs());
+        if super::glass::on() {
+            self.stutter_map(ui, &kept);
+        } else {
+            super::freezes::freezes_card(ui, &self.paths.logs());
+        }
         self.advice_card(ui, &kept, found.as_ref());
         self.compare_card(ui, &kept, found.as_ref(), now);
         self.card_times_card(ui, found.as_ref(), now);

@@ -98,8 +98,14 @@ by colour and shadow. At rest nothing animates: 0 frames are drawn.
 | 81 | Icon chip (mods, advice, compare): fill and rim brighten | hover | HOVER |
 | 82 | Sign chip (an option's guidance): fill and rim brighten, dot grows, words brighten | hover, or its panel open | HOVER |
 | 83 | Sign chip: chevron turns over | panel opens / closes | STATE |
+| 84 | Stutter map (Runs): the marks grow up from the band | first shown | `motion::SLOW` |
+| 85 | Stutter map: the band warms where the run hitched | first shown | `motion::SLOW` |
+| 86 | Stutter map: a cause chip under the pointer picks out its marks, the others fade back | hover | HOVER |
+| 87 | Compare change tag (Runs): springs in from 0.96 and fades in, tag after tag | a compare comes on show | STATE |
+| 88 | Compare change tag: its figures count up from zero | a compare comes on show | STATE |
+| 89 | Compare: the switches that differ fade in after the tags | a compare comes on show | STATE |
 
-**Count: 83** distinct animations drawn by Glass.
+**Count: 89** distinct animations drawn by Glass.
 
 Reused from Classic unchanged (not counted): page rows staggering in,
 dividers drawing in, figures counting up, the range meter sweeping, tab

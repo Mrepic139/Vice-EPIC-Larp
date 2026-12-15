@@ -193,6 +193,9 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
     ui.add_space(6.0);
 
     let c = runs::compare(new, old);
+    // The change tags spring in, row after row, and their figures count
+    // up, each time this pair comes on show (none with Reduce motion).
+    let tags = Tags::of(ui.ctx(), (new.number, new.ended, old.number, old.ended), c.rows.len() + c.changed.len());
     let width = ui.available_width();
     let label_w = (width * 0.26).clamp(130.0, 220.0);
     let change_w = 120.0;
@@ -228,18 +231,19 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
             let ink = tint(tone);
             let font = g::strong(g::FOOTNOTE);
             let galley = p.layout_no_wrap(row.delta.clone(), font.clone(), ink);
-            let chip = egui::Rect::from_min_size(
-                pos2(rect.right() - galley.size().x - 20.0, y - 11.0),
-                vec2(galley.size().x + 20.0, 22.0),
-            );
+            let (k, shown) = tags.at(index, &row.delta);
+            let full = vec2(galley.size().x + 20.0, 22.0);
+            let centre = pos2(rect.right() - full.x / 2.0, y);
+            let chip = egui::Rect::from_center_size(centre, full * motion::lerp(motion::ARRIVE_SCALE, 1.0, motion::spring(k)));
+            let on = motion::ease_out(k);
             let (fill, rim) = if tone == Tone::Plain {
                 (g::white(7), g::white(9))
             } else {
                 (g::fade(ink, 0.12 + 0.06 * t), g::fade(ink, 0.26 + 0.12 * t))
             };
-            p.rect_filled(chip, g::corner(11.0), fill);
-            p.rect_stroke(chip, g::corner(11.0), Stroke::new(1.0, rim), StrokeKind::Inside);
-            widgets::paint_figure(p, chip.center(), Align2::CENTER_CENTER, &row.delta, font, ink);
+            p.rect_filled(chip, g::corner(11.0), g::fade(fill, on));
+            p.rect_stroke(chip, g::corner(11.0), Stroke::new(1.0, g::fade(rim, on)), StrokeKind::Inside);
+            widgets::paint_figure(p, centre, Align2::CENTER_CENTER, &shown, font, g::fade(ink, on));
         }
         // The pair of bars on one scale for the row, the latest in Tide;
         // not for the time played, whose figures are words and numbers.
@@ -275,8 +279,13 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
     } else {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            for change in &c.changed {
-                rows::icon_chip(ui, Some(Icon::Bolt), &change.line(), Tone::Tide);
+            for (i, change) in c.changed.iter().enumerate() {
+                // After the rows' tags, one after another: they fade in.
+                let (k, _) = tags.at(c.rows.len() + i, "");
+                ui.scope(|ui| {
+                    ui.set_opacity(motion::ease_out(k));
+                    rows::icon_chip(ui, Some(Icon::Bolt), &change.line(), Tone::Tide);
+                });
             }
         });
     }
@@ -285,6 +294,46 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
         callout(ui, Icon::Warn, WARN, why);
     }
     pick
+}
+
+/// The change tags of a pair of runs coming on show: each tag's place in
+/// its entrance, by its order.
+struct Tags {
+    /// Seconds since the pair came on show.
+    age: f32,
+    /// The entrance's length (0 with Reduce motion).
+    secs: f32,
+}
+
+impl Tags {
+    /// Between one tag's entrance and the next.
+    const STEP: f32 = 0.05;
+    /// Before the first: the rows' bars have started.
+    const DELAY: f32 = 0.12;
+
+    /// `count` tags of `pair`; the window draws until the last is in.
+    fn of(ctx: &egui::Context, pair: impl std::hash::Hash + std::fmt::Debug, count: usize) -> Tags {
+        let since = anim::shown_since(ctx, Id::unique(("g-compare-tags", pair)));
+        let tags = Tags { age: (anim::now(ctx) - since) as f32, secs: anim::secs(ctx, g::STATE) };
+        let last = count.saturating_sub(1).min(24) as f32;
+        if tags.secs > 0.0 && tags.age < Self::DELAY + Self::STEP * last + tags.secs {
+            ctx.request_repaint();
+        }
+        tags
+    }
+
+    /// How far the `index`th tag is in, 0 to 1 (linear), and `figure` as it
+    /// shows then: its numbers counting up from zero.
+    fn at(&self, index: usize, figure: &str) -> (f32, String) {
+        tag_entrance(self.age, self.secs, index, figure)
+    }
+}
+
+/// [`Tags::at`] as a plain function: `age` seconds after the pair came on
+/// show, entrances of `secs` (0: none), the `index`th tag.
+fn tag_entrance(age: f32, secs: f32, index: usize, figure: &str) -> (f32, String) {
+    let k = motion::progress(age - Tags::DELAY - Tags::STEP * index.min(24) as f32, secs);
+    (k, motion::tween_figure("", figure, motion::ease_out(k)))
 }
 
 /// Where frame time goes, before a timing run: what timing one run gives,
@@ -403,6 +452,24 @@ mod tests {
         ] {
             assert!(!tone_look(tone).2.is_empty());
         }
+    }
+
+    #[test]
+    fn change_tags_count_up_in_turn_and_stand_still_with_reduced_motion() {
+        // Before its turn a tag is not in, and its figure is at zero.
+        assert_eq!(tag_entrance(0.0, 0.28, 0, "+7.4 fps (+7.6%)"), (0.0, "+0.0 fps (+0.0%)".to_owned()));
+        // The second starts a step after the first.
+        let (first, _) = tag_entrance(0.2, 0.28, 0, "+1.0");
+        let (second, _) = tag_entrance(0.2, 0.28, 1, "+1.0");
+        assert!(first > second && second > 0.0);
+        // Half way the figure is on its way up, never past it.
+        let (_, mid) = tag_entrance(0.12 + 0.14, 0.28, 0, "+7.4 fps");
+        let v: f32 = mid.trim_start_matches('+').split(' ').next().unwrap().parse().unwrap();
+        assert!(v > 0.0 && v < 7.4, "{mid}");
+        // Done: the figure exactly.
+        assert_eq!(tag_entrance(5.0, 0.28, 3, "-12.40 ms"), (1.0, "-12.40 ms".to_owned()));
+        // Reduce motion: no time, in at once, from the first frame.
+        assert_eq!(tag_entrance(0.0, 0.0, 9, "+3.2%"), (1.0, "+3.2%".to_owned()));
     }
 
     #[test]

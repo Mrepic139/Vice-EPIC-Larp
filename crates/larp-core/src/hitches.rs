@@ -37,7 +37,10 @@
 //! The file holds no path and no name of the PC or its user.
 //!
 //! The records kept are the worst [`WORST`] and the last [`LAST`] of the
-//! run ([`Ring`]); the counts by cause are of all of them.
+//! run ([`Ring`]); the counts by cause are of all of them. Every hitch also
+//! leaves a [`Mark`] (when, how long, its cause), the last [`MARKS`] of them
+//! kept, so the launcher can draw where in the run each one fell: 16 bytes a
+//! hitch, nothing on a frame that is not one.
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -62,6 +65,8 @@ pub const FREEZE_US: u32 = 500_000;
 /// The worst and the last records kept.
 pub const WORST: usize = 16;
 pub const LAST: usize = 24;
+/// The last marks kept ([`Mark`]): 16 bytes each, 8 KB at most.
+pub const MARKS: usize = 512;
 /// With no frame presented for this long, [`watch`] notes the waits (µs).
 pub const WATCH_FROM_US: u64 = 250_000;
 /// With no frame presented for this long, the freeze under way is written
@@ -705,6 +710,48 @@ pub fn words(r: &Record) -> String {
     )
 }
 
+/// Where in the run a hitch fell, how long it was and its cause: what the
+/// run's timeline is drawn from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    /// When the frame ended, in ms since the title's first present.
+    pub at_ms: u64,
+    /// The frame's time (µs).
+    pub us: u32,
+    /// [`classify`]'s cause of its record.
+    pub cause: Cause,
+    /// Of the world ([`Record::in_world`]), not a load or a menu.
+    pub world: bool,
+}
+
+impl Mark {
+    /// The mark of `r`.
+    pub fn of(r: &Record) -> Mark {
+        Mark { at_ms: r.at_ms, us: r.us, cause: classify(r).cause, world: r.in_world() }
+    }
+
+    /// A freeze, not a stutter.
+    pub fn is_freeze(&self) -> bool {
+        self.us >= FREEZE_US
+    }
+
+    /// As the file's `marks=` line has it: `at_ms:us:cause:w` (`l` for a
+    /// load or a menu).
+    fn word(&self) -> String {
+        format!("{}:{}:{}:{}", self.at_ms, self.us, self.cause.key(), if self.world { 'w' } else { 'l' })
+    }
+
+    /// One of [`Mark::word`]; none without its time or a cause known.
+    fn from_word(word: &str) -> Option<Mark> {
+        let mut parts = word.split(':');
+        let at_ms = parts.next()?.parse().ok()?;
+        let us = parts.next()?.parse().ok().filter(|&us: &u32| us > 0)?;
+        let cause = Cause::from_key(parts.next()?)?;
+        let world = parts.next() != Some("l");
+        Some(Mark { at_ms, us, cause, world })
+    }
+}
+
 /// The records kept and the counts of all of them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Ring {
@@ -720,6 +767,8 @@ pub struct Ring {
     pub by_cause: [(u64, u64); Cause::ALL.len()],
     /// Of them, those not in the world.
     pub at_loads: u64,
+    /// The last [`MARKS`], oldest first.
+    marks: VecDeque<Mark>,
 }
 
 impl Ring {
@@ -732,6 +781,7 @@ impl Ring {
             longest_us: 0,
             by_cause: [(0, 0); Cause::ALL.len()],
             at_loads: 0,
+            marks: VecDeque::new(),
         }
     }
 
@@ -746,11 +796,19 @@ impl Ring {
         if !r.in_world() {
             self.at_loads += 1;
         }
-        let cause = classify(&r).cause;
-        if let Some(i) = Cause::ALL.iter().position(|&c| c == cause) {
+        let mark = Mark::of(&r);
+        if let Some(i) = Cause::ALL.iter().position(|&c| c == mark.cause) {
             self.by_cause[i].0 += 1;
             self.by_cause[i].1 += u64::from(r.us);
         }
+        // Room for all of them at the first: no growing later.
+        if self.marks.capacity() == 0 {
+            self.marks.reserve_exact(MARKS);
+        }
+        if self.marks.len() == MARKS {
+            self.marks.pop_front();
+        }
+        self.marks.push_back(mark);
         // Among the worst: before the first shorter one (an equal one stays
         // behind the earlier).
         let at = self.worst.iter().position(|w| w.us < r.us).unwrap_or(self.worst.len());
@@ -772,6 +830,11 @@ impl Ring {
     /// The worst kept, longest first.
     pub fn worst(&self) -> &[Record] {
         &self.worst
+    }
+
+    /// The marks kept, oldest first.
+    pub fn marks(&self) -> impl Iterator<Item = &Mark> {
+        self.marks.iter()
     }
 
     /// The records kept, each once, in the run's order.
@@ -822,6 +885,9 @@ pub struct Report {
     pub frozen_seen: Seen,
     /// The records kept, in the run's order.
     pub records: Vec<Record>,
+    /// The marks kept ([`MARKS`] at most, the last), in the run's order;
+    /// none in a file written before they were.
+    pub marks: Vec<Mark>,
 }
 
 impl Report {
@@ -845,6 +911,7 @@ impl Report {
                 .collect(),
             frozen_seen: Seen::default(),
             records: ring.kept(),
+            marks: ring.marks().copied().collect(),
         }
     }
 
@@ -982,6 +1049,14 @@ pub fn text(report: &Report) -> String {
     for (cause, n, us) in &report.by_cause {
         key(&format!("cause.{}", cause.key()), format!("{n}|{us}"));
     }
+    if !report.marks.is_empty() {
+        let _ = writeln!(
+            out,
+            "# every hitch (the last {MARKS}), in the run's order: at_ms:us:cause:w (in the world) or l (a load or a menu)"
+        );
+        let words: Vec<String> = report.marks.iter().map(Mark::word).collect();
+        let _ = writeln!(out, "marks={}", words.join(" "));
+    }
     if !report.records.is_empty() {
         let _ = writeln!(
             out,
@@ -1086,6 +1161,7 @@ pub fn parse(text: &str) -> Option<Report> {
                     report.records.push(r);
                 }
             }
+            "marks" => report.marks.extend(value.split_whitespace().filter_map(Mark::from_word).take(MARKS)),
             _ => {
                 if let Some(cause) = key.strip_prefix("cause.").and_then(Cause::from_key) {
                     if let Some((n, us)) = value.split_once('|')

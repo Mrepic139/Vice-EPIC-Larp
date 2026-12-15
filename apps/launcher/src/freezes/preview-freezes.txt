@@ -1,0 +1,86 @@
+# LarpCity V2 freezes: every long frame of the last run, with what was seen over it
+version=1
+state=ended
+written=2026-12-14T20:15:02Z
+written_unix=1797279302
+build=build v1.3.1-amd (AMD build), commit 0123456789ab
+gpu=AMD Radeon RX 9070 XT (1002:7550)
+played_s=2712
+floor_ms=50
+times_median=3
+freeze_from_ms=500
+freezes=4
+stutters=28
+at_loads=2
+longest_us=1380000
+cause.shader_compile=10|3855000
+cause.pipeline_creation=4|284000
+cause.gpu_wait=2|158000
+cause.disk_read=2|420000
+cause.save_write=1|160000
+cause.texture_streaming=11|1126000
+cause.unknown_cpu=1|1210000
+cause.unknown=1|60000
+# every hitch (the last 512), in the run's order: at_ms:us:cause:w (in the world) or l (a load or a menu)
+marks=4180:180000:disk_read:l 7240:240000:disk_read:l 26640:640000:shader_compile:w 31120:120000:shader_compile:w 33095:95000:shader_compile:w 41820:820000:shader_compile:w 52070:70000:shader_compile:w 61150:150000:shader_compile:w 76064:64000:pipeline_creation:w 92210:210000:shader_compile:w 131058:58000:pipeline_creation:w 171110:110000:shader_compile:w 482085:85000:texture_streaming:w 493140:140000:texture_streaming:w 496062:62000:texture_streaming:w 511190:190000:texture_streaming:w 542075:75000:texture_streaming:w 601066:66000:texture_streaming:w 622120:120000:texture_streaming:w 656058:58000:texture_streaming:w 842160:160000:save_write:w 1151383:1380000:shader_compile:w 1153090:90000:pipeline_creation:w 1161072:72000:pipeline_creation:w 1190260:260000:shader_compile:w 1802110:110000:texture_streaming:w 1806070:70000:texture_streaming:w 1831150:150000:texture_streaming:w 1902213:1210000:unknown_cpu:w 2281090:90000:gpu_wait:w 2302068:68000:gpu_wait:w 2463060:60000:unknown:w
+# the 16 longest and the last 24, in the run's order; times are into the run, since the first frame
+# at 0:00:04 a frame of 180.0 ms (the one before 8.3 ms, median 8.3 ms), at a load or a menu (few draws): disk read (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms; files: 140 reads, 36.0 MB, 126.0 ms (summed over threads)
+freeze=at_ms=4180|us=180000|before_us=8300|median_us=8300|scene=load|cause=disk_read|share=70|draws_before=30|file_reads=140|file_read_bytes=37748736|file_read_us=126000|draws=30
+# at 0:00:07 a frame of 240.0 ms (the one before 8.3 ms, median 8.3 ms), at a load or a menu (few draws): disk read (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms; files: 140 reads, 36.0 MB, 168.0 ms (summed over threads)
+freeze=at_ms=7240|us=240000|before_us=8300|median_us=8300|scene=load|cause=disk_read|share=70|draws_before=30|file_reads=140|file_read_bytes=37748736|file_read_us=168000|draws=30
+# at 0:00:26 a frame of 640.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: shader compile (80% of the frame); pipelines: title threads waited 512.0 ms in 1 waits, 1 compiled by the driver and 0 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=26640|us=640000|before_us=8300|median_us=8300|scene=world|cause=shader_compile|share=80|draws_before=4000|pipeline_waits=1|pipeline_wait_us=512000|pipelines_compiled=1|draws=5200
+# at 0:00:31 a frame of 120.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: shader compile (80% of the frame); pipelines: title threads waited 96.0 ms in 1 waits, 1 compiled by the driver and 0 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=31120|us=120000|before_us=8300|median_us=8300|scene=world|cause=shader_compile|share=80|draws_before=4000|pipeline_waits=1|pipeline_wait_us=96000|pipelines_compiled=1|draws=5200
+# at 0:00:41 a frame of 820.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: shader compile (80% of the frame); pipelines: title threads waited 656.0 ms in 1 waits, 1 compiled by the driver and 0 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=41820|us=820000|before_us=8300|median_us=8300|scene=world|cause=shader_compile|share=80|draws_before=4000|pipeline_waits=1|pipeline_wait_us=656000|pipelines_compiled=1|draws=5200
+# at 0:01:01 a frame of 150.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: shader compile (80% of the frame); pipelines: title threads waited 120.0 ms in 1 waits, 1 compiled by the driver and 0 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=61150|us=150000|before_us=8300|median_us=8300|scene=world|cause=shader_compile|share=80|draws_before=4000|pipeline_waits=1|pipeline_wait_us=120000|pipelines_compiled=1|draws=5200
+# at 0:01:16 a frame of 64.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: pipeline creation (70% of the frame); pipelines: title threads waited 44.8 ms in 1 waits, 0 compiled by the driver and 2 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=76064|us=64000|before_us=8300|median_us=8300|scene=world|cause=pipeline_creation|share=70|draws_before=4000|pipeline_waits=1|pipeline_wait_us=44800|pipelines_loaded=2|draws=5000
+# at 0:01:32 a frame of 210.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: shader compile (80% of the frame); pipelines: title threads waited 168.0 ms in 1 waits, 1 compiled by the driver and 0 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=92210|us=210000|before_us=8300|median_us=8300|scene=world|cause=shader_compile|share=80|draws_before=4000|pipeline_waits=1|pipeline_wait_us=168000|pipelines_compiled=1|draws=5200
+# at 0:02:11 a frame of 58.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: pipeline creation (70% of the frame); pipelines: title threads waited 40.6 ms in 1 waits, 0 compiled by the driver and 2 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=131058|us=58000|before_us=8300|median_us=8300|scene=world|cause=pipeline_creation|share=70|draws_before=4000|pipeline_waits=1|pipeline_wait_us=40600|pipelines_loaded=2|draws=5000
+# at 0:02:51 a frame of 110.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: shader compile (80% of the frame); pipelines: title threads waited 88.0 ms in 1 waits, 1 compiled by the driver and 0 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=171110|us=110000|before_us=8300|median_us=8300|scene=world|cause=shader_compile|share=80|draws_before=4000|pipeline_waits=1|pipeline_wait_us=88000|pipelines_compiled=1|draws=5200
+# at 0:08:02 a frame of 85.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: texture streaming (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 59.5 ms; streaming: 0 storage requests, 0.0 MB; 0.0 MB copied for the card; 9 textures made in 51.0 ms
+freeze=at_ms=482085|us=85000|before_us=8300|median_us=8300|scene=world|cause=texture_streaming|share=70|draws_before=4000|submit_us=59500|textures_made=9|texture_make_us=51000|draws=4800
+# at 0:08:13 a frame of 140.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: texture streaming (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 98.0 ms; streaming: 0 storage requests, 0.0 MB; 0.0 MB copied for the card; 9 textures made in 84.0 ms
+freeze=at_ms=493140|us=140000|before_us=8300|median_us=8300|scene=world|cause=texture_streaming|share=70|draws_before=4000|submit_us=98000|textures_made=9|texture_make_us=84000|draws=4800
+# at 0:08:16 a frame of 62.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: texture streaming (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 43.4 ms; streaming: 0 storage requests, 0.0 MB; 0.0 MB copied for the card; 9 textures made in 37.2 ms
+freeze=at_ms=496062|us=62000|before_us=8300|median_us=8300|scene=world|cause=texture_streaming|share=70|draws_before=4000|submit_us=43400|textures_made=9|texture_make_us=37200|draws=4800
+# at 0:08:31 a frame of 190.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: texture streaming (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 133.0 ms; streaming: 0 storage requests, 0.0 MB; 0.0 MB copied for the card; 9 textures made in 114.0 ms
+freeze=at_ms=511190|us=190000|before_us=8300|median_us=8300|scene=world|cause=texture_streaming|share=70|draws_before=4000|submit_us=133000|textures_made=9|texture_make_us=114000|draws=4800
+# at 0:09:02 a frame of 75.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: texture streaming (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 52.5 ms; streaming: 0 storage requests, 0.0 MB; 0.0 MB copied for the card; 9 textures made in 45.0 ms
+freeze=at_ms=542075|us=75000|before_us=8300|median_us=8300|scene=world|cause=texture_streaming|share=70|draws_before=4000|submit_us=52500|textures_made=9|texture_make_us=45000|draws=4800
+# at 0:10:01 a frame of 66.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: texture streaming (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 46.2 ms; streaming: 0 storage requests, 0.0 MB; 0.0 MB copied for the card; 9 textures made in 39.6 ms
+freeze=at_ms=601066|us=66000|before_us=8300|median_us=8300|scene=world|cause=texture_streaming|share=70|draws_before=4000|submit_us=46200|textures_made=9|texture_make_us=39600|draws=4800
+# at 0:10:22 a frame of 120.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: texture streaming (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 84.0 ms; streaming: 0 storage requests, 0.0 MB; 0.0 MB copied for the card; 9 textures made in 72.0 ms
+freeze=at_ms=622120|us=120000|before_us=8300|median_us=8300|scene=world|cause=texture_streaming|share=70|draws_before=4000|submit_us=84000|textures_made=9|texture_make_us=72000|draws=4800
+# at 0:10:56 a frame of 58.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: texture streaming (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 40.6 ms; streaming: 0 storage requests, 0.0 MB; 0.0 MB copied for the card; 9 textures made in 34.8 ms
+freeze=at_ms=656058|us=58000|before_us=8300|median_us=8300|scene=world|cause=texture_streaming|share=70|draws_before=4000|submit_us=40600|textures_made=9|texture_make_us=34800|draws=4800
+# at 0:14:02 a frame of 160.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: save write (80% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms; saves: 1 written in 128.0 ms
+freeze=at_ms=842160|us=160000|before_us=8300|median_us=8300|scene=world|cause=save_write|share=80|draws_before=4000|save_writes=1|save_write_us=128000|draws=5100
+# at 0:19:11 a frame of 1380.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: shader compile (80% of the frame); pipelines: title threads waited 1104.0 ms in 1 waits, 1 compiled by the driver and 0 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=1151383|us=1380000|before_us=8300|median_us=8300|scene=world|cause=shader_compile|share=80|draws_before=4000|pipeline_waits=1|pipeline_wait_us=1104000|pipelines_compiled=1|draws=5200
+# at 0:19:13 a frame of 90.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: pipeline creation (70% of the frame); pipelines: title threads waited 63.0 ms in 1 waits, 0 compiled by the driver and 2 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=1153090|us=90000|before_us=8300|median_us=8300|scene=world|cause=pipeline_creation|share=70|draws_before=4000|pipeline_waits=1|pipeline_wait_us=63000|pipelines_loaded=2|draws=5000
+# at 0:19:21 a frame of 72.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: pipeline creation (70% of the frame); pipelines: title threads waited 50.4 ms in 1 waits, 0 compiled by the driver and 2 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=1161072|us=72000|before_us=8300|median_us=8300|scene=world|cause=pipeline_creation|share=70|draws_before=4000|pipeline_waits=1|pipeline_wait_us=50400|pipelines_loaded=2|draws=5000
+# at 0:19:50 a frame of 260.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: shader compile (80% of the frame); pipelines: title threads waited 208.0 ms in 1 waits, 1 compiled by the driver and 0 made from the cache meanwhile (0.0 ms in the driver for those waited for); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=1190260|us=260000|before_us=8300|median_us=8300|scene=world|cause=shader_compile|share=80|draws_before=4000|pipeline_waits=1|pipeline_wait_us=208000|pipelines_compiled=1|draws=5200
+# at 0:30:02 a frame of 110.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: texture streaming (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 77.0 ms; streaming: 0 storage requests, 0.0 MB; 0.0 MB copied for the card; 9 textures made in 66.0 ms
+freeze=at_ms=1802110|us=110000|before_us=8300|median_us=8300|scene=world|cause=texture_streaming|share=70|draws_before=4000|submit_us=77000|textures_made=9|texture_make_us=66000|draws=4800
+# at 0:30:06 a frame of 70.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: texture streaming (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 49.0 ms; streaming: 0 storage requests, 0.0 MB; 0.0 MB copied for the card; 9 textures made in 42.0 ms
+freeze=at_ms=1806070|us=70000|before_us=8300|median_us=8300|scene=world|cause=texture_streaming|share=70|draws_before=4000|submit_us=49000|textures_made=9|texture_make_us=42000|draws=4800
+# at 0:30:31 a frame of 150.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: texture streaming (70% of the frame); card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 105.0 ms; streaming: 0 storage requests, 0.0 MB; 0.0 MB copied for the card; 9 textures made in 90.0 ms
+freeze=at_ms=1831150|us=150000|before_us=8300|median_us=8300|scene=world|cause=texture_streaming|share=70|draws_before=4000|submit_us=105000|textures_made=9|texture_make_us=90000|draws=4800
+# at 0:31:42 a frame of 1210.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: unknown: CPU side; card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms, the card idle 1089.0 ms
+freeze=at_ms=1902213|us=1210000|before_us=8300|median_us=8300|scene=world|cause=unknown_cpu|share=0|draws_before=4000|card_idle_us=1089000|draws=5000|card_clock=1
+# at 0:38:01 a frame of 90.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: GPU wait/present (61% of the frame); card: waited for 54.0 ms, the present took 0.9 ms, submissions prepared for 0.0 ms
+freeze=at_ms=2281090|us=90000|before_us=8300|median_us=8300|scene=world|cause=gpu_wait|share=61|draws_before=4000|gpu_wait_us=54000|present_us=900|draws=5300
+# at 0:38:22 a frame of 68.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: GPU wait/present (61% of the frame); card: waited for 40.8 ms, the present took 0.9 ms, submissions prepared for 0.0 ms
+freeze=at_ms=2302068|us=68000|before_us=8300|median_us=8300|scene=world|cause=gpu_wait|share=61|draws_before=4000|gpu_wait_us=40800|present_us=900|draws=5300
+# at 0:41:03 a frame of 60.0 ms (the one before 8.3 ms, median 8.3 ms), in the world: unknown; card: waited for 0.0 ms, the present took 0.0 ms, submissions prepared for 0.0 ms
+freeze=at_ms=2463060|us=60000|before_us=8300|median_us=8300|scene=world|cause=unknown|share=0|draws_before=4000|draws=5000
