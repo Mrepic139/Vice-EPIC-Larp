@@ -260,8 +260,8 @@ struct Spec {
 
 const SPECS: [Spec; 3] = [
     Spec { layer: FAR, width: (0.022, 0.06), height: (0.03, 0.13), floor: 0.35, storey: 0.0105, lit: 0.05 },
-    Spec { layer: MID, width: (0.036, 0.095), height: (0.08, 0.4), floor: 0.16, storey: 0.0185, lit: 0.085 },
-    Spec { layer: NEAR, width: (0.08, 0.15), height: (0.13, 0.27), floor: 1.0, storey: 0.028, lit: 0.11 },
+    Spec { layer: MID, width: (0.036, 0.095), height: (0.08, 0.4), floor: 0.16, storey: 0.02, lit: 0.11 },
+    Spec { layer: NEAR, width: (0.08, 0.15), height: (0.13, 0.27), floor: 1.0, storey: 0.03, lit: 0.14 },
 ];
 
 fn hue(rng: &mut Rng) -> Hue {
@@ -335,7 +335,7 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
             // floors busy and some dark, some towers dark altogether.
             let storey = (spec.storey * h).max(2.0);
             let pitch = storey * 0.78;
-            let (win_w, win_h) = ((pitch * 0.5).max(0.9), (storey * 0.5).max(1.2));
+            let (win_w, win_h) = ((pitch * 0.46).max(1.0), (storey * 0.58).max(1.4));
             let mood = match rng.unit() {
                 r if r < 0.16 => 0.15,
                 r if r < 0.84 => 1.0,
@@ -472,10 +472,11 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
     }
 
     // The water: the sun's path, then the city's lights broken on it.
+    let promenade = h - promenade_height(h, radius);
     let mut glints = Vec::new();
     let mut y = horizon + 2.0;
     let mut k = 0.0f32;
-    while y < h * 0.92 {
+    while y < promenade - 3.0 {
         let fade = 1.0 - (y - horizon) / (h - horizon);
         glints.push(Glint {
             layer: SKY,
@@ -499,7 +500,7 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
             continue;
         }
         let gy = horizon + 2.0 + up * rng.range(0.5, 0.75);
-        if gy > h * 0.9 {
+        if gy > promenade - 3.0 {
             continue;
         }
         glints.push(Glint {
@@ -515,7 +516,6 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
     }
 
     // The palms: two groups framing the hero, the middle kept clear.
-    let promenade = h - promenade_height(h, radius);
     let mut palms = Vec::new();
     for &(at, tall, lean) in &[
         (0.035f32, 0.74f32, 0.1f32),
@@ -528,20 +528,27 @@ pub fn generate(seed: u64, w: f32, h: f32, radius: f32) -> Scene {
         let foot = (w * at + rng.range(-0.006, 0.006) * w, promenade + 2.0);
         let tall = tall * h * rng.range(0.95, 1.04);
         let crown = (foot.0 + lean * tall, foot.1 - tall);
-        let count = 9 + (rng.next() % 3) as usize;
-        let spin = rng.range(0.0, 30.0);
-        let fronds = (0..count)
+        // A fan of fronds over the crown, arching out and falling, and a
+        // few hanging under it.
+        let count = 8 + (rng.next() % 3) as usize;
+        let mut fronds: Vec<Frond> = (0..count)
             .map(|i| {
-                let base = -180.0 + 360.0 * i as f32 / count as f32 + spin;
-                // Fronds that point down hang; the ones up arch over.
+                let across = -172.0 + 164.0 * i as f32 / (count - 1) as f32;
                 Frond {
-                    angle: base + rng.range(-9.0, 9.0),
-                    length: h * rng.range(0.13, 0.19) * (tall / h).sqrt(),
-                    droop: rng.range(0.35, 0.6),
+                    angle: across + rng.range(-7.0, 7.0),
+                    length: h * rng.range(0.2, 0.27) * (tall / h).powf(0.35),
+                    droop: rng.range(0.45, 0.8),
                 }
             })
             .collect();
-        palms.push(Palm { foot, crown, girth: (h * 0.019 * (tall / h).sqrt()).max(3.0), fronds });
+        for _ in 0..2 + (rng.next() % 2) as usize {
+            fronds.push(Frond {
+                angle: rng.range(60.0, 120.0),
+                length: h * rng.range(0.11, 0.16) * (tall / h).powf(0.35),
+                droop: rng.range(0.1, 0.3),
+            });
+        }
+        palms.push(Palm { foot, crown, girth: (h * 0.028 * (tall / h).sqrt()).max(4.0), fronds });
     }
 
     Scene { w, h, horizon, sun, haze, towers, lights, palms, stars, glints, bridge, promenade }
@@ -658,16 +665,16 @@ mod tests {
 
     #[test]
     fn deeper_layers_move_less_and_the_sky_not_at_all() {
-        let pull = [1.0, -1.0];
-        assert_eq!(layer_shift(pull, SKY), [-0.0, 0.0]);
+        let toward = [1.0, -1.0];
+        assert_eq!(layer_shift(toward, SKY), [-0.0, 0.0]);
         let mut last = 0.0;
         for layer in FAR..LAYERS {
-            let [x, y] = layer_shift(pull, layer);
+            let [x, y] = layer_shift(toward, layer);
             assert!(x < 0.0 && y > 0.0, "away from the pointer");
             assert!(x.abs() > last, "{layer}");
             last = x.abs();
         }
-        assert_eq!(layer_shift(pull, FRONT), [-SHIFT[0], SHIFT[1]]);
+        assert_eq!(layer_shift(toward, FRONT), [-SHIFT[0], SHIFT[1]]);
         assert_eq!(pull((640.0, 400.0), (640.0, 400.0), (640.0, 400.0)), [0.0, 0.0]);
         assert_eq!(pull((0.0, 9999.0), (640.0, 400.0), (640.0, 400.0)), [-1.0, 1.0]);
         assert_eq!(pull((5.0, 5.0), (0.0, 0.0), (0.0, 0.0)), [0.0, 0.0]);

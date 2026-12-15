@@ -47,7 +47,7 @@ const PALM: Color32 = Color32::from_rgb(0x07, 0x05, 0x0E);
 /// Each layer's towers, at their tops and at the water line (hazier).
 const TOWER: [([u8; 3], [u8; 3]); LAYERS] = [
     ([0; 3], [0; 3]),
-    ([0x33, 0x18, 0x4D], [0x4A, 0x20, 0x5E]),
+    ([0x36, 0x19, 0x55], [0x58, 0x25, 0x6C]),
     ([0x18, 0x0E, 0x2E], [0x26, 0x13, 0x3F]),
     ([0x0F, 0x09, 0x1F], [0x15, 0x0C, 0x29]),
     ([0; 3], [0; 3]),
@@ -319,6 +319,13 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
         let sun_top = Color32::from_rgb(0xFF, 0xC8, 0x6A);
         let sun_low = Color32::from_rgb(0xFF, 0x4E, 0x8E);
         pen.poly(&disc, &|p| alpha(lerp_colour(sun_top, sun_low, (p.y - top) / (horizon - top)), 0.92));
+        // Long thin clouds high up, lit from under by the city.
+        for (k, &(at, from, to)) in [(0.2f32, 0.05f32, 0.55f32), (0.27, 0.4, 0.98), (0.36, -0.05, 0.35)].iter().enumerate() {
+            let y = h * at;
+            pen.streak(y, w * from, w * to, h * (0.018 + 0.006 * k as f32), additive(NEON, 0.07), &|t| (std::f32::consts::PI * t).sin().max(0.0).powf(1.5));
+        }
+        // The city's own glow over downtown.
+        pen.glow(pos2(w * 0.45, horizon), vec2(w * 0.3, h * 0.42), additive(Color32::from_rgb(0x9A, 0x3C, 0xC8), 0.18));
         for &(y, x0, x1, thick) in &scene.haze {
             let c = gradient(&SKY_STOPS, y / h);
             pen.streak(y, x0, x1, thick, alpha(c, 0.85), &|t| (std::f32::consts::PI * t).sin().max(0.0).powf(0.6));
@@ -374,7 +381,17 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
                 }
                 _ => {}
             }
-            // The side toward the sun catches its light.
+            // The side away from the sun is in shade: the tower is a block,
+            // not a card. The side toward it catches its light.
+            if l != FAR && width > 8.0 {
+                let face = (width * 0.2).round().max(2.0);
+                let shaded = if (left + right) * 0.5 < scene.sun.0 {
+                    Rect::from_min_max(pos2(left, top), pos2(left + face, horizon + 3.0))
+                } else {
+                    Rect::from_min_max(pos2(right - face, top), pos2(right, horizon + 3.0))
+                };
+                pen.rect(shaded, alpha(BAY_NIGHT, 0.35), alpha(BAY_NIGHT, 0.2));
+            }
             if l != FAR {
                 let toward = if (left + right) * 0.5 < scene.sun.0 { right - 1.0 } else { left };
                 let rim = Rect::from_min_max(pos2(toward, top + 1.0), pos2(toward + 1.0, horizon));
@@ -411,6 +428,17 @@ fn build(scene: &Scene, ppp: f32) -> [Layer; LAYERS] {
             Color32::TRANSPARENT,
             alpha(haze, strength),
         );
+        // The towers upside down in the water, dim and short.
+        if l != FAR {
+            for t in scene.towers.iter().filter(|t| t.layer == l) {
+                let depth = (horizon - t.top) * 0.42;
+                pen.rect(
+                    Rect::from_min_max(pos2(t.left, horizon + 1.0), pos2(t.right, horizon + 1.0 + depth)),
+                    alpha(foot_c, 0.5),
+                    Color32::TRANSPARENT,
+                );
+            }
+        }
         if l == MID {
             // The waterfront's lights along the shore.
             pen.streak(horizon - 0.5, -reach, w + reach, 3.0, additive(SODIUM, 0.55), &|t| 0.5 + 0.5 * (t * 37.0).sin().abs());
@@ -469,7 +497,7 @@ fn bridge(pen: &mut Pen, scene: &Scene, colour: Color32) {
 fn palm(pen: &mut Pen, p: &scene::Palm, h: f32) {
     let foot = pos2(p.foot.0, p.foot.1);
     let crown = pos2(p.crown.0, p.crown.1);
-    let bend = pos2(foot.x + (crown.x - foot.x) * 0.15 + (crown.x - foot.x).signum() * h * 0.01, (foot.y + crown.y) * 0.5);
+    let bend = pos2(foot.x + (crown.x - foot.x) * 0.1, (foot.y + crown.y) * 0.5);
     const ALONG: usize = 16;
     let trunk: Vec<(Pos2, f32)> = (0..=ALONG)
         .map(|i| {
@@ -492,15 +520,23 @@ fn palm(pen: &mut Pen, p: &scene::Palm, h: f32) {
         let a = f.angle.to_radians();
         let dir = vec2(a.cos(), a.sin());
         let len = f.length;
-        // Up-pointing fronds arch out and fall; down-pointing ones hang.
-        let mid = crown + dir * len * 0.55 + vec2(0.0, -len * 0.12 * (-dir.y).max(0.0));
-        let tip = crown + dir * len + vec2(0.0, len * f.droop * (0.4 + 0.6 * dir.x.abs()));
+        // The fan over the crown arches out and falls; the fronds under it
+        // hang.
+        let (mid, tip) = if dir.y < 0.0 {
+            let out = dir.x.signum() * dir.x.abs().max(0.4);
+            (crown + dir * len * 0.5, crown + vec2(out * len * 0.92, dir.y * len * 0.2 + f.droop * len))
+        } else {
+            (crown + vec2(dir.x * len * 0.6, len * 0.2), crown + vec2(dir.x * len * 0.75, len * (0.7 + f.droop)))
+        };
         const STEPS: usize = 14;
         let spine: Vec<Pos2> = (0..=STEPS).map(|i| quadratic(crown, mid, tip, i as f32 / STEPS as f32)).collect();
         let rib: Vec<(Pos2, f32)> = spine
             .iter()
             .enumerate()
-            .map(|(i, &q)| (q, (h * 0.0032) * (1.0 - i as f32 / STEPS as f32 * 0.8)))
+            .map(|(i, &q)| {
+                let t = i as f32 / STEPS as f32;
+                (q, h * (0.003 + 0.007 * (std::f32::consts::PI * t.powf(0.7)).sin()) * (1.0 - 0.7 * t))
+            })
             .collect();
         pen.ribbon(&rib, PALM);
         // Leaflets down both sides, longest in the middle, swept toward the
@@ -510,13 +546,15 @@ fn palm(pen: &mut Pen, p: &scene::Palm, h: f32) {
             let q = spine[i];
             let along = (spine[i + 1] - spine[i - 1]).normalized();
             let normal = vec2(-along.y, along.x);
-            let leaf = len * 0.3 * (std::f32::consts::PI * t).sin().max(0.0).powf(0.7) * (1.0 - 0.3 * t);
+            let leaf = len * 0.27 * (std::f32::consts::PI * t).sin().max(0.0).powf(0.6) * (1.0 - 0.35 * t);
             for side in [-1.0f32, 1.0] {
-                let d = (normal * side * 0.75 + along * 0.55 + vec2(0.0, 0.55)).normalized();
-                let end = q + d * leaf;
-                let bowed = q + d * leaf * 0.5 + vec2(0.0, leaf * 0.12);
-                let half = h * 0.0024;
-                pen.ribbon(&[(q, half), (bowed, half * 0.7), (end, 0.0)], PALM);
+                let d = (normal * side * 0.5 + along * 0.45 + vec2(0.0, 0.8)).normalized();
+                // Thin enough to need no soft edge: a plain triangle.
+                let across = vec2(-d.y, d.x) * h * 0.0035;
+                let base = pen.vertex(q - across, PALM);
+                pen.vertex(q + across, PALM);
+                pen.vertex(q + d * leaf, PALM);
+                pen.mesh.add_triangle(base, base + 1, base + 2);
             }
         }
     }
@@ -701,12 +739,12 @@ fn paint(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
         pos2(cam.frame.left(), cam.frame.top() + r),
         pos2(cam.frame.right(), cam.frame.bottom() - r),
     ));
-    let recolour = live.lights != cam.lights || live.water != cam.water;
+    let (lights_changed, water_changed) = (live.lights != cam.lights, live.water != cam.water);
     for (i, layer) in g.layers.iter().enumerate() {
         let place = cam.place(g, i);
         let moved = live.places[i] != Some(place);
-        let shimmer = layer.groups.iter().any(|gr| gr.phase.is_some());
-        if moved || (recolour && (shimmer || live.lights != cam.lights)) {
+        let recolour = |gr: &Group| (lights_changed && gr.order.is_some()) || (water_changed && gr.phase.is_some());
+        if moved || layer.groups.iter().any(recolour) {
             let mesh = Arc::make_mut(&mut live.meshes[i]);
             if moved {
                 for (v, b) in mesh.vertices.iter_mut().zip(&layer.base.vertices) {
@@ -714,14 +752,12 @@ fn paint(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
                 }
                 live.places[i] = Some(place);
             }
-            if recolour {
-                for gr in &layer.groups {
-                    let k = gr.order.map_or(1.0, |o| scene::window_on(cam.lights, o))
-                        * gr.phase.map_or(1.0, |ph| scene::shimmer(ph, cam.water));
-                    let range = gr.first as usize..(gr.first + gr.count) as usize;
-                    for (v, b) in mesh.vertices[range.clone()].iter_mut().zip(&layer.base.vertices[range]) {
-                        v.color = b.color.gamma_multiply(k);
-                    }
+            for gr in layer.groups.iter().filter(|gr| recolour(gr)) {
+                let k = gr.order.map_or(1.0, |o| scene::window_on(cam.lights, o))
+                    * gr.phase.map_or(1.0, |ph| scene::shimmer(ph, cam.water));
+                let range = gr.first as usize..(gr.first + gr.count) as usize;
+                for (v, b) in mesh.vertices[range.clone()].iter_mut().zip(&layer.base.vertices[range]) {
+                    v.color = b.color.gamma_multiply(k);
                 }
             }
         }
@@ -851,7 +887,13 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     };
     paint(ui.painter(), &g, &mut state.hero, &cam);
     #[cfg(feature = "preview")]
-    DRAW_MICROS.store(started.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+    {
+        let took = started.elapsed().as_micros() as u64;
+        DRAW_MICROS.store(took, std::sync::atomic::Ordering::Relaxed);
+        if std::env::var_os("LARPCITY_PREVIEW_FRAMES").is_some() {
+            eprintln!("skyline {:.3} ms{}", took as f64 / 1000.0, if moving { " moving" } else { "" });
+        }
+    }
 }
 
 /// The welcome's view of the scene filling `area`: as wide as it, the
@@ -920,6 +962,9 @@ mod tests {
         let c = s.geometry(vec2(980.0, 340.0), 1.0);
         assert!(!Arc::ptr_eq(&a, &c));
         assert!(s.vertices() > 1000);
+        for (i, l) in a.layers.iter().enumerate() {
+            eprintln!("layer {i}: {} vertices, {} triangles", l.base.vertices.len(), l.base.indices.len() / 3);
+        }
         // The same size makes the same meshes.
         let again = Geometry::new(a.key, 1060.0, 360.0, 1.0);
         for (x, y) in a.layers.iter().zip(&again.layers) {
@@ -961,5 +1006,41 @@ mod tests {
         // The top row is pulled in by the corner's radius.
         let top: Vec<&Vertex> = m.vertices.iter().filter(|v| v.pos.y < 0.01).collect();
         assert!(top.iter().all(|v| v.pos.x > RADIUS - 1.0 && v.pos.x < 1000.0 - RADIUS + 1.0), "{top:?}");
+    }
+
+    /// What a frame of the hero costs at 1280 by 900, at rest and moving,
+    /// and egui's turning it into triangles (`cargo test -- --ignored
+    /// --nocapture hero_cost`).
+    #[test]
+    #[ignore]
+    fn hero_cost() {
+        let ctx = egui::Context::default();
+        let mut state = SkylineState::default();
+        let mut times = Vec::new();
+        for frame in 0..120 {
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 900.0))),
+                ..Default::default()
+            };
+            let x = if frame < 60 { 640.0 } else { 200.0 + frame as f32 * 7.0 };
+            input.events.push(egui::Event::PointerMoved(pos2(x, 400.0)));
+            let started = std::time::Instant::now();
+            let mut drew = 0.0;
+            let mut out = ctx.run_ui(input, |ui| {
+                let rect = Rect::from_min_size(pos2(110.0, 90.0), vec2(1060.0, 360.0));
+                let t = std::time::Instant::now();
+                hero(ui, rect, &mut state, false);
+                drew = t.elapsed().as_secs_f64() * 1000.0;
+            });
+            let run = started.elapsed().as_secs_f64() * 1000.0;
+            out.textures_delta.clear();
+            let t = std::time::Instant::now();
+            let prims = ctx.tessellate(out.shapes, 1.0);
+            let tess = t.elapsed().as_secs_f64() * 1000.0;
+            times.push((frame, drew, run, tess, prims.len()));
+        }
+        for (frame, drew, run, tess, n) in times.iter().step_by(10) {
+            eprintln!("frame {frame}: hero {drew:.3} ms, pass {run:.3} ms, tessellate {tess:.3} ms, {n} primitives");
+        }
     }
 }
