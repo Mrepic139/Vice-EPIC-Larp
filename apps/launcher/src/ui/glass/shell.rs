@@ -165,7 +165,9 @@ impl App {
         let p = ui.painter().with_clip_rect(bar);
         let collapse = collapse(offset);
         if collapse > 0.0 {
-            p.rect_filled(bar, 0.0, fade(Color32::from_rgb(0x10, 0x0D, 0x22), 0.94 * collapse));
+            // Opaque once the title is in it: bright controls scrolled
+            // under the bar (the Mods page's switches) must not show through.
+            p.rect_filled(bar, 0.0, fade(Color32::from_rgb(0x10, 0x0D, 0x22), collapse));
             p.rect_filled(
                 Rect::from_min_max(pos2(bar.left(), bar.bottom() - 1.0), bar.right_bottom()),
                 0.0,

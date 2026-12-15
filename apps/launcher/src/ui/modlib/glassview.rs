@@ -142,15 +142,22 @@ pub(super) fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, 
     );
     c.spacing_mut().item_spacing.x = 6.0;
     c.set_clip_rect(chips.intersect(ui.clip_rect()));
-    let tip = match row.vetted {
-        Some(v) => lib::tested_tip(v),
-        None => lib::NOT_TESTED_TIP.to_owned(),
-    };
-    if tested {
-        rows::icon_chip(&mut c, Some(Icon::Check), "Tested", Tone::Good).on_hover_text(tip);
-    } else {
-        rows::icon_chip(&mut c, None, "Not tested", Tone::Plain).on_hover_text(tip);
+    let tip = row.sign_tip.as_str();
+    match row.sign {
+        lib::Sign::Tested => rows::icon_chip(&mut c, Some(Icon::Check), "Tested", Tone::Good),
+        lib::Sign::NotTested => rows::icon_chip(&mut c, None, "Not tested", Tone::Plain),
+        lib::Sign::Scanned(v) => {
+            use crate::sandboxed::Verdict;
+            let (icon, tone) = match v {
+                Verdict::Checked => (Some(Icon::Check), Tone::Tide),
+                Verdict::Warning(_) => (Some(Icon::Warn), Tone::Warn),
+                Verdict::NeedsFile => (Some(Icon::Info), Tone::Plain),
+                Verdict::NothingToInstall | Verdict::Tool | Verdict::NotTested(_) => (None, Tone::Plain),
+            };
+            rows::icon_chip(&mut c, icon, &lib::Sign::Scanned(v).label(), tone)
+        }
     }
+    .on_hover_text(tip);
     let now = fmt::now();
     match (row.pushed, crate::modwarn::stale(row.pushed, now)) {
         (0, _) if row.stars.is_none() => {
@@ -205,7 +212,10 @@ pub(super) fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, 
             rows::icon_chip(&mut c, Some(Icon::Warn), word, tone).on_hover_text(why.as_str());
         }
     }
-    rows::icon_chip(&mut c, None, &format!("Needs {}", row.needs.label()), Tone::Plain).on_hover_text(row.needs.about());
+    // What it needs when its page or a scan says; nothing when neither does.
+    if row.needs != Needs::Unknown {
+        rows::icon_chip(&mut c, None, &format!("Needs {}", row.needs.label()), Tone::Plain).on_hover_text(row.needs.about());
+    }
     if let Some(stars) = row.stars {
         rows::icon_chip(&mut c, None, &format!("★ {}", fmt::count(u64::from(stars))), Tone::Plain)
             .on_hover_text("Stars on GitHub");

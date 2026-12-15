@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::sandboxed::{self, Sandboxed};
 use crate::vetted::{self, Vetted};
 
 /// The cache, beside `launcher.ini`.
@@ -1024,6 +1025,9 @@ pub struct Entry {
     pub needs: Needs,
     /// V2's own record, when V2 checked it: the Tested sign.
     pub vetted: Option<&'static Vetted>,
+    /// A scan in a copy sandbox ([`crate::sandboxed`]), when one was made
+    /// and it is not tested: its sign while it holds.
+    pub sandboxed: Option<&'static Sandboxed>,
     /// The words searched, lower case: name, owner, description, topics.
     pub search: String,
 }
@@ -1031,7 +1035,17 @@ pub struct Entry {
 impl Entry {
     pub fn of(repo: Repo) -> Self {
         let vetted = vetted::find(&repo.full_name, repo.id);
-        let needs = vetted.map_or_else(|| needs(&repo), |v| Needs::of_vetted(v.needs));
+        let sandboxed = sandboxed::find(repo.id).filter(|_| vetted.is_none());
+        // What a scan learned, while nothing was pushed since.
+        let scanned = sandboxed
+            .filter(|s| repo.pushed <= s.pushed)
+            .and_then(|s| s.needs);
+        // Its page's words first; a scan only where they say nothing.
+        let needs = match (vetted, needs(&repo)) {
+            (Some(v), _) => Needs::of_vetted(v.needs),
+            (None, Needs::Unknown) => scanned.unwrap_or(Needs::Unknown),
+            (None, said) => said,
+        };
         let search = format!(
             "{} {} {}",
             repo.full_name.to_lowercase(),
@@ -1042,6 +1056,7 @@ impl Entry {
             category: category(&repo),
             needs,
             vetted,
+            sandboxed,
             search,
             repo,
         }
@@ -1231,6 +1246,55 @@ pub fn rows_in_view(top: f32, bottom: f32, n: usize, row: f32, extras: &[(usize,
 /// The Not tested sign's tooltip, word for word.
 pub const NOT_TESTED_TIP: &str =
     "Not checked by ViceLarp. Read its code and releases before running anything from it.";
+
+/// The sign a row shows: Tested, a copy-sandbox scan's sign while it
+/// holds, or Not tested.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Tested,
+    Scanned(sandboxed::Verdict),
+    NotTested,
+}
+
+impl Sign {
+    /// The words on the sign.
+    pub fn label(self) -> String {
+        match self {
+            Sign::Tested => "Tested".into(),
+            Sign::Scanned(v) => sandboxed::label(v),
+            Sign::NotTested => "Not tested".into(),
+        }
+    }
+}
+
+/// An entry's sign, with what the launcher knows of it now (`live`): a
+/// scan's sign falls back to Not tested once the repository moved on from
+/// what was scanned ([`sandboxed::holds`]).
+pub fn sign(e: &Entry, live: sandboxed::Live) -> Sign {
+    if e.vetted.is_some() {
+        return Sign::Tested;
+    }
+    match e.sandboxed {
+        Some(s) if sandboxed::holds(s, e.repo.pushed, live) => Sign::Scanned(s.verdict),
+        _ => Sign::NotTested,
+    }
+}
+
+/// The sign's tooltip. A scan that no longer holds says when it was made.
+pub fn sign_tip(e: &Entry, sign: Sign) -> String {
+    match (sign, e.vetted, e.sandboxed) {
+        (Sign::Tested, Some(v), _) => tested_tip(v),
+        (Sign::Scanned(_), _, Some(s)) => sandboxed::tip(s),
+        (_, _, Some(s)) if matches!(s.verdict, sandboxed::Verdict::NotTested(_)) => {
+            format!("{NOT_TESTED_TIP}\n\n{}", sandboxed::tip(s))
+        }
+        (_, _, Some(s)) => format!(
+            "{NOT_TESTED_TIP}\n\nA scan on {} looked at it as it was then; it has changed on GitHub since.",
+            s.date
+        ),
+        _ => NOT_TESTED_TIP.to_owned(),
+    }
+}
 
 /// The Tested sign's tooltip: what V2 checked, in its record's own words,
 /// then what the mod does and its keys.
