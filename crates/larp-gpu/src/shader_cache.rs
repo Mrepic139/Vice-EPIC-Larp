@@ -92,6 +92,14 @@ fn build() -> &'static [u8; 32] {
         // And whether it is AMD's, whose compute programs never take a per-lane
         // skip wave-wide (`Lower::split_join`: amdxc64 crashes on that form).
         hash.update(&[u8::from(larp_shader::emit::host_is_amd())]);
+        // And whether pixel shaders keep the console's own waterfall loops (Windows RDNA 1),
+        // separating enabled vs. disabled translations within the same build (even when
+        // `LARP_PS_KEEP_WATERFALL` is unset and resolved from the host default). Adding
+        // `LARP_PS_KEEP_WATERFALL` to `SWITCHES` and modifying `larp-shader` sources already
+        // gives every host a fresh cache identity once.
+        if larp_shader::emit::ps_keep_waterfall_enabled() {
+            hash.update(b"ps_keep_waterfall");
+        }
         // So are the switches a translation reads: without them here a
         // run with a translator switch set is served the translations an
         // earlier run of the same executable cached with the switch unset.
@@ -125,7 +133,7 @@ fn build() -> &'static [u8; 32] {
             tracing::info!("shaders: {value} on");
         }
         if larp_shader::emit::shader_opt() & larp_shader::emit::SHADER_OPT_SELECTS != 0 {
-            tracing::info!("shaders: LARP_SHADER_OPT narrowing of guarded selects (128) on");
+            tracing::info!("shaders: LARP_SHADER_OPT narrowing of guarded selects (1024) on");
         }
         *hash.finalize().as_bytes()
     })

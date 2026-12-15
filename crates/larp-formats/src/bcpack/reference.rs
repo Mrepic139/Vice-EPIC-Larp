@@ -1,18 +1,10 @@
-//! BCPack: lossless packing of BC1-BC7 block streams, as the console's
-//! DirectStorage hardware unpacks them. Decode only; BC2 is left out (no
-//! title data uses it).
-//!
-//! A packed stream has no header. It is 12 or 16 interleaved rANS *lanes*;
-//! each lane is a run of fragments (header byte, length, payload) coded with
-//! one of 128 static models, and a fixed schedule decides which lane takes
-//! the next input byte. The lanes' symbols form one record per block: two
-//! back references (to one of the last 256 blocks, or to a per-format
-//! dictionary that stands in for blocks -1 to -255) and the residuals of the
-//! endpoints and indices against them. The models, the index rank tables,
-//! the BC7 control codes and the dictionaries are constants of the format,
-//! kept in `bcpack-tables.bin` beside this file ([`Tables::builtin`]).
+//! The BCPack decoder as first written (one lane step at a time, a record
+//! buffer for the whole stream), kept for the tests only: the decoder in
+//! `bcpack.rs` must give the bytes this one gives, and the same errors, on
+//! every input. Left as it was; do not speed it up.
 
-use std::cell::RefCell;
+#![allow(dead_code)]
+
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,14 +26,6 @@ const DICTIONARY: usize = 255;
 const LOW: u32 = 1 << 24;
 /// Input bytes per schedule round.
 const ROUND_BYTES: usize = 8;
-
-/// The tables larp ships with (see [`Tables::parse`]).
-const BUILTIN: &[u8] = include_bytes!("bcpack-tables.bin");
-
-/// What decides this decoder's output: its source and its tables. The
-/// storage module's store of decoded results is valid only for the decoder
-/// that filled it, and is emptied when either changes.
-pub const IDENTITY: [&[u8]; 2] = [include_bytes!("bcpack.rs"), BUILTIN];
 
 /// Bytes of the table file (see [`Tables::parse`]).
 pub const TABLES_SIZE: usize = MODELS * BUCKETS * 2
@@ -130,7 +114,7 @@ impl Reader<'_> {
 impl Tables {
     /// The tables larp ships with.
     pub fn builtin() -> Result<Tables, Error> {
-        Tables::parse(BUILTIN)
+        Tables::parse(include_bytes!("../bcpack-tables.bin"))
     }
 
     /// Reads the table file: 128 x 9 u16 model frequencies (per bucket, the
@@ -138,15 +122,9 @@ impl Tables {
     /// alpha 64 B and colour 256 B, BC4 64 B, BC5 64 B), 512 u16 BC7 control
     /// words, then 255 dictionary entries per format in format order: BC1
     /// 6 + 16 B, BC3 8 + 32 B, BC4 2 + 16 B, BC5 4 + 32 B, BC6H (u8 mode,
-    /// 12 u16, u8 mode, 16 i16), BC7 (u16 control, 24 u16, 2 u8, 32 i16).
-    /// Little-endian, no padding. Every model must tile 65536.
+    /// 12 u16, u8 mode, 16 i16), BC7 (u16 control, 24 u16, 2 u8, 2 B,
+    /// 16 + 15 i16). Little-endian, no padding. Every model must tile 65536.
     pub fn parse(bytes: &[u8]) -> Result<Tables, Error> {
-        Tables::parse_with(bytes, old_bc7_reading())
-    }
-
-    /// [`Tables::parse`], with the BC7 dictionary's indices read as before
-    /// the fix when `old_bc7` is set (see [`old_bc7_reading`]).
-    pub fn parse_with(bytes: &[u8], old_bc7: bool) -> Result<Tables, Error> {
         if bytes.len() != TABLES_SIZE {
             return Err(Error("table file has the wrong size"));
         }
@@ -224,6 +202,7 @@ impl Tables {
                 (ep, ix)
             })
             .collect();
+        let old_bc7 = super::old_bc7_reading();
         let bc7 = (0..DICTIONARY)
             .map(|_| {
                 let mut ep = Bc7Ep {
@@ -237,15 +216,7 @@ impl Tables {
                     bits: [r.u8(), r.u8()],
                     ..Default::default()
                 };
-                // The 32 index slots follow the widths. The first word holds
-                // the widths again in all entries but the first, yet the
-                // console's decoder (GDK BCPack.dll, compared byte for byte on
-                // the title's streams) takes it as pixel 0's index: read the
-                // old way, the stored indices land one pixel early and BC7
-                // blocks built from the dictionary come out wrong. The last
-                // word spills into set 1, which no entry uses (0 bits).
                 if old_bc7 {
-                    // The reading before the fix: skip the word, 31 indices.
                     r.u16();
                     for v in &mut ix.ix.as_flattened_mut()[..31] {
                         *v = r.u16() as i16;
@@ -279,23 +250,10 @@ impl Tables {
     }
 }
 
-/// `LARP_BCPACK_OLD_BC7=1`: read the BC7 dictionary's indices as before the
-/// fix (skip the word after the widths, 31 indices), for an A/B. Off by
-/// default: that reading differs from the console's decoder.
-pub fn old_bc7_reading() -> bool {
-    std::env::var_os("LARP_BCPACK_OLD_BC7").is_some_and(|v| v == "1")
-}
-
-const MAX_RETAINED_RECORDS: usize = 8 << 20;
-
-thread_local! {
-    static RECORDS: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-}
-
 /// Unpacks `src` (BC number `bc`, 1 and 3-7) into `dst`, whose length gives
 /// the block count. The stream carries no size: bytes after the last one the
 /// lanes need are ignored, a stream that runs out is an error.
-pub fn decode(bc: u8, src: &[u8], dst: &mut [u8], tables: &Tables) -> Result<(), Error> {
+pub(super) fn decode(bc: u8, src: &[u8], dst: &mut [u8], tables: &Tables) -> Result<(), Error> {
     let block = match bc {
         1 | 4 => 8,
         3 | 5 | 6 | 7 => 16,
@@ -314,31 +272,20 @@ pub fn decode(bc: u8, src: &[u8], dst: &mut [u8], tables: &Tables) -> Result<(),
         _ => (&[3, 3, 7, 7, 7, 7, 7, 6, 6, 4, 5, 7, 7, 7, 7, 4], 2),
     };
     let stride = widths.len() * per;
-    RECORDS.with(|scratch| {
-        let mut records = scratch.borrow_mut();
-        records.clear();
-        records.resize(blocks * stride, 0);
-        let res = (|| {
-            let mut next = src.iter().copied();
-            lanes(tables, widths, per, blocks, |_| next.next(), &mut records)?;
-            let records = records.chunks_exact(stride);
-            let out = dst.chunks_exact_mut(block);
-            let t = tables;
-            match bc {
-                1 => plain(records, out, &t.bc1, &BC1, |s| bc1_residual(t, s), bc1_pack),
-                3 => plain(records, out, &t.bc3, &BC3, |s| bc3_residual(t, s), bc3_pack),
-                4 => plain(records, out, &t.bc4, &BC4, |s| bc4_residual(t, s), bc4_pack),
-                5 => plain(records, out, &t.bc5, &BC5, |s| bc5_residual(t, s), bc5_pack),
-                6 => bc6(records, out, &t.bc6),
-                _ => bc7(records, out, t),
-            }
-        })();
-        if records.capacity() > MAX_RETAINED_RECORDS {
-            records.clear();
-            records.shrink_to(MAX_RETAINED_RECORDS);
-        }
-        res
-    })
+    let mut records = vec![0u8; blocks * stride];
+    let mut next = src.iter().copied();
+    lanes(tables, widths, per, blocks, |_| next.next(), &mut records)?;
+    let records = records.chunks_exact(stride);
+    let out = dst.chunks_exact_mut(block);
+    let t = tables;
+    match bc {
+        1 => plain(records, out, &t.bc1, &BC1, |s| bc1_residual(t, s), bc1_pack),
+        3 => plain(records, out, &t.bc3, &BC3, |s| bc3_residual(t, s), bc3_pack),
+        4 => plain(records, out, &t.bc4, &BC4, |s| bc4_residual(t, s), bc4_pack),
+        5 => plain(records, out, &t.bc5, &BC5, |s| bc5_residual(t, s), bc5_pack),
+        6 => bc6(records, out, &t.bc6),
+        _ => bc7(records, out, t),
+    }
 }
 
 // Lanes.
@@ -457,7 +404,7 @@ fn bucket_of(t: &Tables, model: u8, slot: u32) -> usize {
 // shortcut: one lane step at a time (BC1 roughly 30-60 MB/s, BC7 15-20 MB/s
 // on one core); if texture streaming needs more, run the schedule only to
 // split the input per lane and decode the lanes apart.
-fn lanes(
+pub(super) fn lanes(
     t: &Tables,
     widths: &[u8],
     per: usize,
@@ -1210,43 +1157,4 @@ fn bc6<'a>(
         block.copy_from_slice(&w.v.to_le_bytes());
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The BC7 dictionary as the console's decoder reads it: the word after
-    /// the widths is pixel 0's index (the widths again in all entries but the
-    /// first), so set 1 holds only the spilled 32nd word. The old reading
-    /// (`LARP_BCPACK_OLD_BC7=1`) is the same words one pixel earlier.
-    #[test]
-    fn bc7_dictionary_indices_line_up() {
-        let (new, old) = (
-            Tables::parse_with(BUILTIN, false).unwrap(),
-            Tables::parse_with(BUILTIN, true).unwrap(),
-        );
-        for (k, ((_, ix), (_, was))) in new.bc7.iter().zip(&old.bc7).enumerate() {
-            assert!(ix.bits[1] != 0 || ix.ix[1][1..] == [0; 15], "entry {k}: {:?}", ix.ix);
-            if k > 0 {
-                let widths = i16::from(ix.bits[0]) | i16::from(ix.bits[1]) << 8;
-                assert_eq!(ix.ix[0][0], widths, "entry {k}");
-            }
-            assert_eq!(ix.ix.as_flattened()[1..], was.ix.as_flattened()[..31], "entry {k}");
-        }
-    }
-
-    #[test]
-    fn decode_reuses_thread_local_scratch() {
-        let tables = Tables::parse_with(BUILTIN, false).unwrap();
-        let src = [0u8; 4096];
-        let mut dst = vec![0u8; 16 * 16];
-        // Valid-sized empty/short calls or error recovery both exercise scratch resize/reuse cleanly.
-        let _ = decode(7, &src, &mut dst, &tables);
-        let cap_first = RECORDS.with(|s| s.borrow().capacity());
-        assert!(cap_first >= 16 * 32);
-        let _ = decode(1, &src, &mut dst[..8 * 8], &tables);
-        let cap_second = RECORDS.with(|s| s.borrow().capacity());
-        assert_eq!(cap_second, cap_first);
-    }
 }

@@ -296,8 +296,6 @@
         "menu.when.now": "الآن",
         "menu.when.reset": "الآن، مع إعادة تهيئة",
         "menu.when.start": "التشغيل التالي",
-        "overlay.compiling_pipelines": "تجميع خطوط المعالجة",
-        "overlay.loading_pipelines": "تحميل خطوط المعالجة المخزَّنة",
         "perf.01pct_low": "أدنى 0.1%",
         "perf.1pct_low": "أدنى 1%",
         "perf.budget_left": "المتبقي من الميزانية",

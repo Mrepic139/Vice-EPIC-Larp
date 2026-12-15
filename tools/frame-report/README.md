@@ -15,12 +15,27 @@ tool compares instants in UTC and writes UTC timestamps ending in `Z`.
 It rejects missing offsets, invalid timestamps and empty or reversed intervals.
 
 The CSV keeps individual reports, selected by the timestamp of the presentation
-summary. The JSON gives FPS from frame-weighted milliseconds, the median of
-window P95 values and the largest reported interval. A full-run P95 cannot be
-reconstructed from window percentiles. Boundaries select whole reports. For
-the whole run's own percentiles, larp logs a `frame times over the whole run`
-line (average, median, 95th / 99th / 99.9th, 1 % and 0.1 % lows) every 15 s
-and at the end; `LARP_FRAMETIMES=1` keeps every interval in
+summary. The JSON reports two frame rates:
+
+- `fps` uses the host's logged `ms/frame`, rounded to 0.1 ms. The tool weights
+  this value by each report's frame count before converting to FPS. Since
+  [#2039](https://github.com/larpcity/larp/pull/2039), the host logs the
+  average over the whole reporting window. Earlier builds logged the last
+  one-second sample in each window.
+- `present_fps` divides the number of measured present intervals
+  (`present_frames`) by their combined duration in seconds, using the
+  microsecond totals directly. A report without `total interval` contributes
+  to `fps` but contributes no intervals to `present_frames`. If none of the
+  selected reports has a total, `present_frames` is zero and `present_fps` is null.
+
+For example, 60 intervals spanning exactly one second give `present_fps` of
+60.00. A logged average of 16.7 ms/frame gives `fps` of 59.88 for that window.
+The JSON also gives the median of window P95 values and the largest reported
+interval. A full-run P95 cannot be reconstructed from window percentiles.
+Boundaries select whole reports.
+For the whole run's own percentiles, larp logs a `frame times over the whole
+run` line (average, median, 95th / 99th / 99.9th, 1 % and 0.1 % lows) every
+15 s and at the end; `LARP_FRAMETIMES=1` keeps every interval in
 `logs\frametimes.csv`.
 
 Compare `interval_change_p95_ms` in the CSV when two windows have similar FPS

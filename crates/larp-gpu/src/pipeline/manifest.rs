@@ -571,6 +571,9 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     // under another mode must not be reused.
     hash.update(&float_bits.to_le_bytes());
     hash.update(&[u8::from(larp_shader::emit::host_nvidia())]);
+    if larp_shader::emit::ps_keep_waterfall_enabled() {
+        hash.update(b"ps_keep_waterfall");
+    }
     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
     // The code generation switches as this host takes them (an AMD card's
     // defaults included), as the shader cache's identity: nothing when none

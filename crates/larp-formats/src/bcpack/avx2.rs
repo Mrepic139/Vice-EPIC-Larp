@@ -1,519 +1,467 @@
-//! The lanes on AVX2 (where the CPU has it): the same schedule as
-//! [`super::lanes`], with the lanes' state held in bit masks, rounds in
-//! which no lane can reach a fragment's end run without its checks, the
-//! round's input bytes scattered to the lanes with one shuffle and the
-//! symbols written with one blend, and each model's decode tables in one
-//! block. Its output is the scalar lanes' byte for byte (the tests in
-//! `super::avx2_tests` check it on every layout).
-//!
-//! Credits (all GPL-3.0): written by Texbirds for readmet3xt-lab/foxhound
-//! (2262afb, `lanes_slice_avx2`); ported to DropItLikeItsHot (e4d8ad75c,
-//! `dilih-formats` `bcpack/avx2.rs`) and RicerBoy/DropItLikeItsHot; taken
-//! here from ByBogdy/victory-bogdy 58b24c9 (V1.3,
-//! `crates/bogdy-formats/src/bcpack/avx2.rs`), "perf(formats): BCPack lanes
-//! on AVX2".
+//! The lanes stepped 16 at a time with AVX2: one round of the schedule
+//! without a branch on the data. The scalar steps ([`Lanes::run_scalar`])
+//! branch on every lane whether it reads, decodes, takes a byte or delivers,
+//! which the processor cannot foresee; here each of those is a mask, the
+//! byte budget of a round a count of mask bits, and the bytes reach their
+//! lanes through one shuffle. Fragment headers and ends (a few per thousand
+//! rounds) go through the scalar code.
 
-use super::{BUCKETS, Error, LOW, MODELS, ROUND_BYTES, Tables};
-use std::arch::x86_64::*;
+use super::{Error, LOW, Lanes, RECORD_SLACK, ROUND_BYTES, STUCK, Tables};
 
-/// A bucket's rANS parameters; bucket 0 has `start` 1 and `freq - 1`
-/// folded in, so a symbol's decode needs no branch for it.
-#[derive(Clone, Copy, Default)]
-#[repr(C, align(16))]
-struct Bucket {
-    start: u16,
-    freq: u16,
-    base: u16,
-    _pad: u16,
-    recip: u64,
-}
-
-/// One model's decode tables together: a lane loads one pointer a symbol.
-#[derive(Clone, Copy)]
-pub(super) struct ModelTable {
-    /// The bucket of each 256-slot window's first slot; bit 7 set when a
-    /// later bucket starts inside the window.
-    win: [u8; 256],
-    buckets: [Bucket; BUCKETS],
-    start: [u32; BUCKETS + 1],
-}
-
-/// The decode tables of every model, from the parsed frequencies and starts.
-pub(super) fn models(
-    freq: &[[u32; BUCKETS]; MODELS],
-    start: &[[u32; BUCKETS + 1]; MODELS],
-) -> Box<[ModelTable; MODELS]> {
-    let none = ModelTable {
-        win: [0; 256],
-        buckets: [Bucket::default(); BUCKETS],
-        start: [0; BUCKETS + 1],
-    };
-    let mut models = Box::new([none; MODELS]);
-    for (m, mt) in models.iter_mut().enumerate() {
-        let used = m / 16 + 2;
-        for b in 0..used {
-            mt.buckets[b] = if b == 0 {
-                Bucket {
-                    start: 1,
-                    freq: (freq[m][0] - 1) as u16,
-                    ..Default::default()
-                }
-            } else {
-                Bucket {
-                    start: start[m][b] as u16,
-                    freq: freq[m][b] as u16,
-                    base: 1 << (b - 1),
-                    _pad: 0,
-                    recip: (1u64 << 32).div_ceil(u64::from(freq[m][b])),
-                }
-            };
-        }
-        mt.start = start[m];
-        for (window, w) in mt.win.iter_mut().enumerate() {
-            let first = (window as u32) << 8;
-            let idx = start[m][1..].iter().filter(|&&s| s <= first).count();
-            let crosses = start[m][idx + 1] <= first + 255;
-            *w = idx as u8 | if crosses { 0x80 } else { 0 };
-        }
+/// Whether this processor runs [`run`].
+pub(super) fn usable() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("popcnt")
     }
-    models
-}
-
-/// One rANS symbol of model `mt` from state `x`: `(symbol, next state)`.
-#[inline(always)]
-fn decode_symbol_model(mt: &ModelTable, x: u32) -> (u8, u32) {
-    let slot = x & 0xffff;
-    let entry = mt.win[(slot >> 8) as usize];
-    let b = if entry & 0x80 == 0 {
-        usize::from(entry)
-    } else {
-        let mut b = usize::from(entry & 0x7f);
-        while mt.start[b + 1] <= slot {
-            b += 1;
-        }
-        b
-    };
-    let bk = &mt.buckets[b];
-    let offset = slot.wrapping_sub(u32::from(bk.start));
-    let q = ((u64::from(offset) * bk.recip) >> 32) as u32;
-    let f = u32::from(bk.freq);
-    let sym = (u32::from(bk.base) + q) as u8;
-    (
-        sym,
-        (x >> 16)
-            .wrapping_sub(q)
-            .wrapping_mul(f)
-            .wrapping_add(offset),
-    )
-}
-
-/// Whether the AVX2 lanes run, read once: where the CPU has AVX2, unless
-pub(super) fn on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::is_x86_feature_detected!("avx2"))
-}
-
-/// The lanes of one of the six layouts, on AVX2. Only call where the CPU has it ([`on`]).
-pub(super) fn lanes(
-    t: &Tables,
-    widths: &[u8],
-    per: usize,
-    blocks: usize,
-    src: &[u8],
-    records: &mut [u8],
-) -> Result<(), Error> {
-    // SAFETY: the callers check the CPU has AVX2 (`on`, the tests).
-    unsafe {
-        match (widths.len(), per) {
-            (12, 1) => {
-                lanes_slice_avx2::<12, 1>(t, widths.try_into().unwrap(), blocks, src, records)
-            }
-            (12, 2) => {
-                lanes_slice_avx2::<12, 2>(t, widths.try_into().unwrap(), blocks, src, records)
-            }
-            (16, 2) => {
-                lanes_slice_avx2::<16, 2>(t, widths.try_into().unwrap(), blocks, src, records)
-            }
-            _ => unreachable!("no BCPack layout has {} lanes x {per}", widths.len()),
-        }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
     }
 }
 
-/// For each 8-bit mask `m`, `SCATTER_SHUF[m][j]` is the byte index `0..popcnt(m)`
-/// for bit `j` if set, or `0x80` (zero in `pshufb`) if clear.
-const SCATTER_SHUF: [[u8; 8]; 256] = {
-    let mut table = [[0x80u8; 8]; 256];
-    let mut m = 0usize;
-    while m < 256 {
-        let mut idx = 0u8;
-        let mut bit = 0usize;
-        while bit < 8 {
-            if (m >> bit) & 1 != 0 {
-                table[m][bit] = idx;
-                idx += 1;
-            }
-            bit += 1;
-        }
-        m += 1;
-    }
-    table
-};
+#[cfg(not(target_arch = "x86_64"))]
+pub(super) unsafe fn run(_: &mut Lanes, _: &Tables, _: &mut [u8], _: usize) -> Result<(), Error> {
+    unreachable!("no vector path here")
+}
 
-/// For `k in 0..=8` and 8-bit mask `m`, keeps only the lowest `k` set bits of `m`.
-const KEEP_LOW_BITS: [[u8; 256]; 9] = {
-    let mut table = [[0u8; 256]; 9];
-    let mut k = 0usize;
-    while k <= 8 {
-        let mut m = 0usize;
+#[cfg(all(test, not(target_arch = "x86_64")))]
+pub(super) unsafe fn rans_all(_: &Tables, _: u8, _: &[u32]) -> Vec<(u32, u32)> {
+    unreachable!("no vector path here")
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+pub(super) use x86::rans_all;
+#[cfg(target_arch = "x86_64")]
+pub(super) use x86::run;
+
+#[cfg(target_arch = "x86_64")]
+mod x86 {
+    use super::*;
+    use std::arch::x86_64::*;
+
+    /// 16 lanes of u32: lanes 0-7, lanes 8-15.
+    #[derive(Clone, Copy)]
+    struct V(__m256i, __m256i);
+
+    #[target_feature(enable = "avx2")]
+    fn load(a: &[u32; 16]) -> V {
+        // SAFETY: 16 u32 in bounds; unaligned loads.
+        unsafe {
+            V(
+                _mm256_loadu_si256(a.as_ptr().cast()),
+                _mm256_loadu_si256(a.as_ptr().add(8).cast()),
+            )
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn store(a: &mut [u32; 16], v: V) {
+        // SAFETY: as above.
+        unsafe {
+            _mm256_storeu_si256(a.as_mut_ptr().cast(), v.0);
+            _mm256_storeu_si256(a.as_mut_ptr().add(8).cast(), v.1);
+        }
+    }
+
+    macro_rules! each {
+        ($f:expr, $($a:expr),*) => {
+            V($f($($a.0),*), $f($($a.1),*))
+        };
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn splat(v: u32) -> V {
+        let v = _mm256_set1_epi32(v as i32);
+        V(v, v)
+    }
+
+    /// Lane bits to lane masks.
+    #[target_feature(enable = "avx2")]
+    fn mask(bits: u32) -> V {
+        let lo = _mm256_setr_epi32(1, 2, 4, 8, 16, 32, 64, 128);
+        let hi = _mm256_setr_epi32(256, 512, 1024, 2048, 4096, 8192, 16384, 32768);
+        let b = _mm256_set1_epi32(bits as i32);
+        V(
+            _mm256_cmpeq_epi32(_mm256_and_si256(b, lo), lo),
+            _mm256_cmpeq_epi32(_mm256_and_si256(b, hi), hi),
+        )
+    }
+
+    /// Lane masks to lane bits.
+    #[target_feature(enable = "avx2")]
+    fn bits(v: V) -> u32 {
+        let lo = _mm256_movemask_ps(_mm256_castsi256_ps(v.0)) as u32;
+        let hi = _mm256_movemask_ps(_mm256_castsi256_ps(v.1)) as u32;
+        lo | hi << 8
+    }
+
+    /// `b` where `m`, else `a`.
+    #[target_feature(enable = "avx2")]
+    fn select(a: V, b: V, m: V) -> V {
+        V(
+            _mm256_blendv_epi8(a.0, b.0, m.0),
+            _mm256_blendv_epi8(a.1, b.1, m.1),
+        )
+    }
+
+    /// Per 8 lane bits, each set lane's rank among them, 0x80 for the others
+    /// (a shuffle control that sends consecutive bytes to the set lanes).
+    static RANKS: [[u8; 8]; 256] = {
+        let mut t = [[0x80; 8]; 256];
+        let mut m = 0;
         while m < 256 {
-            let mut rem = m as u8;
-            let mut keep = 0u8;
-            let mut i = 0usize;
-            while i < k && rem != 0 {
-                let lsb = rem & rem.wrapping_neg();
-                keep |= lsb;
-                rem ^= lsb;
-                i += 1;
+            let (mut j, mut rank) = (0, 0);
+            while j < 8 {
+                if m >> j & 1 != 0 {
+                    t[m][j] = rank;
+                    rank += 1;
+                }
+                j += 1;
             }
-            table[k][m] = keep;
             m += 1;
         }
-        k += 1;
-    }
-    table
-};
+        t
+    };
 
-#[target_feature(enable = "avx2")]
-#[inline]
-unsafe fn mask16_to_epi8(m: u32) -> __m128i {
-    let shuf = _mm_setr_epi8(0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1);
-    let v = _mm_shuffle_epi8(_mm_cvtsi32_si128(m as i32), shuf);
-    let bits = _mm_setr_epi8(1, 2, 4, 8, 16, 32, 64, -128, 1, 2, 4, 8, 16, 32, 64, -128);
-    _mm_cmpeq_epi8(_mm_and_si128(v, bits), bits)
-}
-
-#[target_feature(enable = "avx2")]
-unsafe fn lanes_slice_avx2<const N: usize, const PER: usize>(
-    t: &Tables,
-    widths: &[u8; N],
-    blocks: usize,
-    src: &[u8],
-    records: &mut [u8],
-) -> Result<(), Error> {
-    let stride = N * PER;
-    let total_pos = blocks * PER;
-    debug_assert!(N <= 16);
-    debug_assert!(records.len() >= blocks * stride);
-
-    let full = (1u32 << N) - 1;
-    let mut xs = [0u32; 16];
-    let mut lefts = [0u32; 16];
-    let mut latches = [0u8; 16];
-    let mut outs = [0u8; 16];
-    let mut phases = [0u8; 16];
-    let mut flags = [0u8; 16];
-    let mut cur_model: [&ModelTable; 16] = [&t.models[0]; 16];
-
-    let mut need_mask = full;
-    let mut latch_mask = 0u32;
-    let mut out_mask = 0u32;
-    let mut stalled_mask = 0u32;
-    let mut fast_mask = 0u32;
-    let mut safe_rounds = 0u32;
-
-    let mut src_pos = 0usize;
-    let mut pos = 0usize;
-    let mut done = 0u32;
-    let mut idle = 0u32;
-
-    while pos < total_pos {
-        let active_mask = full & !stalled_mask;
-        if fast_mask == full {
-            if safe_rounds == 0 {
-                let mut min_left = u32::MAX;
-                for j in 0..N {
-                    if lefts[j] < min_left {
-                        min_left = lefts[j];
+    /// Per count k (0-8) and 8 bits, the lowest k of the bits.
+    static LOWEST: [[u8; 256]; 9] = {
+        let mut t = [[0; 256]; 9];
+        let mut k = 0;
+        while k <= 8 {
+            let mut m = 0;
+            while m < 256 {
+                let (mut j, mut kept, mut v) = (0, 0, 0);
+                while j < 8 {
+                    if m >> j & 1 != 0 && kept < k {
+                        v |= 1 << j;
+                        kept += 1;
                     }
+                    j += 1;
                 }
-                safe_rounds = min_left.saturating_sub(1);
+                t[k][m] = v as u8;
+                m += 1;
             }
-            if safe_rounds > 0 {
-                safe_rounds -= 1;
-                let mut active = active_mask;
-                let mut refilled = 0u32;
-                let mut decoded = 0u32;
-                while active != 0 {
-                    let j0 = active.trailing_zeros() as usize;
-                    let bit0 = 1u32 << j0;
-                    active &= active - 1;
-
-                    let mut x0 = xs[j0];
-                    let rf0 = (x0 < LOW) & ((latch_mask & bit0) != 0);
-                    let r0 = u32::from(rf0);
-                    lefts[j0] -= r0;
-                    x0 = if rf0 {
-                        (x0 << 8) | u32::from(latches[j0])
-                    } else {
-                        x0
-                    };
-                    refilled |= r0 << j0;
-
-                    if active != 0 {
-                        let j1 = active.trailing_zeros() as usize;
-                        let bit1 = 1u32 << j1;
-                        active &= active - 1;
-
-                        let mut x1 = xs[j1];
-                        let rf1 = (x1 < LOW) & ((latch_mask & bit1) != 0);
-                        let r1 = u32::from(rf1);
-                        lefts[j1] -= r1;
-                        x1 = if rf1 {
-                            (x1 << 8) | u32::from(latches[j1])
-                        } else {
-                            x1
-                        };
-                        refilled |= r1 << j1;
-
-                        if x0 > LOW {
-                            let (s0, nx0) = decode_symbol_model(cur_model[j0], x0);
-                            xs[j0] = nx0;
-                            outs[j0] = s0;
-                            decoded |= bit0;
-                        } else {
-                            xs[j0] = x0;
-                        }
-                        if x1 > LOW {
-                            let (s1, nx1) = decode_symbol_model(cur_model[j1], x1);
-                            xs[j1] = nx1;
-                            outs[j1] = s1;
-                            decoded |= bit1;
-                        } else {
-                            xs[j1] = x1;
-                        }
-                    } else if x0 > LOW {
-                        let (s0, nx0) = decode_symbol_model(cur_model[j0], x0);
-                        xs[j0] = nx0;
-                        outs[j0] = s0;
-                        decoded |= bit0;
-                    } else {
-                        xs[j0] = x0;
-                    }
-                }
-                latch_mask &= !refilled;
-                out_mask |= decoded;
-                need_mask = (need_mask & stalled_mask) | (active_mask & !latch_mask);
-                if safe_rounds == 0 {
-                    for j in 0..N {
-                        if lefts[j] <= 1 {
-                            fast_mask &= !(1u32 << j);
-                        }
-                    }
-                }
-            } else {
-                for j in 0..N {
-                    if lefts[j] <= 1 {
-                        fast_mask &= !(1u32 << j);
-                    }
-                }
-                continue;
-            }
-        } else {
-            safe_rounds = 0;
-            let mut active = active_mask;
-            while active != 0 {
-                let j = active.trailing_zeros() as usize;
-                let bit = 1u32 << j;
-                active &= active - 1;
-                if phases[j] != 3 {
-                    if latch_mask & bit != 0 {
-                        let b = latches[j];
-                        latch_mask &= !bit;
-                        need_mask |= bit;
-                        match phases[j] {
-                            0 => {
-                                let group = widths[j] - (b >> 6);
-                                let m = usize::from(group * 16 + (b & 15));
-                                cur_model[j] = &t.models[m];
-                                flags[j] = u8::from(b & 0x20 != 0) | (u8::from(b & 0x10 != 0) << 1);
-                                lefts[j] = 0;
-                                phases[j] = 1;
-                            }
-                            1 if flags[j] & 1 != 0 => {
-                                lefts[j] = u32::from(b);
-                                phases[j] = 2;
-                            }
-                            1 => {
-                                lefts[j] = u32::from(b) + 1;
-                                phases[j] = 3;
-                                if lefts[j] > 1 {
-                                    fast_mask |= bit;
-                                }
-                            }
-                            _ => {
-                                lefts[j] = (u32::from(b) << 8 | lefts[j]) + 257;
-                                phases[j] = 3;
-                                fast_mask |= bit;
-                            }
-                        }
-                    }
-                    continue;
-                }
-                let mut x = xs[j];
-                if x < LOW && latch_mask & bit != 0 {
-                    lefts[j] = lefts[j].wrapping_sub(1);
-                    x = (x << 8) | u32::from(latches[j]);
-                    latch_mask &= !bit;
-                }
-                if lefts[j] != 0 && latch_mask & bit == 0 {
-                    need_mask |= bit;
-                } else {
-                    need_mask &= !bit;
-                }
-                if x > LOW {
-                    let (sym, next_x) = decode_symbol_model(cur_model[j], x);
-                    xs[j] = next_x;
-                    outs[j] = sym;
-                    out_mask |= bit;
-                    if lefts[j] > 1 {
-                        fast_mask |= bit;
-                    } else {
-                        fast_mask &= !bit;
-                    }
-                } else if lefts[j] != 0 {
-                    xs[j] = x;
-                    if lefts[j] > 1 {
-                        fast_mask |= bit;
-                    } else {
-                        fast_mask &= !bit;
-                    }
-                } else {
-                    phases[j] = 0;
-                    fast_mask &= !bit;
-                    if latch_mask & bit == 0 {
-                        need_mask |= bit;
-                    } else {
-                        need_mask &= !bit;
-                    }
-                    if flags[j] & 2 != 0 {
-                        xs[j] = 0;
-                    }
-                }
-            }
+            k += 1;
         }
+        t
+    };
 
-        // Phase B: branchless PSHUFB scatter for up to 8 input bytes.
-        let waiting_mask = out_mask & done;
-        let want_mask = need_mask & !waiting_mask;
-        let avail = src.len() - src_pos;
-        let take_n: usize;
-        if want_mask == 0 || avail == 0 {
-            take_n = 0;
-            stalled_mask = waiting_mask;
-        } else if avail >= ROUND_BYTES {
-            let lo = (want_mask & 0xff) as usize;
-            let cnt_lo = lo.count_ones() as usize;
-            let hi = ((want_mask >> 8) & 0xff) as usize;
-            let rem_budget = ROUND_BYTES - cnt_lo;
-            let hi_take = usize::from(KEEP_LOW_BITS[rem_budget][hi]);
-            let cnt_hi = hi_take.count_ones() as usize;
-            take_n = cnt_lo + cnt_hi;
-            let taken_mask = (lo as u32) | ((hi_take as u32) << 8);
+    /// The lowest `k` (at most 8) of 16 lane bits.
+    #[inline(always)]
+    fn lowest(bits: u32, k: u32) -> u32 {
+        let lo = bits & 0xff;
+        let c = lo.count_ones();
+        let in_lo = u32::from(LOWEST[k as usize][lo as usize]);
+        let both =
+            lo | u32::from(LOWEST[k.saturating_sub(c) as usize][(bits >> 8 & 0xff) as usize]) << 8;
+        if c >= k { in_lo } else { both }
+    }
 
-            let src_u64 =
-                unsafe { u64::from_le_bytes(*(src.as_ptr().add(src_pos) as *const [u8; 8])) };
-            src_pos += take_n;
-            let src_lo_v = _mm_cvtsi64_si128(src_u64 as i64);
-            let src_hi_v = if cnt_lo < 8 {
-                _mm_cvtsi64_si128((src_u64 >> (cnt_lo * 8)) as i64)
+    /// 16 lanes of u16.
+    #[target_feature(enable = "avx2")]
+    fn load16(a: &[u16; 16]) -> __m256i {
+        // SAFETY: 16 u16 in bounds; an unaligned load.
+        unsafe { _mm256_loadu_si256(a.as_ptr().cast()) }
+    }
+
+    /// 16 lanes of u16 to u32.
+    #[target_feature(enable = "avx2")]
+    fn widen(v: __m256i) -> V {
+        V(
+            _mm256_cvtepu16_epi32(_mm256_castsi256_si128(v)),
+            _mm256_cvtepu16_epi32(_mm256_extracti128_si256::<1>(v)),
+        )
+    }
+
+    /// One rANS decode per lane at states `x`, each lane with the model whose
+    /// bucket bounds (1-8) and decode frequencies (0-8) `bounds` and `freqs`
+    /// hold ([`Lanes`]): the symbols and the next states, as
+    /// [`super::super::rans`] makes them.
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    fn rans(bounds: &[[u16; 16]; 8], freqs: &[[u16; 16]; 9], x: V) -> (V, V) {
+        let (zero, one) = (splat(0), splat(1));
+        // The bucket: the last whose start is at or below the slot (starts
+        // ascend; unused ones are 65536). The bounds (starts - 1, the top bit
+        // flipped for a signed compare) and frequencies fit 16 bits, so all
+        // 16 lanes search in one register.
+        let slot = each!(_mm256_and_si256, x, splat(0xffff));
+        let flip = _mm256_set1_epi16(i16::MIN);
+        let slot16 = _mm256_xor_si256(
+            _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packus_epi32(slot.0, slot.1)),
+            flip,
+        );
+        let (mut freq, mut bound, mut count) = (load16(&freqs[0]), flip, _mm256_setzero_si256());
+        for b in 0..8 {
+            let s = load16(&bounds[b]);
+            let at_or_above = _mm256_cmpgt_epi16(slot16, s);
+            freq = _mm256_blendv_epi8(freq, load16(&freqs[b + 1]), at_or_above);
+            bound = _mm256_blendv_epi8(bound, s, at_or_above);
+            count = _mm256_sub_epi16(count, at_or_above);
+        }
+        // Bucket 0 starts (for its offsets) at 1.
+        let start = widen(_mm256_add_epi16(
+            _mm256_xor_si256(bound, flip),
+            _mm256_set1_epi16(1),
+        ));
+        let (freq, bucket) = (widen(freq), widen(count));
+        // Bucket b > 0 holds 2^(b-1) symbols of `freq` slots each from
+        // `start` on, so the quotient is below 128, where a float division
+        // rounds it right. Bucket 0 holds symbol 0 alone (from slot 1; slot 0
+        // is never used).
+        let offset = each!(_mm256_sub_epi32, slot, start);
+        let quotient = V(
+            _mm256_cvttps_epi32(_mm256_div_ps(
+                _mm256_cvtepi32_ps(offset.0),
+                _mm256_cvtepi32_ps(freq.0),
+            )),
+            _mm256_cvttps_epi32(_mm256_div_ps(
+                _mm256_cvtepi32_ps(offset.1),
+                _mm256_cvtepi32_ps(freq.1),
+            )),
+        );
+        let q = each!(
+            _mm256_and_si256,
+            quotient,
+            each!(_mm256_cmpgt_epi32, bucket, zero)
+        );
+        let sym = each!(
+            _mm256_add_epi32,
+            each!(
+                _mm256_srli_epi32::<1>,
+                each!(_mm256_sllv_epi32, one, bucket)
+            ),
+            q
+        );
+        let rem = each!(_mm256_sub_epi32, offset, each!(_mm256_mullo_epi32, q, freq));
+        let next = each!(
+            _mm256_add_epi32,
+            each!(_mm256_mullo_epi32, each!(_mm256_srli_epi32::<16>, x), freq),
+            rem
+        );
+        (sym, next)
+    }
+
+    /// [`rans`] in every lane with model `model`, at the states `x` (16 at a
+    /// time), for the tests: the symbols and next states.
+    ///
+    /// # Safety
+    /// The processor has AVX2.
+    #[cfg(test)]
+    #[target_feature(enable = "avx2")]
+    pub(in crate::bcpack) unsafe fn rans_all(t: &Tables, model: u8, x: &[u32]) -> Vec<(u32, u32)> {
+        let mut l = Lanes::new(&[3; 16], 1, &[], true);
+        for j in 0..16 {
+            // A header that keeps the full alphabet, of a lane whose width is the model's group.
+            l.width[j] = model / 16;
+            l.latch[j] = u32::from(model & 15);
+            l.latched |= 1 << j;
+            l.header(t, j);
+            assert_eq!(l.model[j], model);
+        }
+        let mut decoded = Vec::with_capacity(x.len());
+        for x in x.chunks_exact(16) {
+            let (sym, next) = rans(&l.bounds, &l.freqs, load(x.try_into().unwrap()));
+            let (mut a, mut b) = ([0; 16], [0; 16]);
+            store(&mut a, sym);
+            store(&mut b, next);
+            decoded.extend(a.into_iter().zip(b));
+        }
+        decoded
+    }
+
+    /// Rounds of the schedule until `count` more records are done (see
+    /// [`Lanes::run`]); the lane state is in registers between the rounds.
+    ///
+    /// # Safety
+    /// The processor has AVX2 and POPCNT ([`usable`]).
+    #[target_feature(enable = "avx2,popcnt")]
+    pub(in crate::bcpack) unsafe fn run(
+        l: &mut Lanes,
+        t: &Tables,
+        records: &mut [u8],
+        count: usize,
+    ) -> Result<(), Error> {
+        let (n, per, live) = (l.n, l.per, l.live);
+        let stride = n * per;
+        let positions = count * per;
+        assert!(records.len() >= count * stride + RECORD_SLACK);
+        let src = l.src;
+        let zero = splat(0);
+        let sign = splat(0x8000_0000);
+        let low = splat(LOW ^ 0x8000_0000);
+        let (mut x, mut left, mut latch, mut out, mut symbols) = (
+            load(&l.x),
+            load(&l.left),
+            load(&l.latch),
+            load(&l.out),
+            load(&l.symbols),
+        );
+        // The lane bits too stay in registers; the scalar code that takes
+        // over now and then finds them in `l`.
+        let (mut latched, mut holding, mut need, mut stalled, mut payload, mut done) =
+            (l.latched, l.holding, l.need, l.stalled, l.payload, l.done);
+        let (mut next, mut idle) = (l.next, l.idle);
+        macro_rules! scalar {
+            ($body:block) => {{
+                (l.latched, l.holding, l.need, l.stalled, l.payload, l.done) =
+                    (latched, holding, need, stalled, payload, done);
+                $body(latched, need, payload) = (l.latched, l.need, l.payload);
+            }};
+        }
+        // An even position's symbols, waiting for the odd one's (`per` 2).
+        let mut even = _mm_setzero_si128();
+        let mut pos = 0;
+        while pos < positions {
+            let active = !stalled & live;
+            let pl = active & payload;
+            // Header steps take their byte in scalar code (the lanes' models
+            // change, which the bucket tables follow).
+            let headers = active & !payload & latched;
+            if headers != 0 {
+                store(&mut l.latch, latch);
+                store(&mut l.left, left);
+                scalar!({
+                    let mut h = headers;
+                    while h != 0 {
+                        l.header(t, h.trailing_zeros() as usize);
+                        h &= h - 1;
+                    }
+                });
+                left = load(&l.left);
+            }
+            // Payload steps: take the latched byte while below 2^24 ...
+            let x0 = x;
+            let below = each!(_mm256_cmpeq_epi32, each!(_mm256_srli_epi32::<24>, x), zero);
+            let read_v = each!(_mm256_and_si256, below, mask(pl & latched));
+            let read = bits(read_v);
+            let x1 = select(
+                x,
+                each!(_mm256_or_si256, each!(_mm256_slli_epi32::<8>, x), latch),
+                read_v,
+            );
+            left = each!(_mm256_add_epi32, left, read_v);
+            latched &= !read;
+            // ... and decode while above.
+            let (sym, next_x) = rans(&l.bounds, &l.freqs, x1);
+            let decoded_v = each!(
+                _mm256_and_si256,
+                mask(pl),
+                each!(_mm256_cmpgt_epi32, each!(_mm256_xor_si256, x1, sign), low)
+            );
+            let decoded = bits(decoded_v);
+            let drained = bits(each!(_mm256_cmpeq_epi32, left, zero));
+            x = select(x1, next_x, decoded_v);
+            out = select(out, sym, decoded_v);
+            holding |= decoded;
+            need = (need & !pl) | (pl & !drained & !latched);
+            // At exactly 2^24 the lane neither reads nor decodes again; only a
+            // lane that has delivered its symbols may end up there.
+            let ends = pl & !decoded & drained;
+            if ends != 0 {
+                // The fragment ends; a byte read in this step does not reach the carried state.
+                store(&mut l.x, x0);
+                scalar!({
+                    let mut e = ends;
+                    while e != 0 {
+                        l.end(e.trailing_zeros() as usize);
+                        e &= e - 1;
+                    }
+                });
+                x = select(x, load(&l.x), mask(ends));
+            }
+            // The round's bytes: lanes that ask (and do not hold a symbol of
+            // a position they have delivered), in order, 8 at most.
+            let waiting = holding & done;
+            let asking = need & !waiting & live;
+            let fetch = lowest(asking, (src.len() - next).min(ROUND_BYTES) as u32);
+            let taken = fetch.count_ones();
+            // Lanes past the 8th byte that ask wait for the next round.
+            let late = if taken as usize == ROUND_BYTES {
+                !((2u32 << (31 - fetch.leading_zeros())) - 1)
             } else {
-                _mm_setzero_si128()
+                0
             };
-            let shuf_lo = unsafe { _mm_loadl_epi64(SCATTER_SHUF[lo].as_ptr() as *const __m128i) };
-            let shuf_hi =
-                unsafe { _mm_loadl_epi64(SCATTER_SHUF[hi_take].as_ptr() as *const __m128i) };
-            let new_lo = _mm_shuffle_epi8(src_lo_v, shuf_lo);
-            let new_hi = _mm_shuffle_epi8(src_hi_v, shuf_hi);
-            let new_latches = _mm_unpacklo_epi64(new_lo, new_hi);
-            let take_mask_v = unsafe { mask16_to_epi8(taken_mask) };
-            let old_latches = unsafe { _mm_loadu_si128(latches.as_ptr() as *const __m128i) };
-            let merged_latches = _mm_blendv_epi8(old_latches, new_latches, take_mask_v);
-            unsafe { _mm_storeu_si128(latches.as_mut_ptr() as *mut __m128i, merged_latches) };
-            latch_mask |= taken_mask;
-
-            let rem_want = want_mask & !taken_mask;
-            stalled_mask = waiting_mask | if take_n == ROUND_BYTES { rem_want } else { 0 };
-        } else {
-            let mut wm = want_mask;
-            take_n = (wm.count_ones() as usize).min(ROUND_BYTES).min(avail);
-            let mut taken_mask = 0u32;
-            for &b in &src[src_pos..src_pos + take_n] {
-                let j = wm.trailing_zeros() as usize;
-                wm &= wm - 1;
-                taken_mask |= 1u32 << j;
-                latches[j] = b;
-            }
-            src_pos += take_n;
-            latch_mask |= taken_mask;
-            stalled_mask = waiting_mask | if take_n == ROUND_BYTES { wm } else { 0 };
-        }
-
-        // Phase B2: SIMD masked emit into records.
-        let emit_mask = out_mask & !stalled_mask;
-        if emit_mask != 0 {
-            let block_base = (pos / PER) * stride;
-            let sub = pos % PER;
-            let outs_v = unsafe { _mm_loadu_si128(outs.as_ptr() as *const __m128i) };
-            if PER == 1 {
-                if block_base + 16 <= records.len() {
-                    let ptr = unsafe { records.as_mut_ptr().add(block_base) as *mut __m128i };
-                    let old = unsafe { _mm_loadu_si128(ptr) };
-                    let em_v = unsafe { mask16_to_epi8(emit_mask) };
-                    let merged = _mm_blendv_epi8(old, outs_v, em_v);
-                    unsafe { _mm_storeu_si128(ptr, merged) };
+            stalled = (need & late) | waiting;
+            if fetch != 0 {
+                let mut bytes = [0u8; 16];
+                let ahead = &src[next..];
+                let input = if ahead.len() >= 16 {
+                    // SAFETY: 16 bytes in bounds.
+                    unsafe { _mm_loadu_si128(ahead.as_ptr().cast()) }
                 } else {
-                    let rec = &mut records[block_base..block_base + stride];
-                    let mut em = emit_mask;
-                    while em != 0 {
-                        let j = em.trailing_zeros() as usize;
-                        em &= em - 1;
-                        rec[j] = outs[j];
+                    bytes[..ahead.len()].copy_from_slice(ahead);
+                    // SAFETY: as above.
+                    unsafe { _mm_loadu_si128(bytes.as_ptr().cast()) }
+                };
+                let ranks_lo = u64::from_le_bytes(RANKS[(fetch & 0xff) as usize]);
+                // The upper lanes' ranks follow the lower lanes' bytes (0x80
+                // plus a count keeps its top bit).
+                let ranks_hi = u64::from_le_bytes(RANKS[(fetch >> 8) as usize])
+                    + 0x0101_0101_0101_0101 * u64::from((fetch & 0xff).count_ones());
+                let spread =
+                    _mm_shuffle_epi8(input, _mm_set_epi64x(ranks_hi as i64, ranks_lo as i64));
+                let fresh = V(
+                    _mm256_cvtepu8_epi32(spread),
+                    _mm256_cvtepu8_epi32(_mm_srli_si128::<8>(spread)),
+                );
+                latch = select(latch, fresh, mask(fetch));
+                latched |= fetch;
+                next += taken as usize;
+            }
+            // Lanes that may, deliver their symbol of the position.
+            let deliver = !stalled & holding & live;
+            let mut moved = deliver != 0;
+            if moved {
+                symbols = select(symbols, out, mask(deliver));
+                holding &= !deliver;
+                done |= deliver;
+            }
+            if done == live {
+                let packed = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packus_epi32(
+                    symbols.0, symbols.1,
+                ));
+                let row = _mm_packus_epi16(
+                    _mm256_castsi256_si128(packed),
+                    _mm256_extracti128_si256::<1>(packed),
+                );
+                let first = pos / per * stride;
+                if per == 1 {
+                    // SAFETY: 16 bytes from `first`, within the records and their slack.
+                    unsafe { _mm_storeu_si128(records.as_mut_ptr().add(first).cast(), row) };
+                } else if pos.is_multiple_of(2) {
+                    even = row;
+                } else {
+                    // SAFETY: 32 bytes from `first`, as above.
+                    unsafe {
+                        _mm_storeu_si128(
+                            records.as_mut_ptr().add(first).cast(),
+                            _mm_unpacklo_epi8(even, row),
+                        );
+                        _mm_storeu_si128(
+                            records.as_mut_ptr().add(first + 16).cast(),
+                            _mm_unpackhi_epi8(even, row),
+                        );
                     }
                 }
-            } else if block_base + 32 <= records.len() {
-                let ptr = unsafe { records.as_mut_ptr().add(block_base) as *mut __m256i };
-                let old = unsafe { _mm256_loadu_si256(ptr) };
-                let mut vals = _mm256_cvtepu8_epi16(outs_v);
-                let mut em_v = _mm256_cvtepu8_epi16(unsafe { mask16_to_epi8(emit_mask) });
-                if sub != 0 {
-                    vals = _mm256_slli_epi16(vals, 8);
-                    em_v = _mm256_slli_epi16(em_v, 8);
-                }
-                let merged = _mm256_blendv_epi8(old, vals, em_v);
-                unsafe { _mm256_storeu_si256(ptr, merged) };
-            } else {
-                let rec = &mut records[block_base..block_base + stride];
-                let mut em = emit_mask;
-                while em != 0 {
-                    let j = em.trailing_zeros() as usize;
-                    em &= em - 1;
-                    rec[j * PER + sub] = outs[j];
-                }
+                pos += 1;
+                done = 0;
+                moved = true;
             }
-            out_mask &= !emit_mask;
-            done |= emit_mask;
+            idle = if taken > 0 || moved { 0 } else { idle + 1 };
+            if idle > 3 {
+                return Err(STUCK);
+            }
         }
-
-        let mut moved = emit_mask != 0;
-        if done == full {
-            pos += 1;
-            done = 0;
-            moved = true;
-        }
-        idle = if take_n > 0 || moved { 0 } else { idle + 1 };
-        if idle > 3 {
-            return Err(Error("the stream ends early or is corrupt"));
-        }
+        store(&mut l.x, x);
+        store(&mut l.left, left);
+        store(&mut l.latch, latch);
+        store(&mut l.out, out);
+        store(&mut l.symbols, symbols);
+        (l.latched, l.holding, l.need, l.stalled, l.payload, l.done) =
+            (latched, holding, need, stalled, payload, done);
+        (l.next, l.idle) = (next, idle);
+        Ok(())
     }
-    Ok(())
 }
