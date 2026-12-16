@@ -89,10 +89,12 @@ pub(super) fn advice_rows(ui: &mut egui::Ui, items: &[Advice], settings: &Settin
 pub(super) fn run_figures(ui: &mut egui::Ui, run: &Run, compared: Option<&runs::Comparison>) {
     let r = &run.report;
     let change = |label: &str| {
-        compared
-            .and_then(|c| c.rows.iter().find(|row| row.label == label))
+        let c = compared?;
+        c.rows
+            .iter()
+            .find(|row| row.label == label)
             .filter(|row| !row.delta.is_empty())
-            .map(|row| (row.delta.clone(), verdict_colour(row.verdict), ""))
+            .map(|row| (row.delta.clone(), verdict_colour(judged(c, row.verdict)), ""))
     };
     let mut figures = vec![
         Figure { caption: "Average", value: format!("{:.1}", r.average_fps), unit: "fps", change: change("Average") },
@@ -194,6 +196,12 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
     ui.add_space(6.0);
 
     let c = runs::compare(new, old);
+    // Why the changes are not judged, before them: read first, the grey
+    // tags under it say what they should.
+    if let Some(why) = &c.not_comparable {
+        callout(ui, Icon::Warn, WARN, why);
+        ui.add_space(8.0);
+    }
     // The change tags spring in, row after row, and their figures count
     // up, each time this pair comes on show (none with Reduce motion).
     let tags = Tags::of(ui.ctx(), (new.number, new.ended, old.number, old.ended), c.rows.len() + c.changed.len());
@@ -228,7 +236,7 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
         let _ = fig;
         widgets::paint_figure(p, pos2(rect.left() + label_w + col, y), Align2::LEFT_CENTER, &row.old, g::body(g::BODY), g::TEXT_2);
         if !row.delta.is_empty() {
-            let tone = verdict_tone(row.verdict);
+            let tone = verdict_tone(judged(&c, row.verdict));
             let ink = tint(tone);
             let font = g::strong(g::FOOTNOTE);
             let galley = p.layout_no_wrap(row.delta.clone(), font.clone(), ink);
@@ -262,7 +270,7 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
             }
         }
         if !row.delta.is_empty() {
-            response.on_hover_text(verdict_words(row.verdict));
+            response.on_hover_text(judged_words(&c, row.verdict));
         }
     }
     rows::hairline(ui, 0.0);
@@ -289,10 +297,6 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
                 });
             }
         });
-    }
-    if let Some(why) = &c.not_comparable {
-        ui.add_space(8.0);
-        callout(ui, Icon::Warn, WARN, why);
     }
     pick
 }

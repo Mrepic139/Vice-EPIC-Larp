@@ -8,6 +8,16 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.17 | Unfair comparisons stay grey
+[Fixed]
+- Runs, Compare runs (Glass look): when two runs can't be compared
+  fairly (different frame-rate caps, a timing run, or a run that
+  compiled shaders), the changes now show in grey, not green or
+  red. Before, an 80 fps cap next to a 144 fps cap showed every
+  figure as a red loss. The reason now shows above the figures,
+  and hovering a change says why it isn't judged. The same goes
+  for the Last run card on Play.
+
 == 2026-12-16.16 | Send problems says how it played
 [Better]
 - Tools, Send problems: the zip now also takes how the game played:

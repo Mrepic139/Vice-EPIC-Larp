@@ -52,6 +52,21 @@ fn verdict_words(verdict: Verdict) -> String {
     }
 }
 
+/// A change's verdict as Glass shows it: none when the two runs are not a
+/// fair comparison (caps that differ, a timing or compile run), as a red
+/// "worse" there would only be the cap or the timing speaking.
+fn judged(c: &runs::Comparison, verdict: Verdict) -> Verdict {
+    if c.not_comparable.is_some() { Verdict::Neutral } else { verdict }
+}
+
+/// What hovering a change says, with why it is not judged when it is not.
+fn judged_words(c: &runs::Comparison, verdict: Verdict) -> String {
+    match &c.not_comparable {
+        Some(why) => format!("Not judged better or worse. {why}"),
+        None => verdict_words(verdict),
+    }
+}
+
 /// The bars are all one tone but for the card left waiting: that one is
 /// the accent, as it is time the card did nothing.
 fn kind_colour(kind: Kind) -> Color32 {
@@ -405,9 +420,9 @@ impl App {
                             ui.set_width(w);
                             ui.spacing_mut().item_spacing.y = 2.0;
                             widgets::readout(ui, w, label, value, unit, 30.0);
-                            match compared.and_then(|c| c.rows.iter().find(|r| r.label == *row_label)) {
-                                Some(r) if !r.delta.is_empty() => {
-                                    delta(ui, &r.delta, r.verdict).on_hover_text(verdict_words(r.verdict));
+                            match compared.and_then(|c| c.rows.iter().find(|r| r.label == *row_label).map(|r| (c, r))) {
+                                Some((c, r)) if !r.delta.is_empty() => {
+                                    delta(ui, &r.delta, judged(c, r.verdict)).on_hover_text(judged_words(c, r.verdict));
                                 }
                                 _ => ui.add_space(17.0),
                             }
@@ -1268,7 +1283,26 @@ fn bar(ui: &mut egui::Ui, e: &Entry, most: f64, index: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{number, rest_of_line};
+    use super::{judged, judged_words, number, rest_of_line, verdict_words};
+    use crate::runs::{Comparison, Verdict};
+
+    #[test]
+    fn an_unfair_comparison_paints_no_change_better_or_worse() {
+        let fair = Comparison { rows: Vec::new(), changed: Vec::new(), switches_unknown: false, not_comparable: None };
+        for v in [Verdict::Better, Verdict::Worse, Verdict::Same, Verdict::Neutral] {
+            assert_eq!(judged(&fair, v), v);
+            assert_eq!(judged_words(&fair, v), verdict_words(v));
+        }
+        let why = "Not a fair comparison: the frame-rate caps differ (80 fps and 144 fps).";
+        let unfair = Comparison { not_comparable: Some(why.into()), ..fair };
+        for v in [Verdict::Better, Verdict::Worse, Verdict::Same] {
+            assert_eq!(judged(&unfair, v), Verdict::Neutral);
+        }
+        assert_eq!(
+            judged_words(&unfair, Verdict::Worse),
+            "Not judged better or worse. Not a fair comparison: the frame-rate caps differ (80 fps and 144 fps)."
+        );
+    }
 
     #[test]
     fn the_figures_of_a_row_are_read_for_its_bars() {
