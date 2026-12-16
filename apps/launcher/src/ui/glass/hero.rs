@@ -850,7 +850,19 @@ fn time_panel(
             }
         }
     }
+    // Played before but not this week: the empty shelf says so, rather than
+    // looking unfinished.
+    if !empty && quiet_week(&strip) {
+        let t = if age >= INTRO_SECS { 1.0 } else { motion::ease_out(motion::progress(age - 0.5, 0.5)) };
+        p.text(pos2(chart.center().x, chart.bottom() - 14.0), Align2::CENTER_BOTTOM, "No play in the last seven days", body(CAPTION), fade(SOFT, t));
+    }
     notes
+}
+
+/// Whether every day of the strip was counted and had no play (a day from
+/// before counting began says nothing either way).
+fn quiet_week(strip: &[Option<u64>]) -> bool {
+    !strip.is_empty() && strip.iter().all(|d| *d == Some(0))
 }
 
 /// A bar standing in depth: its top and the side toward the pointer
@@ -943,6 +955,15 @@ fn facts_panel(p: &egui::Painter, r: Rect, facts: &[Fact], age: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_week_is_quiet_only_when_every_day_was_counted_without_play() {
+        assert!(quiet_week(&[Some(0); 7]));
+        assert!(!quiet_week(&[Some(0), Some(0), Some(0), Some(0), Some(0), Some(0), Some(60)]));
+        // Counting began three days ago: the days before say nothing.
+        assert!(!quiet_week(&[None, None, None, None, Some(0), Some(0), Some(0)]));
+        assert!(!quiet_week(&[]));
+    }
 
     /// Relative luminance (WCAG) of an opaque colour.
     fn luminance(c: [f32; 3]) -> f32 {

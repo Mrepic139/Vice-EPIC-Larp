@@ -452,8 +452,9 @@ pub fn total_caption(sessions: u32, first_played: u64, offset: i64) -> String {
 }
 
 /// PREVIEW ONLY (`LARPCITY_PREVIEW_HERO`): a played-in tally for
-/// screenshots, `played` (the default when set) or `fresh` (an empty
-/// launcher.ini's). The real launcher has no such switch.
+/// screenshots, `played` (the default when set), `quiet` (played, but not
+/// in the last seven days) or `fresh` (an empty launcher.ini's). The real
+/// launcher has no such switch.
 #[cfg(feature = "preview")]
 pub fn preview_tally(now: u64, offset: i64) -> Option<(u64, u32, u64, Tally)> {
     let v = std::env::var("LARPCITY_PREVIEW_HERO").ok()?;
@@ -461,6 +462,14 @@ pub fn preview_tally(now: u64, offset: i64) -> Option<(u64, u32, u64, Tally)> {
         return Some((0, 0, 0, Tally { since: now, ..Tally::default() }));
     }
     let mut t = Tally { since: now - 12 * DAY as u64, first_played: now - 40 * DAY as u64, ..Tally::default() };
+    if v.trim() == "quiet" {
+        // Two evenings, ten and nine days ago.
+        let end = now - 9 * DAY as u64 - 3600;
+        t.add(1, end - DAY as u64 - 7200, end - DAY as u64, offset);
+        t.add(2, end - 5400, end, offset);
+        t.counted = 2;
+        return Some((12_600, 2, now - 9 * DAY as u64, t));
+    }
     // A week of evenings, two of them long.
     let evenings = [(6, 2 * 3600 + 14 * 60), (5, 48 * 60), (4, 0), (3, 3 * 3600 + 41 * 60), (2, 1 * 3600 + 5 * 60), (1, 0), (0, 2 * 3600 + 27 * 60)];
     let mut n = 0;

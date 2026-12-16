@@ -28,6 +28,8 @@
   in half, and a long page intro takes two lines instead of stopping
   mid-sentence. While the game runs it says how long in words, not
   the clock a second time and a process number.
+- Glass, Play page: after a week without play, the empty week chart
+  says so instead of looking unfinished.
 
 == 2026-12-16.9 | Find my best settings
 [New]
