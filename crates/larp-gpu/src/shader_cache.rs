@@ -50,6 +50,10 @@ pub fn use_shader_cache(dir: PathBuf) {
 pub(crate) fn end() {
     if let Some(cache) = CACHE.get() {
         cache.flush();
+        let here = cache.written_in_place();
+        if here > 0 {
+            tracing::info!(here, "shader cache: translations written on the translating thread (the writer's queue was full)");
+        }
     }
 }
 
