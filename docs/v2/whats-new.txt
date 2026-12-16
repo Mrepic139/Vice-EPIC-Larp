@@ -8,6 +8,23 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.23 | Arabic game text is back, and shader prep tells the truth
+[Fixed]
+- Arabic game text: with an Arabic choice picked, the game stayed in
+  English since the December update. The pause menu's new Settings PC
+  row hooks the same text lookup and went in first, so the Arabic hook
+  found changed code and stood aside. Now the two share it, and the
+  pause row shows the Arabic word for settings too.
+- Shader prep: "is its disk full?" no longer shows when a shader simply
+  cannot be translated. Those count as failed, with the real reason in
+  the log; a write that fails says the disk's own error.
+- Shader prep: when it ran fast, translations that did not fit the
+  cache's write queue were dropped before they reached the disk (in a
+  test of 3,200, only 702 were kept), so the game made them again the
+  first time it drew them: short stutters early in a session. Prep now
+  waits for room and keeps every one. Run Shader prep once after this
+  update to fill the cache.
+
 == 2026-12-16.22 | Option text gets the room it needs
 [Better]
 - Graphics, Tools and the other pages (Glass look): an option with a
