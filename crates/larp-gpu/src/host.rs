@@ -10714,11 +10714,19 @@ fn inline_small_copies(host: &Host) -> bool {
     *ASKED.get_or_init(|| larp_core::switch::on("LARP_INLINE_SMALL_COPIES")) && host.is_uma()
 }
 
-/// `LARP_SWEEP_SETTLE=1`: space `sweep()` calls 5 s apart behind flights
-/// instead of 1 s (spacing only, no drain; see [`sweep_due`]).
+/// `sweep()` calls 5 s apart behind flights, as before the December merge
+/// (spacing only, no drain; see [`sweep_due`]); `LARP_SWEEP_SETTLE=0` makes
+/// them 1 s apart. The 1 s sweep scans the loose copies under the lock that
+/// hands them out, once a second, which a fast drive through the city pays
+/// for in short stutters.
 fn sweep_settle() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| larp_core::switch::on("LARP_SWEEP_SETTLE"))
+    *ON.get_or_init(|| settle_from(larp_core::switch::asked("LARP_SWEEP_SETTLE")))
+}
+
+/// The settle unless switched off.
+fn settle_from(asked: Option<bool>) -> bool {
+    asked != Some(false)
 }
 
 fn record_copy_stats(local: [u64; 2 * COPY_CLASSES], list_count: u64) {
@@ -21433,6 +21441,10 @@ mod execute_own_retirement_tests {
         assert!(sweep_due(true, false, 100 + 1001, 100));
         assert!(!sweep_due(true, true, 100 + 1001, 100));
         assert!(sweep_due(true, true, 100 + SWEEP_SETTLE_MS + 1, 100));
+        // 5 s unless switched off.
+        assert!(settle_from(None));
+        assert!(settle_from(Some(true)));
+        assert!(!settle_from(Some(false)));
     }
 
     #[test]

@@ -28,6 +28,15 @@
   away, so the next start translated it again (a stutter in the same
   place every session, worst after clearing the cache). It is now
   written by the thread that made it, as the older builds always did.
+[Faster]
+- Back to the steadier pacing of the builds before the December update,
+  where the update had changed it: the clean-up of upload copies runs
+  every 5 s again instead of every second (it holds a lock the frame
+  needs), and upload memory on Windows is in the PC's memory again
+  instead of the card's, leaving the card's for the game's textures.
+- The 30 fps cap for a game in the back now waits for another program
+  to come in front: a window of the game's own taking focus no longer
+  slows it.
 
 == 2026-12-16.22 | Option text gets the room it needs
 [Better]

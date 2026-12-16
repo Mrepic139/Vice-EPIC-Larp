@@ -319,6 +319,16 @@ fn allocate_staging<T, R>(
     }
 }
 
+/// Whether upload arenas may live in card-mapped memory: under Wine and
+/// Proton, where vkd3d-proton otherwise strands them across PCIe (see
+/// [`allocate_staging`]). On native Windows they stay in `UPLOAD` memory, as
+/// before the December merge: card-mapped arenas there were not measured
+/// against it, and they take card memory the title's textures need in a
+/// dense, fast-moving scene.
+fn card_mapped_here(on_wine: bool) -> bool {
+    on_wine
+}
+
 impl Want {
     /// Makes it on the host, with no lock of the user's held (the host's
     /// call may wait). `None` if the host made no upload buffer.
@@ -326,7 +336,7 @@ impl Want {
         let host = host()?;
         let bytes = self.bytes();
         let ((buffer, data), placement) = allocate_staging(
-            || crate::cardmem::reserve_place(bytes),
+            || card_mapped_here(crate::host::on_wine()).then(|| crate::cardmem::reserve_place(bytes)).flatten(),
             crate::cardmem::release_place,
             || host.card_mapped_buffer(crate::hostmem::Pool::Upload, bytes),
             || host.upload_buffer(crate::hostmem::Pool::Upload, bytes),
@@ -387,6 +397,12 @@ mod tests {
         assert!(!usage.expired(14, idle_since));
         assert!(!usage.expired(14, idle_since + IDLE_MS - 1));
         assert!(usage.expired(14, idle_since + IDLE_MS));
+    }
+
+    #[test]
+    fn upload_arenas_use_card_memory_only_under_wine() {
+        assert!(card_mapped_here(true));
+        assert!(!card_mapped_here(false));
     }
 
     #[test]
