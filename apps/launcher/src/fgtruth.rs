@@ -278,6 +278,21 @@ pub fn on_screen(frame_rate: &str, runs: Runs) -> Option<u32> {
     Some(cap * runs.shown()?)
 }
 
+/// The display's rate where frame generation makes more than it shows
+/// ([`on_screen`] past `refresh_hz`, by more than 2% for a rate read a
+/// little low): the frames past it are never seen whole (torn, or dropped
+/// with No tearing on) and the card still makes them. None with frame
+/// generation off (a cap past the display there is a choice: less delay),
+/// at or under the display's rate, or where either is not known.
+pub fn past_display(frame_rate: &str, runs: Runs, refresh_hz: Option<u32>) -> Option<u32> {
+    let hz = refresh_hz.filter(|hz| (30..=1000).contains(hz))?;
+    if runs.shown()? < 2 {
+        return None;
+    }
+    let shown = on_screen(frame_rate, runs)?;
+    (shown * 100 > hz * 102).then_some(hz)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,5 +461,27 @@ mod tests {
         assert_eq!(targets(Some(60)), [60]);
         assert_eq!(targets(None), [120]);
         assert_eq!(targets(Some(0)), [120]);
+    }
+
+    #[test]
+    fn frame_generation_past_the_display_is_said_and_a_fast_cap_alone_is_not() {
+        let fsr2 = runs("2x", "", AMD);
+        // 144 x 2 = 288 on a 165 Hz display.
+        assert_eq!(past_display("144", fsr2, Some(165)), Some(165));
+        assert_eq!(past_display("90", fsr2, Some(165)), Some(165));
+        // 6x asked of FSR runs 2x: 60 x 2 = 120 fits.
+        assert_eq!(past_display("60", runs("6x", "", AMD), Some(165)), None);
+        assert_eq!(past_display("40", runs("4x", "mvfg", AMD), Some(165)), None);
+        // On it, or a hair past a rate read low (143 for 143.9 Hz).
+        assert_eq!(past_display("60", fsr2, Some(120)), None);
+        assert_eq!(past_display("72", fsr2, Some(143)), None);
+        // No frame generation: a cap past the display is less delay, not waste.
+        assert_eq!(past_display("240", runs("off", "", AMD), Some(165)), None);
+        // Not known: no cap, no display, the card's DLSS, a rate read wrong.
+        assert_eq!(past_display("uncap", fsr2, Some(165)), None);
+        assert_eq!(past_display("", fsr2, Some(165)), None);
+        assert_eq!(past_display("144", fsr2, None), None);
+        assert_eq!(past_display("144", fsr2, Some(0)), None);
+        assert_eq!(past_display("144", runs("2x", "", NVIDIA), Some(165)), None);
     }
 }

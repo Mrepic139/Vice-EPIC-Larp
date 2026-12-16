@@ -8,6 +8,15 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.12 | Frames your screen can show
+[Fixed]
+- Glass: with frame generation on, the play bar no longer claims
+  more frames on screen than your display shows. 144 fps cap x 2x
+  on a 165 Hz screen now reads "= 288, but your screen shows 165",
+  and Graphics says the rest tear (or are dropped with No tearing
+  on) while your card still makes them, above the caps and
+  multipliers that fit your screen.
+
 == 2026-12-16.11 | Frame generation after a cut
 [Fixed]
 - Frame generation (FSR and DLSS): a camera cut the game does not

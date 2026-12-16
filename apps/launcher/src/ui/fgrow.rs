@@ -34,13 +34,27 @@ impl App {
     /// The cap and what frame generation makes of it, for the status line
     /// and the Play page's headline: "60 fps cap × 2x (6x asked) = 120 on
     /// screen".
+    /// Glass also says where frame generation makes more than the display
+    /// shows: "= 288, but your screen shows 165".
     pub(super) fn pace_words(&mut self) -> String {
         let runs = self.fg_runs();
-        let cap = match self.f10_seen.switch("frame_rate") {
+        let cap = self.fg_cap();
+        let past = self.past_display(&cap, runs);
+        pace_words(&cap, runs, past)
+    }
+
+    /// The cap the next start runs: F10's where it set one, else the
+    /// launcher's.
+    fn fg_cap(&self) -> String {
+        match self.f10_seen.switch("frame_rate") {
             "" | "default" => self.settings.frame_rate.clone(),
             seen => seen.to_owned(),
-        };
-        pace_words(&cap, runs)
+        }
+    }
+
+    /// [`fgtruth::past_display`], in the Glass look only.
+    fn past_display(&self, cap: &str, runs: Runs) -> Option<u32> {
+        super::glass::on().then(|| fgtruth::past_display(cap, runs, self.refresh_hz)).flatten()
     }
 
     /// Under the Graphics page's frame generation rows.
@@ -53,6 +67,11 @@ impl App {
                 Runs::NoDlss { .. } => callout(ui, Icon::Warn, WARN, &line),
                 _ => widgets::icon_line(ui, Icon::Info, &line, SOFT),
             }
+        }
+        let cap = self.fg_cap();
+        if let (Some(hz), Some(made)) = (self.past_display(&cap, runs), fgtruth::on_screen(&cap, runs)) {
+            ui.add_space(6.0);
+            callout(ui, Icon::Warn, WARN, &past_words(made, hz));
         }
         if runs.mvfg_makes_more() {
             ui.add_space(6.0);
@@ -115,15 +134,29 @@ impl App {
     }
 }
 
-/// [`App::pace_words`] of a cap word (`60`, `uncap`, empty: F10's) and
-/// what runs.
-fn pace_words(cap: &str, runs: Runs) -> String {
+/// The Graphics page's warning where frame generation makes `made` a
+/// second on a display of `hz`.
+fn past_words(made: u32, hz: u32) -> String {
+    format!(
+        "That makes {made} frames a second, past your {hz} Hz screen: it shows {hz}, and the rest tear, or are \
+         dropped with No tearing on, while your card still makes them. Pick a way below that fits your screen."
+    )
+}
+
+/// [`App::pace_words`] of a cap word (`60`, `uncap`, empty: F10's), what
+/// runs and the display's rate where frame generation passes it.
+fn pace_words(cap: &str, runs: Runs, past: Option<u32>) -> String {
     let cap_words = match cap {
         "" | "default" => "frame rate from F10".to_owned(),
         "uncap" => "uncapped".to_owned(),
         r => format!("{r} fps cap"),
     };
-    let shown = fgtruth::on_screen(cap, runs).map(|n| format!(" = {n} on screen")).unwrap_or_default();
+    let shown = fgtruth::on_screen(cap, runs)
+        .map(|n| match past {
+            Some(hz) => format!(" = {n}, but your screen shows {hz}"),
+            None => format!(" = {n} on screen"),
+        })
+        .unwrap_or_default();
     match runs {
         Runs::Off => cap_words,
         Runs::Times { asked, runs: made, generator } if asked > made => {
@@ -137,27 +170,46 @@ fn pace_words(cap: &str, runs: Runs) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::pace_words;
+    use super::{pace_words, past_words};
     use crate::fgtruth::runs;
     use crate::gpu;
 
     #[test]
     fn the_status_line_says_what_reaches_the_screen() {
         let amd = Some(gpu::AMD);
-        assert_eq!(pace_words("60", runs("6x", "", amd)), "60 fps cap × 2x FSR (6x asked) = 120 on screen");
-        assert_eq!(pace_words("60", runs("2x", "fsr", amd)), "60 fps cap × 2x FSR = 120 on screen");
-        assert_eq!(pace_words("40", runs("3x", "mvfg", amd)), "40 fps cap × 3x MVFG = 120 on screen");
-        assert_eq!(pace_words("60", runs("off", "", amd)), "60 fps cap");
-        assert_eq!(pace_words("uncap", runs("2x", "", amd)), "uncapped × 2x FSR");
-        assert_eq!(pace_words("", runs("", "", amd)), "frame rate from F10");
-        assert_eq!(pace_words("default", runs("6x", "", amd)), "frame rate from F10 × 2x FSR (6x asked)");
+        assert_eq!(pace_words("60", runs("6x", "", amd), None), "60 fps cap × 2x FSR (6x asked) = 120 on screen");
+        assert_eq!(pace_words("60", runs("2x", "fsr", amd), None), "60 fps cap × 2x FSR = 120 on screen");
+        assert_eq!(pace_words("40", runs("3x", "mvfg", amd), None), "40 fps cap × 3x MVFG = 120 on screen");
+        assert_eq!(pace_words("60", runs("off", "", amd), None), "60 fps cap");
+        assert_eq!(pace_words("uncap", runs("2x", "", amd), None), "uncapped × 2x FSR");
+        assert_eq!(pace_words("", runs("", "", amd), None), "frame rate from F10");
+        assert_eq!(pace_words("default", runs("6x", "", amd), None), "frame rate from F10 × 2x FSR (6x asked)");
         assert_eq!(
-            pace_words("120", runs("4x", "", Some(gpu::NVIDIA))),
+            pace_words("120", runs("4x", "", Some(gpu::NVIDIA)), None),
             "120 fps cap  ·  frame generation 4x asked"
         );
         assert_eq!(
-            pace_words("60", runs("4x", "dlss", amd)),
+            pace_words("60", runs("4x", "dlss", amd), None),
             "60 fps cap  ·  no frame generation (4x asked of DLSS)"
         );
+    }
+
+    #[test]
+    fn glass_says_when_frame_generation_passes_the_screen() {
+        let amd = Some(gpu::AMD);
+        assert_eq!(
+            pace_words("144", runs("2x", "", amd), Some(165)),
+            "144 fps cap × 2x FSR = 288, but your screen shows 165"
+        );
+        assert_eq!(
+            pace_words("144", runs("6x", "", amd), Some(165)),
+            "144 fps cap × 2x FSR (6x asked) = 288, but your screen shows 165"
+        );
+        // Nothing to compare with: the words stay as they were.
+        assert_eq!(pace_words("uncap", runs("2x", "", amd), Some(165)), "uncapped × 2x FSR");
+        assert_eq!(pace_words("144", runs("off", "", amd), Some(165)), "144 fps cap");
+        let warn = past_words(288, 165);
+        assert!(warn.starts_with("That makes 288 frames a second, past your 165 Hz screen: it shows 165"));
+        assert!(warn.ends_with("Pick a way below that fits your screen."));
     }
 }
