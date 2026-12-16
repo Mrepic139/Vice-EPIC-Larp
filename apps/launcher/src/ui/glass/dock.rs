@@ -745,12 +745,8 @@ fn paint_glyph_with(out: &mut Vec<Shape>, g: Glyph, c: Pos2, size: f32, ink: Col
                 ));
             }
         }
-        Glyph::Mods => {
-            for a in [0.0, FRAC_PI_2] {
-                let d = vec2((a + pose.turn).cos(), (a + pose.turn).sin()) * h;
-                out.push(Shape::line_segment([c - d, c + d], s));
-            }
-        }
+        // The sparkle (Mods' icon on every Glass page) turns a quarter.
+        Glyph::Mods => out.extend(classic::sparkles(c, h, pose.turn, s)),
         Glyph::Runs => {
             let hub = c + vec2(0.0, h * 0.3);
             let arc: Vec<Pos2> = (0..=16)

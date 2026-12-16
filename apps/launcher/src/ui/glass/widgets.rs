@@ -441,17 +441,25 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
                 ui.multiply_opacity(solid);
             }
             let width = ui.available_width();
-            let control_w = (width * 0.38).clamp(150.0, 300.0);
             let lead = super::rows::LEAD;
+            // The control's room: a share of the row, or what the control
+            // took last frame when it is wider (a six-way picker). When
+            // that leaves the words too little, it goes under them.
+            let usual = (width * 0.38).clamp(150.0, 300.0);
+            let need_id = ui.make_persistent_id(("g-setting-control", title));
+            let need = ui.ctx().data(|d| d.get_temp::<f32>(need_id)).unwrap_or(0.0);
+            let control_w = usual.max(need);
+            let under = control_w > width - lead - SETTING_WORDS_MIN - 24.0;
+            let words_w = if under { width - lead } else { width - lead - control_w - 24.0 };
             super::rows::set_inset(ui.ctx(), lead);
             // The words first, from the top, past the row's icon; then the
-            // control, centred on them at the right.
+            // control, centred on them at the right (or under them).
             let top = ui.cursor().min;
             let words = ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.set_min_height(dense(ROW_MIN_H, 36.0) - 12.0);
                 ui.add_space(lead);
-                ui.allocate_ui_with_layout(vec2(width - lead - control_w - 24.0, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.allocate_ui_with_layout(vec2(words_w, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.spacing_mut().interact_size.y = 18.0;
                     match &guidance {
@@ -475,8 +483,21 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             let (icon, tint) = super::rows::setting_icon(title);
             let tile = Rect::from_center_size(pos2(top.x + 14.0, top.y + (h.min(64.0)) / 2.0), vec2(28.0, 28.0));
             icon_tile(ui.painter(), tile, icon, tint);
-            let at = Rect::from_min_max(pos2(top.x + width - control_w, top.y), pos2(top.x + width, top.y + h));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(Layout::right_to_left(Align::Center)), control);
+            let (at, layout) = if under {
+                let y = top.y + h + 6.0;
+                (Rect::from_min_max(pos2(top.x + lead, y), pos2(top.x + width, y + 32.0)), Layout::left_to_right(Align::Center))
+            } else {
+                (Rect::from_min_max(pos2(top.x + width - control_w, top.y), pos2(top.x + width, top.y + h)), Layout::right_to_left(Align::Center))
+            };
+            let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(layout), control);
+            // Only a control wider than the usual room is kept: one that
+            // fills the room it is given never asks for more.
+            let took = shown.response.rect.width();
+            let keep = if took > usual + 0.5 { took } else { 0.0 };
+            if (keep - need).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(need_id, keep));
+                ui.ctx().request_repaint();
+            }
         })
     });
     if let Some(g) = &guidance {
@@ -510,6 +531,9 @@ pub fn card_with(ui: &mut Ui, title: &str, trailing: impl FnOnce(&mut Ui), add: 
 pub const SECTION_GAP: f32 = 32.0;
 /// How far a group's footnote starts in, under the group's text.
 pub const GROUP_FOOT_INSET: f32 = GROUP_PAD;
+/// The least room an option row leaves its words beside its control; with
+/// less, the control goes under them.
+const SETTING_WORDS_MIN: f32 = 220.0;
 
 /// A section's head: its title (17 semibold), a one-line subtitle in
 /// secondary text under it, and `trailing` at the right.

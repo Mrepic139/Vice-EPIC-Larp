@@ -124,11 +124,16 @@ pub fn filter(ui: &mut egui::Ui) {
             ui.label(widgets::caps_job("Show", display_strong(10.5), WEAK));
             widgets::segmented(ui, "guide-filter", &mut value, &[("all", "All", None), ("recommended", "Recommended for this PC", None)]);
             ui.add_space(8.0);
-            ui.label(
-                RichText::new("Each option carries a sign for this PC. Click a sign for why, what it costs and an example.")
-                    .size(12.0)
-                    .color(WEAK),
-            );
+            let words = RichText::new("Each option carries a sign for this PC. Click a sign for why, what it costs and an example.")
+                .size(12.0)
+                .color(WEAK);
+            if super::glass::on() {
+                // Wrapped in the room the row leaves: a line wider than the
+                // window would widen every card under it past the edge.
+                ui.add(egui::Label::new(words).wrap());
+            } else {
+                ui.label(words);
+            }
         });
     });
     ui.add_space(18.0);

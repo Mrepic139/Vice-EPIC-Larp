@@ -8,6 +8,17 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.10 | Glass at the smallest window
+[Fixed]
+- Glass, at the smallest window: a picker wider than its room (the
+  stick dead zones) goes under its words instead of over them, and the
+  Graphics page's Recommended card and profile list no longer run past
+  the right edge.
+[Better]
+- Glass: Mods' icon is a sparkle, not a plus that read as "add"; a
+  mod's own file shows a puzzle piece, and the Mod Menu row GG Engine's
+  sliders.
+
 == 2026-12-16.9 | Find my best settings
 [New]
 - Runs page, Find my best settings (Glass): pick a frame rate to hold,

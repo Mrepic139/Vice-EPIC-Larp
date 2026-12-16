@@ -115,6 +115,8 @@ pub enum Icon {
     Globe,
     /// Bars of a chart, for figures side by side.
     Bars,
+    /// A puzzle piece: a mod's own file (Glass rows).
+    Puzzle,
 }
 
 /// Paints `icon` centred on `c`, about `size` across, in thin strokes.
@@ -277,6 +279,13 @@ pub fn paint_icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, colour: Col
                 );
             }
         }
+        // Classic keeps its cross; in Glass a cross reads as "add", so the
+        // spark is a sparkle there.
+        Icon::Spark if glass::on() => {
+            for shape in sparkles(c, h, 0.0, s) {
+                p.add(shape);
+            }
+        }
         Icon::Spark => {
             p.line_segment([c - vec2(0.0, h), c + vec2(0.0, h)], s);
             p.line_segment([c - vec2(h, 0.0), c + vec2(h, 0.0)], s);
@@ -341,7 +350,76 @@ pub fn paint_icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, colour: Col
                 p.line_segment([pos2(c.x - h, y), pos2(c.x - h + 2.0 * h * long, y)], s);
             }
         }
+        Icon::Puzzle => {
+            p.add(Shape::closed_line(puzzle(c, h), s));
+        }
     }
+}
+
+/// The outline of a puzzle piece about `2h` across: a square with a knob
+/// out of its top and one out of its right.
+fn puzzle(c: Pos2, h: f32) -> Vec<Pos2> {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let (x0, y0, x1, y1) = (c.x - h * 0.85, c.y - h * 0.45, c.x + h * 0.45, c.y + h * 0.85);
+    let (xm, ym, k) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, h * 0.32);
+    let arc = |centre: Pos2, from: f32, to: f32| {
+        (0..=8).map(move |i| {
+            let a = from + (to - from) * i as f32 / 8.0;
+            centre + vec2(a.cos(), a.sin()) * k
+        })
+    };
+    // Each knob's centre is past its edge by `OUT` of its radius, so the
+    // circle meets the edge `s` (radians) below its sides.
+    const OUT: f32 = 0.55;
+    let s = OUT.asin();
+    let mut points = vec![pos2(x0, y0)];
+    // Up and over the top knob, left to right (y grows downwards).
+    points.extend(arc(pos2(xm, y0 - k * OUT), PI - s, 2.0 * PI + s));
+    points.push(pos2(x1, y0));
+    // Out and round the right knob, top to bottom.
+    points.extend(arc(pos2(x1 + k * OUT, ym), -(FRAC_PI_2 + s), FRAC_PI_2 + s));
+    points.push(pos2(x1, y1));
+    points.push(pos2(x0, y1));
+    points
+}
+
+/// The outline of a four-point star: its tips `r` from `c`, the first at
+/// `turn` (radians, 0 is to the right), its sides curving in to the middle.
+pub fn star(c: Pos2, r: f32, turn: f32) -> Vec<Pos2> {
+    const STEPS: usize = 6;
+    let tip = |k: usize| {
+        let a = turn + k as f32 * std::f32::consts::FRAC_PI_2;
+        c + vec2(a.cos(), a.sin()) * r
+    };
+    let mut points = Vec::with_capacity(4 * STEPS);
+    for k in 0..4 {
+        let (a, b) = (tip(k), tip(k + 1));
+        // A quadratic curve from tip to tip, pulled in towards the middle
+        // (not all the way, or the star is a thin cross).
+        let pull = c + ((a - c) + (b - c)).normalized() * r * 0.24;
+        for i in 0..STEPS {
+            let t = i as f32 / STEPS as f32;
+            let u = 1.0 - t;
+            points.push(pos2(
+                u * u * a.x + 2.0 * u * t * pull.x + t * t * b.x,
+                u * u * a.y + 2.0 * u * t * pull.y + t * t * b.y,
+            ));
+        }
+    }
+    points
+}
+
+/// Glass's sparkle, about `2h` across: a four-point star with a small one
+/// at its shoulder, the two turned by `turn` about `c`.
+pub fn sparkles(c: Pos2, h: f32, turn: f32, s: Stroke) -> [Shape; 2] {
+    let (sin, cos) = turn.sin_cos();
+    let at = |d: egui::Vec2| c + vec2(d.x * cos - d.y * sin, d.x * sin + d.y * cos);
+    let big = at(vec2(-h * 0.16, h * 0.16));
+    let small = at(vec2(h * 0.58, -h * 0.58));
+    [
+        Shape::closed_line(star(big, h * 0.8, turn - std::f32::consts::FRAC_PI_2), s),
+        Shape::closed_line(star(small, h * 0.34, turn - std::f32::consts::FRAC_PI_2), Stroke::new(s.width * 0.85, s.color)),
+    ]
 }
 
 // ----------------------------------------------------------------- type ---

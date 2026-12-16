@@ -56,8 +56,9 @@ pub fn setting_icon(title: &str) -> (Icon, Color32) {
         "Window" | "Resolution" | "HDR10" | "No tearing" | "Console profile" | "Render size" | "Look" => Icon::Display,
         "Performance profile" | "Frame-rate cap" | "Hold my frame rate" | "Even frame pacing" | "AMD frame pacing"
         | "Power plan" | "Game Mode" => Icon::Gauge,
-        "Upscaler" | "FSR version" | "Mod Menu (GG Engine)" | "Welcome at start" | "Reduce motion" | "Kerosene"
-        | "GG Extras" => Icon::Spark,
+        "Upscaler" | "FSR version" | "Welcome at start" | "Reduce motion" | "Kerosene" | "GG Extras" => Icon::Spark,
+        // GG Engine is the sliders wherever it is named (About, the dock).
+        "Mod Menu (GG Engine)" => Icon::Tools,
         "Installed mods" => Icon::Folder,
         "Frame generation" | "Frame generator" | "FSR frame generation version" | "Frame generation on async compute"
         | "Potato mode" => Icon::Bolt,
@@ -76,7 +77,7 @@ pub fn setting_icon(title: &str) -> (Icon, Color32) {
         "Offer to resume where I left off" | "Skip the intro movie" | "Minimize while playing" | "New builds on GitHub"
         | "Background recording" => Icon::Clock,
         // A mod's own row on the Mods page, by its file name.
-        t if is_mod_file(t) => Icon::Spark,
+        t if is_mod_file(t) => Icon::Puzzle,
         _ => Icon::Tools,
     };
     let tint = if icon == Icon::Shield { SIGNAL } else { TIDE };
@@ -527,9 +528,10 @@ mod tests {
         assert_eq!(setting_icon("Repair install"), (Icon::Shield, SIGNAL));
         assert_eq!(setting_icon("Build channel").0, Icon::Globe);
         assert_eq!(setting_icon("On GitHub"), (Icon::Globe, TIDE));
-        assert_eq!(setting_icon("Kerosene.asi").0, Icon::Spark);
+        assert_eq!(setting_icon("Kerosene.asi").0, Icon::Puzzle);
         assert_eq!(setting_icon("Installed mods").0, Icon::Folder);
-        assert_eq!(setting_icon("Trainer.DLL").0, Icon::Spark);
+        assert_eq!(setting_icon("Trainer.DLL").0, Icon::Puzzle);
+        assert_eq!(setting_icon("Mod Menu (GG Engine)").0, Icon::Tools);
         // Anything not known still gets one.
         assert_eq!(setting_icon("Something new"), (Icon::Tools, TIDE));
     }
