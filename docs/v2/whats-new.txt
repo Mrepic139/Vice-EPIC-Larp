@@ -8,6 +8,15 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.1 | F10 Controls in Arabic
+[Better]
+- F10 in Arabic: the Controls page is in Arabic too: every key's name
+  and what it does, the mouse and driving rows, and the layout notes.
+  144 lines that were still in English. The Headlights line now says
+  what the key does today (B on Classic PC, X on Modern PC, hold to
+  duck). Names stay as names: HDR, Potato, AMD Anti-Lag 2, NVIDIA
+  Reflex.
+
 == 2026-12-15.9 | Tidier Glass rows: mods, empty lists, Ultra+
 [Better]
 - Mods, Your mods (Glass): each installed mod is a row like the rest of
