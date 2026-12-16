@@ -304,7 +304,10 @@ jobs:
 
       - name: Install Python tool test dependencies
         run: |
-          sudo apt-get update -q
+          # A third-party source on the runner image (packages.microsoft.com)
+          # can refuse for a while: the Ubuntu lists it fetched still serve the
+          # install below, which fails plainly if they did not.
+          sudo apt-get update -q || echo "::warning::apt-get update reported an error; installing from the lists it fetched"
           sudo apt-get install -y -q --no-install-recommends python3-pil
 
       - name: Test the Python tools
@@ -577,7 +580,10 @@ jobs:
       - name: Install Linux test dependencies (LLVM, Mesa and Xvfb)
         if: steps.filter.outputs.code_changed == 'true'
         run: |
-          sudo apt-get update -q
+          # A third-party source on the runner image (packages.microsoft.com)
+          # can refuse for a while: the Ubuntu lists it fetched still serve the
+          # install below, which fails plainly if they did not.
+          sudo apt-get update -q || echo "::warning::apt-get update reported an error; installing from the lists it fetched"
           sudo apt-get install -y -q --no-install-recommends \
             clang lld llvm libvulkan1 mesa-vulkan-drivers xvfb xauth
 
