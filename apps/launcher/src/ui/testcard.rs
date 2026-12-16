@@ -57,6 +57,12 @@ impl App {
         matches!(self.testpc.state, State::Starting { .. })
     }
 
+    /// A test under way or just done: the card has more to say than its
+    /// button.
+    pub(super) fn test_active(&self) -> bool {
+        !matches!(self.testpc.state, State::Idle | State::Stopped(_))
+    }
+
     /// The test's game, started by this launcher, has not ended yet.
     fn test_running(&self) -> Option<&Running> {
         match &self.testpc.state {

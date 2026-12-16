@@ -8,6 +8,15 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.19 | Runs opens on what to try next
+[Better]
+- Runs (Glass look): once you have runs, the page opens on What
+  to try next and Compare runs, then your kept runs. Cards still
+  waiting for a run (Find my best settings with no benchmark yet,
+  an empty Stutter map, nothing learned yet) move under them. A
+  Test my PC run under way stays on top, and a card that has
+  something to show moves up with the others.
+
 == 2026-12-16.18 | Play's facts fit a small window
 [Better]
 - Play, Your game (Glass look): in a small window, the small line

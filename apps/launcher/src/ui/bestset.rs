@@ -44,15 +44,26 @@ enum Act {
 }
 
 impl App {
+    /// The frame rate to hold, set from the cap the first time.
+    fn best_target(&mut self) -> u32 {
+        if self.best.target.is_empty() {
+            self.best.target = bestset::default_target(&self.settings.frame_rate).to_string();
+        }
+        self.best.target.parse::<u32>().unwrap_or(60)
+    }
+
+    /// The card has a ladder to show, or a try to put back.
+    pub(super) fn best_shows(&mut self) -> bool {
+        let target = self.best_target();
+        self.best.before.is_some() || bestset::sweep(&self.share_benches(), target, super::fmt::now()).is_some()
+    }
+
     /// The card, under Test my PC in Glass.
     pub(super) fn best_card(&mut self, ui: &mut egui::Ui) {
         if !super::glass::on() {
             return;
         }
-        if self.best.target.is_empty() {
-            self.best.target = bestset::default_target(&self.settings.frame_rate).to_string();
-        }
-        let target = self.best.target.parse::<u32>().unwrap_or(60);
+        let target = self.best_target();
         let benches = self.share_benches();
         let sweep = bestset::sweep(&benches, target, super::fmt::now());
         let busy = self.game.phase().busy();

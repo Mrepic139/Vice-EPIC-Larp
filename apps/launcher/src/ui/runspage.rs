@@ -212,6 +212,60 @@ fn cap_of(run: Option<&Run>, settings: &Settings) -> Option<f32> {
         .ok()
 }
 
+/// A section of the Runs page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
+    Share,
+    Test,
+    Best,
+    Stutter,
+    Advice,
+    Compare,
+    Costs,
+    Times,
+    Bench,
+    Kept,
+}
+
+/// Which of the Runs page's waiting cards have something to show now.
+#[derive(Clone, Copy, Default)]
+struct Shows {
+    /// A test under way or just done.
+    test: bool,
+    /// A render-size ladder, or a try to put back.
+    best: bool,
+    /// A stutter map from the last run.
+    stutter: bool,
+    /// One setting's cost learned at least.
+    costs: bool,
+    /// The card's time by kind of work, from a timed run.
+    times: bool,
+}
+
+/// Glass: the Runs page's sections, top to bottom. Before a run is kept,
+/// the ways to a first one lead. Once runs are kept, the cards with
+/// something to show lead, what to try next first, and the cards still
+/// waiting for a run go under them; each keeps its order in its group.
+fn glass_order(has_runs: bool, shows: Shows) -> Vec<Section> {
+    use Section::*;
+    if !has_runs {
+        return vec![Test, Share, Best, Stutter, Advice, Compare, Costs, Times, Bench, Kept];
+    }
+    let filled = |s: &Section| match s {
+        Test => shows.test,
+        Best => shows.best,
+        Stutter => shows.stutter,
+        Costs => shows.costs,
+        Times => shows.times,
+        // The share card shows only once opened; the rest show from a run.
+        Share | Advice | Compare | Bench | Kept => true,
+    };
+    let (mut lead, waiting): (Vec<_>, Vec<_>) =
+        [Test, Share, Advice, Compare, Best, Stutter, Costs, Times, Bench, Kept].into_iter().partition(filled);
+    lead.extend(waiting);
+    lead
+}
+
 impl App {
     pub(super) fn runs_page(&mut self, ui: &mut egui::Ui) {
         header(
@@ -226,6 +280,30 @@ impl App {
         let kept = self.settings.runs.clone();
         let found = self.found_card_times();
         let now = fmt::now();
+        if super::glass::on() {
+            let shows = Shows {
+                test: self.test_active(),
+                best: self.best_shows(),
+                stutter: crate::freezes::cached_all(&self.paths.logs()).map.is_some(),
+                costs: !crate::costs::shown(&self.settings.costs).is_empty(),
+                times: found.is_some(),
+            };
+            for section in glass_order(!kept.is_empty(), shows) {
+                match section {
+                    Section::Share => self.share_section(ui),
+                    Section::Test => self.test_card(ui),
+                    Section::Best => self.best_card(ui),
+                    Section::Stutter => self.stutter_map(ui, &kept),
+                    Section::Advice => self.advice_card(ui, &kept, found.as_ref()),
+                    Section::Compare => self.compare_card(ui, &kept, found.as_ref(), now),
+                    Section::Costs => self.costs_card(ui),
+                    Section::Times => self.card_times_card(ui, found.as_ref(), now),
+                    Section::Bench => self.bench_card(ui),
+                    Section::Kept => self.kept_card(ui, &kept, now),
+                }
+            }
+            return;
+        }
         self.test_card(ui);
         self.share_section(ui);
         self.best_card(ui);
@@ -497,9 +575,10 @@ impl App {
     }
 
     /// What to try next, from the latest run's own figures (and the run it
-    /// is compared with, and the card's time a timing run logged): first on
-    /// the page, so it opens on what to do. A line's button sets its one
-    /// setting as the Graphics page does.
+    /// is compared with, and the card's time a timing run logged): in Glass
+    /// first on the page once runs are kept (after a test under way), so it
+    /// opens on what to do. A line's button sets its one setting as the
+    /// Graphics page does.
     fn advice_card(&mut self, ui: &mut egui::Ui, kept: &[Run], found: Option<&Found>) {
         let (latest, other) = runs::pair(kept, self.compare_with);
         let Some(latest) = latest else {
@@ -1284,8 +1363,37 @@ fn bar(ui: &mut egui::Ui, e: &Entry, most: f64, index: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{judged, judged_words, number, rest_of_line, verdict_words};
+    use super::{glass_order, judged, judged_words, number, rest_of_line, verdict_words, Section, Shows};
     use crate::runs::{Comparison, Verdict};
+
+    #[test]
+    fn the_runs_page_leads_with_what_runs_say_and_waits_below() {
+        use Section::*;
+        // Before a run: the way to a first one leads, as it always did.
+        assert_eq!(
+            glass_order(false, Shows::default()),
+            [Test, Share, Best, Stutter, Advice, Compare, Costs, Times, Bench, Kept]
+        );
+        // Runs kept, nothing else yet: what to try next and the comparison
+        // first, the cards still waiting for a run under the kept runs.
+        assert_eq!(
+            glass_order(true, Shows::default()),
+            [Share, Advice, Compare, Bench, Kept, Test, Best, Stutter, Costs, Times]
+        );
+        // A test under way stays on top; a stutter map and learned costs
+        // join the lead, in the page's own order.
+        let some = Shows { test: true, stutter: true, costs: true, ..Shows::default() };
+        assert_eq!(glass_order(true, some), [Test, Share, Advice, Compare, Stutter, Costs, Bench, Kept, Best, Times]);
+        // Every section once, whatever shows.
+        let all = Shows { test: true, best: true, stutter: true, costs: true, times: true };
+        for (has, shows) in [(false, all), (true, all), (true, Shows::default())] {
+            let mut order = glass_order(has, shows);
+            assert_eq!(order.len(), 10);
+            order.sort_by_key(|s| *s as u8);
+            order.dedup();
+            assert_eq!(order.len(), 10);
+        }
+    }
 
     #[test]
     fn an_unfair_comparison_paints_no_change_better_or_worse() {
