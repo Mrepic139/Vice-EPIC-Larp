@@ -253,7 +253,31 @@ fn steps(key: &str) -> [String; 4] {
     ]
 }
 
-/// The ladder's headline and one row a size; the action picked.
+/// What a row of the ladder is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Measured,
+    Next,
+    /// Not tried; a lighter size missed.
+    WouldMiss,
+    /// Not tried; a sharper size held.
+    WouldHold,
+    Open,
+}
+
+/// The sizes of `span` in words: "Balanced, Performance and Ultra
+/// performance".
+fn names(span: std::ops::Range<usize>) -> String {
+    let all: Vec<&str> = span.map(bestset::size_name).collect();
+    match all.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The ladder's headline and its rows: one a size measured or next, one a
+/// run of sizes not tried; the action picked.
 fn ladder(ui: &mut egui::Ui, s: &Sweep, settings: &crate::config::Settings, can_play: bool) -> Option<Act> {
     let mut act = None;
     let tone = match (s.pick, s.next) {
@@ -263,24 +287,42 @@ fn ladder(ui: &mut egui::Ui, s: &Sweep, settings: &crate::config::Settings, can_
     };
     gw::callout(ui, tone, &bestset::words(s));
     let ceiling = s.tried.iter().flatten().filter(|t| t.mark == Mark::Misses && s.pick.is_none_or(|p| t.rung < p)).map(|t| t.rung).max();
-    for (rung, size) in LADDER.iter().enumerate() {
+    let kind = |rung: usize| match s.tried[rung].as_ref() {
+        Some(_) => Kind::Measured,
+        None if s.next == Some(rung) => Kind::Next,
+        None if ceiling.is_some_and(|c| rung < c) => Kind::WouldMiss,
+        None if s.pick.is_some_and(|p| rung > p) => Kind::WouldHold,
+        None => Kind::Open,
+    };
+    let mut rung = 0;
+    while rung < LADDER.len() {
         if rung > 0 {
             rows::hairline(ui, rows::inset(ui.ctx()));
         }
-        let tried = s.tried[rung].as_ref();
-        let in_use = settings.upscaler_scale == *size;
-        let (icon, tint, detail) = match tried {
-            Some(t) if t.mark == Mark::Holds => (Icon::Check, SIGNAL, format!("Holds: {}", bestset::tried_line(t))),
-            Some(t) if t.mark == Mark::Misses => (Icon::Cross, ALERT, format!("Misses: {}", bestset::tried_line(t))),
-            Some(t) => (Icon::Info, SODIUM, format!("Capped under {} fps: {} (try again)", s.target, bestset::tried_line(t))),
-            None if s.next == Some(rung) => (Icon::Play, TIDE, "Next to try".to_owned()),
-            None if ceiling.is_some_and(|c| rung < c) => (Icon::Cross, TEXT_3, "Not tried: a lighter size misses".to_owned()),
-            None if s.pick.is_some_and(|p| rung > p) => (Icon::Check, TEXT_3, "Not tried: a sharper size holds".to_owned()),
-            None => (Icon::Clock, TEXT_3, "Not tried yet".to_owned()),
+        let k = kind(rung);
+        // Sizes not tried are one row a kind, so the card stays on what
+        // was measured.
+        let mut end = rung + 1;
+        if !matches!(k, Kind::Measured | Kind::Next) {
+            while end < LADDER.len() && kind(end) == k {
+                end += 1;
+            }
+        }
+        let span = rung..end;
+        let in_use = span.clone().any(|r| settings.upscaler_scale == LADDER[r]);
+        let these = if span.len() > 1 { "these would too" } else { "this one would too" };
+        let (icon, tint, detail) = match (k, s.tried[rung].as_ref()) {
+            (_, Some(t)) if t.mark == Mark::Holds => (Icon::Check, SIGNAL, format!("Holds: {}", bestset::tried_line(t))),
+            (_, Some(t)) if t.mark == Mark::Misses => (Icon::Cross, ALERT, format!("Misses: {}", bestset::tried_line(t))),
+            (_, Some(t)) => (Icon::Info, SODIUM, format!("Capped under {} fps: {} (try again)", s.target, bestset::tried_line(t))),
+            (Kind::Next, _) => (Icon::Play, TIDE, "Next to try".to_owned()),
+            (Kind::WouldMiss, _) => (Icon::Cross, TEXT_3, format!("Not tried: a lighter size misses, so {these}")),
+            (Kind::WouldHold, _) => (Icon::Check, TEXT_3, format!("Not tried: a sharper size holds, so {these}")),
+            _ => (Icon::Clock, TEXT_3, "Not tried yet".to_owned()),
         };
         let pick = s.pick == Some(rung) && s.settled();
-        rows::list_row(ui, ("best-rung", rung), icon, tint, bestset::size_name(rung), &detail, false, |ui| {
-            if s.next == Some(rung) {
+        rows::list_row(ui, ("best-rung", rung), icon, tint, &names(span), &detail, false, |ui| {
+            if k == Kind::Next {
                 if gw::button(ui, Some(Icon::Play), "Play at this size", true, can_play, false, 0.0)
                     .on_hover_text("Sets this render size and starts the game for one benchmark")
                     .clicked()
@@ -301,6 +343,7 @@ fn ladder(ui: &mut egui::Ui, s: &Sweep, settings: &crate::config::Settings, can_
                 gw::chip(ui, "Yours now", TEXT_2, false);
             }
         });
+        rung = end;
     }
     act
 }
