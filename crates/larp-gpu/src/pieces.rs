@@ -1715,6 +1715,28 @@ pub(crate) mod test_support {
             NEXT_REST.store(u64::MAX, Ordering::Release);
         }
     }
+
+    /// The pieces state to one test at a time without a piece, empty when
+    /// it begins and left empty, as [`PieceRange`] leaves it: for a test
+    /// that counts upload room in it. (Room counted beside another test's
+    /// piece range made that test find the state taken.)
+    pub(crate) struct Alone {
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Alone {
+        pub(crate) fn new() -> Self {
+            let lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            assert!(state().is_none());
+            Self { _lock: lock }
+        }
+    }
+
+    impl Drop for Alone {
+        fn drop(&mut self) {
+            *state() = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1759,7 +1781,7 @@ mod tests {
     /// submission comes (none comes here) or its second is up.
     #[test]
     fn room_given_back_wakes_a_making_waiting_for_it() {
-        // Added to whatever other tests count, and taken off again.
+        let _alone = super::test_support::Alone::new();
         state().get_or_insert_with(State::default).bytes += MOST;
         let waiter = std::thread::spawn(|| {
             let began = std::time::Instant::now();
