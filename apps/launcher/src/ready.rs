@@ -97,6 +97,9 @@ pub struct Facts {
     pub series_s: bool,
     /// Free bytes on the drive of the Larp folder (the shader cache).
     pub disk_free: Option<u64>,
+    /// Free bytes on the drive of the data folder (the saves), when it is
+    /// another drive than the Larp folder's (the disk guard).
+    pub saves_free: Option<u64>,
     /// The data folder larp will use (`crate::saves::data_dir`).
     pub data_dir: PathBuf,
     /// Whether it holds saves of any title.
@@ -367,6 +370,29 @@ pub fn checks(f: &Facts) -> Vec<Check> {
             );
         }
     }
+    // The disk guard: the saves' own drive, when it is another one.
+    if let Some(free) = f.saves_free {
+        let place = f.data_dir.display();
+        if free < SAVES_FREE_BAD {
+            add(
+                Level::Bad,
+                "Saves drive",
+                format!(
+                    "Only {} free on the drive with your saves ({place}): a save written to a full \
+                     drive can be cut short and lost. Free some space there before you play.",
+                    gb(free)
+                ),
+                None,
+            );
+        } else if free < SAVES_FREE_WARN {
+            add(
+                Level::Warn,
+                "Saves drive",
+                format!("{} free on the drive with your saves ({place}): free some space so a save always fits.", gb(free)),
+                None,
+            );
+        }
+    }
     out
 }
 
@@ -522,6 +548,7 @@ pub fn gather(
     let picked = |name: &str| settings.upscaler == name || settings.frame_generator == name;
     let data_dir = crate::saves::data_dir(&env, layout);
     let saves_here = !crate::saves::titles_with_saves(&data_dir).is_empty();
+    let saves_free = if same_drive(&data_dir, &layout.root) { None } else { saves_drive_free(&data_dir) };
     let saves_elsewhere = if saves_here {
         Vec::new()
     } else {
@@ -543,6 +570,7 @@ pub fn gather(
         commit: commit(),
         series_s: settings.console == "series-s",
         disk_free: disk_free(&layout.root),
+        saves_free,
         saves_here,
         saves_elsewhere,
         data_dir,
@@ -570,6 +598,30 @@ fn commit() -> Option<(u64, u64)> {
 fn commit() -> Option<(u64, u64)> {
     None
 }
+
+/// Whether two folders are on one drive, by their first part (`C:`, a
+/// `\\server\share`, or `/`), letters' case aside: what the disk guard
+/// needs to say a drive once.
+fn same_drive(a: &Path, b: &Path) -> bool {
+    match (a.components().next(), b.components().next()) {
+        (Some(x), Some(y)) => x.as_os_str().eq_ignore_ascii_case(y.as_os_str()),
+        _ => false,
+    }
+}
+
+/// Free bytes where the saves go: the data folder, or the nearest folder
+/// above it that is there (it is made at the first save).
+fn saves_drive_free(data_dir: &Path) -> Option<u64> {
+    data_dir.ancestors().find(|p| p.is_dir()).and_then(disk_free)
+}
+
+/// Below this free on the saves' drive, Play is held back: a save written
+/// to a drive that fills up can be cut short.
+pub const SAVES_FREE_BAD: u64 = GB / 2;
+
+/// Below this, a warning: the shader cache or another program can take
+/// the rest while you play.
+pub const SAVES_FREE_WARN: u64 = 2 * GB;
 
 #[cfg(windows)]
 pub(crate) fn disk_free(dir: &Path) -> Option<u64> {
@@ -1370,6 +1422,32 @@ mod tests {
         let out = pos("foreach ($name in $placed) { Remove-Item -LiteralPath (Join-Path $To $name)");
         assert!(pos("$placed += $name") > swap && swap < out && out < back);
         assert!(!FSR_PS1.contains("Delete($keep, $true)"), "the keep folder is never deleted with what is in it");
+    }
+
+    #[test]
+    fn the_disk_guard_watches_the_saves_drive_when_it_is_another() {
+        let saves = |free: Option<u64>| {
+            let f = Facts { data_dir: PathBuf::from(r"E:\Saves\data"), saves_free: free, ..facts() };
+            checks(&f).into_iter().find(|c| c.title == "Saves drive")
+        };
+        assert!(saves(None).is_none());
+        assert!(saves(Some(50 * GB)).is_none());
+        let warn = saves(Some(SAVES_FREE_WARN - 1)).unwrap();
+        assert_eq!(warn.level, Level::Warn);
+        assert!(warn.text.contains(r"E:\Saves\data"), "{}", warn.text);
+        let bad = saves(Some(100 << 20)).unwrap();
+        assert_eq!(bad.level, Level::Bad);
+        assert!(bad.text.contains("0.1 GB free") && bad.text.contains("cut short"), "{}", bad.text);
+    }
+
+    #[test]
+    fn one_drive_is_said_once() {
+        use std::path::Path;
+        assert!(same_drive(Path::new("/larp/data"), Path::new("/larp")));
+        assert!(same_drive(Path::new("C:/Larp/data"), Path::new("c:/Games")));
+        assert!(!same_drive(Path::new("C:/Larp"), Path::new("E:/Saves")));
+        assert!(!same_drive(Path::new("data"), Path::new("C:/Larp")));
+        assert!(!same_drive(Path::new(""), Path::new("")));
     }
 
     #[test]

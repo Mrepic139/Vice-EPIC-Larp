@@ -8,6 +8,15 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.5 | Disk guard for your saves
+[New]
+- Ready check, before Play: when your saves are on another drive than
+  the Larp folder, that drive is checked too. Under 2 GB free it warns;
+  under 0.5 GB Play says "Almost ready" and names the drive, because a
+  save written to a full drive can be cut short and lost.
+- Your shader cache's drive is checked as before (under 8 GB a warning,
+  under 2 GB held back).
+
 == 2026-12-16.4 | Mod update watcher
 [New]
 - ViceLarp asks GitHub about the mods you installed from the library by
