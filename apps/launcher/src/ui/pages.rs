@@ -1312,7 +1312,7 @@ impl App {
         let generation = self.card.as_ref().and_then(|c| c.amd_generation());
         let rdna4 = generation == Some("RDNA 4");
         let amd = self.card.as_ref().is_some_and(|c| c.vendor == gpu::AMD);
-        card(ui, Icon::Spark, "Upscaling and frame generation", |ui| {
+        card(ui, Icon::Spark, super::fgrow::FG_SECTION, |ui| {
             setting(
                 ui,
                 "Upscaler",

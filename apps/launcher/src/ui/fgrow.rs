@@ -52,6 +52,15 @@ impl App {
         }
     }
 
+    /// The display's rate where the next start's frame generation makes
+    /// more than it shows (Glass only): the bar's line then opens
+    /// [`FG_SECTION`], the ways that fit it.
+    pub(super) fn past_screen_hz(&mut self) -> Option<u32> {
+        let runs = self.fg_runs();
+        let cap = self.fg_cap();
+        self.past_display(&cap, runs)
+    }
+
     /// [`fgtruth::past_display`], in the Glass look only.
     fn past_display(&self, cap: &str, runs: Runs) -> Option<u32> {
         super::glass::on().then(|| fgtruth::past_display(cap, runs, self.refresh_hz)).flatten()
@@ -134,6 +143,16 @@ impl App {
     }
 }
 
+/// The Graphics section with the frame generation rows and the ways that
+/// fit the screen.
+pub(super) const FG_SECTION: &str = "Upscaling and frame generation";
+
+/// The Glass bar's words on hover where its line says frame generation
+/// passes a display of `hz`.
+pub(super) fn past_link_words(line: &str, hz: u32) -> String {
+    format!("{line}\n\nYour screen shows {hz} a second. Click for the caps and multipliers that fit it, in Graphics.")
+}
+
 /// The Graphics page's warning where frame generation makes `made` a
 /// second on a display of `hz`.
 fn past_words(made: u32, hz: u32) -> String {
@@ -170,7 +189,7 @@ fn pace_words(cap: &str, runs: Runs, past: Option<u32>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{pace_words, past_words};
+    use super::{pace_words, past_link_words, past_words};
     use crate::fgtruth::runs;
     use crate::gpu;
 
@@ -211,5 +230,11 @@ mod tests {
         let warn = past_words(288, 165);
         assert!(warn.starts_with("That makes 288 frames a second, past your 165 Hz screen: it shows 165"));
         assert!(warn.ends_with("Pick a way below that fits your screen."));
+        // The bar's line, whole, then where a click takes it.
+        let line = "144 fps cap × 2x FSR = 288, but your screen shows 165";
+        assert_eq!(
+            past_link_words(line, 165),
+            format!("{line}\n\nYour screen shows 165 a second. Click for the caps and multipliers that fit it, in Graphics.")
+        );
     }
 }

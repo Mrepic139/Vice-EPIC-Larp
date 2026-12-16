@@ -234,7 +234,8 @@ impl App {
         // The line beside it: what the bar has to say, else the profile and
         // the last run. While the game runs the clock is on the button, so
         // the line says how long in words, or what the bar has to say.
-        let line = match (&phase, detail.is_empty()) {
+        let detail_empty = detail.is_empty();
+        let line = match (&phase, detail_empty) {
             (Phase::Running { since, .. }, true) => running_line(since.elapsed().as_secs()),
             (_, false) => detail,
             (_, true) => context_line(
@@ -243,6 +244,10 @@ impl App {
                 &crate::fmt::ago(self.settings.last_played, crate::fmt::now()),
             ),
         };
+        // Frame generation past the display: the line says so in amber and
+        // opens the Graphics section with the ways that fit it.
+        let past_hz = self.past_screen_hz();
+        let past_hz = past_hz.filter(|_| !detail_empty && line.ends_with(&self.pace_words()));
         let mut start_safe = false;
         // The bar's words and buttons line up with the page's column.
         let side = beyond_column(bar.width());
@@ -283,9 +288,25 @@ impl App {
                 let font = body(FOOTNOTE + 0.5);
                 let room = ui.available_width();
                 let shown = fit_pieces(&line, |s| p.layout_no_wrap(s.to_owned(), font.clone(), TEXT_2).size().x <= room);
-                let said = ui.add(egui::Label::new(RichText::new(shown.as_str()).font(font).color(TEXT_2)).truncate());
-                if shown != line {
-                    said.on_hover_text(line.as_str());
+                let colour = if past_hz.is_some() { SODIUM } else { TEXT_2 };
+                let label = egui::Label::new(RichText::new(shown.as_str()).font(font).color(colour)).truncate();
+                if let Some(hz) = past_hz {
+                    let said = ui.add(label.sense(Sense::click()));
+                    if said.hovered() {
+                        p.hline(said.rect.x_range(), said.rect.bottom() + 1.0, Stroke::new(1.0, fade(SODIUM, 0.6)));
+                    }
+                    let said = said
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(super::super::fgrow::past_link_words(&line, hz));
+                    if said.clicked() {
+                        self.go(Page::Graphics, &ctx);
+                        super::play::jump_to(&ctx, super::super::fgrow::FG_SECTION);
+                    }
+                } else {
+                    let said = ui.add(label);
+                    if shown != line {
+                        said.on_hover_text(line.as_str());
+                    }
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
