@@ -8,6 +8,17 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.8 | Game file check
+[New]
+- After a good run, ViceLarp keeps a list of the game's files (name,
+  size, time written; no file is opened) in settings-backups.
+- Ready check, before Play: a game file that is gone or empty since
+  that run is named, with the Xbox app's repair steps (the game's menu,
+  Manage, Files, Verify and repair). It warns; it never stops Play.
+- A game update since that run is said, not warned: the first start
+  compiles shaders again, and a mod made for the old version may need
+  its own update.
+
 == 2026-12-16.7 | Mod keys and the mod clash check
 [New]
 - Mods page, Mod keys (Glass): every key a mod that is on asks for in

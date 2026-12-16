@@ -563,6 +563,14 @@ impl App {
             Ok(()) => (self.qol.last_good, self.qol.since_good) = (None, None),
             Err(why) => self.game.push(format!("[launcher] the settings of this good run were not kept: {why}")),
         }
+        // The game file check's list: the game folder as it is after a
+        // good run, listed on a thread of its own (no file is read).
+        if let Some(folder) = self.settings.game_exe().and_then(|p| p.parent().map(std::path::Path::to_path_buf)) {
+            let root = self.paths.root.clone();
+            let _ = std::thread::Builder::new().name("game-files".into()).spawn(move || {
+                let _ = crate::gamefiles::keep(&root, &folder);
+            });
+        }
     }
 
     /// Glass's Tools page: "Back up my settings" and the last backups, each

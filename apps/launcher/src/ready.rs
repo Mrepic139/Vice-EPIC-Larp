@@ -123,6 +123,9 @@ pub struct Facts {
     pub mod_keys: Option<String>,
     /// What it says of a mod that is on twice under two names.
     pub mod_twins: Option<String>,
+    /// The game file check against the list kept after the last good run
+    /// (`crate::gamefiles`), none without one.
+    pub game_files: Option<crate::gamefiles::Verdict>,
 }
 
 const GB: u64 = 1 << 30;
@@ -405,6 +408,11 @@ pub fn checks(f: &Facts) -> Vec<Check> {
     if let Some(words) = &f.mod_twins {
         add(Level::Warn, "Same mod twice", words.clone(), None);
     }
+    // The game file check: missing or emptied files warn; an update is a
+    // note.
+    if let Some(v) = &f.game_files {
+        add(if v.warn { Level::Warn } else { Level::Ok }, "Game files", v.text.clone(), None);
+    }
     out
 }
 
@@ -575,6 +583,7 @@ pub fn gather(
     } else {
         (None, None)
     };
+    let game_files = game_exe.as_ref().and_then(|p| p.parent()).and_then(|dir| crate::gamefiles::check(&layout.root, dir));
     Facts {
         game_exe,
         game_config,
@@ -601,6 +610,7 @@ pub fn gather(
         rdna4: false,
         mod_keys,
         mod_twins,
+        game_files,
     }
 }
 
@@ -1483,6 +1493,15 @@ mod tests {
         assert_eq!(level("Mod keys"), Some(Level::Warn));
         assert_eq!(level("Same mod twice"), Some(Level::Warn));
         assert!(worst(&c) < Level::Bad);
+    }
+
+    #[test]
+    fn missing_game_files_warn_and_an_update_is_only_said() {
+        use crate::gamefiles::Verdict;
+        let level = |v: Option<Verdict>| checks(&Facts { game_files: v, ..facts() }).into_iter().find(|c| c.title == "Game files").map(|c| c.level);
+        assert_eq!(level(None), None);
+        assert_eq!(level(Some(Verdict { warn: true, text: "1 game file is missing".into() })), Some(Level::Warn));
+        assert_eq!(level(Some(Verdict { warn: false, text: "The game was updated".into() })), Some(Level::Ok));
     }
 
     #[test]

@@ -38,6 +38,7 @@ mod modwatch;
 mod gpu;
 mod guide;
 mod live;
+mod gamefiles;
 mod gametext;
 mod holdswitch;
 mod hunt;
