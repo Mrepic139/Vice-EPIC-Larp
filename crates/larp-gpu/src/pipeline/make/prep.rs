@@ -186,7 +186,7 @@ pub fn threads() -> usize {
 }
 
 /// What [`translate`] did.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 pub struct Translated {
     /// Translations in the cache now, of those asked for.
     pub ready: u64,
@@ -195,27 +195,51 @@ pub struct Translated {
     /// Programs that do not translate (some of the title's never do).
     pub failed: u64,
     /// Translated, but not kept: the cache could not write them (a full
-    /// disk, a folder that cannot be written), or kept none at all.
+    /// disk, a folder that cannot be written), did not finish writing them
+    /// in time, or kept none at all.
     pub not_written: u64,
+    /// Why the first of those could not be written, as the disk said.
+    pub write_error: Option<String>,
     pub cancelled: bool,
 }
 
 /// What became of one shader asked of the translation cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Translation {
-    /// In the cache.
+    /// In the cache, or on its way to the disk ([`translations_written`]
+    /// says whether it got there).
     Ready,
     /// The translator does not take it.
     Failed,
-    /// Translated, but its entry was not written.
-    NotWritten,
 }
 
-/// What a translation cache's error is: the translator's own (the cache
-/// names its converter before it, `larp_pipeline::Cache::get_or_convert`),
-/// else one of the cache's files (an entry that could not be written).
-fn error_kind(error: &str) -> Translation {
-    if error.starts_with("converter ") { Translation::Failed } else { Translation::NotWritten }
+/// How long a batch of translations waits for the last of them to reach
+/// the disk: the writer's queue holds at most 512 of them.
+const TRANSLATIONS_FLUSH_LIMIT: Duration = Duration::from_secs(120);
+
+/// From now on every translation made reaches the disk: the cache's writer
+/// is waited on for room instead of dropping one when its queue is full, as
+/// a prep's threads make them far faster than one writer syncs them (most
+/// were dropped, and the game translated them again at their first draw).
+/// For a prep only: the game's threads never wait on the disk.
+pub fn keep_every_translation() {
+    crate::shader_cache::keep_every_write();
+}
+
+/// The translations' write failures so far, to give [`translations_written`].
+pub fn translation_write_failures() -> u64 {
+    crate::shader_cache::write_failures().0
+}
+
+/// Waits for the translations given to the cache's writer to reach the
+/// disk; how many did not since `failures_before`
+/// ([`translation_write_failures`]): failed, or still queued after
+/// [`TRANSLATIONS_FLUSH_LIMIT`], and the first failure's error.
+pub fn translations_written(failures_before: u64) -> (u64, Option<String>) {
+    let left = crate::shader_cache::flush_within(TRANSLATIONS_FLUSH_LIMIT);
+    let (failures, first) = crate::shader_cache::write_failures();
+    let failed = failures.saturating_sub(failures_before);
+    (failed + left, first.filter(|_| failed > 0))
 }
 
 /// The pipelines' files this process failed to write so far: blobs, the
@@ -260,9 +284,11 @@ fn one(container: &[u8], quad: bool) -> Translation {
         } else {
             crate::shader_cache::host_shader(container, None)
         };
+        // The cache writes in the background, so an error here is always
+        // the translator's: the program does not translate.
         match made {
             Ok(_) => Translation::Ready,
-            Err(e) => error_kind(&e),
+            Err(_) => Translation::Failed,
         }
     }))
     .unwrap_or(Translation::Failed)
@@ -273,16 +299,14 @@ fn run_translations(jobs: &[(&[u8], bool)], threads: usize, cancel: &AtomicBool,
     crate::descriptor::host::probe_view_limit();
     let total = jobs.len() as u64;
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let [done, failed, not_written] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
-    let count = |made: Translation| match made {
-        Translation::Ready => {}
-        Translation::Failed => {
+    let [done, failed] = [AtomicU64::new(0), AtomicU64::new(0)];
+    let count = |made: Translation| {
+        if made == Translation::Failed {
             failed.fetch_add(1, Ordering::Relaxed);
         }
-        Translation::NotWritten => {
-            not_written.fetch_add(1, Ordering::Relaxed);
-        }
     };
+    keep_every_translation();
+    let write_failures_before = translation_write_failures();
     let (_, misses_before) = crate::shader_cache::counts();
     let kept_before = translations_kept();
     let stack = worker_stack().unwrap_or(16 << 20);
@@ -332,13 +356,16 @@ fn run_translations(jobs: &[(&[u8], bool)], threads: usize, cancel: &AtomicBool,
     report(done, total);
     let (_, misses) = crate::shader_cache::counts();
     // Those the cache did not count were made with no cache to keep them.
-    let translated = done - failed - not_written.load(Ordering::Relaxed);
+    let translated = done - failed;
     let unkept = translated.saturating_sub(translations_kept().saturating_sub(kept_before));
+    let (unwritten, write_error) = translations_written(write_failures_before);
+    let not_written = (unkept + unwritten).min(translated);
     Translated {
-        ready: translated - unkept,
+        ready: translated - not_written,
         made: misses.saturating_sub(misses_before),
         failed,
-        not_written: not_written.into_inner() + unkept,
+        not_written,
+        write_error,
         cancelled: done < total,
     }
 }
@@ -478,6 +505,8 @@ pub fn flush(limit: Duration, report: &mut dyn FnMut(Stage, u64, u64)) -> u64 {
         report(Stage::Write, total.saturating_sub(blobs()), total.max(blobs()));
         std::thread::sleep(Duration::from_millis(250));
     }
+    // The translations the pipelines made meanwhile, as the blobs.
+    crate::shader_cache::flush_within(limit.saturating_sub(began.elapsed()).max(Duration::from_secs(10)));
     // After the blobs: an entry names a blob that is on disk by then.
     super::super::blobs::save_created();
     if let Some(Err(e)) = super::super::manifest::flush() {
@@ -492,9 +521,12 @@ pub fn flush(limit: Duration, report: &mut dyn FnMut(Stage, u64, u64)) -> u64 {
 mod tests {
     use super::*;
 
+    /// A program the translator does not take (found by a prep's scan of
+    /// the game's files, most of all) is not a translation the disk failed
+    /// to keep: it was told as one, and every prep said "is its disk full?".
     #[test]
-    fn a_cache_that_cannot_write_is_told_from_a_shader_that_does_not_translate() {
-        assert_eq!(error_kind("converter shader.dxil v2: unsupported instruction"), Translation::Failed);
-        assert_eq!(error_kind("There is not enough space on the disk. (os error 112)"), Translation::NotWritten);
+    fn a_shader_that_does_not_translate_is_no_write_failure() {
+        assert_eq!(one(b"not a shader container", false), Translation::Failed);
+        assert_eq!(one(&[0; 64], true), Translation::Failed);
     }
 }

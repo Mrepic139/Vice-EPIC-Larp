@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result};
@@ -53,16 +54,39 @@ struct Pending {
     bytes: usize,
 }
 
+/// Background writes that failed on disk, and the first one's error.
+#[derive(Debug, Default)]
+struct Failures {
+    count: AtomicU64,
+    first: Mutex<Option<String>>,
+}
+
+impl Failures {
+    fn note(&self, error: &anyhow::Error) {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        self.first.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| format!("{error:#}"));
+    }
+}
+
 #[derive(Debug)]
 struct CacheInner {
     root: PathBuf,
     pending: Arc<Mutex<Pending>>,
     writer: OnceLock<Option<SyncSender<WriteJob>>>,
+    /// A write waits for room instead of being dropped ([`Cache::keep_every_write`]).
+    keep_all: AtomicBool,
+    failures: Arc<Failures>,
 }
 
 impl CacheInner {
     fn new(root: PathBuf) -> Self {
-        Self { root, pending: Arc::default(), writer: OnceLock::new() }
+        Self {
+            root,
+            pending: Arc::default(),
+            writer: OnceLock::new(),
+            keep_all: AtomicBool::new(false),
+            failures: Arc::default(),
+        }
     }
 }
 
@@ -93,6 +117,34 @@ impl Cache {
         self.flush_for(std::time::Duration::from_secs(2));
     }
 
+    /// From now on a write waits for room in the writer's queue instead of
+    /// being dropped when the queue or its bytes are full. For a bulk fill
+    /// (a shader prep), whose threads make entries far faster than one
+    /// writer syncs them to disk and every entry made must reach it. Not
+    /// for a game's threads, which must never wait on the disk.
+    pub fn keep_every_write(&self) {
+        self.inner.keep_all.store(true, Ordering::Relaxed);
+    }
+
+    /// Waits up to `limit` for every write given to the writer so far;
+    /// whether they all went (written or failed, see [`Cache::write_failures`]).
+    pub fn flush_within(&self, limit: std::time::Duration) -> bool {
+        self.flush_for(limit)
+    }
+
+    /// Entries given to the writer and not written yet.
+    pub fn queued_writes(&self) -> u64 {
+        self.inner.pending.lock().unwrap_or_else(|e| e.into_inner()).entries.len() as u64
+    }
+
+    /// Background writes that failed on disk since the cache was opened,
+    /// and the first one's error.
+    pub fn write_failures(&self) -> (u64, Option<String>) {
+        let failures = &self.inner.failures;
+        let first = failures.first.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        (failures.count.load(Ordering::Relaxed), first)
+    }
+
     /// Test barrier across crates. Wait for prior write attempts, including failed ones.
     /// Never use this unbounded wait on the exit path.
     #[doc(hidden)]
@@ -103,22 +155,20 @@ impl Cache {
         rx.recv().expect("writer acknowledged prior jobs");
     }
 
-    fn flush_for(&self, timeout: std::time::Duration) {
-        let Some(Some(sender)) = self.inner.writer.get() else { return };
+    /// Whether the writer took every job before `timeout` (no writer: yes).
+    fn flush_for(&self, timeout: std::time::Duration) -> bool {
+        let Some(Some(sender)) = self.inner.writer.get() else { return true };
         let start = std::time::Instant::now();
         let (tx, rx) = sync_channel(1);
         let mut barrier = WriteJob::Flush(tx);
         loop {
             match sender.try_send(barrier) {
-                Ok(()) => {
-                    let _ = rx.recv_timeout(timeout.saturating_sub(start.elapsed()));
-                    return;
-                }
-                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return,
-                Err(std::sync::mpsc::TrySendError::Full(job)) => barrier = job,
+                Ok(()) => return rx.recv_timeout(timeout.saturating_sub(start.elapsed())).is_ok(),
+                Err(TrySendError::Disconnected(_)) => return false,
+                Err(TrySendError::Full(job)) => barrier = job,
             }
             if start.elapsed() >= timeout {
-                return;
+                return false;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -182,18 +232,48 @@ impl Cache {
         Ok((value, false))
     }
 
+    /// Gives `output` to the writer. A full queue or byte budget drops it,
+    /// unless [`Cache::keep_every_write`] asked to wait for room.
     fn enqueue_write(&self, path: PathBuf, output: Vec<u8>, replace: bool) {
         let Some(sender) = self.inner.writer.get_or_init(|| spawn_writer(&self.inner)) else { return };
-        let mut pending = self.inner.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if output.len() > PENDING_BYTES - pending.bytes || pending.entries.contains_key(&path) {
+        let len = output.len();
+        if !self.inner.keep_all.load(Ordering::Relaxed) || len > PENDING_BYTES {
+            let mut pending = self.inner.pending.lock().unwrap_or_else(|e| e.into_inner());
+            if len > PENDING_BYTES - pending.bytes || pending.entries.contains_key(&path) {
+                return;
+            }
+            // The retained slice has exactly output.len() bytes, regardless of Vec capacity.
+            let bytes: Arc<[u8]> = output.into();
+            let job = WriteJob::Entry { path: path.clone(), bytes: bytes.clone(), replace };
+            if sender.try_send(job).is_ok() {
+                pending.bytes += bytes.len();
+                pending.entries.insert(path, bytes);
+            }
             return;
         }
-        // The retained slice has exactly output.len() bytes, regardless of Vec capacity.
+        // Waiting for room: the pending lock is let go between tries, as
+        // the writer takes it to free room.
         let bytes: Arc<[u8]> = output.into();
-        let job = WriteJob::Entry { path: path.clone(), bytes: bytes.clone(), replace };
-        if sender.try_send(job).is_ok() {
-            pending.bytes += bytes.len();
-            pending.entries.insert(path, bytes);
+        let mut job = WriteJob::Entry { path: path.clone(), bytes: bytes.clone(), replace };
+        loop {
+            {
+                let mut pending = self.inner.pending.lock().unwrap_or_else(|e| e.into_inner());
+                if pending.entries.contains_key(&path) {
+                    return;
+                }
+                if len <= PENDING_BYTES - pending.bytes {
+                    match sender.try_send(job) {
+                        Ok(()) => {
+                            pending.bytes += len;
+                            pending.entries.insert(path, bytes);
+                            return;
+                        }
+                        Err(TrySendError::Full(back)) => job = back,
+                        Err(TrySendError::Disconnected(_)) => return,
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
 
@@ -269,12 +349,14 @@ impl Cache {
 fn spawn_writer(inner: &CacheInner) -> Option<SyncSender<WriteJob>> {
     let (sender, rx) = sync_channel(WRITER_QUEUE_CAP);
     let pending = inner.pending.clone();
+    let failures = inner.failures.clone();
     std::thread::Builder::new().name("larp-pipeline-cache".into()).spawn(move || {
         for job in rx {
             match job {
                 WriteJob::Entry { path, bytes, replace } => {
                     if let Err(e) = write_entry(&path, &bytes, replace) {
                         tracing::warn!(error = %e, path = %path.display(), "cache: background write failed");
+                        failures.note(&e);
                     }
                     let mut state = pending.lock().unwrap_or_else(|e| e.into_inner());
                     state.entries.remove(&path);
@@ -723,6 +805,51 @@ mod tests {
         drop(held);
     }
 
+    /// A shader prep translates on many threads far faster than one writer
+    /// syncs files to disk: every entry it made must be on disk after.
+    #[test]
+    fn a_bulk_fill_keeps_every_entry() {
+        let dir = TestDir::new();
+        let cache = &dir.0;
+        cache.keep_every_write();
+        const THREADS: usize = 8;
+        const EACH: usize = 400;
+        std::thread::scope(|scope| {
+            for t in 0..THREADS {
+                scope.spawn(move || {
+                    for i in 0..EACH {
+                        let key = CacheKey::new(&KeyHelper, format!("{t}-{i}").as_bytes());
+                        let made = cache.get_or_insert_with(&key, |_| None::<()>, || Ok(((), vec![7; 16 << 10])));
+                        assert!(made.is_ok());
+                    }
+                });
+            }
+        });
+        cache.wait_for_writes_for_test();
+        let kept = (0..THREADS)
+            .flat_map(|t| (0..EACH).map(move |i| CacheKey::new(&KeyHelper, format!("{t}-{i}").as_bytes())))
+            .filter(|key| is_usable(&cache.path_for(key)))
+            .count();
+        assert_eq!(kept, THREADS * EACH, "entries made but never written");
+        assert_eq!(cache.queued_writes(), 0);
+        assert_eq!(cache.write_failures(), (0, None));
+    }
+
+    /// Without [`Cache::keep_every_write`] (a game's threads) a full queue
+    /// still drops a write rather than wait on the disk.
+    #[test]
+    fn a_game_never_waits_for_room() {
+        let dir = TestDir::new();
+        let cache = &dir.0;
+        let (sender, _receiver) = sync_channel(1);
+        assert!(cache.inner.writer.set(Some(sender)).is_ok());
+        cache.enqueue_write("first".into(), vec![1; 16], false);
+        let began = std::time::Instant::now();
+        cache.enqueue_write("second".into(), vec![2; 16], false);
+        assert!(began.elapsed() < Duration::from_secs(1));
+        assert_eq!(cache.queued_writes(), 1);
+    }
+
     #[test]
     fn persistence_failure_does_not_discard_successful_conversion() {
         let dir = TestDir::new();
@@ -733,6 +860,10 @@ mod tests {
         assert_eq!(result, (42, false));
         dir.0.wait_for_writes_for_test();
         assert_eq!(dir.0.inner.pending.lock().unwrap().bytes, 0);
+        // Counted, with the disk's own reason, for a prep to say.
+        let (failed, first) = dir.0.write_failures();
+        assert_eq!(failed, 1);
+        assert!(first.is_some_and(|e| !e.is_empty()));
     }
 }
 

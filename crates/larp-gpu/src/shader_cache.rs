@@ -53,6 +53,30 @@ pub(crate) fn end() {
     }
 }
 
+/// From now on every translation made waits for room in the cache's writer
+/// instead of being dropped (`Cache::keep_every_write`): for a shader prep,
+/// never for the game's threads.
+pub(crate) fn keep_every_write() {
+    if let Some(cache) = CACHE.get() {
+        cache.keep_every_write();
+    }
+}
+
+/// Waits up to `limit` for the translations given to the writer; those still
+/// queued after it.
+pub(crate) fn flush_within(limit: std::time::Duration) -> u64 {
+    CACHE.get().map_or(0, |cache| {
+        cache.flush_within(limit);
+        cache.queued_writes()
+    })
+}
+
+/// Translations whose write failed on disk since the start, and the first
+/// failure's error.
+pub(crate) fn write_failures() -> (u64, Option<String>) {
+    CACHE.get().map_or((0, None), Cache::write_failures)
+}
+
 /// Shaders found in the cache and translated since the start.
 pub(crate) fn counts() -> (u64, u64) {
     (HITS.load(Ordering::Relaxed), MISSES.load(Ordering::Relaxed))

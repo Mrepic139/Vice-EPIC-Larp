@@ -127,11 +127,7 @@ pub fn run(exe: &Path, options: Options) -> Result<()> {
     }
     if translated.not_written > 0 {
         complete = false;
-        left.push(format!(
-            "{} translations were made but could not be written to the cache (is its disk full?); a start makes \
-             them again",
-            translated.not_written
-        ));
+        left.push(unwritten_line(translated.not_written, translated.write_error.as_deref()));
     }
 
     let mut pipelines_made = 0;
@@ -196,7 +192,7 @@ pub fn run(exe: &Path, options: Options) -> Result<()> {
     if write_failed > 0 {
         complete = false;
         left.push(format!(
-            "{write_failed} pipeline files could not be written to the cache (is its disk full?); a start makes \
+            "{write_failed} pipeline files could not be written to the cache (the log says why); a start makes \
              those pipelines again"
         ));
     }
@@ -305,8 +301,10 @@ fn scan_game(exe: &Path, threads: usize, cancel: &AtomicBool) -> prep::Translate
     let mb = |bytes: u64| bytes >> 20;
     let total = mb(files.iter().map(|(_, len)| len).sum());
     let seen = Mutex::new(HashSet::new());
-    let [ready, failed, not_written] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+    let [ready, failed] = [AtomicU64::new(0), AtomicU64::new(0)];
     let kept_before = prep::translations_kept();
+    prep::keep_every_translation();
+    let write_failures_before = prep::translation_write_failures();
     let mut read = 0u64;
     progress(Stage::Scan, 0, total);
     for (path, len) in &files {
@@ -334,7 +332,6 @@ fn scan_game(exe: &Path, threads: usize, cancel: &AtomicBool) -> prep::Translate
                         let counter = match prep::translate_container(&bytes) {
                             prep::Translation::Ready => &ready,
                             prep::Translation::Failed => &failed,
-                            prep::Translation::NotWritten => &not_written,
                         };
                         counter.fetch_add(1, Ordering::Relaxed);
                     }
@@ -348,12 +345,44 @@ fn scan_game(exe: &Path, threads: usize, cancel: &AtomicBool) -> prep::Translate
     // Those the cache did not count were made with no cache to keep them.
     let ready = ready.into_inner();
     let unkept = ready.saturating_sub(prep::translations_kept().saturating_sub(kept_before));
+    let (unwritten, write_error) = prep::translations_written(write_failures_before);
+    let not_written = (unkept + unwritten).min(ready);
     prep::Translated {
-        ready: ready - unkept,
+        ready: ready - not_written,
         // Made or found: the counts of the cache tell them apart in the log.
         made: 0,
         failed: failed.into_inner(),
-        not_written: not_written.into_inner() + unkept,
+        not_written,
+        write_error,
         cancelled,
+    }
+}
+
+/// The line a prep leaves for translations the disk did not keep: with the
+/// disk's own reason when one failed, never a guess at one.
+fn unwritten_line(count: u64, error: Option<&str>) -> String {
+    match error {
+        Some(error) => format!(
+            "{count} translations could not be written to the cache ({error}); a start makes them again"
+        ),
+        None => format!(
+            "{count} translations were not on disk yet when prep stopped waiting for them; a start makes them again"
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unwritten_line;
+
+    /// The line says the disk's own reason, and guesses none: a full disk
+    /// was named for shaders that did not translate, on a disk 60 GB free.
+    #[test]
+    fn an_unwritten_translation_is_told_with_the_disks_reason() {
+        let line = unwritten_line(3, Some("Access is denied. (os error 5)"));
+        assert!(line.starts_with("3 translations could not be written"), "{line}");
+        assert!(line.contains("Access is denied. (os error 5)"), "{line}");
+        let line = unwritten_line(2, None);
+        assert!(!line.contains("disk full") && !line.contains("is its disk"), "{line}");
     }
 }
