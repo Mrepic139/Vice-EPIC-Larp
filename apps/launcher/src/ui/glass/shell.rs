@@ -287,7 +287,9 @@ impl App {
                 // cut in half. All of it on hover when some are left out.
                 let font = body(FOOTNOTE + 0.5);
                 let room = ui.available_width();
-                let shown = fit_pieces(&line, |s| p.layout_no_wrap(s.to_owned(), font.clone(), TEXT_2).size().x <= room);
+                let shown = bar_words(&line, past_hz, |s| {
+                    p.layout_no_wrap(s.to_owned(), font.clone(), TEXT_2).size().x <= room
+                });
                 let colour = if past_hz.is_some() { SODIUM } else { TEXT_2 };
                 let label = egui::Label::new(RichText::new(shown.as_str()).font(font).color(colour)).truncate();
                 if let Some(hz) = past_hz {
@@ -371,6 +373,19 @@ pub fn beyond_column(room: f32) -> f32 {
 /// time: the middle ones go first, right to left (the first is who, the
 /// last what it comes to), then the first. One piece left that still does
 /// not fit is handed back as it is, for the label to cut.
+/// The bar's line as it fits ([`fit_pieces`]); where frame generation
+/// passes a display of `past_hz` and even the pace (the last piece) is cut,
+/// the warning in short. The whole line is on hover either way.
+pub fn bar_words(line: &str, past_hz: Option<u32>, fits: impl Fn(&str) -> bool) -> String {
+    let shown = fit_pieces(line, &fits);
+    match past_hz {
+        Some(hz) if !line.rsplit('·').next().is_some_and(|pace| fits(pace.trim())) => {
+            Some(format!("Past your {hz} Hz screen")).filter(|short| fits(short)).unwrap_or(shown)
+        }
+        _ => shown,
+    }
+}
+
 pub fn fit_pieces(line: &str, fits: impl Fn(&str) -> bool) -> String {
     if fits(line) {
         return line.to_owned();
@@ -455,6 +470,19 @@ mod tests {
         assert_eq!(fit_pieces("bin\\larp.exe is missing", under(5)), "bin\\larp.exe is missing");
         // Four pieces: the middle ones from the right.
         assert_eq!(fit_pieces("a · b · c · d", under(9)), "a · b · d");
+    }
+
+    #[test]
+    fn a_cut_past_the_screen_line_says_so_in_short() {
+        let line = "Console by card  ·  Xbox controller  ·  144 fps cap × 2x FSR = 288, but your screen shows 165";
+        let under = |n: usize| move |s: &str| s.chars().count() <= n;
+        // The pace fits: whole pieces, as any line.
+        assert_eq!(bar_words(line, Some(165), under(60)), "144 fps cap × 2x FSR = 288, but your screen shows 165");
+        // It does not: the warning in short, where that fits.
+        assert_eq!(bar_words(line, Some(165), under(30)), "Past your 165 Hz screen");
+        assert_eq!(bar_words(line, Some(165), under(10)), "144 fps cap × 2x FSR = 288, but your screen shows 165");
+        // Not past the screen: as before.
+        assert_eq!(bar_words(line, None, under(30)), fit_pieces(line, under(30)));
     }
 
     #[test]

@@ -731,6 +731,15 @@ fn fitted(p: &egui::Painter, text: &str, font: egui::FontId, colour: Color32, wi
     p.layout_job(job)
 }
 
+/// Whether a highlight's `label` and `value` fit whole side by side in a
+/// cell `cw` wide (as `time_panel` sets them: 12 in from each side, 8
+/// between).
+fn label_fits(p: &egui::Painter, label: &str, value: &str, cw: f32) -> bool {
+    let v = p.layout_job(super::widgets::label_job(value, strong(14.0), TEXT)).size().x;
+    let l = p.layout_job(super::widgets::label_job(label, body(CAPTION), SOFT)).size().x;
+    v <= cw * 0.55 && l <= cw - 24.0 - v - 8.0
+}
+
 /// The time panel: the hours and minutes played, large, in depth and
 /// counting up; what they cover; today, the last seven days, the longest
 /// session and the first day played; the last seven days as bars standing
@@ -788,6 +797,13 @@ fn time_panel(
                 None => h.value.clone(),
             };
             let tint = if i == 0 && h.secs.is_some() { accent() } else { TEXT };
+            // A word for a value ("Unknown") gives way to a dash where the
+            // label would be cut beside it; the note on hover says why.
+            let value = if h.secs.is_none() && value == playstats::UNKNOWN && !label_fits(p, h.label, &value, cw) {
+                "—".to_owned()
+            } else {
+                value
+            };
             let g = fitted(p, &value, strong(14.0), TEXT, cw * 0.55);
             let vx = cell.right() - 12.0 - g.size().x;
             let label = fitted(p, h.label, body(CAPTION), SOFT, vx - cell.left() - 20.0);

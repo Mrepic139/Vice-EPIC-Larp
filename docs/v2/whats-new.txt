@@ -8,6 +8,15 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.14 | Small windows say it whole
+[Fixed]
+- Glass, in a small window: where the play bar had room only for
+  "144 fps cap x 2x FSR = 288,..." it now says "Past your 165 Hz
+  screen" (still amber, still a link, the whole line on hover).
+- Glass Play page, in a small window: "Last 7 days" was cut to
+  "La..." beside "Unknown"; there the value is a dash, and the note
+  on hover says why.
+
 == 2026-12-16.13 | What to try next knows your screen
 [Better]
 - Runs, What to try next: when a run with frame generation put out

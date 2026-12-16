@@ -26,6 +26,9 @@ pub const DAYS_KEPT: usize = 14;
 /// Days in the hero's strip.
 pub const STRIP_DAYS: usize = 7;
 
+/// A highlight's value where how long is not known.
+pub const UNKNOWN: &str = "Unknown";
+
 const DAY: i64 = 86_400;
 
 /// The day-by-day tally, as `launcher.ini` keeps it.
@@ -451,7 +454,7 @@ pub fn highlights(tally: &Tally, (today_secs, week_secs): (u64, u64), last_playe
         && (today - (STRIP_DAYS as i64 - 1)..counted_from.min(today + 1)).contains(&day(last_played, offset));
     let mut out = vec![
         if today_secs >= 60 { time("Today", today_secs) } else { Highlight { label: "Today", value: "Not yet".to_owned(), secs: None } },
-        if unseen { Highlight { label: "Last 7 days", value: "Unknown".to_owned(), secs: None } } else { time("Last 7 days", week_secs) },
+        if unseen { Highlight { label: "Last 7 days", value: UNKNOWN.to_owned(), secs: None } } else { time("Last 7 days", week_secs) },
     ];
     if tally.longest > 0 {
         out.push(time("Longest", tally.longest));
