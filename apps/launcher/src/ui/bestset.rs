@@ -137,29 +137,35 @@ impl App {
                     ui.add_space(rows::LEAD - 6.0);
                     ui.vertical(|ui| {
                         if gw::disclosure(ui, egui::Id::unique("best-how"), "How a try works") {
-                            for (n, step) in steps(&self.test_key().0).iter().enumerate() {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(format!("{}. {step}", n + 1)).font(body(FOOTNOTE)).color(TEXT_2),
-                                    )
-                                    .wrap(),
-                                );
-                            }
-                            ui.add_space(4.0);
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(format!(
-                                        "A size holds {target} fps when the game's own frames a second reach it, the 1% low \
-                                         stays over {} fps and it freezes (a frame over 50 ms) once at most. With frame \
-                                         generation on, more frames are shown than counted here. Drive the same streets each \
-                                         try: a busy junction costs more than an empty road.",
-                                        (f64::from(target) * 2.0 / 3.0).ceil()
-                                    ))
-                                    .font(body(CAPTION))
-                                    .color(TEXT_3),
-                                )
-                                .wrap(),
-                            );
+                            // In line with the rows' text above, not the chevron.
+                            ui.horizontal(|ui| {
+                                ui.add_space(6.0);
+                                ui.vertical(|ui| {
+                                    for (n, step) in steps(&self.test_key().0).iter().enumerate() {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(format!("{}. {step}", n + 1)).font(body(FOOTNOTE)).color(TEXT_2),
+                                            )
+                                            .wrap(),
+                                        );
+                                    }
+                                    ui.add_space(4.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(format!(
+                                                "A size holds {target} fps when the game's own frames a second reach it, the 1% low \
+                                                 stays over {} fps and it freezes (a frame over 50 ms) once at most. With frame \
+                                                 generation on, more frames are shown than counted here. Drive the same streets each \
+                                                 try: a busy junction costs more than an empty road.",
+                                                (f64::from(target) * 2.0 / 3.0).ceil()
+                                            ))
+                                            .font(body(CAPTION))
+                                            .color(TEXT_3),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                            });
                         }
                     });
                 });

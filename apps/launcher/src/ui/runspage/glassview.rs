@@ -471,6 +471,7 @@ pub(super) fn cost_rows(ui: &mut egui::Ui, rows: &[crate::costs::Shown], next: &
             None,
         );
         learn_next(ui, next);
+        how_it_learns(ui);
         return;
     }
     let pct = |share: f64| format!("{:+.0} %", share * 100.0);
@@ -502,6 +503,46 @@ pub(super) fn cost_rows(ui: &mut egui::Ui, rows: &[crate::costs::Shown], next: &
         });
     }
     learn_next(ui, next);
+    how_it_learns(ui);
+}
+
+/// Which pairs of runs count, under a chevron at the card's foot like the
+/// other Runs cards' "How it works": a hover note alone was out of reach
+/// from a controller and easy to miss.
+fn how_it_learns(ui: &mut egui::Ui) {
+    rows::hairline(ui, rows::LEAD);
+    ui.horizontal(|ui| {
+        ui.add_space(rows::LEAD - 6.0);
+        ui.vertical(|ui| {
+            if gw::disclosure(ui, egui::Id::unique("costs-how"), "How it learns") {
+                // In line with the rows' text above, not the chevron.
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        for line in how_lines() {
+                            ui.add(egui::Label::new(egui::RichText::new(line).font(g::body(g::FOOTNOTE)).color(g::TEXT_2)).wrap());
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+            }
+        });
+    });
+}
+
+/// The rules `crate::costs` keeps to, in the words the card uses.
+fn how_lines() -> [String; 3] {
+    [
+        "Each run is set beside every earlier run that differs from it in one setting only.".to_owned(),
+        format!(
+            "A pair counts when both runs lasted {} minutes or more, had the same frame-rate cap and stayed under \
+             it, and neither was mostly compiling shaders or timing the card's work.",
+            crate::costs::MIN_SECONDS / 60
+        ),
+        "Each run is played somewhere else in the city, so one pair is a hint and more pairs make it surer. What is learned \
+         stays after the runs themselves drop off this page."
+            .to_owned(),
+    ]
 }
 
 /// What to change between the next runs: the settings that move the frame
