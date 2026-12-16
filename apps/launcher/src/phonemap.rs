@@ -276,14 +276,31 @@ fn clear_command(dir: &Path) {
     let _ = std::fs::remove_file(dir.join("command.tmp"));
 }
 
+/// How often a rename over a file being taken that moment is tried, 5 ms
+/// apart.
+const RENAME_TRIES: u32 = 20;
+
 /// Writes `bytes` to `path` whole or not at all: a temporary file beside it,
-/// then a rename over it.
+/// then a rename over it. On Windows that rename fails for a moment while
+/// GG Extras takes the old file (its own rename of it, a sharing violation):
+/// it is tried again for up to 100 ms rather than the tap being lost.
 fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    let mut tries = 1;
+    loop {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) if tries < RENAME_TRIES && e.kind() != ErrorKind::NotFound => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+        }
+    }
 }
 
 /// `n` bytes from the system's secure random source, or none (and then
