@@ -76,11 +76,17 @@ impl App {
                     None => {
                         let first = self.first_rung();
                         let label = format!("Play at {}", bestset::size_name(first));
+                        // The title short enough for a small window; the
+                        // first step under it.
                         if rows::empty_state(
                             ui,
                             Icon::Gauge,
-                            &format!("No benchmark with a render size yet: one run at {} starts the ladder", bestset::size_name(first)),
-                            "Each run is one in-game benchmark (60 s, you drive). Three runs at most settle it.",
+                            "No benchmark with a render size yet",
+                            &format!(
+                                "One run at {} starts the ladder. Each run is one in-game benchmark (60 s, you drive); \
+                                 three runs at most settle it.",
+                                bestset::size_name(first)
+                            ),
                             Some((&label, true, can_play)),
                         ) {
                             act = Some(Act::Try(first));

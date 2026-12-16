@@ -16,6 +16,9 @@
 - Glass Play page, in a small window: "Last 7 days" was cut to
   "La..." beside "Unknown"; there the value is a dash, and the note
   on hover says why.
+- Glass Runs page, in a small window: Find my best settings' first
+  line was cut ("...one run at Qualit..."); it now reads "No
+  benchmark with a render size yet", with the first step under it.
 
 == 2026-12-16.13 | What to try next knows your screen
 [Better]
