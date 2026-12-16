@@ -20,6 +20,9 @@
 - Play, Last run (Glass look): a run that ended at its cap no
   longer shows the "Cap" label over its own bar; the label moves
   to the other side of the cap line.
+- Runs, Compare runs (Glass look): in a small window, "On screen
+  (frame generation)" ran into the figure beside it. The labels'
+  column now fits its longest label.
 
 == 2026-12-16.16 | Send problems says how it played
 [Better]

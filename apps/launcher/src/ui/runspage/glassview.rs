@@ -206,7 +206,15 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
     // up, each time this pair comes on show (none with Reduce motion).
     let tags = Tags::of(ui.ctx(), (new.number, new.ended, old.number, old.ended), c.rows.len() + c.changed.len());
     let width = ui.available_width();
-    let label_w = (width * 0.26).clamp(130.0, 220.0);
+    // The labels' column as wide as the longest label ("On screen (frame
+    // generation)" ran into the figures in a 960 window), a cut-off label
+    // past 38% of the table.
+    let widest = c
+        .rows
+        .iter()
+        .map(|row| ui.painter().layout_no_wrap(row.label.to_owned(), g::body(g::BODY), g::TEXT_2).size().x)
+        .fold(0.0, f32::max);
+    let label_w = label_column(widest, width);
     let change_w = 120.0;
     let col = ((width - label_w - change_w) / 2.0).max(90.0);
     // The two columns' heads: each run's name and when it ended.
@@ -230,7 +238,10 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
             p.rect_filled(rect.expand2(vec2(g::GROUP_PAD - 6.0, 0.0)), g::corner(g::R_CONTROL), g::white((5.0 * t) as u8));
         }
         let y = rect.center().y - 4.0;
-        p.text(pos2(rect.left(), y), Align2::LEFT_CENTER, row.label, g::body(g::BODY), g::TEXT_2);
+        let mut job = egui::text::LayoutJob::simple_singleline(row.label.to_owned(), g::body(g::BODY), g::TEXT_2);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(label_w - LABEL_GAP);
+        let label = p.layout_job(job);
+        p.galley(pos2(rect.left(), y - label.size().y / 2.0), label, g::TEXT_2);
         let (n, u) = widgets::split_unit(&row.new);
         let fig = widgets::paint_reading(p, pos2(rect.left() + label_w, y - 12.0), n, u, 20.0, g::TEXT);
         let _ = fig;
@@ -299,6 +310,16 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
         });
     }
     pick
+}
+
+/// Between a compare row's label and its first figure.
+const LABEL_GAP: f32 = 16.0;
+
+/// The compare table's label column for its `widest` label in a table
+/// `width` wide: the label and the gap, at least 130, at most 38% of the
+/// table so the two figures and the change keep their room.
+fn label_column(widest: f32, width: f32) -> f32 {
+    (widest + LABEL_GAP).clamp(130.0, (width * 0.38).max(130.0))
 }
 
 /// The change tags of a pair of runs coming on show: each tag's place in
@@ -537,6 +558,18 @@ mod tests {
         assert_eq!(tag_entrance(5.0, 0.28, 3, "-12.40 ms"), (1.0, "-12.40 ms".to_owned()));
         // Reduce motion: no time, in at once, from the first frame.
         assert_eq!(tag_entrance(0.0, 0.0, 9, "+3.2%"), (1.0, "+3.2%".to_owned()));
+    }
+
+    #[test]
+    fn the_label_column_takes_the_longest_label_within_its_share() {
+        // "On screen (frame generation)" in a 960 window's table (648 px).
+        assert_eq!(label_column(205.0, 648.0), 221.0);
+        // Short labels keep the 130 floor.
+        assert_eq!(label_column(60.0, 868.0), 130.0);
+        // A label past 38% of the table is cut there.
+        assert!((label_column(400.0, 648.0) - 648.0 * 0.38).abs() < 0.01);
+        // A table too narrow for the floor keeps the floor.
+        assert_eq!(label_column(205.0, 300.0), 130.0);
     }
 
     #[test]
