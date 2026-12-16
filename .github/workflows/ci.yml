@@ -368,6 +368,37 @@ jobs:
           # Dispatched runs (how releases are built) keep the cache warm too.
           save-if: ${{ github.event_name != 'pull_request' }}
 
+      # The replacement shaders: apps/larp/build.rs compiles shaders/replace
+      # into target/shader-replace with the newest Windows Kits dxc, a few
+      # hundred compiles that take minutes and give the same files from the
+      # same sources and compiler. They are kept between runs, keyed on every
+      # file build.rs reads and on the Kits' compiler files, and dated now
+      # once restored, since build.rs builds again any output older than its
+      # inputs (the checkout dates those now). A change to any of them makes
+      # a new key and so a full build. Only restored here: Windows Build & Package saves them.
+      - name: Fingerprint the Windows Kits shader compiler
+        id: kits-dxc
+        if: steps.filter.outputs.code_changed == 'true'
+        shell: bash
+        run: |
+          kits="/c/Program Files (x86)/Windows Kits/10/bin"
+          sum=$(find "$kits" -path '*/x64/*' \( -name dxc.exe -o -name dxcompiler.dll -o -name dxil.dll \) -print0 \
+            | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+          echo "sum=$sum" >> "$GITHUB_OUTPUT"
+
+      - name: Restore replacement shaders built from the same sources
+        id: shader-cache
+        if: steps.filter.outputs.code_changed == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: target/shader-replace
+          key: shader-replace-kits-${{ steps.kits-dxc.outputs.sum }}-${{ hashFiles('shaders/**', 'apps/larp/build.rs', 'apps/larp/build_support/**') }}
+
+      - name: Date the restored replacement shaders after the checkout
+        if: steps.shader-cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: find target/shader-replace -type f -exec touch {} +
+
       - name: Run workspace unit tests (includes PSO blob scoping regression)
         if: steps.filter.outputs.code_changed == 'true'
         run: cargo test --locked --workspace --no-fail-fast --exclude larp-shader
@@ -429,6 +460,37 @@ jobs:
         with:
           # Dispatched runs (how releases are built) keep the cache warm too.
           save-if: ${{ github.event_name != 'pull_request' }}
+
+      # The replacement shaders: apps/larp/build.rs compiles shaders/replace
+      # into target/shader-replace with the newest Windows Kits dxc, a few
+      # hundred compiles that take minutes and give the same files from the
+      # same sources and compiler. They are kept between runs, keyed on every
+      # file build.rs reads and on the Kits' compiler files, and dated now
+      # once restored, since build.rs builds again any output older than its
+      # inputs (the checkout dates those now). A change to any of them makes
+      # a new key and so a full build. Restored and, when missed, saved here.
+      - name: Fingerprint the Windows Kits shader compiler
+        id: kits-dxc
+        if: steps.filter.outputs.code_changed == 'true'
+        shell: bash
+        run: |
+          kits="/c/Program Files (x86)/Windows Kits/10/bin"
+          sum=$(find "$kits" -path '*/x64/*' \( -name dxc.exe -o -name dxcompiler.dll -o -name dxil.dll \) -print0 \
+            | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+          echo "sum=$sum" >> "$GITHUB_OUTPUT"
+
+      - name: Restore replacement shaders built from the same sources
+        id: shader-cache
+        if: steps.filter.outputs.code_changed == 'true'
+        uses: actions/cache@v4
+        with:
+          path: target/shader-replace
+          key: shader-replace-kits-${{ steps.kits-dxc.outputs.sum }}-${{ hashFiles('shaders/**', 'apps/larp/build.rs', 'apps/larp/build_support/**') }}
+
+      - name: Date the restored replacement shaders after the checkout
+        if: steps.shader-cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: find target/shader-replace -type f -exec touch {} +
 
       # The build's stamp: its commit and that commit's time, which ViceLarp's
       # updater compares to tell a newer package from an older one.
@@ -724,6 +786,22 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+
+      # The replacement shaders, kept between runs as in the Windows jobs:
+      # here build.rs compiles them with the pinned Linux dxc (DXC_SHA256),
+      # so they are keyed on that and on every file build.rs reads, and dated
+      # now once restored so build.rs sees them current.
+      - name: Restore replacement shaders built from the same sources
+        id: shader-cache
+        if: steps.filter.outputs.code_changed == 'true'
+        uses: actions/cache@v4
+        with:
+          path: target/shader-replace
+          key: shader-replace-linux-dxc-${{ env.DXC_SHA256 }}-${{ hashFiles('shaders/**', 'apps/larp/build.rs', 'apps/larp/build_support/**') }}
+
+      - name: Date the restored replacement shaders after the checkout
+        if: steps.shader-cache.outputs.cache-hit == 'true'
+        run: find target/shader-replace -type f -exec touch {} +
 
       - name: Build Windows test binaries
         if: steps.filter.outputs.code_changed == 'true'
