@@ -15,6 +15,10 @@
   generation anew, so the first picture after it is no longer
   smeared across the two scenes. A fast car or plane is not taken
   for a cut. The run report counts these as "camera jumps".
+[Better]
+- Glass: a row that only says something, with no button beside it
+  (Runs' Learn next, Tools' live card and PC line), uses the whole
+  width instead of stopping two thirds of the way.
 
 == 2026-12-16.10 | Glass at every window size
 [Fixed]

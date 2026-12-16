@@ -445,12 +445,14 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             // The control's room: a share of the row, or what the control
             // took last frame when it is wider (a six-way picker). When
             // that leaves the words too little, it goes under them.
+            // A row whose control drew nothing last frame (a line of
+            // facts) gives its words the whole row.
             let usual = (width * 0.38).clamp(150.0, 300.0);
             let need_id = ui.make_persistent_id(("g-setting-control", title));
             let need = ui.ctx().data(|d| d.get_temp::<f32>(need_id)).unwrap_or(0.0);
-            let control_w = usual.max(need);
+            let control_w = control_room(usual, need);
             let under = control_w > width - lead - SETTING_WORDS_MIN - 24.0;
-            let words_w = if under { width - lead } else { width - lead - control_w - 24.0 };
+            let words_w = if under || control_w == 0.0 { width - lead } else { width - lead - control_w - 24.0 };
             super::rows::set_inset(ui.ctx(), lead);
             // The words first, from the top, past the row's icon; then the
             // control, centred on them at the right (or under them).
@@ -493,7 +495,7 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             // Only a control wider than the usual room is kept: one that
             // fills the room it is given never asks for more.
             let took = shown.response.rect.width();
-            let keep = if took > usual + 0.5 { took } else { 0.0 };
+            let keep = control_kept(took, usual);
             if (keep - need).abs() > 0.5 {
                 ui.ctx().data_mut(|d| d.insert_temp(need_id, keep));
                 ui.ctx().request_repaint();
@@ -502,6 +504,25 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
     });
     if let Some(g) = &guidance {
         super::super::guideui::panel(ui, g);
+    }
+}
+
+/// The room an option row keeps at its right for its control: the usual
+/// share, what a wider control took last frame (`need`), or none where the
+/// control drew nothing (`need` below zero, [`control_kept`]).
+fn control_room(usual: f32, need: f32) -> f32 {
+    if need < 0.0 { 0.0 } else { usual.max(need) }
+}
+
+/// What an option row remembers of the width its control `took`: that
+/// width when wider than the usual room, -1 when it drew nothing, else 0.
+fn control_kept(took: f32, usual: f32) -> f32 {
+    if took > usual + 0.5 {
+        took
+    } else if took < 0.5 {
+        -1.0
+    } else {
+        0.0
     }
 }
 
@@ -1256,6 +1277,21 @@ pub fn spark(ui: &mut Ui, values: &[f32], span: f32, size: egui::Vec2, tint: Col
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_without_a_control_gives_its_words_the_whole_row() {
+        let usual = 300.0;
+        // Nothing drawn: remembered as none, and no room kept for it.
+        assert_eq!(control_kept(0.0, usual), -1.0);
+        assert_eq!(control_room(usual, control_kept(0.0, usual)), 0.0);
+        // A usual control keeps the usual room; a wide one its own width.
+        assert_eq!(control_kept(120.0, usual), 0.0);
+        assert_eq!(control_room(usual, 0.0), usual);
+        assert_eq!(control_kept(420.0, usual), 420.0);
+        assert_eq!(control_room(usual, 420.0), 420.0);
+        // A control that comes back after none gets its room again.
+        assert_eq!(control_room(usual, control_kept(80.0, usual)), usual);
+    }
 
     #[test]
     fn a_small_graph_spans_its_box_and_keeps_a_calm_line_calm() {
