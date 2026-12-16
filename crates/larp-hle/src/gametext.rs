@@ -40,6 +40,12 @@
 //! and the title shows its English. The subtitle hook is left out alone if
 //! its site differs. The pack is checked whole when read (order, bounds,
 //! terminators); one fault and nothing is placed.
+//!
+//! The pause menu's label resolver (`settings::pause`) detours the same
+//! string lookup on the same build, and is installed first. Its jump at
+//! the lookup's entry is then expected; the swap goes between it and the
+//! title (pause menu, then the pack, then the title), so the menu's row
+//! gets the pack's word for settings and every other string the pack's.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -65,6 +71,50 @@ pub const FONTS: [(&str, &str); 4] = [
 const LOOKUP_RVA: usize = 0x375_d280;
 const LOOKUP_ENTRY: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40]; // push rsi; push rdi; push rbx; sub rsp, 0x40
 const LOOKUP_AFTER: &[u8] = &[0x45, 0x31, 0xC9, 0x31, 0xF6]; // xor r9d, r9d; xor esi, esi
+
+/// How the string lookup is taken: by a detour of its entry, or, with the
+/// pause menu's detour already there, between that and the title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LookupSite {
+    Title,
+    AfterPause,
+}
+
+/// [`LookupSite`] for the lookup's first bytes (`LOOKUP_ENTRY` then
+/// `LOOKUP_AFTER`), given whether the pause menu's detour is in; `None`
+/// when they are not the code the hooks were written for.
+fn lookup_site(bytes: &[u8], pause_holds: bool) -> Option<LookupSite> {
+    let entry_len = LOOKUP_ENTRY.len();
+    if bytes.len() < entry_len + LOOKUP_AFTER.len() || &bytes[entry_len..entry_len + LOOKUP_AFTER.len()] != LOOKUP_AFTER {
+        return None;
+    }
+    let entry = &bytes[..entry_len];
+    if entry == LOOKUP_ENTRY {
+        return Some(LookupSite::Title);
+    }
+    // `larp_loader::detour`'s jump, then traps over the rest of the entry.
+    let jump = entry[0] == 0xE9 && entry[5..].iter().all(|&b| b == 0xCC);
+    (pause_holds && jump).then_some(LookupSite::AfterPause)
+}
+
+/// Puts the hook `next` after the hook whose way on to the function is
+/// `first_next`: `next_original` gets that way on, then `first_next` is
+/// `next`. False, and nothing changed, when the first hook is not in.
+fn chain(first_next: &AtomicUsize, next: usize, next_original: &AtomicUsize) -> bool {
+    use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+    let mut on = first_next.load(Acquire);
+    loop {
+        if on == 0 {
+            return false;
+        }
+        // Ours first, as the detour publishes the trampoline before the jump.
+        next_original.store(on, Release);
+        match first_next.compare_exchange(on, next, AcqRel, Acquire) {
+            Ok(_) => return true,
+            Err(now) => on = now,
+        }
+    }
+}
 
 /// The widget resolver: `call [rax+8]; test al, al; je +5;` then the
 /// displaced `mov rdi, [rsp+0x40]`, then `mov cl, [rsi+0x2f]`.
@@ -209,7 +259,9 @@ unsafe fn place(font: usize, blake3_hex: &str, base: usize, size: usize) -> u8 {
     }
     // SAFETY: inside the mapped image (checked above).
     let at = |rva: usize, len: usize| unsafe { std::slice::from_raw_parts((base + rva) as *const u8, len) };
-    let lookup_ok = at(LOOKUP_RVA, 12) == [LOOKUP_ENTRY, LOOKUP_AFTER].concat().as_slice();
+    let pause_next = crate::settings::pause::text_lookup_next();
+    let site = lookup_site(at(LOOKUP_RVA, LOOKUP_ENTRY.len() + LOOKUP_AFTER.len()), pause_next.load(Relaxed) != 0);
+    let lookup_ok = site.is_some();
     let widget_ok = at(WIDGET_RVA - WIDGET_BEFORE.len(), 15) == [WIDGET_BEFORE, WIDGET_MOVE, WIDGET_AFTER].concat().as_slice();
     let subtitle_ok = at(SUBTITLE_RVA, 12) == [SUBTITLE_ENTRY, SUBTITLE_AFTER].concat().as_slice();
     if !lookup_ok || !widget_ok {
@@ -221,12 +273,24 @@ unsafe fn place(font: usize, blake3_hex: &str, base: usize, size: usize) -> u8 {
     if ACTIVE.set(Active { strings, font }).is_err() {
         return PLACED_YES;
     }
-    // SAFETY: the bytes are checked above; no title thread runs yet.
-    if let Err(error) = unsafe {
-        larp_loader::detour(base + LOOKUP_RVA, LOOKUP_ENTRY, &[], lookup as *const () as usize, &LOOKUP_ORIGINAL)
-    } {
+    let hooked = match site {
+        // SAFETY: the bytes are checked above; no title thread runs yet.
+        Some(LookupSite::Title) => unsafe {
+            larp_loader::detour(base + LOOKUP_RVA, LOOKUP_ENTRY, &[], lookup as *const () as usize, &LOOKUP_ORIGINAL)
+        }
+        .map_err(|e| e.to_string()),
+        // No title thread runs yet: the pause menu's resolver is not called
+        // while its way on changes.
+        _ => chain(pause_next, lookup as *const () as usize, &LOOKUP_ORIGINAL)
+            .then_some(())
+            .ok_or_else(|| "the pause menu's hook went away".to_owned()),
+    };
+    if let Err(error) = hooked {
         tracing::warn!(%error, "game text: the string lookup hook was not placed; the game keeps its English");
         return PLACED_DIFFERS;
+    }
+    if site == Some(LookupSite::AfterPause) {
+        tracing::debug!("game text: the string lookup is taken after the pause menu's hook");
     }
     // SAFETY: as above.
     if let Err(error) = unsafe { place_widget(base + WIDGET_RVA) } {
@@ -278,11 +342,13 @@ fn swap(hash: u32, text: *const u8) -> *const u8 {
     }
 }
 
-unsafe extern "system" fn lookup(context: *mut u8, hash: u32, raw: u8) -> *const u8 {
-    type Original = unsafe extern "system" fn(*mut u8, u32, u8) -> *const u8;
+/// The third argument is passed on whole, as the pause menu's resolver
+/// passes it (`u32`), whichever of the two the title calls first.
+unsafe extern "system" fn lookup(context: *mut u8, hash: u32, raw: u32) -> *const u8 {
+    type Original = unsafe extern "system" fn(*mut u8, u32, u32) -> *const u8;
     // SAFETY: the detour stored the original, with this signature, before
     // the title could call here.
-    let original: Original = unsafe { std::mem::transmute(LOOKUP_ORIGINAL.load(Relaxed)) };
+    let original: Original = unsafe { std::mem::transmute(LOOKUP_ORIGINAL.load(std::sync::atomic::Ordering::Acquire)) };
     // SAFETY: the title's own call, passed on unchanged.
     swap(hash, unsafe { original(context, hash, raw) })
 }
@@ -679,5 +745,114 @@ mod tests {
         assert_eq!(FONTS[usize::from(CHOICE.load(Relaxed)) - 1].0, "Tahoma");
         set(0);
         assert_eq!(larp_game::settings::GAME_TEXT.len(), FONTS.len() + 1);
+    }
+
+    /// The lookup's bytes once the pause menu's detour is in: its jump,
+    /// traps over the rest of the entry, the next instructions untouched.
+    fn after_pause_detour() -> Vec<u8> {
+        let mut bytes = [LOOKUP_ENTRY, LOOKUP_AFTER].concat();
+        bytes[..5].copy_from_slice(&[0xE9, 0x10, 0x20, 0x30, 0x40]);
+        bytes[5..LOOKUP_ENTRY.len()].fill(0xCC);
+        bytes
+    }
+
+    #[test]
+    fn the_lookup_is_still_taken_after_the_pause_menus_hook() {
+        let title = [LOOKUP_ENTRY, LOOKUP_AFTER].concat();
+        assert_eq!(lookup_site(&title, false), Some(LookupSite::Title));
+        // The pause menu (installed first, on the same build) holds the entry.
+        assert_eq!(lookup_site(&after_pause_detour(), true), Some(LookupSite::AfterPause));
+        // A jump that is not the pause menu's: nothing placed.
+        assert_eq!(lookup_site(&after_pause_detour(), false), None);
+        // Other code after the entry, with or without the pause menu.
+        for at in [LOOKUP_ENTRY.len(), title.len() - 1] {
+            let mut other = title.clone();
+            other[at] ^= 0xFF;
+            assert_eq!(lookup_site(&other, false), None);
+            let mut other = after_pause_detour();
+            other[at] ^= 0xFF;
+            assert_eq!(lookup_site(&other, true), None);
+        }
+        // Too short to check.
+        assert_eq!(lookup_site(&title[..8], false), None);
+    }
+
+    #[test]
+    fn a_chained_hook_goes_between_the_first_hook_and_the_title() {
+        let first_hooks_next = AtomicUsize::new(0x1000);
+        let ours = AtomicUsize::new(0);
+        assert!(chain(&first_hooks_next, 0x2000, &ours));
+        assert_eq!(first_hooks_next.load(Relaxed), 0x2000);
+        assert_eq!(ours.load(Relaxed), 0x1000);
+        // No first hook in place: nothing changes.
+        let missing = AtomicUsize::new(0);
+        let ours = AtomicUsize::new(7);
+        assert!(!chain(&missing, 0x2000, &ours));
+        assert_eq!((missing.load(Relaxed), ours.load(Relaxed)), (0, 7));
+    }
+}
+
+/// The real detour and the chain on a copy of the lookup's first
+/// instructions: both hooks run, and the bytes the detour leaves are the
+/// ones [`lookup_site`] takes for the pause menu's.
+#[cfg(all(test, windows))]
+mod chained {
+    use super::*;
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        VirtualProtect,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    type Lookup = unsafe extern "system" fn(*mut u8, u32, u32) -> usize;
+    static FIRST_NEXT: AtomicUsize = AtomicUsize::new(0);
+    static SECOND_NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "system" fn first(context: *mut u8, key: u32, policy: u32) -> usize {
+        // SAFETY: the detour or the chain stored a function of this ABI.
+        let next: Lookup = unsafe { std::mem::transmute(FIRST_NEXT.load(std::sync::atomic::Ordering::Acquire)) };
+        // SAFETY: the caller's arguments, passed on.
+        let answer = unsafe { next(context, key, policy) };
+        answer + 0x100
+    }
+
+    unsafe extern "system" fn second(context: *mut u8, key: u32, policy: u32) -> usize {
+        // SAFETY: as above.
+        let next: Lookup = unsafe { std::mem::transmute(SECOND_NEXT.load(std::sync::atomic::Ordering::Acquire)) };
+        // SAFETY: as above.
+        let answer = unsafe { next(context, key, policy) };
+        answer + 0x1_0000
+    }
+
+    #[test]
+    fn both_hooks_run_and_the_title_answers() {
+        // The lookup's own first twelve bytes, then `mov eax, edx` (the
+        // key is the answer), `add rsp, 0x40; pop rbx; pop rdi; pop rsi; ret`.
+        let mut code = [LOOKUP_ENTRY, LOOKUP_AFTER].concat();
+        code.extend_from_slice(&[0x89, 0xD0, 0x48, 0x83, 0xC4, 0x40, 0x5B, 0x5F, 0x5E, 0xC3]);
+        // SAFETY: a private page of ours, made executable, freed at the end;
+        // no other thread runs this code.
+        unsafe {
+            let page = VirtualAlloc(std::ptr::null(), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            assert!(!page.is_null());
+            std::ptr::copy_nonoverlapping(code.as_ptr(), page.cast::<u8>(), code.len());
+            let mut old = 0u32;
+            assert_ne!(VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &mut old), 0);
+            FlushInstructionCache(GetCurrentProcess(), page, code.len());
+            let lookup: Lookup = std::mem::transmute(page);
+            assert_eq!(lookup(std::ptr::null_mut(), 5, 0), 5);
+
+            larp_loader::detour(page as usize, LOOKUP_ENTRY, &[], first as *const () as usize, &FIRST_NEXT).unwrap();
+            let bytes = std::slice::from_raw_parts(page.cast::<u8>(), LOOKUP_ENTRY.len() + LOOKUP_AFTER.len());
+            assert_eq!(lookup_site(bytes, true), Some(LookupSite::AfterPause));
+            assert_eq!(lookup(std::ptr::null_mut(), 5, 0), 0x105);
+
+            assert!(chain(&FIRST_NEXT, second as *const () as usize, &SECOND_NEXT));
+            assert_eq!(lookup(std::ptr::null_mut(), 5, 0), 0x1_0105);
+            assert_eq!(lookup(std::ptr::null_mut(), 7, 0), 0x1_0107);
+
+            assert_ne!(VirtualFree(page, 0, MEM_RELEASE), 0);
+        }
     }
 }

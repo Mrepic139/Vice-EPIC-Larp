@@ -202,6 +202,13 @@ fn release_shadow_stream(stream: u64) {
     }
 }
 
+/// What the pause label resolver calls for the title's text lookup (0
+/// until its detour is in). `crate::gametext` hooks the same function and
+/// puts itself here, between the resolver and the title.
+pub(crate) fn text_lookup_next() -> &'static AtomicUsize {
+    &ORIGINAL_LOOKUP
+}
+
 unsafe extern "system" fn lookup_text(
     cache: *mut u8,
     key: u32,
