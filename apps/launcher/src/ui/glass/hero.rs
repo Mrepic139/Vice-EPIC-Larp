@@ -637,8 +637,9 @@ impl App {
         panel(&tp, time, shadow, glint(time, "time"), &sun);
         // Today's play and the days in a row (`crate::played`), from the
         // tally and the runs kept before it.
-        let played = crate::played::played(&tally.as_runs(&self.settings.runs, offset), now, offset);
-        let notes = time_panel(&tp, time, (total, sessions, &tally, now, offset), &played, age, (pull, &sun));
+        let kept_runs = tally.as_runs(&self.settings.runs, offset);
+        let played = crate::played::played(&kept_runs, now, offset);
+        let notes = time_panel(&tp, time, (total, sessions, &tally, now, offset), (&played, &kept_runs, last), age, (pull, &sun));
         for (i, (r, note)) in notes.into_iter().enumerate() {
             ui.interact(r, id.with(("note", i)), Sense::hover()).on_hover_text(note);
         }
@@ -738,7 +739,7 @@ fn time_panel(
     p: &egui::Painter,
     r: Rect,
     (total, sessions, tally, now, offset): (u64, u32, &playstats::Tally, u64, i64),
-    played: &crate::played::Played,
+    (played, kept, last): (&crate::played::Played, &[(u64, u64)], u64),
     age: f32,
     (pull, sun): ([f32; 2], &SunLight),
 ) -> Vec<(Rect, String)> {
@@ -749,7 +750,7 @@ fn time_panel(
     p.text(pos2(left, r.top() + 18.0), Align2::LEFT_TOP, "Time played", strong(FOOTNOTE), SOFT);
     let today = crate::played::day(now, offset);
     let empty = sessions == 0 && total == 0;
-    let highlights = if empty { Vec::new() } else { playstats::highlights(tally, played.today_secs, today, offset) };
+    let highlights = if empty { Vec::new() } else { playstats::highlights(tally, (played.today_secs, played.week_secs), last, today, offset) };
     if empty {
         // Nothing played yet: what will show, and the week's empty marks.
         p.text(pos2(left, r.top() + 44.0), Align2::LEFT_TOP, "No play yet", display(34.0), TEXT);
@@ -795,6 +796,7 @@ fn time_panel(
             let note = match (h.label, h.secs) {
                 ("Today", _) => crate::played::words(*played).unwrap_or_else(|| "Not played yet today".to_owned()),
                 ("Last 7 days", Some(secs)) => format!("Played in the last seven days, today with them: {}", crate::fmt::play_time(secs)),
+                ("Last 7 days", None) => "You played this week before the counting began, so how long is not known".to_owned(),
                 ("Longest", Some(secs)) => format!("Your longest session: {}", crate::fmt::play_time(secs)),
                 ("First run", _) => format!("Your first run through ViceLarp: {}", h.value),
                 _ => format!("Days are counted since {}", h.value),
@@ -804,7 +806,7 @@ fn time_panel(
     }
 
     // The last seven days: bars standing in depth on a glass shelf.
-    let strip = if empty { [None; playstats::STRIP_DAYS] } else { tally.strip(today, offset) };
+    let strip = if empty { [None; playstats::STRIP_DAYS] } else { tally.strip_with(kept, today, offset) };
     let area = Rect::from_min_max(pos2(left, r.bottom() - pad - 76.0), pos2(r.right() - pad, r.bottom() - pad));
     let gap = 12.0;
     let bw = ((area.width() - 12.0 - gap * 6.0) / 7.0).clamp(8.0, 40.0);

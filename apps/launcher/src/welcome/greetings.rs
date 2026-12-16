@@ -855,6 +855,7 @@ mod tests {
         first.first_start = true;
         let played = Some(Played {
             today_secs: 4 * 3_600,
+            week_secs: 0,
             streak: 8,
             streak_today: true,
         });
@@ -988,6 +989,7 @@ mod tests {
         let f = Facts {
             played: Some(Played {
                 today_secs: 3_900,
+                week_secs: 0,
                 streak: 4,
                 streak_today: true,
             }),

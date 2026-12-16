@@ -140,7 +140,26 @@ impl Tally {
         })
     }
 
-    /// Seconds played in the last [`STRIP_DAYS`] days up to `today`.
+    /// [`Tally::strip`], with a day from before the counting began that a
+    /// kept run (`runs`: `(ended, seconds)`, as [`Tally::as_runs`] gives
+    /// them) shows as played filled in; a day no kept run names stays not
+    /// known.
+    pub fn strip_with(&self, runs: &[(u64, u64)], today: i64, offset: i64) -> [Option<u64>; STRIP_DAYS] {
+        let mut strip = self.strip(today, offset);
+        for (i, cell) in strip.iter_mut().enumerate().filter(|(_, c)| c.is_none()) {
+            let d = today - (STRIP_DAYS - 1 - i) as i64;
+            let secs: u64 = runs.iter().filter(|(e, _)| *e > 0 && day(*e, offset) == d).map(|(_, s)| s).sum();
+            if secs > 0 {
+                *cell = Some(secs);
+            }
+        }
+        strip
+    }
+
+    /// Seconds played in the last [`STRIP_DAYS`] days up to `today`, by the
+    /// tally alone (the hero's figure adds the runs kept from before it:
+    /// `crate::played::Played::week_secs`).
+    #[cfg(test)]
     pub fn week(&self, today: i64) -> u64 {
         self.days.iter().filter(|(d, _)| *d > today - STRIP_DAYS as i64 && *d <= today).map(|(_, s)| s).sum()
     }
@@ -414,17 +433,25 @@ pub struct Highlight {
 }
 
 /// The figures under the big one, left to right: today's play, the last
-/// seven days', the longest session and the first day played (or, when
-/// the first run came before the tally, since when it counts). Empty
-/// before the first run: the panel then says what will show.
-pub fn highlights(tally: &Tally, today_secs: u64, today: i64, offset: i64) -> Vec<Highlight> {
+/// seven days' (`week_secs`, with the runs kept from before the tally:
+/// `crate::played::Played`), the longest session and the first day played
+/// (or, when the first run came before the tally, since when it counts).
+/// Where nothing is counted in the last seven days but the last run
+/// (`last_played`) ended in them before the counting began, that figure
+/// is "Unknown" rather than none played. Empty before the first run:
+/// the panel then says what will show.
+pub fn highlights(tally: &Tally, (today_secs, week_secs): (u64, u64), last_played: u64, today: i64, offset: i64) -> Vec<Highlight> {
     if tally.counted == 0 && tally.days.is_empty() && tally.longest == 0 {
         return Vec::new();
     }
     let time = |label, secs: u64| Highlight { label, value: hm(secs), secs: Some(secs) };
+    let counted_from = if tally.since == 0 { today + 1 } else { day(tally.since, offset) };
+    let unseen = week_secs == 0
+        && last_played > 0
+        && (today - (STRIP_DAYS as i64 - 1)..counted_from.min(today + 1)).contains(&day(last_played, offset));
     let mut out = vec![
         if today_secs >= 60 { time("Today", today_secs) } else { Highlight { label: "Today", value: "Not yet".to_owned(), secs: None } },
-        time("Last 7 days", tally.week(today)),
+        if unseen { Highlight { label: "Last 7 days", value: "Unknown".to_owned(), secs: None } } else { time("Last 7 days", week_secs) },
     ];
     if tally.longest > 0 {
         out.push(time("Longest", tally.longest));
@@ -609,6 +636,21 @@ mod tests {
         let old = Tally { since: NOW - 30 * 86_400, days: vec![(today - 9, 50), (today - 6, 70)], ..Tally::default() };
         assert_eq!(old.strip(today, 0)[0], Some(70));
         assert_eq!(old.week(today), 70);
+    }
+
+    #[test]
+    fn a_day_before_the_counting_shows_what_a_kept_run_played() {
+        let today = day(NOW, 0);
+        // Counting began today; a run kept from four days ago.
+        let t = Tally { since: NOW - 60, days: vec![(today, 600)], ..Tally::default() };
+        let runs = [run(1, NOW - 4 * 86_400, 1_800)];
+        let kept = t.as_runs(&runs, 0);
+        let strip = t.strip_with(&kept, today, 0);
+        assert_eq!(strip, [None, None, Some(1_800), None, None, None, Some(600)]);
+        // Nothing kept from before: the strip is the tally's own.
+        assert_eq!(t.strip_with(&t.as_runs(&[], 0), today, 0), t.strip(today, 0));
+        // The week figure counts that run too.
+        assert_eq!(crate::played::played(&kept, NOW, 0).week_secs, 2_400);
         // Never seeded: no day is counted.
         assert_eq!(Tally::default().strip(today, 0), [None; STRIP_DAYS]);
         assert_eq!(weekday_initial(0), "T");
@@ -690,8 +732,8 @@ mod tests {
     fn the_highlights_under_the_figure_show_only_what_is_known() {
         let today = day(NOW, 0);
         // Nothing counted yet: no highlights (the panel gives direction).
-        assert!(highlights(&Tally::default(), 0, today, 0).is_empty());
-        assert!(highlights(&Tally { since: NOW, ..Tally::default() }, 0, today, 0).is_empty());
+        assert!(highlights(&Tally::default(), (0, 0), 0, today, 0).is_empty());
+        assert!(highlights(&Tally { since: NOW, ..Tally::default() }, (0, 0), 0, today, 0).is_empty());
         let t = Tally {
             since: NOW - 12 * 86_400,
             first_played: 1_797_206_400 + 3600,
@@ -699,7 +741,7 @@ mod tests {
             counted: 23,
             days: vec![(today - 3, 3600), (today, 2 * 3600 + 27 * 60)],
         };
-        let h = highlights(&t, 2 * 3600 + 27 * 60, today, 0);
+        let h = highlights(&t, (2 * 3600 + 27 * 60, t.week(today)), NOW - 600, today, 0);
         let rows: Vec<(&str, &str, Option<u64>)> = h.iter().map(|h| (h.label, h.value.as_str(), h.secs)).collect();
         assert_eq!(
             rows,
@@ -713,11 +755,20 @@ mod tests {
         // Not played today; no longest yet; the first run before the tally:
         // since when it counts.
         let later = Tally { first_played: 0, longest: 0, ..t.clone() };
-        let h = highlights(&later, 30, today, 0);
+        let h = highlights(&later, (30, later.week(today)), NOW - 3 * 86_400, today, 0);
         assert_eq!(h[0].value, "Not yet");
         assert_eq!(h[0].secs, None);
         assert_eq!(h.iter().map(|h| h.label).collect::<Vec<_>>(), ["Today", "Last 7 days", "Since"]);
         assert_eq!(h[2].value, short_date(NOW - 12 * 86_400, 0));
+        // Counting began today; the last run, four days ago, came before it
+        // and no kept run says how long: unknown, not none.
+        let fresh = Tally { since: NOW - 60, counted: 23, ..Tally::default() };
+        let h = highlights(&fresh, (0, 0), NOW - 4 * 86_400, today, 0);
+        assert_eq!((h[1].label, h[1].value.as_str(), h[1].secs), ("Last 7 days", "Unknown", None));
+        // A last run before the seven days, or nothing played since counting
+        // began a week ago: 0 m is the truth.
+        assert_eq!(highlights(&fresh, (0, 0), NOW - 9 * 86_400, today, 0)[1].value, "0 m");
+        assert_eq!(highlights(&later, (0, 0), NOW - 9 * 86_400, today, 0)[1].value, "0 m");
         // A bar's note names its day.
         assert_eq!(day_note(today, today, Some(8820)), "Today: 2 h 27 min played");
         assert_eq!(day_note(today - 1, today, Some(0)), "Yesterday: not played");

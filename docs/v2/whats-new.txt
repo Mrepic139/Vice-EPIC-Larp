@@ -20,6 +20,10 @@
   2x made twice what your screen shows (165 x 2 = 330 on 165 Hz).
   It now caps at half (80 on 165 Hz, 70 on 144 Hz, 120 on 240 Hz;
   60 at least), so every frame made reaches the screen.
+- Glass Play page: "Last 7 days" counts the runs kept from before
+  the launcher started counting days, and their days fill in on the
+  week's bars. When you played this week before the counting began
+  and no run says how long, it reads "Unknown" instead of "0 m".
 [New]
 - 70 and 80 fps caps, in the launcher and in F10: with 2x frame
   generation they make 140 and 160, which fit a 144 or 165 Hz

@@ -44,12 +44,14 @@ pub fn day(at: u64, offset: i64) -> i64 {
     (at as i64 + offset).div_euclid(86_400)
 }
 
-/// What the kept runs say: the seconds played today, and the days in a
-/// row with a run, up to today (or up to yesterday, before today's
-/// first).
+/// What the kept runs say: the seconds played today and in the last seven
+/// days, and the days in a row with a run, up to today (or up to
+/// yesterday, before today's first).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Played {
     pub today_secs: u64,
+    /// Today and the six days before it.
+    pub week_secs: u64,
     pub streak: u32,
     /// The streak runs up to today.
     pub streak_today: bool,
@@ -63,6 +65,11 @@ pub fn played(runs: &[(u64, u64)], now: u64, offset: i64) -> Played {
     days.sort_unstable();
     days.dedup();
     let today_secs = runs.iter().filter(|(e, _)| *e > 0 && day(*e, offset) == today).map(|(_, s)| s).sum();
+    let week_secs = runs
+        .iter()
+        .filter(|(e, _)| *e > 0 && *e <= now + 60 && (today - 6..=today).contains(&day(*e, offset)))
+        .map(|(_, s)| s)
+        .sum();
     let streak_today = days.last() == Some(&today);
     let mut streak = 0u32;
     let mut want = if streak_today { today } else { today - 1 };
@@ -74,7 +81,7 @@ pub fn played(runs: &[(u64, u64)], now: u64, offset: i64) -> Played {
             break;
         }
     }
-    Played { today_secs, streak, streak_today }
+    Played { today_secs, week_secs, streak, streak_today }
 }
 
 /// The Play page's line, or None when the runs hold nothing to say:
@@ -127,6 +134,13 @@ mod tests {
         assert_eq!(words(p).as_deref(), Some("3 days in a row up to yesterday"));
         // A run two days ago and none since: no streak.
         assert_eq!(played(&[(NOW - 2 * DAY, 600), (NOW - 3 * DAY, 600)], NOW, 0).streak, 0);
+    }
+
+    #[test]
+    fn the_week_is_today_and_the_six_days_before() {
+        let runs = [(NOW - 600, 1_000), (NOW - 4 * DAY, 2_000), (NOW - 6 * DAY, 300), (NOW - 7 * DAY, 9_000)];
+        assert_eq!(played(&runs, NOW, 0).week_secs, 3_300);
+        assert_eq!(played(&[], NOW, 0).week_secs, 0);
     }
 
     #[test]
