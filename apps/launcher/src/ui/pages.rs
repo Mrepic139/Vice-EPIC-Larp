@@ -1179,7 +1179,8 @@ impl App {
         if super::cmdpal::row_shown(ui.ctx(), "Performance profile") {
             self.profile_bar(ui);
         }
-        if super::cmdpal::row_shown(ui.ctx(), "Potato mode") {
+        let potato_top = self.potato_on_top();
+        if potato_top && super::cmdpal::row_shown(ui.ctx(), "Potato mode") {
             self.potato_card(ui);
         }
 
@@ -1446,6 +1447,9 @@ impl App {
                 },
             );
         });
+        if !potato_top && super::cmdpal::row_shown(ui.ctx(), "Potato mode") {
+            self.potato_card(ui);
+        }
         self.undo_end(ui);
         super::cmdpal::clear_filter(ui.ctx());
     }

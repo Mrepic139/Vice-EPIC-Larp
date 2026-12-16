@@ -1,4 +1,5 @@
-//! The Potato mode card at the top of the Graphics page (`crate::potato`).
+//! The Potato mode card on the Graphics page (`crate::potato`): at its top,
+//! or in Glass at its foot for a card it is not made for (`on_top`).
 //! Off by default. The switch's first click only shows what would change;
 //! "Apply potato mode" (a second click, elsewhere on the card, so a
 //! double-click cannot apply it) turns it on. Turning it off is one click
@@ -19,7 +20,19 @@ enum Act {
     Off,
 }
 
+/// Whether the card goes at the top of the Graphics page: always in
+/// Classic; in Glass where the card suits it or is not known, and at the
+/// foot of the page otherwise, out of the way of a card it is not made
+/// for. By the card alone, so the switch never moves under a click.
+fn on_top(glass: bool, vram_mb: u64) -> bool {
+    !glass || vram_mb == 0 || potato::suits(vram_mb)
+}
+
 impl App {
+    pub(super) fn potato_on_top(&self) -> bool {
+        on_top(super::glass::on(), self.card.as_ref().map_or(0, |c| c.vram_mb))
+    }
+
     pub(super) fn potato_card(&mut self, ui: &mut egui::Ui) {
         let vram = self.card.as_ref().map_or(0, |c| c.vram_mb);
         let suits = potato::suits(vram);
@@ -27,6 +40,7 @@ impl App {
         let on = self.settings.potato;
         let changes = potato::changes(&self.settings);
         let mut act = None;
+        super::glass::play::land(ui, "Potato mode");
         card(ui, Icon::Gauge, "Potato mode", |ui| {
             let about = if suits {
                 format!(
@@ -126,5 +140,21 @@ impl App {
             }
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_top;
+
+    #[test]
+    fn potato_mode_steps_down_the_page_only_for_a_card_it_is_not_made_for() {
+        // Classic keeps its place.
+        assert!(on_top(false, 16 * 1024));
+        // Glass: a 4 GB card, or a card not known yet, keeps it on top.
+        assert!(on_top(true, 4 * 1024));
+        assert!(on_top(true, 0));
+        // A 16 GB card has it at the foot of the page.
+        assert!(!on_top(true, 16 * 1024));
     }
 }

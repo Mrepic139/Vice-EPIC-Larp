@@ -8,6 +8,14 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.21 | Graphics opens on what you use
+[Better]
+- Graphics (Glass look): on a card with more than 6 GB of its own
+  memory, Potato mode moves from the top of the page to its foot,
+  so Display and Frame rate come right under Profile. On a card
+  it is made for, it stays on top. Picking Potato in Performance
+  profile scrolls to it.
+
 == 2026-12-16.20 | F10 says when frame generation passes your screen
 [New]
 - In game, F10: when frame generation makes more frames than your

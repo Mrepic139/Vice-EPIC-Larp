@@ -222,6 +222,10 @@ impl App {
             Profile::Potato if !self.settings.potato => {
                 self.tune.last = None;
                 self.potato_confirm.click();
+                // Glass may have the card at the foot of the page: it comes into view.
+                if super::glass::on() {
+                    super::glass::play::jump_to(ctx, "Potato mode");
+                }
                 self.toast(ctx, Icon::Gauge, ACCENT, "Potato mode: see what changes below, then Apply potato mode");
             }
             _ => match perfprofile::apply(&mut self.settings, p, m) {
