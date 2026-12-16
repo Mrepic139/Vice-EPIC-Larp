@@ -489,7 +489,7 @@ impl App {
         let Some(latest) = latest else {
             return;
         };
-        let items = advice::advise(latest, other.map(|(_, r)| r), found.map(|f| &f.times));
+        let items = advice::advise_on(latest, other.map(|(_, r)| r), found.map(|f| &f.times), self.refresh_hz);
         let settings = &self.settings;
         let mut picked = None;
         card_with(

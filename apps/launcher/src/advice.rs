@@ -254,6 +254,44 @@ fn cap(run: &Run) -> Option<u32> {
         .filter(|&c| c > 0)
 }
 
+/// Pictures on screen for each of the game's frames, as the run counted
+/// them (2 and up); none without frame generation or a count.
+fn shown_each(r: &FrameReport) -> Option<u32> {
+    let shown = r.on_screen_fps?;
+    (r.average_fps > 0.0).then(|| (shown / r.average_fps).round() as u32).filter(|&n| n >= 2)
+}
+
+/// Frame generation put out more pictures than a display of `display_hz`
+/// shows (by more than 2%, for a rate read a little low): the highest cap
+/// offered whose pictures fit, where it is under the run's own.
+fn past_screen(latest: &Run, display_hz: Option<u32>) -> Option<Advice> {
+    let hz = display_hz.filter(|hz| (30..=1000).contains(hz))?;
+    let r = &latest.report;
+    let shown = r.on_screen_fps.filter(|_| generating(latest) == Some(true))?;
+    if shown * 100.0 <= f64::from(hz) * 102.0 {
+        return None;
+    }
+    let each = shown_each(r)?;
+    let fit = crate::perfprofile::cap_at_most(hz / each);
+    let n: u32 = fit.parse().ok()?;
+    if n * each > hz || cap(latest).is_some_and(|c| c <= n) {
+        return None;
+    }
+    Some(
+        Advice::new(
+            Tone::Try,
+            format!("Frame-rate cap {fit} fps"),
+            format!(
+                "With frame generation about {shown:.0} pictures a second went out, past your {hz} Hz \
+                 screen: it shows {hz}, so the rest tore, or were dropped with No tearing on, while the \
+                 card still made them. A cap of {fit} fps with {each}x makes {}, which fits.",
+                n * each
+            ),
+        )
+        .with(Apply::FrameRate(fit)),
+    )
+}
+
 /// The long frames stand out from the average.
 pub(crate) fn stutters(r: &FrameReport) -> bool {
     r.average_fps > 0.0
@@ -293,8 +331,17 @@ fn led(lead: &mut Option<String>, rest: &str) -> String {
 
 /// What to try next after `latest`, the smallest cost to the picture first:
 /// `previous` is the run it is compared with, and `times` the card's time
-/// the last "Where frame time goes" run logged, when found.
+/// the last "Where frame time goes" run logged, when found; the display's
+/// rate not known (the Runs page gives it: [`advise_on`]).
+#[cfg(test)]
 pub fn advise(latest: &Run, previous: Option<&Run>, times: Option<&CardTimes>) -> Vec<Advice> {
+    advise_on(latest, previous, times, None)
+}
+
+/// [`advise`] on a display of `display_hz` (none: not known): where frame
+/// generation put out more than it shows, the cap that fits comes before
+/// any word on the card ([`past_screen`]).
+pub fn advise_on(latest: &Run, previous: Option<&Run>, times: Option<&CardTimes>, display_hz: Option<u32>) -> Vec<Advice> {
     let r = &latest.report;
     // A compile run's lows and card figures are its compiles: nothing else
     // in it is worth a word.
@@ -351,11 +398,16 @@ pub fn advise(latest: &Run, previous: Option<&Run>, times: Option<&CardTimes>) -
         );
     }
 
+    // Frames past the screen first: the card's figures then count work
+    // nobody sees, so neither a lower render size nor a higher cap.
+    let past = past_screen(latest, display_hz);
     let held = r.card_at_limit.is_some_and(|l| l >= CARD_HELD);
-    if held {
+    if let Some(past) = past {
+        out.push(past);
+    } else if held {
         out.extend(card_held(latest));
     } else if let Some(busy) = r.card_busy.filter(|&b| b < CARD_ROOM) {
-        out.extend(card_room(latest, busy, timing));
+        out.extend(card_room(latest, busy, timing, display_hz));
     }
 
     if out.len() == first_tip && !timing {
@@ -555,14 +607,27 @@ fn card_held(latest: &Run) -> Vec<Advice> {
 /// The card had room: the cap held the run, or the CPU side set the pace;
 /// picture settings would cost quality for nothing either way. A timing
 /// run's fps is not set against its cap.
-fn card_room(latest: &Run, busy: f64, timing: bool) -> Vec<Advice> {
+fn card_room(latest: &Run, busy: f64, timing: bool, display_hz: Option<u32>) -> Vec<Advice> {
     let r = &latest.report;
     let cap = cap(latest);
     if let Some(cap) = cap.filter(|&c| r.average_fps >= AT_CAP * f64::from(c)) {
         if timing {
             return Vec::new();
         }
-        return vec![match higher_cap(cap) {
+        // With frame generation on a known screen, no cap whose pictures
+        // pass it: the next step up where it fits, else the highest cap
+        // that does (60 x 2 on 165 Hz: 80, as 90 x 2 would pass it).
+        let screen = display_hz.filter(|hz| (30..=1000).contains(hz)).zip(shown_each(r));
+        let next = match screen {
+            Some((hz, each)) => higher_cap(cap)
+                .filter(|v| v.parse::<u32>().is_ok_and(|n| n * each <= hz))
+                .or_else(|| {
+                    Some(crate::perfprofile::cap_at_most(hz / each))
+                        .filter(|v| v.parse::<u32>().is_ok_and(|n| n > cap && n <= CAP_TOP))
+                }),
+            None => higher_cap(cap),
+        };
+        return vec![match next {
             Some(next) => {
                 let mut why = format!(
                     "The cap held this run: {:.1} fps average against the {cap} fps cap, with the card \
@@ -578,15 +643,21 @@ fn card_room(latest: &Run, busy: f64, timing: bool) -> Vec<Advice> {
                 Advice::new(Tone::Try, format!("Frame-rate cap {next} fps"), why)
                     .with(Apply::FrameRate(next))
             }
-            None => Advice::new(
-                Tone::Calm,
-                "The cap held the frame rate",
-                format!(
+            None => {
+                let mut why = format!(
                     "{:.1} fps average against the {cap} fps cap, with the card busy {busy:.0}%: it \
                      had room to spare. Picture settings would cost quality for nothing.",
                     r.average_fps
-                ),
-            ),
+                );
+                if let Some((hz, each)) = screen.filter(|_| higher_cap(cap).is_some()) {
+                    why.push_str(&format!(
+                        " With frame generation {each}x that makes {}, and a higher cap would pass \
+                         your {hz} Hz screen.",
+                        cap * each
+                    ));
+                }
+                Advice::new(Tone::Calm, "The cap held the frame rate", why)
+            }
         }];
     }
     let pace = match cap {
@@ -924,6 +995,47 @@ mod tests {
 
     fn advice_for(run: &Run) -> Vec<Advice> {
         advise(run, None, None)
+    }
+
+    #[test]
+    fn frame_generation_past_the_screen_asks_for_the_cap_that_fits() {
+        // 144 fps cap x 2: about 281 out on a 165 Hz screen.
+        let past = with(run(143.0, 120.0, Some(97.0), Some(60.0)), "frame_rate", "144");
+        let advice = advise_on(&past, None, None, Some(165));
+        assert_eq!(titles(&advice), ["Frame-rate cap 80 fps"]);
+        assert_eq!(advice[0].apply, Some(Apply::FrameRate("80")));
+        assert!(advice[0].why.contains("about 279 pictures a second went out, past your 165 Hz screen"));
+        assert!(advice[0].why.contains("A cap of 80 fps with 2x makes 160, which fits."));
+        // The card held at its limit: no lower render size for frames nobody sees.
+        assert!(!titles(&advice).iter().any(|t| t.starts_with("Render size")));
+        // No display known, or a 240 Hz one: as before.
+        assert!(!titles(&advise(&past, None, None)).contains(&"Frame-rate cap 80 fps"));
+        assert!(!titles(&advise_on(&past, None, None, Some(240))).contains(&"Frame-rate cap 80 fps"));
+        // No frame generation: a fast cap is the player's choice.
+        assert!(!titles(&advise_on(&generation_off(past.clone()), None, None, Some(165))).contains(&"Frame-rate cap 80 fps"));
+        // Already at the cap that fits: nothing to lower.
+        let fits = with(run(79.5, 70.0, Some(60.0), Some(0.0)), "frame_rate", "80");
+        assert!(!titles(&advise_on(&fits, None, None, Some(165))).iter().any(|t| t.starts_with("Frame-rate cap")));
+    }
+
+    #[test]
+    fn the_cap_held_with_frame_generation_rises_only_inside_the_screen() {
+        // 60 x 2 = 120 on a 165 Hz screen, card with room: 90 x 2 = 180 would
+        // pass it, so the highest cap that fits, 80 x 2 = 160.
+        let held = with(run(59.4, 52.0, Some(48.0), Some(0.0)), "frame_rate", "60");
+        let advice = advise_on(&held, None, None, Some(165));
+        assert_eq!(titles(&advice), ["Frame-rate cap 80 fps"]);
+        assert_eq!(advice[0].apply, Some(Apply::FrameRate("80")));
+        // Already at 80: nothing higher fits, and it says why.
+        let at_fit = with(run(79.4, 70.0, Some(48.0), Some(0.0)), "frame_rate", "80");
+        let advice = advise_on(&at_fit, None, None, Some(165));
+        assert_eq!(titles(&advice), ["The cap held the frame rate"]);
+        assert!(advice[0].why.ends_with("With frame generation 2x that makes 160, and a higher cap would pass your 165 Hz screen."));
+        // On a 240 Hz screen 90 x 2 = 180 fits; without a display known, as before.
+        assert_eq!(titles(&advise_on(&held, None, None, Some(240))), ["Frame-rate cap 90 fps"]);
+        assert_eq!(titles(&advise(&held, None, None)), ["Frame-rate cap 90 fps"]);
+        // Without frame generation the screen is no limit on the cap.
+        assert_eq!(titles(&advise_on(&generation_off(held), None, None, Some(165))), ["Frame-rate cap 90 fps"]);
     }
 
     #[test]

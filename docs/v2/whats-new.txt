@@ -8,6 +8,18 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.13 | What to try next knows your screen
+[Better]
+- Runs, What to try next: when a run with frame generation put out
+  more pictures than your display shows (144 fps cap x 2x is about
+  280 on a 165 Hz screen), it now says so first and offers the cap
+  that fits, with one click (80 fps on 165 Hz, 70 on 144 Hz),
+  instead of a lower render size for frames you never saw whole.
+- When the cap held a frame generation run with room to spare, the
+  next cap it offers fits your screen: 60 x 2x on 165 Hz steps to
+  80 (160), not 90 (180). At 80 it says a higher cap would pass
+  your screen.
+
 == 2026-12-16.12 | Frames your screen can show
 [Fixed]
 - Glass: with frame generation on, the play bar no longer claims
