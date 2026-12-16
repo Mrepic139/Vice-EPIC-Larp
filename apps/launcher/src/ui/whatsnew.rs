@@ -62,6 +62,11 @@ pub struct WhatsNewView {
 const WIDTH: f32 = 640.0;
 const HEADER: f32 = 132.0;
 const FOOTER: f32 = 66.0;
+/// The room over and under the body's words.
+const BODY_TOP: f32 = 18.0;
+const BODY_FOOT: f32 = 6.0;
+/// The shortest the card gets in Glass, which fits it to its words.
+const GLASS_MIN_H: f32 = 300.0;
 const PAD: f32 = 30.0;
 /// How long it takes to go.
 const LEAVE: f32 = 0.16;
@@ -193,7 +198,14 @@ impl App {
 
         let screen = ctx.content_rect();
         let w = WIDTH.min(screen.width() - 64.0).max(360.0);
-        let h = (screen.height() - 96.0).clamp(380.0, 680.0);
+        let tallest = (screen.height() - 96.0).clamp(380.0, 680.0);
+        // Glass fits the sheet to its words (as tall as they were last
+        // frame); Classic keeps one height.
+        let words_id = Id::unique("whatsnew-words-h");
+        let h = match ctx.data(|d| d.get_temp::<f32>(words_id)) {
+            Some(words) if glass => fitted_height(words, tallest),
+            _ => tallest,
+        };
         let rise = if glass {
             super::glass::sheet::offset(come) + (1.0 - go) * 14.0
         } else {
@@ -218,7 +230,11 @@ impl App {
                 };
                 paint_frame(ui, rect, age, reduced);
                 header(ui, rect, content, entries, age, reduced);
-                body(ui, rect, entries, update, age, reduced);
+                let words = body(ui, rect, entries, update, age, reduced);
+                if ctx.data(|d| d.get_temp::<f32>(words_id)) != Some(words) {
+                    ctx.data_mut(|d| d.insert_temp(words_id, words));
+                    ctx.request_repaint();
+                }
                 act = footer(ui, rect, content, self.whatsnew.problem.as_deref());
             });
         if act.is_none() && modal.should_close() {
@@ -424,10 +440,11 @@ fn kind_icon(kind: Kind) -> Icon {
     }
 }
 
-fn body(ui: &mut egui::Ui, rect: Rect, entries: &[Entry], update: bool, age: f32, reduced: bool) {
+/// The body's words, scrolling; gives how tall they are.
+fn body(ui: &mut egui::Ui, rect: Rect, entries: &[Entry], update: bool, age: f32, reduced: bool) -> f32 {
     let inner = Rect::from_min_max(
-        pos2(rect.left() + PAD, rect.top() + HEADER + 18.0),
-        pos2(rect.right() - PAD + 12.0, rect.bottom() - FOOTER - 6.0),
+        pos2(rect.left() + PAD, rect.top() + HEADER + BODY_TOP),
+        pos2(rect.right() - PAD + 12.0, rect.bottom() - FOOTER - BODY_FOOT),
     );
     let width = inner.width() - 14.0;
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
@@ -505,8 +522,16 @@ fn body(ui: &mut egui::Ui, rect: Rect, entries: &[Entry], update: bool, age: f32
                     }
                 }
                 ui.add_space(8.0);
-            });
-    });
+            })
+            .content_size
+            .y
+    })
+    .inner
+}
+
+/// The card's height for body words `words` tall, at most `tallest`.
+fn fitted_height(words: f32, tallest: f32) -> f32 {
+    (HEADER + BODY_TOP + words + BODY_FOOT + FOOTER).clamp(GLASS_MIN_H.min(tallest), tallest)
 }
 
 /// How far the `row`th line of the card has come in.
@@ -562,4 +587,22 @@ fn footer(ui: &mut egui::Ui, rect: Rect, content: &Content, problem: Option<&str
         },
     );
     act
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_glass_sheet_fits_its_words_between_a_floor_and_the_window() {
+        // One short entry: the floor, not a tall empty sheet.
+        assert_eq!(fitted_height(40.0, 680.0), GLASS_MIN_H);
+        // Words that fit: exactly as tall as they need.
+        let need = HEADER + BODY_TOP + 300.0 + BODY_FOOT + FOOTER;
+        assert_eq!(fitted_height(300.0, 680.0), need);
+        // Many entries: the window's height, and the body scrolls.
+        assert_eq!(fitted_height(2000.0, 680.0), 680.0);
+        // A window shorter than the floor still wins.
+        assert_eq!(fitted_height(40.0, 280.0), 280.0);
+    }
 }

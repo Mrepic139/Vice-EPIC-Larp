@@ -103,7 +103,8 @@ impl App {
                         ui.add_space((TOP_BAR_H - 6.0 + slide).max(0.0));
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            ui.add_space(GUTTER);
+                            // In the middle of a window wider than the column.
+                            ui.add_space(GUTTER + beyond_column(full - 2.0 * GUTTER));
                             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
                                 ui.set_width(width);
                                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -243,9 +244,12 @@ impl App {
             ),
         };
         let mut start_safe = false;
+        // The bar's words and buttons line up with the page's column.
+        let side = beyond_column(bar.width());
         ui.horizontal_centered(|ui| {
+            ui.add_space(side);
             let beside = if safe_button { 140.0 } else { 0.0 };
-            let text_w = (ui.available_width() - 208.0 - 40.0 - beside).max(160.0);
+            let text_w = (ui.available_width() - side - 208.0 - 40.0 - beside).max(160.0);
             ui.allocate_ui_with_layout(vec2(text_w, 32.0), Layout::left_to_right(Align::Center), |ui| {
                 ui.set_min_size(vec2(text_w, 32.0));
                 ui.spacing_mut().item_spacing.x = 12.0;
@@ -277,6 +281,7 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(line.as_str()).font(body(FOOTNOTE + 0.5)).color(TEXT_2)).truncate());
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(side);
                 let clicked = match launch {
                     Launch::Running => {
                         let secs = match &phase {
@@ -327,6 +332,12 @@ impl App {
     }
 }
 
+/// How far the page's column starts in from its margin, in `room` (the
+/// width inside the margins): half of what is left over past [`COLUMN`].
+pub fn beyond_column(room: f32) -> f32 {
+    ((room - COLUMN) / 2.0).max(0.0)
+}
+
 /// The bar's line at rest: the profile, and when the game was last played.
 pub fn context_line(profile: &str, sessions: u32, ago: &str) -> String {
     if sessions == 0 {
@@ -353,6 +364,13 @@ fn large_title(ui: &mut Ui, title: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wide_window_puts_the_column_in_the_middle() {
+        assert_eq!(beyond_column(COLUMN - 200.0), 0.0);
+        assert_eq!(beyond_column(COLUMN), 0.0);
+        assert_eq!(beyond_column(COLUMN + 300.0), 150.0);
+    }
 
     #[test]
     fn the_sidebar_holds_every_page_once_in_its_groups() {
