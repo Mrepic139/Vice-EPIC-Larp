@@ -1845,7 +1845,7 @@ mod tests {
         let taken: Vec<u8> = super::super::tabs::KEYS
             .iter()
             .map(|k| k.1)
-            .chain([larp_gpu::overlay::perf::KEY_VK, 0x74, 0x75, 0x76, 0x77, 0x79, 0x7A])
+            .chain([larp_gpu::overlay::perf::KEY_VK, larp_core::freezeclip::KEY_VK, 0x74, 0x75, 0x76, 0x77, 0x79, 0x7A])
             .collect();
         for (name, vk) in KEYS {
             assert!(!taken.contains(&vk), "{name} is taken");

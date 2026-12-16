@@ -800,6 +800,8 @@
         "status.taken_next_start": "Preso al prossimo avvio.",
         "status.texture_drop_inactive": "non attivo: la scelta della fascia del gioco non è quella del layer in questa versione",
         "status.upscaler_missing": "{0} non presente: {1}.",
-        "status.waits_frame_reset": "Attende il reset dei frame del gioco."
+        "status.waits_frame_reset": "Attende il reset dei frame del gioco.",
+        "freezeclip.kept": "Clip del blocco salvata: gli ultimi 10 s, in logs\\",
+        "freezeclip.failed": "Clip del blocco non salvata: vedi play.log"
     }
 }

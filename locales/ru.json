@@ -802,6 +802,8 @@
         "status.taken_next_start": "Применится при следующем запуске.",
         "status.texture_drop_inactive": "не действует: выбор уровня текстур игры не совпал в этом билде",
         "status.upscaler_missing": "{0} не найден: {1}.",
-        "status.waits_frame_reset": "Ожидает сброса кадра игрой."
+        "status.waits_frame_reset": "Ожидает сброса кадра игрой.",
+        "freezeclip.kept": "Клип зависания сохранён: последние 10 с, в logs\\",
+        "freezeclip.failed": "Клип зависания не записан: см. play.log"
     }
 }

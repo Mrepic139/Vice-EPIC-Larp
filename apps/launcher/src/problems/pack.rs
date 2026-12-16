@@ -1,13 +1,18 @@
 //! "Send problems" without a token: `ProblemsLog.txt` and the entries
 //! waiting to be sent, stripped once more, in a zip saved in Downloads
 //! (`problems-<stamp>.zip`; `logs\` when there is no Downloads folder) for
-//! the player to drop into a chat. The token is never in it: it is not in
-//! `logs\`, and anything that reads as one is stripped.
+//! the player to drop into a chat, with the freeze clips Scroll Lock kept in game
+//! (`larp_core::freezeclip`, the newest few) under `freeze-clips/`. The
+//! token is never in it: it is not in `logs\`, and anything that reads as
+//! one is stripped.
 
 use std::path::{Path, PathBuf};
 
 use super::store;
 use crate::testpc::strip::{Private, strip_secrets};
+
+/// The folder in the zip the freeze clips go in.
+pub const CLIPS_DIR: &str = "freeze-clips";
 
 /// The zip's name for `now`.
 pub fn zip_name(now: u64) -> String {
@@ -94,6 +99,12 @@ pub fn save(logs: &Path, to: &Path, private: &Private, secrets: &[&str], now: u6
     for item in store::queued(logs) {
         if let Ok(text) = std::fs::read(&item.path) {
             files.push((format!("{}/{}", store::QUEUE_DIR, item.name), clean(text)));
+        }
+    }
+    for clip in larp_core::freezeclip::clips_in(logs).into_iter().take(larp_core::freezeclip::KEEP) {
+        let name = clip.file_name().and_then(|n| n.to_str()).map(str::to_owned);
+        if let (Some(name), Ok(text)) = (name, std::fs::read(&clip)) {
+            files.push((format!("{CLIPS_DIR}/{name}"), clean(text)));
         }
     }
     if files.is_empty() {
@@ -185,6 +196,28 @@ mod tests {
             all.contains("<user> saw <token>") && all.contains(r"froze in <user folder>\Games"),
             "{all}"
         );
+        let _ = std::fs::remove_dir_all(&logs);
+    }
+
+    #[test]
+    fn the_zip_takes_the_freeze_clips_stripped_and_alone_is_enough() {
+        let logs = scratch("pack-clips");
+        let downloads = logs.join("Downloads");
+        let clip = |at: u64| larp_core::freezeclip::file_name(at, 1);
+        std::fs::write(logs.join(clip(1_797_400_000)), "clip=1\nlog=read C:\\Users\\Sam\\x\n").unwrap();
+        std::fs::write(logs.join(clip(1_797_400_100)), "clip=1\n").unwrap();
+        std::fs::write(logs.join("freezes.txt"), "not taken").unwrap();
+        // No problem logged, but a clip: the zip is made.
+        let path = save(&logs, &downloads, &private(), &[], 1_797_400_200).unwrap();
+        let (mut z, entries) = Zip::open(&path).unwrap();
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [format!("{CLIPS_DIR}/{}", clip(1_797_400_100)), format!("{CLIPS_DIR}/{}", clip(1_797_400_000))],
+            "newest first; nothing else"
+        );
+        let old = String::from_utf8(z.read(&entries[1], 1 << 20).unwrap()).unwrap();
+        assert!(!old.contains("Sam"), "{old}");
         let _ = std::fs::remove_dir_all(&logs);
     }
 }

@@ -1320,6 +1320,11 @@ impl Recorder {
         (!std::mem::replace(&mut standing.said, true)).then_some((us, standing.seen))
     }
 
+    /// The records kept now: the worst and the last ([`Ring::kept`]).
+    pub fn kept(&self) -> Vec<Record> {
+        self.ring.lock().unwrap_or_else(|e| e.into_inner()).kept()
+    }
+
     /// Whether a frame was counted.
     pub fn any(&self) -> bool {
         self.presented.load(Relaxed) != 0

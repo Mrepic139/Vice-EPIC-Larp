@@ -1413,7 +1413,12 @@ fn view(e: Entry, row: Option<&gg_bridge::Row>, s: &Snap) -> RowView {
             let key = larp_gpu::overlay::perf::KEY_NAME;
             v.label = format!("Performance panel ({key})");
             v.value = PERF_SIZES[at.min(2)].to_owned();
-            v.about = format!("The corner panel of frame times, GPU load and memory, as {key} cycles it: off, small, full.");
+            v.about = format!(
+                "The corner panel of frame times, GPU load and memory, as {key} cycles it: off, small, full. \
+                 Right after a stutter, {} keeps the last {} s of frame times in logs\\ for Send problems.",
+                larp_core::freezeclip::KEY_NAME,
+                larp_core::freezeclip::SECS
+            );
             v.control = Control::Choice {
                 n: 3,
                 at,

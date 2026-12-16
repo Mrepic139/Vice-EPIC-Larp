@@ -297,6 +297,8 @@ pub fn present_interval(now: Instant, us: u32) {
     RUN.record_us(us);
     // Why it was long, if it was (`logs\freezes.txt`).
     crate::hitches::frame(since, us);
+    // The last seconds, for a freeze clip (F12).
+    crate::freezeclip::frame(since, us);
     csv::write(since, us);
     let ns = u64::try_from(since.as_nanos()).unwrap_or(u64::MAX);
     let every = u64::try_from(LOG_EVERY.as_nanos()).unwrap_or(u64::MAX);

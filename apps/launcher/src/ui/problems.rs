@@ -57,6 +57,7 @@ struct Done {
     token_error: Option<String>,
     queued: usize,
     logged: usize,
+    clips: usize,
 }
 
 #[derive(Default)]
@@ -75,6 +76,8 @@ pub(super) struct ProblemsView {
     last: Option<Result<String, String>>,
     queued: usize,
     logged: usize,
+    /// Freeze clips kept in game (Scroll Lock) that Send problems takes.
+    clips: usize,
     zip: Option<Result<PathBuf, String>>,
     zipping: Option<Pending<Result<PathBuf, String>>>,
     #[cfg(feature = "preview")]
@@ -272,6 +275,7 @@ impl App {
             }
             done.queued = store::queued(&logs).len();
             done.logged = store::count(&logs);
+            done.clips = larp_core::freezeclip::clips_in(&logs).len().min(larp_core::freezeclip::KEEP);
             done
         });
     }
@@ -294,6 +298,7 @@ impl App {
         self.problems.job = None;
         let p = &mut self.problems;
         (p.tail, p.token_error, p.queued, p.logged) = (done.tail, done.token_error, done.queued, done.logged);
+        p.clips = done.clips;
         if let Some(Recorded::Failed(why)) = &done.recorded {
             p.last = Some(Err(why.clone()));
         }
@@ -480,13 +485,13 @@ impl App {
                     icon_line(ui, Icon::Info, &waiting, WEAK);
                 }
                 divider(ui);
+                let send_about = send_words(p.clips);
                 setting(
                     ui,
                     "Send problems",
-                    "Saves the log and the problems waiting, taken out as above, in a zip in Downloads and opens \
-                     the folder: drop it into the chat.",
+                    &send_about,
                     |ui| {
-                        let can = (has_log || p.queued > 0) && p.zipping.is_none();
+                        let can = (has_log || p.queued > 0 || p.clips > 0) && p.zipping.is_none();
                         if button(ui, Some(Icon::Folder), "Send problems", false, can).clicked() {
                             act = Some(Act::Zip);
                         }
@@ -568,6 +573,18 @@ enum Act {
     Zip,
 }
 
+/// What the Send problems row says, with the freeze clips kept in game
+/// (Scroll Lock) when there are some.
+fn send_words(clips: usize) -> String {
+    let base = "Saves the log and the problems waiting, taken out as above, in a zip in Downloads and opens \
+                the folder: drop it into the chat.";
+    match clips {
+        0 => base.to_owned(),
+        1 => format!("{base} With the freeze clip Scroll Lock kept in game."),
+        n => format!("{base} With the {n} freeze clips Scroll Lock kept in game."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -578,6 +595,15 @@ mod tests {
             stop,
             error: error.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn send_problems_says_the_freeze_clips_it_takes() {
+        let none = send_words(0);
+        assert!(none.ends_with("drop it into the chat."), "unchanged without a clip: {none}");
+        assert!(!none.contains("clip"));
+        assert!(send_words(1).ends_with("With the freeze clip Scroll Lock kept in game."));
+        assert!(send_words(3).ends_with("With the 3 freeze clips Scroll Lock kept in game."));
     }
 
     #[test]

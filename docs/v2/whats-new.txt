@@ -8,6 +8,23 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.3 | Freeze clip: Scroll Lock right after a stutter
+[New]
+- In game: press Scroll Lock right after a stutter. The last 10 s of
+  frame times, the stutters among them with what was seen, and the
+  log's last lines are kept in logs\freeze-clip-<time>.txt (the newest
+  5 stay). A notice says it was kept. Scroll Lock because every F key
+  is already someone's (Kerosene has F12).
+- Tools, Problem reports: Send problems puts the freeze clips in its
+  zip, under freeze-clips\, your user name and folders taken out like
+  the rest. A clip alone is enough to make the zip.
+- GG Engine (F11): the Performance panel row says what Scroll Lock
+  does. Menus and hotkeys (Glass) lists it.
+[Faster]
+- Keeping the last seconds costs each frame one store to memory: no
+  lock, no file. The file is written on its own thread only when you
+  press the key.
+
 == 2026-12-16.2 | Beta channel for new builds
 [New]
 - Tools, Updates (Glass): Build channel. Stable is the default and

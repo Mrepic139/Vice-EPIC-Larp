@@ -803,6 +803,8 @@
         "status.taken_next_start": "将在下次启动时生效。",
         "status.texture_drop_inactive": "未生效：当前版本未接管游戏的纹理分级选择",
         "status.upscaler_missing": "{0} 不可用：{1}。",
-        "status.waits_frame_reset": "等待游戏帧重置。"
+        "status.waits_frame_reset": "等待游戏帧重置。",
+        "freezeclip.kept": "已保存卡顿片段：最后 10 秒，位于 logs\\",
+        "freezeclip.failed": "卡顿片段未写入：请查看 play.log"
     }
 }

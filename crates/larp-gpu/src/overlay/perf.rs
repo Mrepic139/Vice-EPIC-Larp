@@ -97,6 +97,10 @@ fn poll_key() {
     if ours {
         // SAFETY: as above.
         key(unsafe { GetAsyncKeyState(i32::from(KEY_VK)) } as u16 & 0x8000 != 0);
+        // The freeze clip's key (Scroll Lock) is read here too, for the same reason.
+        // SAFETY: as above.
+        let clip = unsafe { GetAsyncKeyState(i32::from(larp_core::freezeclip::KEY_VK)) } as u16 & 0x8000 != 0;
+        larp_core::freezeclip::key(clip);
     }
 }
 

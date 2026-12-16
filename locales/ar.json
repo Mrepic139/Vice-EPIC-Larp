@@ -816,6 +816,8 @@
         "status.taken_next_start": "يُطبَّق في التشغيل التالي.",
         "status.texture_drop_inactive": "غير ساري: اختيار اللعبة للنطاق ليس اختيار الطبقة في هذا الإصدار",
         "status.upscaler_missing": "{0} غير موجود: {1}.",
-        "status.waits_frame_reset": "ينتظر إعادة ضبط الإطار في اللعبة."
+        "status.waits_frame_reset": "ينتظر إعادة ضبط الإطار في اللعبة.",
+        "freezeclip.kept": "تم حفظ مقطع التجمّد: آخر 10 ثوانٍ، في logs\\",
+        "freezeclip.failed": "لم يُكتب مقطع التجمّد: راجع play.log"
     }
 }

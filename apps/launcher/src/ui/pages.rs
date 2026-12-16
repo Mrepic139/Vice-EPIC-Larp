@@ -1593,6 +1593,9 @@ impl App {
             }
             let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
             row(&["F2"], "Overlay: frame rate, frame times, memory");
+            if super::glass::on() {
+                row(&[larp_core::freezeclip::KEY_NAME], "Freeze clip: the last 10 s of frame times, for Send problems");
+            }
             row(&["F7"], "First-person camera");
             row(&["F5"], "On-foot keys at the wheel, on and off");
             row(&["F6"], "Free the mouse cursor, or take it back");

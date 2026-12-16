@@ -1484,7 +1484,7 @@ mod tests {
 
     #[test]
     fn kerosene_hotkeys_avoid_the_keys_larpcity_uses() {
-        let taken = ["F2", "F5", "F6", "F7", "F8", "F9", "F10", "F11"];
+        let taken = ["F2", "F5", "F6", "F7", "F8", "F9", "F10", "F11", larp_core::freezeclip::KEY_NAME];
         let keys: Vec<(&str, &str)> = KEROSENE_SETTINGS
             .lines()
             .filter(|l| !l.starts_with('#'))

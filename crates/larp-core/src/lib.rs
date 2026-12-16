@@ -23,6 +23,7 @@
 pub mod bench;
 pub mod config;
 pub mod frametimes;
+pub mod freezeclip;
 pub mod hitches;
 pub mod hold;
 pub mod i18n;

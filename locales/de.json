@@ -803,6 +803,8 @@
         "status.taken_next_start": "Wird beim nächsten Start übernommen.",
         "status.texture_drop_inactive": "nicht aktiv: Stufenwahl des Titels in diesem Build nicht ersetzt",
         "status.upscaler_missing": "{0} nicht verfügbar: {1}.",
-        "status.waits_frame_reset": "Wartet auf Frame-Reset des Titels."
+        "status.waits_frame_reset": "Wartet auf Frame-Reset des Titels.",
+        "freezeclip.kept": "Freeze-Clip gespeichert: die letzten 10 s, in logs\\",
+        "freezeclip.failed": "Freeze-Clip nicht geschrieben: siehe play.log"
     }
 }

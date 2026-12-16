@@ -598,13 +598,21 @@ fn with_keys(pad: PadState, keys: &PadState) -> PadState {
 
 /// The performance panel's key, F2 (`larp_gpu::overlay::perf::KEY_VK`; F9
 /// is the GG Mod menu's): each press shows the next size or hides the panel.
-/// The title is not given the key.
+/// And the freeze clip's, Scroll Lock (`larp_core::freezeclip`): a press keeps the
+/// last seconds of frame times in `logs\`. The title is given neither.
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+    use larp_core::freezeclip::KEY_VK as CLIP_VK;
     use larp_gpu::overlay::perf::KEY_VK;
-    // (The panel also reads the key itself now and then, for when the title does not poll.)
+    // (The panel also reads the keys itself now and then, for when the title does not poll.)
     larp_gpu::overlay::perf::key(keys.iter().any(|k| k.virtual_key == KEY_VK));
-    keys.retain(|k| k.virtual_key != KEY_VK);
+    larp_core::freezeclip::key(keys.iter().any(|k| k.virtual_key == CLIP_VK));
+    keys.retain(|k| k.virtual_key != KEY_VK && k.virtual_key != CLIP_VK);
     keys
+}
+
+/// Says in game whether a freeze clip was kept.
+fn freeze_clip_notice(ok: bool) {
+    crate::gg::notice(larp_core::i18n::text(if ok { "freezeclip.kept" } else { "freezeclip.failed" }));
 }
 
 /// The diagnostics keys: F7 (frame capture), F8 (pass recorder).
@@ -1123,6 +1131,7 @@ impl Hub {
     /// A hub over the host's input, polled from now on.
     fn start(source: Box<dyn Source>) -> &'static Hub {
         let hub = Hub::new(source);
+        larp_core::freezeclip::notice_with(freeze_clip_notice);
         larp_gpu::on_every_report(stats::report);
         larp_gpu::queue::on_present(stats::presented);
         hub.poll();
