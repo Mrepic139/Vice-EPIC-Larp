@@ -12,8 +12,8 @@
 [New]
 - Ready check, before Play: when your saves are on another drive than
   the Larp folder, that drive is checked too. Under 2 GB free it warns;
-  under 0.5 GB Play says "Almost ready" and names the drive, because a
-  save written to a full drive can be cut short and lost.
+  under 0.5 GB the Play page marks it a problem and names the folder,
+  because a save written to a full drive can be cut short and lost.
 - Your shader cache's drive is checked as before (under 8 GB a warning,
   under 2 GB held back).
 
