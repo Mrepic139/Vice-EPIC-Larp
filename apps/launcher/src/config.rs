@@ -303,6 +303,10 @@ pub struct Settings {
     /// downloaded into `updates\` and offered), `check` (offered, downloaded
     /// on a click) or `off`.
     pub github_updates: String,
+    /// Which builds come from GitHub (`crate::update::github::CHANNELS`):
+    /// `stable` (the default) or `beta` (the `beta/` folder's too, when it
+    /// is newer). Written only when not `stable`.
+    pub update_channel: String,
     /// When GitHub was last checked, in seconds since 1970 (0: never).
     pub github_checked: u64,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
@@ -426,6 +430,7 @@ impl Default for Settings {
             live_as_env: false,
             update_skipped: String::new(),
             github_updates: "download".into(),
+            update_channel: "stable".into(),
             github_checked: 0,
             extra_env: String::new(),
             play_seconds: 0,
@@ -601,6 +606,7 @@ const KNOWN_KEYS: &[&str] = &[
     "sessions",
     "skip_intro",
     "tally_since",
+    "update_channel",
     "update_skipped",
     "upscaler",
     "upscaler_scale",
@@ -771,6 +777,7 @@ impl Settings {
                 "f10_synced" => s.f10_synced = value.to_owned(),
                 "update_skipped" => s.update_skipped = value.to_owned(),
                 "github_updates" => choice(&mut s.github_updates, crate::update::github::MODES),
+                "update_channel" => choice(&mut s.update_channel, crate::update::github::CHANNELS),
                 "github_checked" => s.github_checked = value.parse().unwrap_or(0),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
@@ -943,6 +950,9 @@ impl Settings {
             put("update_skipped", &one_line(&self.update_skipped));
         }
         put("github_updates", &self.github_updates);
+        if self.update_channel != "stable" {
+            put("update_channel", &self.update_channel);
+        }
         if self.github_checked > 0 {
             put("github_checked", &self.github_checked.to_string());
         }
@@ -1687,9 +1697,13 @@ mod tests {
             sessions: 4,
             last_played: 1_796_774_399,
             window: "120,80,1180,780".into(),
+            update_channel: "beta".into(),
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.to_ini()), s);
+        // Stable is the default and is not written; anything unknown is stable.
+        assert!(!Settings::default().to_ini().contains("update_channel"));
+        assert_eq!(Settings::parse("update_channel=nightly\n").update_channel, "stable");
         assert_eq!(s.window_rect(), Some([120.0, 80.0, 1180.0, 780.0]));
         assert_eq!(Settings::parse(""), Settings::default());
         // The AMD FSR card shows on another card only while one of its choices is set.

@@ -8,6 +8,15 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.2 | Beta channel for new builds
+[New]
+- Tools, Updates (Glass): Build channel. Stable is the default and
+  what everyone gets. Beta gets newer builds first, as soon as they
+  pass every check, before they go to Stable; when Stable is newer,
+  Beta gets Stable. Switching looks on GitHub again at once. A beta
+  build says "beta" beside its number. Going back to Stable keeps the
+  build you have until Stable passes it.
+
 == 2026-12-16.1 | F10 Controls in Arabic
 [Better]
 - F10 in Arabic: the Controls page is in Arabic too: every key's name

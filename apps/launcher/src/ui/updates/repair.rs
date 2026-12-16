@@ -616,6 +616,7 @@ impl App {
                     size: 27_688_011,
                 },
                 sha256: "0".repeat(64),
+                beta: false,
             }
         };
         let zip = Candidate {

@@ -67,7 +67,7 @@ pub fn setting_icon(title: &str) -> (Icon, Color32) {
         "Adaptive triggers and light bar" | "Vehicle camera re-centers" => Icon::Pad,
         "Keyboard driving" | "Direct mouse camera" => Icon::Keyboard,
         "Language" | "More languages" | "Subtitles and menus" | "On GitHub" | "From GitHub" | "Show what I play"
-        | "Your phone becomes the map" => Icon::Globe,
+        | "Your phone becomes the map" | "Build channel" => Icon::Globe,
         "Arabic pack" | "Newest zip" | "Chosen zip" | "In Downloads" | "On the Desktop" | "In the Larp folder" => Icon::Disk,
         "Frame-time log" | "Text size" | "Text shadow" | "Digits" | "Speaker names" | "Application ID" => Icon::Log,
         "Where frame time goes (one run)" => Icon::Bars,
@@ -525,6 +525,7 @@ mod tests {
         assert_eq!(setting_icon("Frame generation").0, Icon::Bolt);
         assert_eq!(setting_icon("Keyboard driving").0, Icon::Keyboard);
         assert_eq!(setting_icon("Repair install"), (Icon::Shield, SIGNAL));
+        assert_eq!(setting_icon("Build channel").0, Icon::Globe);
         assert_eq!(setting_icon("On GitHub"), (Icon::Globe, TIDE));
         assert_eq!(setting_icon("Kerosene.asi").0, Icon::Spark);
         assert_eq!(setting_icon("Installed mods").0, Icon::Folder);

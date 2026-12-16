@@ -103,6 +103,7 @@ fn on_github(commit: &str, time: u64) -> Release {
             size: 1234,
         },
         sha256: "0".repeat(64),
+        beta: false,
     }
 }
 

@@ -3,7 +3,11 @@
 //! zip, `build.txt`, `SHA256SUMS.txt`, `release.txt` naming the zip and its
 //! size, and the source archives), read as plain files from
 //! raw.githubusercontent.com; a GitHub release there is read too, and the
-//! newer of the two is the one. `build.txt` is read first, so nothing is
+//! newer of the two is the one. On the beta channel ([`CHANNELS`]) its
+//! `beta/` folder is read too, the same files: builds that passed every
+//! check but are out before they go to `latest/`; again the newest wins, so
+//! a beta player gets the stable build once it is the newer. `build.txt` is
+//! read first, so nothing is
 //! downloaded unless the build is newer than this one; then its zip comes
 //! down into `updates\` in the Larp folder, checked by size and against
 //! `SHA256SUMS.txt` before it is kept. From there the installer takes it like
@@ -34,6 +38,18 @@ pub const MODES: &[crate::config::Choice] = &[
     ("off", "Off: only zips I download"),
 ];
 
+/// Which builds the launcher takes (`Settings::update_channel`).
+pub const CHANNELS: &[crate::config::Choice] = &[
+    ("stable", "Stable"),
+    ("beta", "Beta: newer builds first"),
+];
+
+/// The `-Channel` the check script is given: `beta`, or `stable` for
+/// anything else (the setting is read from a file).
+pub fn channel_arg(channel: &str) -> &'static str {
+    if channel == "beta" { "beta" } else { "stable" }
+}
+
 /// A file of the build.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asset {
@@ -52,6 +68,8 @@ pub struct Release {
     pub zip: Asset,
     /// The zip's SHA-256 from `SHA256SUMS.txt`, lowercase.
     pub sha256: String,
+    /// From the `beta/` folder: a beta build.
+    pub beta: bool,
 }
 
 impl Release {
@@ -67,10 +85,11 @@ impl Release {
 }
 
 /// Whether `url` is a download from the releases repository, its `latest/`
-/// folder or a release (nothing else is fetched).
+/// or `beta/` folder or a release (nothing else is fetched).
 pub fn from_repo(url: &str) -> bool {
     let places = [
         format!("https://raw.githubusercontent.com/{REPO}/main/latest/"),
+        format!("https://raw.githubusercontent.com/{REPO}/main/beta/"),
         format!("https://github.com/{REPO}/releases/download/"),
     ];
     places.iter().any(|p| {
@@ -96,18 +115,18 @@ pub fn sum_for(sums: &str, name: &str) -> Option<String> {
 }
 
 /// The newest build from what [`CHECK_PS1`] printed: for each place it
-/// looked (`source=`), `none=` (nothing published there), `error=` (why it
+/// looked (`source=`, `source=beta` for the beta folder), `none=` (nothing published there), `error=` (why it
 /// could not be read), or `tag=`, `page=`, an `asset=` line for each file
 /// (size, name and link, by tabs), then the build's `build.txt` and
 /// `SHA256SUMS.txt` with each line marked `build:` or `sums:`. The newest
 /// build found wins; errors say why in the player's words.
 pub fn parse_check(out: &str) -> Result<Release, String> {
-    let mut places: Vec<Vec<&str>> = Vec::new();
+    let mut places: Vec<(bool, Vec<&str>)> = Vec::new();
     for line in out.lines() {
         let line = line.trim_end_matches('\r');
-        if line.starts_with("source=") {
-            places.push(Vec::new());
-        } else if let Some(lines) = places.last_mut() {
+        if let Some(source) = line.strip_prefix("source=") {
+            places.push((source.trim() == "beta", Vec::new()));
+        } else if let Some((_, lines)) = places.last_mut() {
             lines.push(line);
         }
     }
@@ -121,8 +140,8 @@ pub fn parse_check(out: &str) -> Result<Release, String> {
     }
     let mut newest: Option<Release> = None;
     let mut failed: Option<String> = None;
-    for lines in &places {
-        match parse_place(lines) {
+    for (beta, lines) in &places {
+        match parse_place(lines, *beta) {
             Ok(Some(r)) => {
                 if newest.as_ref().is_none_or(|n| r.build.time > n.build.time) {
                     newest = Some(r);
@@ -138,7 +157,7 @@ pub fn parse_check(out: &str) -> Result<Release, String> {
 }
 
 /// One place's answer: its build, none published there, or why not.
-fn parse_place(lines: &[&str]) -> Result<Option<Release>, String> {
+fn parse_place(lines: &[&str], beta: bool) -> Result<Option<Release>, String> {
     let (mut tag, mut page) = (None, None);
     let mut assets = Vec::new();
     let (mut build, mut sums) = (String::new(), String::new());
@@ -188,12 +207,14 @@ fn parse_place(lines: &[&str]) -> Result<Option<Release>, String> {
         build,
         zip,
         sha256,
+        beta,
     }))
 }
 
 /// Reads the newest build in two places: the `latest/` folder (plain files)
-/// and the newest GitHub release. Each place says what it found.
-const CHECK_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$Repo)
+/// and the newest GitHub release, and on the beta channel the `beta/`
+/// folder too. Each place says what it found.
+const CHECK_PS1: &str = r#"param([Parameter(Mandatory=$true)][string]$Repo, [string]$Channel = 'stable')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -233,22 +254,27 @@ function Show-Lists([string]$build, [string]$sums) {
         if ($null -ne $t) { $t -split "`r?`n" | ForEach-Object { "$($pair[0])$_" } }
     }
 }
-"source=folder"
-$raw = "https://raw.githubusercontent.com/$Repo/main/latest"
-try {
-    $rel = Get-Text "$raw/release.txt"
-    if ($null -eq $rel) { "none=" } else {
-        $f = @{}
-        foreach ($l in ($rel -split "`r?`n")) {
-            $kv = $l -split '=', 2
-            if ($kv.Count -eq 2) { $f[$kv[0].Trim()] = $kv[1].Trim() }
+# A folder of the repository holding one build as plain files.
+function Show-Folder([string]$source, [string]$name) {
+    "source=$source"
+    $raw = "https://raw.githubusercontent.com/$Repo/main/$name"
+    try {
+        $rel = Get-Text "$raw/release.txt"
+        if ($null -eq $rel) { "none=" } else {
+            $f = @{}
+            foreach ($l in ($rel -split "`r?`n")) {
+                $kv = $l -split '=', 2
+                if ($kv.Count -eq 2) { $f[$kv[0].Trim()] = $kv[1].Trim() }
+            }
+            "tag=$($f['tag'])"
+            "page=https://github.com/$Repo/tree/main/$name"
+            "asset=$($f['size'])`t$($f['zip'])`t$raw/$($f['zip'])"
+            Show-Lists "$raw/build.txt" "$raw/SHA256SUMS.txt"
         }
-        "tag=$($f['tag'])"
-        "page=https://github.com/$Repo/tree/main/latest"
-        "asset=$($f['size'])`t$($f['zip'])`t$raw/$($f['zip'])"
-        Show-Lists "$raw/build.txt" "$raw/SHA256SUMS.txt"
-    }
-} catch { "error=GitHub did not answer: $($_.Exception.Message)" }
+    } catch { "error=GitHub did not answer: $($_.Exception.Message)" }
+}
+Show-Folder 'folder' 'latest'
+if ($Channel -eq 'beta') { Show-Folder 'beta' 'beta' }
 "source=releases"
 try {
     $r = $null
@@ -312,13 +338,15 @@ try {
 }
 "#;
 
-/// Reads the newest build on GitHub (on a thread: it waits on the network).
-pub fn check() -> Result<Release, String> {
+/// Reads the newest build on GitHub for `channel` ([`CHANNELS`]; on a
+/// thread: it waits on the network).
+pub fn check(channel: &str) -> Result<Release, String> {
     #[cfg(not(windows))]
     if std::env::var_os("LARPCITY_PREVIEW_GITHUB").is_some() {
         return parse_check(&preview_answer());
     }
-    let (_, out) = crate::ready::powershell("github-check", CHECK_PS1, &["-Repo".into(), REPO.into()]);
+    let args = ["-Repo".into(), REPO.into(), "-Channel".into(), channel_arg(channel).into()];
+    let (_, out) = crate::ready::powershell("github-check", CHECK_PS1, &args);
     parse_check(&out)
 }
 
@@ -445,6 +473,19 @@ mod tests {
 
     const NO_RELEASE: &str = "source=releases\r\nnone=\r\n";
 
+    /// What it prints for the `beta/` folder holding build `commit`.
+    fn beta(commit: &str, time: u64) -> String {
+        let short = &commit[..8];
+        let raw = format!("https://raw.githubusercontent.com/{REPO}/main/beta");
+        format!(
+            "source=beta\r\ntag=vicelarp-{short}\r\npage=https://github.com/{REPO}/tree/main/beta\r\n\
+             asset=27000000\tViceLarp-{short}.zip\t{raw}/ViceLarp-{short}.zip\r\n\
+             build:product=ViceLarp\r\nbuild:commit={commit}\r\nbuild:time={time}\r\n\
+             sums:{}  ViceLarp-{short}.zip\r\n",
+            "d".repeat(64)
+        )
+    }
+
     #[test]
     fn the_folders_build_is_read_from_what_powershell_printed() {
         let r = parse_check(&(folder() + NO_RELEASE)).unwrap();
@@ -469,6 +510,36 @@ mod tests {
         assert_eq!(r.build.commit, SHA, "the folder's is newer");
         let r = parse_check(&("source=folder\r\nnone=\r\n".to_owned() + &release(&newer, 5))).unwrap();
         assert_eq!(r.build.commit, newer, "a release alone");
+    }
+
+    #[test]
+    fn a_newer_beta_build_wins_and_says_it_is_one() {
+        let newer = "2".repeat(40);
+        let r = parse_check(&(folder() + &beta(&newer, 1797000500) + NO_RELEASE)).unwrap();
+        assert_eq!(r.build.commit, newer);
+        assert!(r.beta);
+        assert_eq!(r.page, format!("https://github.com/{REPO}/tree/main/beta"));
+        assert!(from_repo(&r.zip.url));
+        // Stable caught up: the newer stable build is the one, not a beta.
+        let r = parse_check(&(folder() + &beta(&newer, 1796000000) + NO_RELEASE)).unwrap();
+        assert_eq!(r.build.commit, SHA);
+        assert!(!r.beta);
+        // No beta folder, or one that did not answer: stable as before.
+        let r = parse_check(&(folder() + "source=beta\r\nnone=\r\n" + NO_RELEASE)).unwrap();
+        assert!(!r.beta);
+        let r = parse_check(&(folder() + "source=beta\r\nerror=GitHub did not answer: HTTP 500\r\n" + NO_RELEASE)).unwrap();
+        assert_eq!(r.build.commit, SHA);
+        assert!(!parse_check(&(folder() + NO_RELEASE)).unwrap().beta, "the stable folder is not beta");
+    }
+
+    #[test]
+    fn only_beta_asks_for_the_beta_folder() {
+        assert_eq!(channel_arg("beta"), "beta");
+        assert_eq!(channel_arg("stable"), "stable");
+        assert_eq!(channel_arg(""), "stable");
+        assert_eq!(channel_arg("Beta; rm"), "stable", "anything else is stable");
+        assert!(CHANNELS.iter().any(|c| c.0 == "stable") && CHANNELS.iter().any(|c| c.0 == "beta"));
+        assert!(CHECK_PS1.contains("if ($Channel -eq 'beta') { Show-Folder 'beta' 'beta' }"));
     }
 
     #[test]
@@ -505,6 +576,9 @@ mod tests {
     fn only_the_repositorys_downloads_and_plain_zip_names_pass() {
         assert!(from_repo(&format!("https://github.com/{REPO}/releases/download/t/ViceLarp-1.zip")));
         assert!(from_repo(&format!("https://raw.githubusercontent.com/{REPO}/main/latest/ViceLarp-1.zip")));
+        assert!(from_repo(&format!("https://raw.githubusercontent.com/{REPO}/main/beta/ViceLarp-1.zip")));
+        assert!(!from_repo(&format!("https://raw.githubusercontent.com/{REPO}/main/beta/../x/ViceLarp-1.zip")));
+        assert!(!from_repo(&format!("https://raw.githubusercontent.com/{REPO}/main/betax/ViceLarp-1.zip")));
         assert!(!from_repo(&format!("https://raw.githubusercontent.com/{REPO}/other/latest/ViceLarp-1.zip")));
         assert!(!from_repo(&format!("https://raw.githubusercontent.com/{REPO}/main/latest/")));
         assert!(!from_repo(&format!("https://raw.githubusercontent.com/{REPO}/main/latest/a?b.zip")));

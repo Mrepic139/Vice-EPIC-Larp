@@ -248,7 +248,8 @@ impl App {
             return;
         }
         self.updates.check_asked = asked;
-        self.updates.checking = Pending::spawn("update-github", self.wake.clone(), github::check);
+        let channel = self.settings.update_channel.clone();
+        self.updates.checking = Pending::spawn("update-github", self.wake.clone(), move || github::check(&channel));
     }
 
     /// Downloads `release`'s zip into `updates\` on a thread.
@@ -952,7 +953,7 @@ impl App {
                 Some(Err(e)) => format!("Not reachable: {e}"),
                 Some(Ok(r)) => {
                     let relation = update::relation(running, &r.build.commit, r.build.time);
-                    let short = update::short(&r.build.commit);
+                    let short = format!("{}{}", update::short(&r.build.commit), if r.beta { " beta" } else { "" });
                     let day = fmt::date(r.build.time);
                     match relation {
                         Relation::Newer if self.have_zip(&r.build.commit) => {
@@ -1218,6 +1219,21 @@ impl App {
                     },
                 );
                 divider(ui);
+                let mut channel_changed = false;
+                setting(ui, "Build channel", channel_words(&self.settings.update_channel), |ui| {
+                    channel_changed =
+                        combo(ui, "update_channel", &mut self.settings.update_channel, github::CHANNELS, COMBO_W)
+                            .changed();
+                });
+                if channel_changed {
+                    // The last answer was for the other channel: look again.
+                    self.updates.github = None;
+                    self.settings.github_checked = 0;
+                    if self.settings.github_updates != "off" {
+                        self.check_github(true);
+                    }
+                }
+                divider(ui);
                 self.repair_rows(ui, !ready && !github_accent);
             });
             // What updating does, under the list.
@@ -1268,6 +1284,17 @@ impl App {
 
 /// Why Install update… can't be pressed for the zip found, if it can't:
 /// an install going, one waiting for a restart, or what holds updates.
+/// What the Build channel row says for `channel`.
+fn channel_words(channel: &str) -> &'static str {
+    if channel == "beta" {
+        "Beta: newer builds first, as soon as they pass every check, before they go to Stable. \
+         When Stable is newer, you get Stable."
+    } else {
+        "Stable: the builds everyone gets. Beta gets newer builds first; going back to Stable keeps \
+         this build until Stable passes it."
+    }
+}
+
 fn install_why_not(installing: bool, installed: bool, blocked: Option<&'static str>) -> Option<&'static str> {
     if installing {
         Some("An update is being installed")
@@ -1310,6 +1337,16 @@ mod why_tests {
         assert_eq!(github_chip(false, Some(Ok((Relation::Same, false)))), Some(("Up to date", Tone::Good)));
         assert_eq!(github_chip(false, Some(Ok((Relation::Older, false)))), Some(("Up to date", Tone::Good)));
         assert_eq!(github_chip(false, Some(Ok((Relation::Unknown, false)))), Some(("Not compared", Tone::Plain)));
+    }
+
+    #[test]
+    fn the_build_channel_row_says_what_each_channel_gets() {
+        use super::channel_words;
+        assert!(channel_words("stable").starts_with("Stable:"));
+        assert!(channel_words("stable").contains("keeps this build until Stable passes it"));
+        assert!(channel_words("beta").starts_with("Beta:"));
+        assert!(channel_words("beta").contains("When Stable is newer, you get Stable"));
+        assert_eq!(channel_words("other"), channel_words("stable"));
     }
 
     #[test]
