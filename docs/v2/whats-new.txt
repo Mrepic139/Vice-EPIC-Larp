@@ -8,6 +8,18 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.6 | VRAM guard
+[New]
+- Each run now keeps the most of the card's memory it had in use, and
+  the budget Windows gave the game then (the run's line in play.log
+  ends "card memory peak 15120 of 15600 MB").
+- Runs, What to try next: when a run came within 8% of that budget, it
+  offers Texture detail one step down (F10, Upscaling), with the run's
+  own figures. Nothing is changed for you.
+[Faster]
+- Keeping the peak costs one atomic step when the layer already looks
+  at the card's memory (once a frame at most): no new query.
+
 == 2026-12-16.5 | Disk guard for your saves
 [New]
 - Ready check, before Play: when your saves are on another drive than

@@ -257,6 +257,11 @@ fn refresh(l: &mut Look, host: &crate::host::Host) {
         used,
     });
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
+    // The run's peak against what the system gives, for the run's line
+    // (the launcher's VRAM guard): one atomic step.
+    if let Some(f) = l.figures {
+        larp_core::frametimes::card_memory(f.used, f.system);
+    }
     l.reset_charges();
     publish_room(&ROOM_LOOK, l.figures.map(|f| f.target().saturating_sub(f.used)));
     KEEP_DUE.store(true, Relaxed);

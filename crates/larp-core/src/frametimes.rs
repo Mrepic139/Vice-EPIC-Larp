@@ -438,6 +438,35 @@ pub fn card_busy_second(percent: f64) {
     }
 }
 
+/// The run's most card memory in use and the card's budget then, in MB: the
+/// use in the high 32 bits, the budget in the low 32, in one word so a reader
+/// never pairs one look's use with another's budget. 0: none seen yet.
+static CARD_MEMORY: AtomicU64 = AtomicU64::new(0);
+
+/// The layer looked at the card's memory (once a frame at most): `used` of
+/// `budget` bytes. Kept when it is the run's most so far. Not before the
+/// first frame, nor while the game is in the back.
+pub fn card_memory(used: u64, budget: u64) {
+    if budget == 0 || FIRST.get().is_none() || AWAY.load(Relaxed) {
+        return;
+    }
+    keep_most(&CARD_MEMORY, used, budget);
+}
+
+/// [`CARD_MEMORY`]'s step: `used` of `budget` replaces the word when more is
+/// in use than it holds.
+fn keep_most(word: &AtomicU64, used: u64, budget: u64) {
+    let mb = |b: u64| (b >> 20).min(u64::from(u32::MAX));
+    let new = mb(used) << 32 | mb(budget);
+    let _ = word.fetch_update(Relaxed, Relaxed, |w| (new >> 32 > w >> 32).then_some(new));
+}
+
+/// The run's most card memory in use and the budget then, in MB.
+fn card_memory_most(word: &AtomicU64) -> Option<(u64, u64)> {
+    let w = word.load(Relaxed);
+    (w != 0).then_some((w >> 32, w & 0xFFFF_FFFF))
+}
+
 /// The run's card figures: its average busy share and the share of seconds
 /// it was the limit, both in percent, once a few seconds are counted.
 fn card_busy() -> Option<(f64, f64)> {
@@ -463,8 +492,19 @@ pub fn line() -> Option<String> {
         );
         let line = with_measured(s.line(shown), shown, measured);
         let line = with_card(with_compiled(line, COMPILED.load(Relaxed)), card_busy());
+        let line = with_memory(line, card_memory_most(&CARD_MEMORY));
         with_hold(line, crate::hold::report())
     })
+}
+
+/// `line` with the most card memory the run had in use, against the budget
+/// the system gave then: the launcher's "What to try next" offers a step
+/// down in texture detail when it came close.
+fn with_memory(mut line: String, most: Option<(u64, u64)>) -> String {
+    if let Some((used, budget)) = most {
+        let _ = write!(line, "; card memory peak {used} of {budget} MB");
+    }
+    line
 }
 
 /// `line` with the frame-rate hold's steps, when it was on in the run.
@@ -795,5 +835,22 @@ mod tests {
         assert_eq!(with_hold(s.line(0), None), s.line(0));
         assert!(s.line(2).ends_with("; frame generation shows 2 for each: about 251 fps on screen"));
         assert!(s.line(0).starts_with(LINE_START));
+        assert!(with_memory(s.line(0), Some((15_120, 15_600))).ends_with("; card memory peak 15120 of 15600 MB"));
+        assert_eq!(with_memory(s.line(0), None), s.line(0));
+    }
+
+    /// The run's most memory is kept with the budget of the same look, in
+    /// one word; less in use later does not replace it.
+    #[test]
+    fn the_card_memory_peak_keeps_its_own_budget() {
+        let word = AtomicU64::new(0);
+        assert_eq!(card_memory_most(&word), None);
+        keep_most(&word, 9_000 << 20, 15_600 << 20);
+        keep_most(&word, 14_800 << 20, 15_200 << 20);
+        keep_most(&word, 12_000 << 20, 16_000 << 20);
+        assert_eq!(card_memory_most(&word), Some((14_800, 15_200)));
+        // Past 32 bits of MB, held at the most a word takes.
+        keep_most(&word, u64::MAX, u64::MAX);
+        assert_eq!(card_memory_most(&word), Some((u64::from(u32::MAX), u64::from(u32::MAX))));
     }
 }

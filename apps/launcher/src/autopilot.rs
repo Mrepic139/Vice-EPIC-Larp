@@ -1994,6 +1994,7 @@ mod tests {
                 compiled: Some(compiled),
                 card_busy: Some(90.0),
                 card_at_limit: Some(limit),
+                card_memory: None,
             },
             switches: switches
                 .iter()

@@ -65,6 +65,9 @@ pub struct FrameReport {
     /// run's seconds it was at its limit, both in percent.
     pub card_busy: Option<f64>,
     pub card_at_limit: Option<f64>,
+    /// The most of the card's own memory the run had in use, and the
+    /// budget Windows gave the game then, in MB (the VRAM guard).
+    pub card_memory: Option<(u64, u64)>,
 }
 
 /// From this many pipelines compiled in a run, its lows are said to be mostly
@@ -131,6 +134,7 @@ pub fn parse_short(text: &str) -> Option<FrameReport> {
         compiled: None,
         card_busy: None,
         card_at_limit: None,
+        card_memory: None,
     };
     for part in text.split(" · ") {
         if let Some(v) = part.strip_suffix(" fps average") {
@@ -174,7 +178,19 @@ pub fn frame_report(line: &str) -> Option<FrameReport> {
         compiled: number("; pipelines compiled during the run ").map(|n| n as u64),
         card_busy: number("; card busy "),
         card_at_limit: number(" at its limit in "),
+        card_memory: card_memory_of(line),
     })
+}
+
+/// The run's most card memory and the budget then, in MB, from larp's
+/// "; card memory peak 15120 of 15600 MB".
+fn card_memory_of(line: &str) -> Option<(u64, u64)> {
+    const KEY: &str = "; card memory peak ";
+    let rest = &line[line.find(KEY)? + KEY.len()..];
+    let (used, rest) = rest.split_once(" of ")?;
+    let (budget, _) = rest.split_once(" MB")?;
+    let (used, budget): (u64, u64) = (used.trim().parse().ok()?, budget.trim().parse().ok()?);
+    (budget > 0).then_some((used, budget))
 }
 
 /// A game run's state, shared with the threads that follow it.
@@ -926,6 +942,7 @@ mod tests {
                 compiled: None,
                 card_busy: None,
                 card_at_limit: None,
+                card_memory: None,
             }
         );
         // As play.log has it, after the log's own prefix.
@@ -964,6 +981,11 @@ mod tests {
         assert!(card(82, 30, 0).short().ends_with(" · card busy 82%"));
         // A compiling run's card waits on the compiles: only the figure.
         assert!(card(40, 0, 3000).short().ends_with("its hitches, not the next run's · card busy 40%"));
+        // The run's most card memory, against the budget then (the VRAM guard).
+        let memory = frame_report(&format!("{SAMPLE}; card busy 82% on average, at its limit in 30% of seconds; card memory peak 15120 of 15600 MB; frame-rate hold on: 1 step down, 0 up")).unwrap();
+        assert_eq!((memory.card_busy, memory.card_memory), (Some(82.0), Some((15_120, 15_600))));
+        assert_eq!(card_memory_of("; card memory peak 15120 of 0 MB"), None);
+        assert_eq!(card_memory_of("; card memory peak lots of 16000 MB"), None);
         // Other lines, and a cut one, are not reports.
         assert_eq!(frame_report("125.7 fps, 8.0 ms/frame (2.0 ms preparing)"), None);
         assert_eq!(frame_report("frame times over the whole run: garbled"), None);
@@ -980,6 +1002,7 @@ mod tests {
             back,
             FrameReport {
                 card_at_limit: None,
+                card_memory: None,
                 ..full
             }
         );

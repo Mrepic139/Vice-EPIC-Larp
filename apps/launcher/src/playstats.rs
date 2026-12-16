@@ -488,7 +488,7 @@ mod tests {
             number,
             ended,
             seconds,
-            report: FrameReport { average_fps: 104.2, p99_ms: 14.1, low1_fps: 71.3, on_screen_fps: None, compiled: None, card_busy: None, card_at_limit: None },
+            report: FrameReport { average_fps: 104.2, p99_ms: 14.1, low1_fps: 71.3, on_screen_fps: None, compiled: None, card_busy: None, card_at_limit: None, card_memory: None },
             switches: Vec::new(),
         }
     }

@@ -604,6 +604,7 @@ mod tests {
                 compiled,
                 card_busy: None,
                 card_at_limit: None,
+                card_memory: None,
             },
             switches: switches.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
         }

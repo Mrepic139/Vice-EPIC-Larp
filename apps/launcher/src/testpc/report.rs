@@ -439,6 +439,7 @@ mod tests {
                 compiled: Some(12),
                 card_busy: Some(97.0),
                 card_at_limit: Some(88.0),
+                card_memory: None,
             }),
         }
     }

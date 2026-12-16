@@ -78,6 +78,9 @@ impl Run {
         if let Some(n) = r.compiled {
             parts.push(format!("compiled={n}"));
         }
+        if let Some((used, budget)) = r.card_memory {
+            parts.push(format!("vram={used}/{budget}"));
+        }
         for (key, value) in &self.switches {
             parts.push(format!("{key}={}", clean(value)));
         }
@@ -105,6 +108,7 @@ impl Run {
                 compiled: None,
                 card_busy: None,
                 card_at_limit: None,
+                card_memory: None,
             },
             switches: Vec::new(),
         };
@@ -125,6 +129,12 @@ impl Run {
                 "busy" => run.report.card_busy = figure(value),
                 "limit" => run.report.card_at_limit = figure(value),
                 "compiled" => run.report.compiled = value.parse().ok(),
+                "vram" => {
+                    run.report.card_memory = value
+                        .split_once('/')
+                        .and_then(|(u, b)| Some((u.parse().ok()?, b.parse().ok()?)))
+                        .filter(|&(_, b): &(u64, u64)| b > 0);
+                }
                 _ if SWITCHES.iter().any(|s| s.key == key) && !value.is_empty() => {
                     if !run.switches.iter().any(|(k, _)| k == key) {
                         run.switches.push((key.to_owned(), clean(value)));
@@ -1020,6 +1030,7 @@ mod tests {
             compiled: None,
             card_busy: None,
             card_at_limit: None,
+            card_memory: None,
         }
     }
 
@@ -1050,6 +1061,7 @@ mod tests {
                 compiled: Some(3412),
                 card_busy: Some(97.0),
                 card_at_limit: Some(88.0),
+                card_memory: Some((15_120, 15_600)),
             },
             switches: vec![
                 ("frame_rate".into(), "120".into()),
@@ -1064,6 +1076,9 @@ mod tests {
             Run::parse_line("fps=60|p99=20.5|low=41|future=1|nonsense|n=x|vsync=on|busy=NaN")
                 .unwrap();
         assert_eq!((short.number, short.report.card_busy), (0, None));
+        let vram = |v: &str| Run::parse_line(&format!("fps=60|p99=20.5|low=41|vram={v}")).unwrap().report.card_memory;
+        assert_eq!(vram("15120/15600"), Some((15_120, 15_600)));
+        assert_eq!((vram("15120/0"), vram("x/16000"), vram("15120")), (None, None, None));
         assert!(short.switches.is_empty());
         for bad in [
             "",

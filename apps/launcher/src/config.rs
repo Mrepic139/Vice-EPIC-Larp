@@ -2062,6 +2062,7 @@ mod tests {
                 compiled: Some(12),
                 card_busy: Some(88.0),
                 card_at_limit: Some(41.0),
+                card_memory: None,
             },
             switches: vec![("submit_ahead".into(), "on".into()), ("frame_rate".into(), "uncap".into())],
         }

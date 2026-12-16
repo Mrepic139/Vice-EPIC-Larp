@@ -25,6 +25,10 @@ pub const AT_CAP: f64 = 0.92;
 pub const SHOWN_EACH: f64 = 1.6;
 /// The highest cap a raise is offered up to.
 pub const CAP_TOP: u32 = 120;
+/// From this share of the budget Windows gave the game, the card's memory
+/// came close (the VRAM guard): the layer aims to stay a thirty-second under
+/// the budget, and past it textures are pushed out to system memory.
+pub const MEMORY_CLOSE: f64 = 0.92;
 /// At most this many lines when the card held the frame rate.
 const HELD_LINES: usize = 2;
 
@@ -321,6 +325,7 @@ pub fn advise(latest: &Run, previous: Option<&Run>, times: Option<&CardTimes>) -
     if stutters(r) {
         out.push(stutter(latest, times));
     }
+    out.extend(memory_close(r));
 
     if generating(latest) == Some(true)
         && let Some(shown) = r.on_screen_fps
@@ -372,6 +377,30 @@ pub fn advise(latest: &Run, previous: Option<&Run>, times: Option<&CardTimes>) -
         out.push(line);
     }
     out
+}
+
+/// The VRAM guard: the run's most card memory came close to the budget
+/// Windows gave the game, so one step down in texture detail is offered (an
+/// F10 setting: nothing for the launcher to set).
+fn memory_close(r: &FrameReport) -> Option<Advice> {
+    let (used, budget) = r.card_memory?;
+    let share = used as f64 / budget as f64;
+    let gb = |mb: u64| mb as f64 / 1024.0;
+    (share >= MEMORY_CLOSE).then(|| {
+        Advice::new(
+            Tone::Try,
+            "Texture detail one step down",
+            format!(
+                "The card's memory reached {:.1} of the {:.1} GB Windows gives the game ({:.0}%). \
+                 Near that edge, textures are pushed out to system memory and frames stall. In game, \
+                 F10, Upscaling: Texture detail one level down takes about three quarters off the \
+                 nearest textures' memory.",
+                gb(used),
+                gb(budget),
+                100.0 * share
+            ),
+        )
+    })
 }
 
 /// The long frames: what the card's time says of them, or a timed run to
@@ -685,6 +714,7 @@ mod tests {
                 compiled: Some(12),
                 card_busy: busy,
                 card_at_limit: limit,
+                card_memory: None,
             },
             switches: USUAL
                 .iter()
@@ -705,6 +735,21 @@ mod tests {
         let mut run = with(run, "frame_generation", "off");
         run.report.on_screen_fps = None;
         run
+    }
+
+    #[test]
+    fn a_run_close_to_the_cards_memory_offers_textures_one_step_down() {
+        let mut close = run(118.0, 88.0, Some(80.0), Some(20.0));
+        close.report.card_memory = Some((15_120, 15_600));
+        let a = advise(&close, None, None);
+        let line = a.iter().find(|a| a.title == "Texture detail one step down").expect("the VRAM guard's line");
+        assert_eq!((line.tone, line.apply), (Tone::Try, None));
+        assert!(line.why.contains("14.8 of the 15.2 GB") && line.why.contains("(97%)"), "{}", line.why);
+        // Room left, or no figure: nothing said.
+        close.report.card_memory = Some((12_000, 15_600));
+        assert!(!titles(&advise(&close, None, None)).contains(&"Texture detail one step down"));
+        close.report.card_memory = None;
+        assert!(!titles(&advise(&close, None, None)).contains(&"Texture detail one step down"));
     }
 
     fn titles(advice: &[Advice]) -> Vec<&str> {

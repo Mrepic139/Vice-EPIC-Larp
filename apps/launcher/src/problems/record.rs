@@ -445,6 +445,7 @@ mod tests {
             compiled: None,
             card_busy: None,
             card_at_limit: None,
+            card_memory: None,
         });
         let got = after_run(&b, ran, NOW);
         let Recorded::Written { kind, name } = &got else {

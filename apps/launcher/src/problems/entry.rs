@@ -509,6 +509,7 @@ pub(crate) mod tests {
             compiled: Some(12),
             card_busy: Some(91.0),
             card_at_limit: Some(60.0),
+            card_memory: None,
         }
     }
 

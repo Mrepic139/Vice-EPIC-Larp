@@ -864,6 +864,7 @@ mod tests {
                 compiled: None,
                 card_busy: None,
                 card_at_limit: None,
+                card_memory: None,
             },
             switches: vec![
                 ("frame_rate".into(), "120".into()),
