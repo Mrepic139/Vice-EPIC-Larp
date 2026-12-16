@@ -11,6 +11,7 @@ mod fgrow;
 mod firstrun;
 mod language;
 mod markpaint;
+mod modkeys;
 mod modlib;
 mod diagram;
 mod modtrial;
@@ -279,6 +280,8 @@ pub struct App {
     photos: photostrip::PhotoStrip,
     /// Autopilot for mods: the mods of each run, and its card (`modwatch`).
     modwatch: modwatch::ModWatchView,
+    /// The Mods page's Mod keys card (`ui/modkeys.rs`).
+    modkeys: modkeys::ModKeysView,
     /// The palette, the shortcut sheet and the other conveniences (`qol`).
     qol: qol::Qol,
     /// Problem reports: entries, the token and the queue (`problems`).
@@ -476,6 +479,7 @@ impl App {
             sticks: sticks::SticksEdit::default(),
             photos: photostrip::PhotoStrip::default(),
             modwatch: modwatch::ModWatchView::default(),
+            modkeys: modkeys::ModKeysView::default(),
             qol: qol::Qol::default(),
             problems: problems::ProblemsView::default(),
         };

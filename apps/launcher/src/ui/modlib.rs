@@ -327,6 +327,8 @@ impl App {
         // switch, above the mods to get (Classic has them on Play).
         if super::glass::on() {
             self.mods_card(ui);
+            // The keys the mods on ask for, and their clashes.
+            self.modkeys_card(ui);
         }
         self.shelf(ui, &mut todo);
         self.library_list(ui, &mut todo);

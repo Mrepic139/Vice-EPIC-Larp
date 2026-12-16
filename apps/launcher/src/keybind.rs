@@ -806,6 +806,12 @@ const KEPT_KEYS: &[(u8, &str, Option<Out>)] = &[
     (0xDD, "mouse sensitivity (])", None),
 ];
 
+/// The keys larp or the launcher keep for themselves, and what each does
+/// (the mod keys check names them as a clash).
+pub fn kept_keys() -> impl Iterator<Item = (u8, &'static str)> {
+    KEPT_KEYS.iter().map(|(k, label, _)| (*k, *label))
+}
+
 /// The rows of `group`, in order.
 pub fn rows(group: Group) -> impl Iterator<Item = &'static Action> {
     ACTIONS.iter().filter(move |a| a.group == Some(group))

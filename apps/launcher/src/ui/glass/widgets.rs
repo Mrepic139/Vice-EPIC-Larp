@@ -564,6 +564,7 @@ pub fn subtitle(title: &str) -> &'static str {
         "Launcher" => "How this window looks and moves",
         "Look" => "Glass or Classic, switched at once",
         "Menus and hotkeys" => "The in-game menus and their keys",
+        "Mod keys" => "The keys your mods ask for, and what else uses each",
         "Mods" => "The mod menu and what loads with the game",
         "More mods from GitHub" => "Found by GitHub's search; installed on trial",
         "Phone map and resume" => "The phone's map and picking up where you left",

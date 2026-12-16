@@ -28,6 +28,7 @@ mod fontpreview;
 mod fsrprobe;
 mod freezes;
 mod modfacts;
+mod modkeys;
 mod modget;
 mod modlib;
 mod modman;

@@ -118,6 +118,11 @@ pub struct Facts {
     /// Filled in by the window, not by [`gather`].
     pub fsr_offered: crate::fsrprobe::Shown,
     pub rdna4: bool,
+    /// What the mod keys check says of the mods' keys that clash with
+    /// another key (`crate::modkeys`), none without a clash or with mods off.
+    pub mod_keys: Option<String>,
+    /// What it says of a mod that is on twice under two names.
+    pub mod_twins: Option<String>,
 }
 
 const GB: u64 = 1 << 30;
@@ -393,6 +398,13 @@ pub fn checks(f: &Facts) -> Vec<Check> {
             );
         }
     }
+    // The mod clash check: keys two things act on, and a mod on twice.
+    if let Some(words) = &f.mod_keys {
+        add(Level::Warn, "Mod keys", words.clone(), None);
+    }
+    if let Some(words) = &f.mod_twins {
+        add(Level::Warn, "Same mod twice", words.clone(), None);
+    }
     out
 }
 
@@ -555,6 +567,14 @@ pub fn gather(
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
         crate::saves::saves_elsewhere(&data_dir, &layout.root, local.as_deref())
     };
+    // The mod clash check: only with mods on (the switch that loads them).
+    let (mod_keys, mod_twins) = if settings.mod_menu {
+        let mods = crate::modman::scan(&layout.root);
+        let look = crate::modkeys::look(&mods, &layout.root, crate::textstyle::menu_file(settings, layout).as_deref());
+        (crate::modkeys::clash_words(&look.keys, &look.clashes), crate::modkeys::twin_words(&crate::modkeys::twins(&mods)))
+    } else {
+        (None, None)
+    };
     Facts {
         game_exe,
         game_config,
@@ -579,6 +599,8 @@ pub fn gather(
         larp_reads_arabic: crate::gametext::larp_reads_pack(&layout.larp_exe),
         fsr_offered: crate::fsrprobe::Shown::Nothing,
         rdna4: false,
+        mod_keys,
+        mod_twins,
     }
 }
 
@@ -1448,6 +1470,19 @@ mod tests {
         assert!(!same_drive(Path::new("C:/Larp"), Path::new("E:/Saves")));
         assert!(!same_drive(Path::new("data"), Path::new("C:/Larp")));
         assert!(!same_drive(Path::new(""), Path::new("")));
+    }
+
+    #[test]
+    fn mod_key_clashes_and_a_mod_on_twice_warn_but_never_stop_play() {
+        let mut f = facts();
+        assert!(!checks(&f).iter().any(|c| c.title == "Mod keys" || c.title == "Same mod twice"));
+        f.mod_keys = Some("Speedo's ToggleKey is on F10".into());
+        f.mod_twins = Some("A.asi and B.asi are the same file".into());
+        let c = checks(&f);
+        let level = |t: &str| c.iter().find(|c| c.title == t).map(|c| c.level);
+        assert_eq!(level("Mod keys"), Some(Level::Warn));
+        assert_eq!(level("Same mod twice"), Some(Level::Warn));
+        assert!(worst(&c) < Level::Bad);
     }
 
     #[test]

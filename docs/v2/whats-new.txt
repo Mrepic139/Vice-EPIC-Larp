@@ -8,6 +8,22 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.7 | Mod keys and the mod clash check
+[New]
+- Mods page, Mod keys (Glass): every key a mod that is on asks for in
+  its own settings file (the .ini beside it, or in its folder), with
+  what else uses that key: F10, GG Mod, GG Engine, Scroll Lock, the
+  game's own controls, Kerosene, or another mod.
+- A key that clashes gets a "Move to ..." button with a free key. It
+  writes that one value, in the same form the file uses (0x2D, 45,
+  F3), keeps the file as it was beside it (.before-vicelarp), and the
+  mod takes it at the next start.
+- Ready check, before Play: a mod key that clashes, or the same mod on
+  twice under two names (it loads and hooks the game twice), is named
+  with what to do. It warns; it never stops Play.
+- Only what the settings file says is read: a number that could be a
+  count, or a key with Ctrl or Shift, is left alone.
+
 == 2026-12-16.6 | VRAM guard
 [New]
 - Each run now keeps the most of the card's memory it had in use, and
