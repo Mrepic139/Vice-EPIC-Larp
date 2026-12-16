@@ -19,10 +19,10 @@
   next cap it offers fits your screen: 60 x 2x on 165 Hz steps to
   80 (160), not 90 (180). At 80 it says a higher cap would pass
   your screen.
-- Glass: when the play bar says frame generation passes your screen,
-  that line turns amber and is a link: click it for Graphics' frame
-  generation section, where the caps and multipliers that fit your
-  screen are one click each.
+- Glass: when the play bar or the Play page says frame generation
+  passes your screen, that line turns amber and is a link: click it
+  for Graphics' frame generation section, where the caps and
+  multipliers that fit your screen are one click each.
 
 == 2026-12-16.12 | Frames your screen can show
 [Fixed]

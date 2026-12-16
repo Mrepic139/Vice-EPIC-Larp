@@ -4,7 +4,7 @@
 //! next run is set at the right; and the game folder as one row. Every
 //! word and figure is the launcher's own, as Classic's Play page says it.
 
-use eframe::egui::{self, Align, Layout, Rect, RichText, Sense, Ui, UiBuilder, pos2, vec2};
+use eframe::egui::{self, Align, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
 use super::super::theme::mono;
 use super::super::modwatch::Act;
@@ -240,6 +240,10 @@ impl App {
         // a move is.
         let rect = self.hero_dashboard(ui);
         let (title, detail) = self.hero_words();
+        // Frame generation past the display: the line under the title is
+        // amber and opens the ways that fit it, as the bar's does.
+        let past_hz = self.past_screen_hz();
+        let past_hz = past_hz.filter(|_| detail == self.pace_words());
         let inner = rect.shrink2(vec2(28.0, 24.0));
         // A child that leaves the page's cursor under the hero.
         let mut over = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
@@ -256,7 +260,28 @@ impl App {
             ui.add_space(2.0);
             ui.label(RichText::new(title).font(strong(TITLE)).color(TEXT));
             ui.add_space(-6.0);
-            ui.label(RichText::new(detail).font(body(FOOTNOTE)).color(super::hero::SOFT));
+            match past_hz {
+                Some(hz) => {
+                    let said = ui.add(
+                        egui::Label::new(RichText::new(detail.as_str()).font(body(FOOTNOTE)).color(SODIUM))
+                            .sense(Sense::click()),
+                    );
+                    if said.hovered() {
+                        ui.painter().hline(said.rect.x_range(), said.rect.bottom() + 1.0, Stroke::new(1.0, fade(SODIUM, 0.6)));
+                    }
+                    let said = said
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(super::super::fgrow::past_link_words(&detail, hz));
+                    if said.clicked() {
+                        let ctx = ui.ctx().clone();
+                        self.go(Page::Graphics, &ctx);
+                        jump_to(&ctx, super::super::fgrow::FG_SECTION);
+                    }
+                }
+                None => {
+                    ui.label(RichText::new(detail).font(body(FOOTNOTE)).color(super::hero::SOFT));
+                }
+            }
             let w = inner.width().min(420.0);
             if let Some(pct) = moving {
                 pages::progress(ui, w, pct);
