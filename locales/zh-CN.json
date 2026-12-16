@@ -780,7 +780,7 @@
         "status.fg_mvfg_active": "MVFG 正在为每帧生成 {0} 帧（{1}x）。",
         "status.fg_needs_upscaler": "需要开启兼容层超分（DLSS、FSR 或 DittoSR）。",
         "status.fg_next_present": "{0}：将在游戏下一帧生效。",
-        "status.fg_past_screen": "这样每秒 {0} 帧，超过了这块 {1} Hz 屏幕：它只显示 {1} 帧，其余会撕裂或被丢弃，而显卡仍在生成它们。更低的帧率上限或倍数更合适。",
+        "status.fg_past_screen": "这样每秒 {0} 帧，但这块 {1} Hz 屏幕只显示 {1} 帧：其余会撕裂或被丢弃。更低的帧率上限或倍数更合适。",
         "status.fg_runs": "{0} 实际为 {1}x",
         "status.fsr_answers": "FSR 运行中。",
         "status.fsr_fell_back": "无法在此显卡上创建 FSR {0}。",

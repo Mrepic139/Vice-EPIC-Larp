@@ -777,7 +777,7 @@
         "status.fg_mvfg_active": "MVFG her kare için {0} kare üretiyor ({1}x).",
         "status.fg_needs_upscaler": "Katman ölçekleyicisi (DLSS, FSR veya DittoSR) açık olmalı.",
         "status.fg_next_present": "{0}: sonraki sunumda etkinleşecek.",
-        "status.fg_past_screen": "Bu saniyede {0} kare eder, bu {1} Hz ekranın üstünde: ekran {1} gösterir, kalanı yırtılır ya da atılır, kart yine de onları üretir. Daha düşük bir FPS sınırı ya da çarpan uyar.",
+        "status.fg_past_screen": "Bu saniyede {0} kare eder, ama bu {1} Hz ekran {1} gösterir: kalanı yırtılır ya da atılır. Daha düşük bir FPS sınırı ya da çarpan uyar.",
         "status.fg_runs": "{0} {1}x çalışır",
         "status.fsr_answers": "FSR etkin.",
         "status.fsr_fell_back": "FSR {0} bu kartta oluşturulamadı.",

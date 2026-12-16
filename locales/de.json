@@ -780,7 +780,7 @@
         "status.fg_mvfg_active": "MVFG erzeugt {0} pro Frame ({1}x).",
         "status.fg_needs_upscaler": "Benötigt den Layer-Upscaler (DLSS oder FSR).",
         "status.fg_next_present": "{0}: wird beim nächsten Present aktiv.",
-        "status.fg_past_screen": "Das ergibt {0} Bilder pro Sekunde, mehr als dieser {1}-Hz-Bildschirm zeigt: Er zeigt {1}, der Rest reißt oder wird verworfen, während die Karte ihn trotzdem erzeugt. Ein niedrigeres FPS-Limit oder ein kleinerer Faktor passt.",
+        "status.fg_past_screen": "Das ergibt {0} Bilder pro Sekunde, aber dieser {1}-Hz-Bildschirm zeigt {1}: Der Rest reißt oder wird verworfen. Ein niedrigeres FPS-Limit oder ein kleinerer Faktor passt.",
         "status.fg_runs": "{0} läuft mit {1}x",
         "status.fsr_answers": "FSR aktiv.",
         "status.fsr_fell_back": "FSR {0} ließ sich auf dieser Karte nicht anlegen.",
