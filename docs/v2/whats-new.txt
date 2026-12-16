@@ -8,6 +8,13 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.18 | Play's facts fit a small window
+[Better]
+- Play, Your game (Glass look): in a small window, the small line
+  under a fact now keeps its first parts whole ("1% low 72 fps")
+  instead of cutting a word ("1% low 72 fps · 40 mi..."). A wide
+  window still shows all of it.
+
 == 2026-12-16.17 | Unfair comparisons stay grey
 [Fixed]
 - Runs, Compare runs (Glass look): when two runs can't be compared

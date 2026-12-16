@@ -912,6 +912,20 @@ fn prism(p: &egui::Painter, bar: Rect, d: Vec2, tint: Color32, sun: &SunLight) {
     p.line_segment([bar.left_top(), bar.right_top()], Stroke::new(1.0, add(mix(Color32::WHITE, sun.tint, 0.3), 0.5)));
 }
 
+/// `line`'s " · " parts from the first, as many as `fits` takes (the first
+/// is the most telling); the first alone when none more fit.
+fn keep_front(line: &str, fits: impl Fn(&str) -> bool) -> String {
+    let mut pieces: Vec<&str> = line.split(" · ").collect();
+    while pieces.len() > 1 {
+        let joined = pieces.join(" · ");
+        if fits(&joined) {
+            return joined;
+        }
+        pieces.pop();
+    }
+    pieces.first().map_or_else(String::new, |s| (*s).to_owned())
+}
+
 /// The facts panel: each fact a row, its label at the left, its value and
 /// a line under it at the right; an empty panel says what will show.
 fn facts_panel(p: &egui::Painter, r: Rect, facts: &[Fact], age: f32) {
@@ -957,7 +971,12 @@ fn facts_panel(p: &egui::Painter, r: Rect, facts: &[Fact], age: f32) {
             p.layout_job(job)
         };
         let detail = (!f.detail.is_empty()).then(|| {
-            let mut job = super::widgets::label_job(&f.detail, body(CAPTION), SOFT);
+            // Its first parts as they fit ("1% low 72 fps", not "1% low
+            // 72 fps · 40 mi…"); one part too long is still cut.
+            let width = room.max(60.0);
+            let fits = |s: &str| p.layout_job(super::widgets::label_job(s, body(CAPTION), SOFT)).size().x <= width;
+            let shown = keep_front(&f.detail, fits);
+            let mut job = super::widgets::label_job(&shown, body(CAPTION), SOFT);
             job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(60.0));
             p.layout_job(job)
         });
@@ -973,6 +992,18 @@ fn facts_panel(p: &egui::Painter, r: Rect, facts: &[Fact], age: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_facts_line_keeps_its_first_parts_as_they_fit() {
+        let under = |n: usize| move |s: &str| s.chars().count() <= n;
+        let line = "1% low 72 fps · 40 min played";
+        assert_eq!(keep_front(line, under(40)), line);
+        assert_eq!(keep_front(line, under(20)), "1% low 72 fps");
+        // The first part alone, even past the room: the row cuts it.
+        assert_eq!(keep_front(line, under(5)), "1% low 72 fps");
+        assert_eq!(keep_front("AMD FSR · 2x · FSR", under(12)), "AMD FSR · 2x");
+        assert_eq!(keep_front("23 sessions", under(3)), "23 sessions");
+    }
 
     #[test]
     fn a_week_is_quiet_only_when_every_day_was_counted_without_play() {
