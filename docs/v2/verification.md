@@ -84,6 +84,31 @@ not by a run on the card. Confirming them on hardware (no crash on the paths
 each fix names, stable 4K after respawn, clean FSR frame-gen pacing) is the
 on-hardware step.
 
+## Fork survey (vodka, vodka-rdna, larp-amd, MiniXS, Revive, xmem, upstream)
+
+Read only: nothing from those trees was built or run. Of the 21 commits
+picked for porting, all 21 are in this branch (each of our commits names the
+one it came from). Since then, vodka-rdna 82f9bf41 (frame generation reset on
+a camera cut the game does not mark) was ported with a speed-aware check
+(R108).
+
+Looked at and left out, and why:
+
+- Kill-lanes-go-on for five AMD pixel programs (vodka-rdna e48536bc),
+  vodka's shadow-tile branch fix (7e281001): shader translator work, which
+  stays untouched in this fork.
+- MiniXS's 180 ms mouse-to-stick decay (8b03945f): a feel change that keeps
+  the camera turning after the mouse stops; not something to change blind.
+- xmem's batched object_send (2a31ba4f, "3.1 ms GPU bubble"): in ours it
+  would move the upload behind the compute waits `graphics_lists` puts on
+  the queue; the figure has no card or scene, and the copy it comes from is
+  of unverified provenance.
+- vodka's crowd and traffic density (225e47f8): a new game hook of 264
+  lines that cannot be tried here.
+- Anti-Lag 2 on by default (vodka-rdna 38449040): Revive a838b305 reports
+  it lowered the frame rate on an RX 9070 XT; ours starts with it off and
+  gives way to frame generation.
+
 ## Full host + CI test tally
 
 Host (`x86_64-unknown-linux-gnu`): launcher 50/50, larp-core 49/49 (incl.
