@@ -241,6 +241,12 @@ impl Aim {
     }
 }
 
+/// Of `aims`, the one that keeps `shown` pictures to each rendered frame
+/// (2 and up: frame generation as it runs), so only the cap changes.
+pub fn keeping(aims: &[Aim], shown: u32) -> Option<Aim> {
+    aims.iter().copied().find(|a| shown >= 2 && a.times == shown)
+}
+
 /// The ways to `target` frames a second on screen: for no frame generation
 /// and each multiplier to 4x, the highest cap offered whose product does not
 /// pass the target. Those that land on it come first, then the nearest;
@@ -412,6 +418,16 @@ mod tests {
         assert_eq!(got[1].words(), "60 cap × 2x = 120 on screen");
         assert_eq!(got[2].words(), "40 cap × 3x with MVFG = 120 on screen");
         assert!(!got[1].needs_mvfg() && got[2].needs_mvfg());
+    }
+
+    #[test]
+    fn the_way_that_keeps_frame_generation_changes_only_the_cap() {
+        let to_165 = aims(165);
+        assert_eq!(keeping(&to_165, 2), Some(Aim { cap: 80, times: 2, on_screen: 160 }));
+        assert_eq!(keeping(&to_165, 4), Some(Aim { cap: 40, times: 4, on_screen: 160 }));
+        // No frame generation, or none that fits: nothing to keep.
+        assert_eq!(keeping(&to_165, 1), None);
+        assert_eq!(keeping(&aims(60), 4), None);
     }
 
     #[test]

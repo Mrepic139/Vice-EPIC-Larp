@@ -108,17 +108,28 @@ impl App {
     /// button that sets the three rows.
     fn aim_rows(&mut self, ui: &mut egui::Ui) {
         let mut picked: Option<Aim> = None;
-        for target in fgtruth::targets(self.refresh_hz) {
+        // Glass, where frame generation passes the display: the way to the
+        // display's rate that keeps the multiplier, only the cap changing,
+        // stands out.
+        let runs = self.fg_runs();
+        let keep = self.past_display(&self.fg_cap(), runs).and(runs.shown());
+        for (i, target) in fgtruth::targets(self.refresh_hz).into_iter().enumerate() {
             let aims = fgtruth::aims(target);
             if aims.is_empty() {
                 continue;
             }
+            let best = keep.filter(|_| i == 0).and_then(|n| fgtruth::keeping(&aims, n));
             ui.add_space(10.0);
             ui.label(widgets::caps_job(&format!("Aim for {target} on screen"), display_strong(10.5), WEAK));
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
                 for aim in aims {
-                    if button(ui, None, &aim.words(), false, true).clicked() {
+                    let clicked = if Some(aim) == best {
+                        button(ui, None, &aim.words(), true, true).on_hover_text(keep_words(aim)).clicked()
+                    } else {
+                        button(ui, None, &aim.words(), false, true).clicked()
+                    };
+                    if clicked {
                         picked = Some(aim);
                     }
                 }
@@ -146,6 +157,14 @@ impl App {
 /// The Graphics section with the frame generation rows and the ways that
 /// fit the screen.
 pub(super) const FG_SECTION: &str = "Upscaling and frame generation";
+
+/// The hover of the way that keeps frame generation as it runs.
+fn keep_words(aim: Aim) -> String {
+    format!(
+        "Keeps your {}x frame generation: only the cap changes, to {}, and {} reach the screen.",
+        aim.times, aim.cap, aim.on_screen
+    )
+}
 
 /// The Glass bar's words on hover where its line says frame generation
 /// passes a display of `hz`.
@@ -189,7 +208,7 @@ fn pace_words(cap: &str, runs: Runs, past: Option<u32>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{pace_words, past_link_words, past_words};
+    use super::{keep_words, pace_words, past_link_words, past_words};
     use crate::fgtruth::runs;
     use crate::gpu;
 
@@ -230,6 +249,8 @@ mod tests {
         let warn = past_words(288, 165);
         assert!(warn.starts_with("That makes 288 frames a second, past your 165 Hz screen: it shows 165"));
         assert!(warn.ends_with("Pick a way below that fits your screen."));
+        let keep = keep_words(crate::fgtruth::Aim { cap: 80, times: 2, on_screen: 160 });
+        assert_eq!(keep, "Keeps your 2x frame generation: only the cap changes, to 80, and 160 reach the screen.");
         // The bar's line, whole, then where a click takes it.
         let line = "144 fps cap × 2x FSR = 288, but your screen shows 165";
         assert_eq!(
