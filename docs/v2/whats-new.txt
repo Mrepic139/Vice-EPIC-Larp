@@ -8,6 +8,14 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.11 | Frame generation after a cut
+[Fixed]
+- Frame generation (FSR and DLSS): a camera cut the game does not
+  mark itself (a respawn, a jump to another camera) starts the
+  generation anew, so the first picture after it is no longer
+  smeared across the two scenes. A fast car or plane is not taken
+  for a cut. The run report counts these as "camera jumps".
+
 == 2026-12-16.10 | Glass at every window size
 [Fixed]
 - Glass, at the smallest window: a picker wider than its room (the

@@ -40,7 +40,7 @@ The `.bat` launchers keep working; [docs/v2/README-ViceLarp.txt](docs/v2/README-
 
 ### Credits
 
-LarpCity and its contributors (the base of V2), iceboerg00/larp-amd (RDNA 4 fixes), Androtim/MiniXS (GPL-3.0-or-later; rendering-fidelity, shader and AMD fixes, each commit names the MiniXS commit it came from), VIctory and every project LarpCity credits below. V2 stays under GPL-3.0-or-later. Not affiliated with or endorsed by the game's publisher, AMD or NVIDIA. You need your own copy of the game.
+LarpCity and its contributors (the base of V2), iceboerg00/larp-amd (RDNA 4 fixes), Androtim/MiniXS (GPL-3.0-or-later; rendering-fidelity, shader and AMD fixes, each commit names the MiniXS commit it came from), VGLALALA/vodka-rdna (GPL-3.0; frame generation's reset on an unmarked camera cut, from larp-nomesh-patch), VIctory and every project LarpCity credits below. V2 stays under GPL-3.0-or-later. Not affiliated with or endorsed by the game's publisher, AMD or NVIDIA. You need your own copy of the game.
 
 ---
 
