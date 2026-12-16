@@ -1626,7 +1626,9 @@ impl App {
                     if i > 0 {
                         super::glass::rows::hairline(ui, 0.0);
                     }
-                    glass_key_row(ui, keys, sep, what, 150.0, None)
+                    // With the row's gap, the words start in line with
+                    // the Playing group's above them.
+                    glass_key_row(ui, keys, sep, what, 120.0, None)
                 } else {
                     key_row(ui, keys, sep, what, 150.0)
                 };
