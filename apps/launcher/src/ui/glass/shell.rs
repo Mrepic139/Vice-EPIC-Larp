@@ -278,7 +278,15 @@ impl App {
                     ctx.request_repaint();
                     p.circle_stroke(dot, 4.0 + 10.0 * motion::ease_out(ring), Stroke::new(1.5, fade(lamp, 0.8 * (1.0 - ring))));
                 }
-                ui.add(egui::Label::new(RichText::new(line.as_str()).font(body(FOOTNOTE + 0.5)).color(TEXT_2)).truncate());
+                // Whole pieces of the line, as many as fit: a number is never
+                // cut in half. All of it on hover when some are left out.
+                let font = body(FOOTNOTE + 0.5);
+                let room = ui.available_width();
+                let shown = fit_pieces(&line, |s| p.layout_no_wrap(s.to_owned(), font.clone(), TEXT_2).size().x <= room);
+                let said = ui.add(egui::Label::new(RichText::new(shown.as_str()).font(font).color(TEXT_2)).truncate());
+                if shown != line {
+                    said.on_hover_text(line.as_str());
+                }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(side);
@@ -338,6 +346,27 @@ pub fn beyond_column(room: f32) -> f32 {
     ((room - COLUMN) / 2.0).max(0.0)
 }
 
+/// A line of pieces ("a · b · c") cut to what `fits`, a whole piece at a
+/// time: the middle ones go first, right to left (the first is who, the
+/// last what it comes to), then the first. One piece left that still does
+/// not fit is handed back as it is, for the label to cut.
+pub fn fit_pieces(line: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(line) {
+        return line.to_owned();
+    }
+    let sep = if line.contains("  ·  ") { "  ·  " } else { " · " };
+    let mut pieces: Vec<&str> = line.split('·').map(str::trim).filter(|s| !s.is_empty()).collect();
+    while pieces.len() > 1 {
+        let gone = if pieces.len() > 2 { pieces.len() - 2 } else { 0 };
+        pieces.remove(gone);
+        let joined = pieces.join(sep);
+        if fits(&joined) {
+            return joined;
+        }
+    }
+    pieces.first().map_or_else(|| line.to_owned(), |s| (*s).to_owned())
+}
+
 /// The bar's line at rest: the profile, and when the game was last played.
 pub fn context_line(profile: &str, sessions: u32, ago: &str) -> String {
     if sessions == 0 {
@@ -370,6 +399,26 @@ mod tests {
         assert_eq!(beyond_column(COLUMN - 200.0), 0.0);
         assert_eq!(beyond_column(COLUMN), 0.0);
         assert_eq!(beyond_column(COLUMN + 300.0), 150.0);
+    }
+
+    #[test]
+    fn the_bar_line_loses_whole_pieces_never_half_a_number() {
+        let line = "Console by card  ·  Xbox controller  ·  144 fps cap × 2x FSR = 288 on screen";
+        let under = |n: usize| move |s: &str| s.chars().count() <= n;
+        // Room for all of it: as it is.
+        assert_eq!(fit_pieces(line, under(200)), line);
+        // The controller goes first, then the profile.
+        assert_eq!(fit_pieces(line, under(60)), "Console by card  ·  144 fps cap × 2x FSR = 288 on screen");
+        assert_eq!(fit_pieces(line, under(40)), "144 fps cap × 2x FSR = 288 on screen");
+        // Even that does not fit: handed back for the label to cut.
+        assert_eq!(fit_pieces(line, under(10)), "144 fps cap × 2x FSR = 288 on screen");
+        // The Play page's line, with its own spacing.
+        let rest = "Profile: Console by card · Last run 4 days ago";
+        assert_eq!(fit_pieces(rest, under(20)), "Last run 4 days ago");
+        // One piece: unchanged.
+        assert_eq!(fit_pieces("bin\\larp.exe is missing", under(5)), "bin\\larp.exe is missing");
+        // Four pieces: the middle ones from the right.
+        assert_eq!(fit_pieces("a · b · c · d", under(9)), "a · b · d");
     }
 
     #[test]

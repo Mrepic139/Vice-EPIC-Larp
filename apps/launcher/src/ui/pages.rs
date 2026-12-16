@@ -2446,16 +2446,17 @@ impl App {
 pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
     if super::glass::on() {
         // Glass: the large title is the window's (`glass::shell`); under it
-        // one line in secondary text (whole on hover), then the sections.
+        // up to two lines in secondary text (whole on hover past that), so a
+        // long one is not cut mid-sentence at the usual window size.
         glass_subtitle(ui, |ui| {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(sub)
-                        .font(super::glass::tokens::body(super::glass::tokens::BODY))
-                        .color(super::glass::tokens::TEXT_2),
-                )
-                .truncate(),
+            let mut job = egui::text::LayoutJob::simple(
+                sub.to_owned(),
+                super::glass::tokens::body(super::glass::tokens::BODY),
+                super::glass::tokens::TEXT_2,
+                ui.available_width(),
             );
+            job.wrap.max_rows = 2;
+            ui.add(egui::Label::new(job).wrap());
         });
         return;
     }

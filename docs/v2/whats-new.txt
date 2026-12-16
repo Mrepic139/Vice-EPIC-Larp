@@ -23,6 +23,10 @@
   with it.
 - Glass: this card is as tall as what it says, not a tall sheet with
   one entry at its top.
+- Glass, at the usual window size: the bar at the bottom leaves out a
+  whole piece (the controller first) instead of cutting the frame rate
+  in half, and a long page intro takes two lines instead of stopping
+  mid-sentence.
 
 == 2026-12-16.9 | Find my best settings
 [New]
