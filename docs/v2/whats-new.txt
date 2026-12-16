@@ -24,6 +24,10 @@
   first time it drew them: short stutters early in a session. Prep now
   waits for room and keeps every one. Run Shader prep once after this
   update to fill the cache.
+- In game too: a translation that met a full write queue was thrown
+  away, so the next start translated it again (a stutter in the same
+  place every session, worst after clearing the cache). It is now
+  written by the thread that made it, as the older builds always did.
 
 == 2026-12-16.22 | Option text gets the room it needs
 [Better]
