@@ -8,6 +8,32 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.15 | Fixes from larp itself
+[Better]
+- Textures: after a busy stretch lowered texture detail to save
+  card memory, detail now comes back once things calm down. Before,
+  a full texture pool could hold it low for the rest of the run.
+[Fixed]
+- World load: pipelines the game makes while the world loads are
+  now counted under one lock, so a worker can't miss a late one.
+  This builds on the load fix that ended the long black screen.
+- Ray tracing: updates re-check their source and size before they
+  are recorded, and a failed build no longer leaves a stale one
+  behind.
+- GPU waits: a wait that was already met is no longer lost when
+  signals are batched, and a failed wait no longer frees memory the
+  card is still using.
+- MSAA resolves of mismatched sizes are clipped to fit or refused,
+  instead of writing past the picture.
+- Game memory: late commits inside 64 KiB reserved ranges now work,
+  and a failure rolls back cleanly.
+- With "screen edges" on an ultrawide screen, the HUD keeps its
+  16:9 shape.
+- If the game's hooks only partly install, larp now stops cleanly
+  and gives your mouse back, instead of carrying on half-hooked.
+- Built shader replacements are no longer hidden by a folder that
+  holds only their source.
+
 == 2026-12-16.14 | Small windows say it whole
 [Fixed]
 - Glass, in a small window: where the play bar had room only for
