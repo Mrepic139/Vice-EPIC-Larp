@@ -1660,16 +1660,28 @@ pub fn range_meter(ui: &mut Ui, low: f32, average: f32, cap: Option<f32>) -> Res
                 TEXT,
             );
         }
-        paint_caps(
-            p,
-            pos2(cx - 5.0, top - 12.0),
-            Align2::RIGHT_TOP,
-            "cap",
-            9.5,
-            WEAK,
-        );
+        // Glass: right of the tick when the run's own bar sits under the
+        // label's place at the left (a run that ended at its cap).
+        let label_w = p.layout_job(caps_job("cap", display_strong(9.5), WEAK)).size().x;
+        let right = glass::on() && cap_label_right(cx, x(low), x(average), rect.right(), label_w);
+        let (at, align) = if right {
+            (pos2(cx + 5.0, top - 12.0), Align2::LEFT_TOP)
+        } else {
+            (pos2(cx - 5.0, top - 12.0), Align2::RIGHT_TOP)
+        };
+        paint_caps(p, at, align, "cap", 9.5, WEAK);
     }
     response
+}
+
+/// Whether the cap's label goes right of its tick: where its place at the
+/// left (`label_w` wide, 5 from the tick) would sit over the run's bar
+/// from `low_x` to `average_x`, and the right has the room. The finished
+/// bar decides, so the label does not hop sides as the bar grows in.
+fn cap_label_right(cap_x: f32, low_x: f32, average_x: f32, right_edge: f32, label_w: f32) -> bool {
+    let (from, to) = (cap_x - 5.0 - label_w, cap_x - 5.0);
+    let over_bar = from <= average_x + 2.0 && low_x - 2.0 <= to;
+    over_bar && right_edge - cap_x - 5.0 >= label_w
 }
 
 // --------------------------------------------------------------- notice ---
@@ -2062,7 +2074,19 @@ pub fn play_button(ui: &mut Ui, grads: &Gradients, state: PlayState, animate: bo
 
 #[cfg(test)]
 mod tests {
-    use super::{run_clock, split_unit};
+    use super::{cap_label_right, run_clock, split_unit};
+
+    #[test]
+    fn the_cap_label_moves_right_only_off_a_run_that_ends_at_its_cap() {
+        // A 900 px meter, cap 80 on a scale of 84.8: the cap at x 849.
+        let (cap, right, w) = (849.0, 900.0, 22.0);
+        // 72 to 79.6 fps: the bar ends under the label's left place.
+        assert!(cap_label_right(cap, 764.0, 845.0, right, w));
+        // 30 to 45 fps: the bar is far left of the label; it stays left.
+        assert!(!cap_label_right(cap, 318.0, 477.0, right, w));
+        // No room at the right edge: it stays left even over the bar.
+        assert!(!cap_label_right(cap, 764.0, 845.0, cap + 20.0, w));
+    }
 
     #[test]
     fn the_running_button_shows_the_time_short() {

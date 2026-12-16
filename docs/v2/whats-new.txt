@@ -17,6 +17,9 @@
   figure as a red loss. The reason now shows above the figures,
   and hovering a change says why it isn't judged. The same goes
   for the Last run card on Play.
+- Play, Last run (Glass look): a run that ended at its cap no
+  longer shows the "Cap" label over its own bar; the label moves
+  to the other side of the cap line.
 
 == 2026-12-16.16 | Send problems says how it played
 [Better]
