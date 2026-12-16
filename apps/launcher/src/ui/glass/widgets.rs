@@ -580,6 +580,7 @@ pub fn subtitle(title: &str) -> &'static str {
         "Start-up" => "What happens as the game starts",
         "Stutter map" => "Where the last run hitched, and what caused each one",
         "Test my PC" => "One benchmark run and a report to send",
+        "Find my best settings" => "The sharpest render size that holds your frame rate, from your own benchmarks",
         "This PC" => "What Windows says about this computer",
         "This session" => "How the next start runs",
         "Updates" => "Newer builds of ViceLarp",

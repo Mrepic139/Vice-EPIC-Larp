@@ -123,6 +123,11 @@ impl App {
         }
     }
 
+    /// The benchmark results last read, the newest first.
+    pub(super) fn share_benches(&self) -> Vec<Bench> {
+        self.share.benches.lock().ok().and_then(|b| b.clone()).unwrap_or_default()
+    }
+
     /// Opens the card for `subject` at the top of the page and draws it.
     fn share(&mut self, subject: Subject) {
         let drawn = Arc::new(Mutex::new(None));

@@ -213,6 +213,7 @@ impl App {
         let now = fmt::now();
         self.test_card(ui);
         self.share_section(ui);
+        self.best_card(ui);
         if super::glass::on() {
             self.stutter_map(ui, &kept);
         } else {

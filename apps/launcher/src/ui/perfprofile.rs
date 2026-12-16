@@ -38,7 +38,7 @@ pub struct TuneView {
 
 impl App {
     /// The PC as the profiles see it, and the card's name.
-    fn tune_machine(&self) -> (Machine, Option<String>) {
+    pub(super) fn tune_machine(&self) -> (Machine, Option<String>) {
         let wine = *self.tune.wine.get_or_init(autotune::on_wine);
         match &self.tune.again {
             Some((card, hz, wine)) => (Machine::of(card.as_ref(), *hz, *wine), card.as_ref().map(|c| c.name.clone())),

@@ -8,6 +8,19 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.9 | Find my best settings
+[New]
+- Runs page, Find my best settings (Glass): pick a frame rate to hold,
+  and it finds the sharpest render size that holds it on this PC, from
+  your own in-game benchmarks (GG Mod, Benchmark, 60 s you drive).
+- Each size shows what its benchmark measured: holds or misses, the
+  frame rate, the 1% low and the freezes. "Play at this size" sets the
+  next size to try and starts the game; three runs at most settle it.
+- When it is settled, "Use this size" sets that render size and a cap
+  at your frame rate. "Put back my settings" undoes the tries.
+- Nothing is guessed: no figure is shown that a benchmark did not
+  measure, and a run capped under your target is tried again.
+
 == 2026-12-16.8 | Game file check
 [New]
 - After a good run, ViceLarp keeps a list of the game's files (name,

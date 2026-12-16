@@ -11,6 +11,7 @@ mod advice;
 mod autopilot;
 mod autotune;
 mod bench;
+mod bestset;
 mod cachefind;
 mod cardtimes;
 mod config;

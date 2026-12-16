@@ -12,6 +12,7 @@ mod firstrun;
 mod language;
 mod markpaint;
 mod modkeys;
+mod bestset;
 mod modlib;
 mod diagram;
 mod modtrial;
@@ -282,6 +283,8 @@ pub struct App {
     modwatch: modwatch::ModWatchView,
     /// The Mods page's Mod keys card (`ui/modkeys.rs`).
     modkeys: modkeys::ModKeysView,
+    /// The Runs page's Find my best settings card (`ui/bestset.rs`).
+    best: bestset::BestView,
     /// The palette, the shortcut sheet and the other conveniences (`qol`).
     qol: qol::Qol,
     /// Problem reports: entries, the token and the queue (`problems`).
@@ -480,6 +483,7 @@ impl App {
             photos: photostrip::PhotoStrip::default(),
             modwatch: modwatch::ModWatchView::default(),
             modkeys: modkeys::ModKeysView::default(),
+            best: bestset::BestView::default(),
             qol: qol::Qol::default(),
             problems: problems::ProblemsView::default(),
         };

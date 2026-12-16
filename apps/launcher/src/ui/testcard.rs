@@ -539,7 +539,7 @@ impl App {
 
     /// Whether the in-game menus (and GG Mod, where the benchmark is) are on
     /// for the next start.
-    fn test_menu_on(&self) -> bool {
+    pub(super) fn test_menu_on(&self) -> bool {
         !self
             .settings
             .environment(&self.paths)
@@ -548,7 +548,7 @@ impl App {
     }
 
     /// GG Mod's key for the next start, as its menu's file has it.
-    fn test_key(&self) -> (String, bool) {
+    pub(super) fn test_key(&self) -> (String, bool) {
         if self.testpc.previewing() {
             return ("F9".to_owned(), true);
         }
