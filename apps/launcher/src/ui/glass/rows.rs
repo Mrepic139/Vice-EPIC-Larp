@@ -65,7 +65,7 @@ pub fn setting_icon(title: &str) -> (Icon, Color32) {
         "Ultra+ preset" => Icon::Display,
         "Shader cache" | "Shader compile threads" | "NVIDIA shader heap" | "Prepare automatically before Play"
         | "Prepare after a driver update while I'm away" | "Low priority" | "This build" => Icon::Chip,
-        "Adaptive triggers and light bar" | "Vehicle camera re-centers" => Icon::Pad,
+        "Device" | "Adaptive triggers and light bar" | "Vehicle camera re-centers" => Icon::Pad,
         "Keyboard driving" | "Direct mouse camera" => Icon::Keyboard,
         "Language" | "More languages" | "Subtitles and menus" | "On GitHub" | "From GitHub" | "Show what I play"
         | "Your phone becomes the map" | "Build channel" => Icon::Globe,
@@ -525,6 +525,7 @@ mod tests {
         assert_eq!(setting_icon("Upscaler").0, Icon::Spark);
         assert_eq!(setting_icon("Frame generation").0, Icon::Bolt);
         assert_eq!(setting_icon("Keyboard driving").0, Icon::Keyboard);
+        assert_eq!(setting_icon("Device"), (Icon::Pad, TIDE));
         assert_eq!(setting_icon("Repair install"), (Icon::Shield, SIGNAL));
         assert_eq!(setting_icon("Build channel").0, Icon::Globe);
         assert_eq!(setting_icon("On GitHub"), (Icon::Globe, TIDE));

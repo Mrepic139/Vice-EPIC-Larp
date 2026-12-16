@@ -613,7 +613,7 @@ pub fn subtitle(title: &str) -> &'static str {
         "Mods" => "The mod menu and what loads with the game",
         "More mods from GitHub" => "Found by GitHub's search; installed on trial",
         "Phone map and resume" => "The phone's map and picking up where you left",
-        "Play with" => "Keyboard and mouse, or a controller",
+        "Play with" => "Your device, and how the sticks feel",
         "Playing" => "The keys on foot and at the wheel",
         "Potato mode" => "Smooth over sharp for a weak PC",
         "Profile" => "One switch for a set of graphics values",

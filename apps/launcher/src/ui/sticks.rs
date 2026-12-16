@@ -46,7 +46,7 @@ const ROWS: [Row; 4] = [
     (
         0,
         "Left stick dead zone",
-        "Raise it if you walk or steer on your own with the stick let go.",
+        "Raise it if you walk or steer with the stick let go; lower it for a lighter touch.",
         &DEAD,
     ),
     (

@@ -19,6 +19,10 @@
 - Glass: a row that only says something, with no button beside it
   (Runs' Learn next, Tools' live card and PC line), uses the whole
   width instead of stopping two thirds of the way.
+- Glass Controls: the top row is Device (not Play with a second
+  time) and the section says what it holds; at the smallest window
+  its line stays whole with the choice under it, as the stick rows
+  do. The left stick's line says what lowering it does too.
 
 == 2026-12-16.10 | Glass at every window size
 [Fixed]

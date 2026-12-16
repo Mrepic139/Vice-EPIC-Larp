@@ -1644,7 +1644,7 @@ impl App {
             _ => "F10 → Controls decides; keyboard and mouse until a controller is used.",
         };
         let controls = &mut self.settings.controls;
-        rows::list_row(ui, "play-with", Icon::Pad, tokens::TIDE, "Play with", mode, false, |ui| {
+        setting(ui, "Device", mode, |ui| {
             segmented(
                 ui,
                 "controls",
