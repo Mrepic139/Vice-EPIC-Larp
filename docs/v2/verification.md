@@ -109,6 +109,27 @@ Looked at and left out, and why:
   it lowered the frame rate on an RX 9070 XT; ours starts with it off and
   gives way to frame generation.
 
+vodka's 18 commits after 926b76cb, up to 0f331e0 (16 Dec), were read the
+same way, and none is taken:
+
+- Fixes to parts only vodka has: the promoted-stage descriptor cache
+  (b3fd722), the sun-tile guard for promoted bindings (1280548), the split
+  lighting in its subrender (6fe66ca), its thin-list stream yield
+  (19c68e6, then off by default in bf7b00e after its own A/B), its
+  ultrawide crate (8080459) and its overlay advisor (f71bf6b, 90aeb8f,
+  0f331e0). This fork has none of these.
+- NVIDIA only: the DXCache warm-up (a40d8cf), DLSS memory release
+  (90aeb8f), Reflex Frame Warp (0f3cfc6).
+- Its own launcher (164d9fa and the launcher parts of others).
+- The CPU prep overhaul (3f1f5ef): about 2,700 lines through the draw,
+  heap-feed and submit paths, with no figures, in files that differ from
+  ours by thousands of lines; it would be a rewrite, not a port. Its query
+  chunk pool answers chunks made each frame; ours keeps a list's chunks
+  over resets already.
+- Audio placement for hybrid and six-core CPUs (db5079b): two new LARP_
+  switches, for crackling not reported here.
+- bc03b22 adds tests only.
+
 ## Full host + CI test tally
 
 Host (`x86_64-unknown-linux-gnu`): launcher 50/50, larp-core 49/49 (incl.
