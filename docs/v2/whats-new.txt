@@ -26,7 +26,8 @@
 - Glass, at the usual window size: the bar at the bottom leaves out a
   whole piece (the controller first) instead of cutting the frame rate
   in half, and a long page intro takes two lines instead of stopping
-  mid-sentence.
+  mid-sentence. While the game runs it says how long in words, not
+  the clock a second time and a process number.
 
 == 2026-12-16.9 | Find my best settings
 [New]

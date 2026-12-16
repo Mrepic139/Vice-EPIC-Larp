@@ -220,7 +220,7 @@ impl App {
         let full = bar.expand2(vec2(GUTTER, 0.0));
         let p = ui.painter().clone();
         p.rect_filled(Rect::from_min_size(full.left_top(), vec2(full.width(), 1.0)), 0.0, white(8));
-        let Bar { lamp_colour, state, status, launch, detail, .. } = self.bar_state(&ctx, &phase);
+        let Bar { lamp_colour, state, launch, detail, .. } = self.bar_state(&ctx, &phase);
         // Safe mode beside Play on every page, while a start is possible.
         let safe_button = matches!(launch, Launch::Ready | Launch::Stopped);
         let lamp = recolour(lamp_colour);
@@ -232,10 +232,10 @@ impl App {
             _ => (state, lamp),
         };
         // The line beside it: what the bar has to say, else the profile and
-        // the last run.
+        // the last run. While the game runs the clock is on the button, so
+        // the line says how long in words, or what the bar has to say.
         let line = match (&phase, detail.is_empty()) {
-            (Phase::Running { .. }, true) => status.clone(),
-            (Phase::Running { .. }, false) => format!("{status} · {detail}"),
+            (Phase::Running { since, .. }, true) => running_line(since.elapsed().as_secs()),
             (_, false) => detail,
             (_, true) => context_line(
                 super::super::short_console(&self.settings.console),
@@ -367,6 +367,14 @@ pub fn fit_pieces(line: &str, fits: impl Fn(&str) -> bool) -> String {
     pieces.first().map_or_else(|| line.to_owned(), |s| (*s).to_owned())
 }
 
+/// The bar's line while the game runs and there is nothing else to say.
+pub fn running_line(secs: u64) -> String {
+    if secs < 60 {
+        return "The game has just started".into();
+    }
+    format!("In game for {}", crate::fmt::play_time(secs))
+}
+
 /// The bar's line at rest: the profile, and when the game was last played.
 pub fn context_line(profile: &str, sessions: u32, ago: &str) -> String {
     if sessions == 0 {
@@ -399,6 +407,13 @@ mod tests {
         assert_eq!(beyond_column(COLUMN - 200.0), 0.0);
         assert_eq!(beyond_column(COLUMN), 0.0);
         assert_eq!(beyond_column(COLUMN + 300.0), 150.0);
+    }
+
+    #[test]
+    fn the_running_line_says_how_long_in_words() {
+        assert_eq!(running_line(59), "The game has just started");
+        assert_eq!(running_line(1517), "In game for 25 min");
+        assert_eq!(running_line(3720), "In game for 1 h 02 min");
     }
 
     #[test]
