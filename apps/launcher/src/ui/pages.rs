@@ -2257,7 +2257,7 @@ impl App {
                 ),
                 (
                     "Over 60 fps",
-                    "Caps of 90 to 240 and Uncapped drive larp's frame clock and offer high-refresh display modes.",
+                    "Caps of 70 to 240 and Uncapped drive larp's frame clock and offer high-refresh display modes.",
                 ),
                 (
                     "Faster starts",

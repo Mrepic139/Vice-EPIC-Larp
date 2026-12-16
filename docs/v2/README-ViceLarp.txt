@@ -332,8 +332,10 @@ after you confirm, to free space.
 
 Over 60 fps
 -----------
-Graphics page -> Frame-rate cap: 90 to 240, or Uncapped. V2's frame clock
-follows the cap and the game is offered 120 Hz and your display's refresh.
+Graphics page -> Frame-rate cap: 70 to 240, or Uncapped (70 and 80 are
+for 2x frame generation on a 144 or 165 Hz screen: 140 and 160 fit it).
+V2's frame clock follows the cap and the game is offered 120 Hz and your
+display's refresh.
 The game was made for 30/60: if physics or animation act up, go back to 60.
 Frame generation on top puts generated pictures between the game's own.
 AMD's FSR makes one to each (2x): 3x to 6x asked of FSR run as 2x, and
