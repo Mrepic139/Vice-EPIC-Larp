@@ -482,7 +482,8 @@ impl App {
                 if !rest.is_empty() {
                     gw::icon_divider(ui);
                     for part in rest {
-                        icon_line(ui, Icon::Info, part, SOFT);
+                        // Each its own line, so each starts as a sentence.
+                        icon_line(ui, Icon::Info, &super::glass::sentence(part), SOFT);
                     }
                 }
                 if let Some(why) = compared.and_then(|c| c.not_comparable.as_ref()) {
