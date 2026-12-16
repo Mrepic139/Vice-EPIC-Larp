@@ -451,8 +451,14 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             let need_id = ui.make_persistent_id(("g-setting-control", title));
             let need = ui.ctx().data(|d| d.get_temp::<f32>(need_id)).unwrap_or(0.0);
             let control_w = control_room(usual, need);
-            let under = control_w > width - lead - SETTING_WORDS_MIN - 24.0;
-            let words_w = if under || control_w == 0.0 { width - lead } else { width - lead - control_w - 24.0 };
+            // A small control (a switch, a short note) still gets the usual
+            // room, drawn at its right edge; the words run up to what it
+            // took last frame rather than stopping a dropdown's width short.
+            let narrow_id = need_id.with("narrow");
+            let narrow = ui.ctx().data(|d| d.get_temp::<f32>(narrow_id)).unwrap_or(0.0);
+            let beside = words_room(control_w, narrow);
+            let under = beside > width - lead - SETTING_WORDS_MIN - 24.0;
+            let words_w = if under || control_w == 0.0 { width - lead } else { width - lead - beside - 24.0 };
             super::rows::set_inset(ui.ctx(), lead);
             // The words first, from the top, past the row's icon; then the
             // control, centred on them at the right (or under them).
@@ -500,6 +506,13 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
                 ui.ctx().data_mut(|d| d.insert_temp(need_id, keep));
                 ui.ctx().request_repaint();
             }
+            // Measured under the words too: a switch put there for want of
+            // room comes back beside them once its own width is known.
+            let small = narrow_kept(took, control_w);
+            if (small - narrow).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(narrow_id, small));
+                ui.ctx().request_repaint();
+            }
         })
     });
     if let Some(g) = &guidance {
@@ -513,6 +526,25 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
 fn control_room(usual: f32, need: f32) -> f32 {
     if need < 0.0 { 0.0 } else { usual.max(need) }
 }
+
+/// The room an option row's words leave at their right: what a small
+/// control took last frame (`narrow`, [`narrow_kept`]), else the control's
+/// whole room. A control that fills its room never counts as small, so a
+/// row whose switch turns into a dropdown gets its room back next frame.
+fn words_room(control_w: f32, narrow: f32) -> f32 {
+    if narrow > 0.5 && narrow < control_w { narrow } else { control_w }
+}
+
+/// What an option row remembers of a control that `took` less than its
+/// `room`: that width (at least a switch's), or 0 when it filled the room
+/// or drew nothing.
+fn narrow_kept(took: f32, room: f32) -> f32 {
+    if took > 0.5 && took < room - 0.5 { took.max(NARROW_MIN) } else { 0.0 }
+}
+
+/// The least room kept for a small control, so a note of a word or two
+/// does not crowd the words.
+const NARROW_MIN: f32 = 56.0;
 
 /// What an option row remembers of the width its control `took`: that
 /// width when wider than the usual room, -1 when it drew nothing, else 0.
@@ -1291,6 +1323,23 @@ mod tests {
         assert_eq!(control_room(usual, 420.0), 420.0);
         // A control that comes back after none gets its room again.
         assert_eq!(control_room(usual, control_kept(80.0, usual)), usual);
+    }
+
+    #[test]
+    fn a_small_control_lets_the_words_run_up_to_it() {
+        let room = 300.0;
+        // A switch: the words stop at it, not a dropdown's width short.
+        assert_eq!(narrow_kept(52.0, room), 56.0);
+        assert_eq!(words_room(room, narrow_kept(52.0, room)), 56.0);
+        // A short note keeps its own width.
+        assert_eq!(narrow_kept(120.0, room), 120.0);
+        // A dropdown that fills its room is never small.
+        assert_eq!(narrow_kept(room, room), 0.0);
+        assert_eq!(words_room(room, narrow_kept(room, room)), room);
+        // Nothing drawn: nothing remembered here (control_kept handles it).
+        assert_eq!(narrow_kept(0.0, room), 0.0);
+        // A remembered width past the room (the window narrowed) is ignored.
+        assert_eq!(words_room(200.0, 250.0), 200.0);
     }
 
     #[test]
