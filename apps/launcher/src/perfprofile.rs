@@ -99,7 +99,7 @@ impl Profile {
                 "The least delay from input to screen: Performance render size, a cap at your display's rate, no generated frames and no pacing wait."
             }
             Self::FrameGen => {
-                "Smoother motion: generated frames at 2x from your card's own generator, Quality render size, even frame pacing. Adds a little delay."
+                "Smoother motion: generated frames at 2x from your card's own generator, a cap at half your display's rate (60 at least) so the frames made fit it, Quality render size, even frame pacing. Adds a little delay."
             }
             Self::Quiet => {
                 "Less work for the card, so it runs cooler and quieter (and longer on a battery): a 30 or 40 fps cap, evenly paced."
@@ -185,6 +185,17 @@ pub fn cap_at_most(hz: u32) -> &'static str {
         .filter(|&(n, _)| n <= hz)
         .max_by_key(|&(n, _)| n)
         .map_or("30", |(_, v)| v)
+}
+
+/// The cap for frame generation at 2x on a display of `hz`: the highest
+/// offered whose double does not pass the display (80 on 165 Hz: 160 on
+/// screen), so the card makes no frame the display never shows; 60 at
+/// least, as a lower rendered rate makes generated frames lag and smear.
+pub fn frame_gen_cap(hz: u32) -> &'static str {
+    match cap_at_most(hz / 2) {
+        low if low.parse::<u32>().is_ok_and(|n| n < 60) => "60",
+        cap => cap,
+    }
 }
 
 /// A setting a profile changes (or shows as changed).
@@ -325,7 +336,7 @@ pub fn targets(p: Profile, m: &Machine) -> Vec<(Field, &'static str)> {
         ),
         Profile::HighFps => ("balanced", "off", cap_at_most(hz), false),
         Profile::Competitive => ("performance", "off", cap_at_most(hz), false),
-        Profile::FrameGen => ("quality", "2x", cap_at_most(hz), true),
+        Profile::FrameGen => ("quality", "2x", frame_gen_cap(hz), true),
         // 40 divides a 120 or 240 Hz display's frames evenly; 30 the rest.
         Profile::Quiet => ("balanced", "off", if hz.is_multiple_of(40) { "40" } else { "30" }, true),
         Profile::Potato | Profile::Custom => return Vec::new(),
@@ -553,7 +564,8 @@ mod tests {
                 (FsrVersion, "default"),
                 (FrameGeneration, "2x"),
                 (FrameGenerator, ""),
-                (FrameRate, "165"),
+                // 80 x 2 = 160 on the 165 Hz display, not 165 x 2 = 330.
+                (FrameRate, "80"),
                 (EvenPacing, "1")
             ]
         );
@@ -600,10 +612,18 @@ mod tests {
 
     #[test]
     fn caps_fit_the_display() {
-        for (hz, cap) in [(60, "60"), (75, "60"), (100, "90"), (120, "120"), (144, "144"), (165, "165"), (170, "165"), (240, "240"), (360, "240"), (50, "40"), (24, "30")] {
+        for (hz, cap) in [(60, "60"), (75, "70"), (100, "90"), (120, "120"), (144, "144"), (165, "165"), (170, "165"), (240, "240"), (360, "240"), (50, "40"), (24, "30")] {
             assert_eq!(cap_at_most(hz), cap, "{hz}");
         }
+        // Frame generation at 2x: the highest cap whose double fits, 60 at least.
+        for (hz, cap) in [(165, "80"), (144, "70"), (120, "60"), (240, "120"), (360, "165"), (170, "80"), (100, "60"), (60, "60"), (30, "60")] {
+            assert_eq!(frame_gen_cap(hz), cap, "{hz}");
+            let on_screen = cap.parse::<u32>().unwrap() * 2;
+            assert!(hz < 120 || on_screen <= hz, "{hz}: {on_screen}");
+        }
         let at = |hz| Machine { refresh_hz: hz, ..RX_9070_XT };
+        assert_eq!(value(Profile::FrameGen, &at(Some(144)), Field::FrameRate), Some("70"));
+        assert_eq!(value(Profile::FrameGen, &at(None), Field::FrameRate), Some("60"));
         assert_eq!(value(Profile::HighFps, &at(None), Field::FrameRate), Some("60"));
         assert_eq!(value(Profile::Balanced, &at(Some(144)), Field::FrameRate), Some("120"));
         assert_eq!(value(Profile::Balanced, &at(Some(75)), Field::FrameRate), Some("60"));

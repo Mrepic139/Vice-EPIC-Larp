@@ -45,11 +45,19 @@ pub const RESOLUTIONS: &[Choice] = &[
     ("5120x1440", "5120 x 1440 (super ultrawide)"),
 ];
 
+/// Caps for frame generation at 2x on a 144 or 165 Hz display (70 x 2 =
+/// 140, 80 x 2 = 160: `perfprofile::frame_gen_cap`); What to try next's
+/// ladder (`advice::higher_cap`) steps over them, as before they were
+/// offered.
+pub const FRAME_GEN_CAPS: [&str; 2] = ["70", "80"];
+
 pub const FRAME_RATES: &[Choice] = &[
     ("", "F10 menu decides"),
     ("30", "30 fps"),
     ("40", "40 fps"),
     ("60", "60 fps"),
+    ("70", "70 fps"),
+    ("80", "80 fps"),
     ("90", "90 fps"),
     ("120", "120 fps"),
     ("144", "144 fps"),

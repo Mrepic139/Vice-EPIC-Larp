@@ -340,7 +340,7 @@ mod tests {
         // What `larp_game::settings` offers under these keys (its table is
         // not linked here): a pick outside it would be ignored by the game.
         let file: [(&str, &[&str]); 5] = [
-            ("frame_rate", &["30", "40", "60", "90", "120", "144", "165", "240", "uncap"]),
+            ("frame_rate", &["30", "40", "60", "70", "80", "90", "120", "144", "165", "240", "uncap"]),
             ("upscaler", &["off", "dlss", "fsr", "dittosr"]),
             ("upscaler_mode", &["native", "ultra quality", "quality", "balanced", "performance", "ultra performance"]),
             ("frame_generation", &["off", "2x", "3x", "4x", "5x", "6x"]),

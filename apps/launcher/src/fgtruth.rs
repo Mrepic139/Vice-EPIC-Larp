@@ -213,7 +213,7 @@ pub fn run_words(value: &str) -> String {
 }
 
 /// The caps the launcher and the F10 menu offer, in fps.
-pub const CAPS: [u32; 8] = [30, 40, 60, 90, 120, 144, 165, 240];
+pub const CAPS: [u32; 10] = [30, 40, 60, 70, 80, 90, 120, 144, 165, 240];
 
 /// A cap and a multiplier that together reach a rate on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -426,9 +426,10 @@ mod tests {
                 assert!(CAPS.contains(&a.cap) && a.cap >= 30);
             }
         }
-        // 144 Hz: the cap itself, then 120 by 60 x 2 (72 is no cap offered).
+        // 144 Hz: the cap itself, then 140 by 70 x 2; 165 Hz: 160 by 80 x 2.
         assert_eq!(aims(144)[0], Aim { cap: 144, times: 1, on_screen: 144 });
-        assert_eq!(aims(144)[1], Aim { cap: 60, times: 2, on_screen: 120 });
+        assert_eq!(aims(144)[1], Aim { cap: 70, times: 2, on_screen: 140 });
+        assert_eq!(aims(165)[1], Aim { cap: 80, times: 2, on_screen: 160 });
         // A 60 Hz display: 60, or 30 doubled; nothing made of under 30.
         assert_eq!(aims(60), [Aim { cap: 60, times: 1, on_screen: 60 }, Aim { cap: 30, times: 2, on_screen: 60 }]);
         // Below the lowest cap there is nothing to offer.

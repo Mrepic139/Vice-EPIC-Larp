@@ -210,10 +210,12 @@ pub fn faster_render_size(scale: &str) -> Option<&'static str> {
     }
 }
 
-/// The launcher's next frame-rate cap above `cap`, up to [`CAP_TOP`].
+/// The launcher's next frame-rate cap above `cap`, up to [`CAP_TOP`]; the
+/// caps for frame generation ([`config::FRAME_GEN_CAPS`]) are no step.
 pub fn higher_cap(cap: u32) -> Option<&'static str> {
     config::FRAME_RATES
         .iter()
+        .filter(|(v, _)| !config::FRAME_GEN_CAPS.contains(v))
         .filter_map(|(v, _)| v.parse::<u32>().ok().map(|n| (n, *v)))
         .find(|&(n, _)| n > cap)
         .filter(|&(n, _)| n <= CAP_TOP)
