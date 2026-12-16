@@ -8,6 +8,20 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.22 | Option text gets the room it needs
+[Better]
+- Graphics, Tools and the other pages (Glass look): an option with a
+  switch or a short note now lets its text run up to it, instead of
+  stopping a dropdown's width short. Lines wrap less: at 960 px wide,
+  Hold my frame rate takes three lines instead of five, and HDR10 and
+  Even frame pacing fit on one.
+- Runs (Glass look): What each setting costs here says which runs it
+  learns from under a How it learns line you can open, like the other
+  Runs cards, instead of only in a note under the pointer, so a
+  controller reaches it too.
+- Controls (Glass look): the Menus and hotkeys list now lines up with
+  the Playing keys above it.
+
 == 2026-12-16.21 | Graphics opens on what you use
 [Better]
 - Graphics (Glass look): on a card with more than 6 GB of its own
