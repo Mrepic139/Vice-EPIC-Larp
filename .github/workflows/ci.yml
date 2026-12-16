@@ -320,8 +320,13 @@ jobs:
             grep -zvx tools/shader_replacement_audit |
             xargs -0 -r -n1 -t "$PYTHON" -m unittest discover -s
 
+  # Windows, as two jobs side by side: the tests (debug) and the release
+  # package. Each compiles its own profile, so neither waits on the other;
+  # the run takes the longer of the two instead of both one after the other.
+  # The package step reads target/shader-replace, which apps/larp/build.rs
+  # writes in any profile, so the release build makes it itself.
   windows-build-test:
-    name: Windows Build & Tests
+    name: Windows Tests
     needs: hygiene
     runs-on: windows-latest
     timeout-minutes: 45
@@ -360,7 +365,8 @@ jobs:
         if: steps.filter.outputs.code_changed == 'true'
         uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.event_name == 'push' }}
+          # Dispatched runs (how releases are built) keep the cache warm too.
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Run workspace unit tests (includes PSO blob scoping regression)
         if: steps.filter.outputs.code_changed == 'true'
@@ -380,6 +386,49 @@ jobs:
       - name: Run shader tests with diagnostics
         if: steps.filter.outputs.code_changed == 'true'
         run: cargo test --locked -p larp-shader --features diagnostics -- --test-threads=1
+
+  windows-package:
+    name: Windows Build & Package
+    needs: hygiene
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect docs/locales-only PR (fast path)
+        id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BASE="${{ github.event.pull_request.base.sha }}"
+          HEAD="${{ github.event.pull_request.head.sha }}"
+          NON_DOCS=$(git diff --name-only "$BASE" "$HEAD" | grep -vE '^(docs/|locales/|\.github/ISSUE_TEMPLATE/|README\.md$|CONTRIBUTING\.md$|LICENSE)' || true)
+          if [ -z "$NON_DOCS" ]; then
+            echo "Docs/locales-only PR detected — skipping full Rust release build."
+            echo "code_changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        if: steps.filter.outputs.code_changed == 'true'
+        run: rustup toolchain install
+
+      - name: Cache Cargo dependencies
+        if: steps.filter.outputs.code_changed == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          # Dispatched runs (how releases are built) keep the cache warm too.
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       # The build's stamp: its commit and that commit's time, which ViceLarp's
       # updater compares to tell a newer package from an older one.
