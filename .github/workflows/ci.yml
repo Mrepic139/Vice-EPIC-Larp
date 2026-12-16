@@ -464,13 +464,24 @@ jobs:
       # Kerosene (the F3 menu) with LarpCity's fixes: Kerosene's own source (MIT)
       # at the pinned commit, mods/kerosene-larpcity/patches applied, built with
       # MSVC as Kerosene builds itself. Shipped as mods\Kerosene.asi.
-      - name: Fetch Kerosene source and apply LarpCity's fixes
+      # The pin, the patches and build.bat are all in mods/kerosene-larpcity,
+      # so a Kerosene.asi an earlier run built from that same folder is kept
+      # and used again; it is built afresh when anything there changes.
+      - name: Restore Kerosene built from the same pin and patches
+        id: kerosene-cache
         if: steps.filter.outputs.code_changed == 'true'
+        uses: actions/cache@v4
+        with:
+          path: mods/kerosene-larpcity/build/Kerosene.asi
+          key: kerosene-${{ runner.os }}-${{ hashFiles('mods/kerosene-larpcity/**') }}
+
+      - name: Fetch Kerosene source and apply LarpCity's fixes
+        if: steps.filter.outputs.code_changed == 'true' && steps.kerosene-cache.outputs.cache-hit != 'true'
         shell: bash
         run: bash mods/kerosene-larpcity/fetch.sh "$RUNNER_TEMP/kerosene-src"
 
       - name: Build Kerosene with LarpCity's fixes
-        if: steps.filter.outputs.code_changed == 'true'
+        if: steps.filter.outputs.code_changed == 'true' && steps.kerosene-cache.outputs.cache-hit != 'true'
         shell: cmd
         run: call mods\kerosene-larpcity\build.bat "%RUNNER_TEMP%\kerosene-src"
 
