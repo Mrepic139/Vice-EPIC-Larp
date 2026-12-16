@@ -779,6 +779,7 @@
         "status.fg_mvfg_active": "MVFG 正在為每幀生成 {0} 幀（{1}x）。",
         "status.fg_needs_upscaler": "需要開啟相容層超分（DLSS、FSR 或 DittoSR）。",
         "status.fg_next_present": "{0}：將在遊戲下一幀生效。",
+        "status.fg_past_screen": "這樣每秒 {0} 幀，超過這塊 {1} Hz 螢幕：它只顯示 {1} 幀，其餘會撕裂或被丟棄，而顯示卡仍在產生它們。較低的幀率上限或倍數較合適。",
         "status.fg_runs": "{0} 實際為 {1}x",
         "status.fsr_answers": "FSR 運作中。",
         "status.fsr_fell_back": "無法在此顯示卡上建立 FSR {0}。",

@@ -360,7 +360,8 @@ pub fn status() -> String {
         return larp_core::i18n::text("status.fg_needs_upscaler").to_owned();
     }
     let count = asked.min(most);
-    let mut said = if (running(), generated_each()) != (Some(generator), count) {
+    let live = (running(), generated_each()) == (Some(generator), count);
+    let mut said = if !live {
         larp_core::i18n::format("status.fg_next_present", &[&generator.name()])
     } else {
         match generator {
@@ -378,6 +379,13 @@ pub fn status() -> String {
             said.push_str(larp_core::i18n::text("status.fg_more_mvfg"));
         }
     }
+    if live {
+        let hz = crate::dxgi::host_refresh();
+        if let Some(made) = past_screen(crate::frame::target_fps(), count, hz) {
+            said.push(' ');
+            said.push_str(&larp_core::i18n::format("status.fg_past_screen", &[&made, &hz]));
+        }
+    }
     if generator == Generator::Dlss
         && let Some(note) = crate::mfg::status_note()
     {
@@ -385,6 +393,15 @@ pub fn status() -> String {
         said.push_str(&note);
     }
     said
+}
+
+/// The frames a second on screen where they pass a display of `hz`: the
+/// cap times the title's frame and the `each` made to it, when that is
+/// more than 2% past `hz` (as the launcher judges it). None uncapped
+/// (`cap` 0), as the rate is not known then.
+fn past_screen(cap: u32, each: u32, hz: u32) -> Option<u32> {
+    let made = cap.checked_mul(each.checked_add(1)?)?;
+    (cap > 0 && u64::from(made) * 100 > u64::from(hz) * 102).then_some(made)
 }
 
 /// Whether a count asked above what `generator` makes (`most`) is better
@@ -397,6 +414,21 @@ fn points_to_mvfg(generator: Generator, most: u32, mvfg_most: Option<u32>) -> bo
 #[cfg(test)]
 mod mvfg_hint_tests {
     use super::*;
+
+    #[test]
+    fn frame_generation_past_the_screen_counts_from_the_cap() {
+        // 144 capped, one made to each: 288 on a 165 Hz screen.
+        assert_eq!(past_screen(144, 1, 165), Some(288));
+        // 80 x 2 = 160 fits 165; 84 x 2 = 168 is within 2%; 85 x 2 = 170 is not.
+        assert_eq!(past_screen(80, 1, 165), None);
+        assert_eq!(past_screen(84, 1, 165), None);
+        assert_eq!(past_screen(85, 1, 165), Some(170));
+        // Uncapped: not known.
+        assert_eq!(past_screen(0, 5, 60), None);
+        // 60 x 6 on a 240 Hz screen.
+        assert_eq!(past_screen(60, 5, 240), Some(360));
+        assert_eq!(past_screen(u32::MAX, 1, 60), None);
+    }
 
     #[test]
     fn fsr_and_dittosr_asked_above_two_point_to_mvfg_only_where_it_makes_more() {

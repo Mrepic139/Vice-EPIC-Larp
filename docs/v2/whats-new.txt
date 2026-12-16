@@ -8,6 +8,15 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.20 | F10 says when frame generation passes your screen
+[New]
+- In game, F10: when frame generation makes more frames than your
+  screen shows (a 144 fps cap with 2x on a 165 Hz screen makes
+  288), the Frame generation line now says so, and that a lower
+  frame-rate cap or multiplier fits. The launcher already warned
+  before you start; now the menu does too while you change it in
+  game. In all 12 languages.
+
 == 2026-12-16.19 | Runs opens on what to try next
 [Better]
 - Runs (Glass look): once you have runs, the page opens on What

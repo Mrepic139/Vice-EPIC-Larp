@@ -232,7 +232,7 @@ const _: () = assert!(size_of::<Mode>() == 32);
 /// a 240 Hz monitor). The console's mode list is built from it rather than the
 /// fixed 60 the first port reported, so the title's own arithmetic is not
 /// told that only 60 Hz exists.
-fn host_refresh() -> u32 {
+pub(crate) fn host_refresh() -> u32 {
     static HZ: OnceLock<u32> = OnceLock::new();
     *HZ.get_or_init(|| {
         // SAFETY: a plain query of the primary display; `mode` is ours and

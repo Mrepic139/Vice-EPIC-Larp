@@ -776,6 +776,7 @@
         "status.fg_mvfg_active": "MVFG gera {0} para cada quadro ({1}x).",
         "status.fg_needs_upscaler": "Precisa do upscaler da camada (DLSS, FSR ou DittoSR) ativado.",
         "status.fg_next_present": "{0}: será aplicado na próxima apresentação do jogo.",
+        "status.fg_past_screen": "Isso dá {0} quadros por segundo, acima desta tela de {1} Hz: ela mostra {1}, e o resto causa tearing ou é descartado enquanto a placa ainda os gera. Um limite de taxa de quadros ou multiplicador menor se ajusta.",
         "status.fg_runs": "{0} roda em {1}x",
         "status.fsr_answers": "FSR responde.",
         "status.fsr_fell_back": "Não foi possível criar o FSR {0} nesta placa.",
