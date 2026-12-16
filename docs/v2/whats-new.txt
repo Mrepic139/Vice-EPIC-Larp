@@ -27,7 +27,8 @@
 [New]
 - 70 and 80 fps caps, in the launcher and in F10: with 2x frame
   generation they make 140 and 160, which fit a 144 or 165 Hz
-  screen. Graphics' "Aim for 165 on screen" now offers 80 x 2x.
+  screen. Graphics' "Aim for 165 on screen" now offers 80 x 2x,
+  and Find my best settings can aim for 70 or 80.
 
 == 2026-12-16.11 | Frame generation after a cut
 [Fixed]

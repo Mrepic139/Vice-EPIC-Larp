@@ -23,7 +23,7 @@ use crate::bench::{Bench, Cap};
 pub const LADDER: [&str; 6] = ["native", "ultra quality", "quality", "balanced", "performance", "ultra performance"];
 
 /// The targets offered: the frame-rate caps the launcher offers.
-pub const TARGETS: [u32; 8] = [30, 40, 60, 90, 120, 144, 165, 240];
+pub const TARGETS: [u32; 10] = [30, 40, 60, 70, 80, 90, 120, 144, 165, 240];
 
 /// A result older than this is not compared (a driver or a build since).
 pub const FRESH_FOR: u64 = 30 * 86_400;
@@ -397,6 +397,8 @@ mod tests {
     #[test]
     fn targets_and_caps_line_up() {
         assert_eq!(default_target("120"), 120);
+        // The caps for 2x frame generation on a 144 or 165 Hz display.
+        assert_eq!(default_target("80"), 80);
         assert_eq!(default_target("uncap"), 60);
         assert_eq!(default_target(""), 60);
         for t in TARGETS {
