@@ -12,7 +12,8 @@ The launcher reads mods from three places and merges them:
 
 Managing mods
 -------------
-Open ViceLarp.exe -> Play page -> the "Mod Manager" card:
+Open ViceLarp.exe -> the Mods page -> "Your mods" (in the Classic look:
+the Play page -> the "Mods" card):
   - Every mod found in the three folders is listed once.
   - The switch beside each one turns it on or off. "Off" just renames the
     file to <name>.off so the loader skips it; flip it back on any time.
@@ -28,6 +29,20 @@ Kerosene and GG Extras
 opens it. "Add GG Extras" copies extras\GG-Extras.asi here: Kerosene's
 Addons > GG Extras page. Kerosene's xinput1_4.dll loader isn't needed:
 LarpCity loads ViceHook.dll from this folder itself.
+
+Leonida Menu (you install it yourself)
+--------------------------------------
+Leonida Menu (github.com/wiktorekdev/leonida-pc) has no licence on its
+source, so ViceLarp cannot bring it or build it. To add it:
+  1. Get LeonidaLoader_v0.6.elf from AlexZero's Discord.
+  2. Download Install-LeonidaPC.exe from the project's GitHub Releases and
+     run it next to larp.exe. It puts leonida-v06.dll in this folder and
+     its data in leonida-v06\ here.
+  3. Play.
+Keys: Pause opens it (its own text still says F4: F4 is Kerosene's ghost
+key, so ViceLarp moves it for this DLL alone). With Num Lock on, Numpad 7,
+1 and 5 stand in for Home, End and F2, which Kerosene and the overlay use.
+The Mods page lists it with these steps under Info.
 
 Writing a GG Engine mod
 -----------------------
