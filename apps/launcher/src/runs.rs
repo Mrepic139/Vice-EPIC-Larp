@@ -970,6 +970,32 @@ pub fn report(
     with_times(out, times)
 }
 
+/// Every run kept, newest first, each with its figures and the switches
+/// it started with: what Send problems puts in its zip (`runs.txt`), so
+/// that a zip from a run that went wrong in no way still says how it
+/// played. `None` with no run kept.
+pub fn all_kept(version: &str, card: Option<&str>, runs: &[Run]) -> Option<String> {
+    if runs.is_empty() {
+        return None;
+    }
+    let mut out = format!("ViceLarp launcher {version}: the {} runs kept, newest first\n", runs.len());
+    if let Some(card) = card {
+        let _ = writeln!(out, "Card: {card}");
+    }
+    for run in runs.iter().rev() {
+        let _ = writeln!(out, "\n{}\n  {}", run_title(run), figures(run));
+        if !run.switches.is_empty() {
+            let all: Vec<String> = run
+                .switches
+                .iter()
+                .map(|(k, v)| format!("{} {}", switch_label(k), words(k, v)))
+                .collect();
+            let _ = writeln!(out, "  Switches: {}", all.join("; "));
+        }
+    }
+    Some(out)
+}
+
 fn with_times(mut out: String, times: Option<(&CardTimes, &str)>) -> String {
     let Some((t, source)) = times else {
         return out;
@@ -1045,6 +1071,18 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
         }
+    }
+
+    #[test]
+    fn every_kept_run_goes_in_newest_first_with_its_switches() {
+        assert_eq!(all_kept("1.0", None, &[]), None);
+        let runs = [run(7, 58.0, &[]), run(8, 71.5, &[("LARP_FRAME_RATE", "80")])];
+        let text = all_kept("1.0", Some("Radeon RX 9070 XT"), &runs).unwrap();
+        assert!(text.starts_with("ViceLarp launcher 1.0: the 2 runs kept, newest first\nCard: Radeon RX 9070 XT\n"), "{text}");
+        let (newer, older) = (text.find("Run 8,").unwrap(), text.find("Run 7,").unwrap());
+        assert!(newer < older, "{text}");
+        assert!(text.contains("71.5 fps average") && text.contains("58.0 fps average"), "{text}");
+        assert_eq!(text.matches("  Switches: ").count(), 1, "{text}");
     }
 
     #[test]

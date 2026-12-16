@@ -58,6 +58,7 @@ struct Done {
     queued: usize,
     logged: usize,
     clips: usize,
+    tests: usize,
 }
 
 #[derive(Default)]
@@ -78,6 +79,8 @@ pub(super) struct ProblemsView {
     logged: usize,
     /// Freeze clips kept in game (Scroll Lock) that Send problems takes.
     clips: usize,
+    /// Test my PC reports Send problems takes (the newest).
+    tests: usize,
     zip: Option<Result<PathBuf, String>>,
     zipping: Option<Pending<Result<PathBuf, String>>>,
     #[cfg(feature = "preview")]
@@ -276,6 +279,7 @@ impl App {
             done.queued = store::queued(&logs).len();
             done.logged = store::count(&logs);
             done.clips = larp_core::freezeclip::clips_in(&logs).len().min(larp_core::freezeclip::KEEP);
+            done.tests = pack::test_reports(&logs).len();
             done
         });
     }
@@ -298,7 +302,7 @@ impl App {
         self.problems.job = None;
         let p = &mut self.problems;
         (p.tail, p.token_error, p.queued, p.logged) = (done.tail, done.token_error, done.queued, done.logged);
-        p.clips = done.clips;
+        (p.clips, p.tests) = (done.clips, done.tests);
         if let Some(Recorded::Failed(why)) = &done.recorded {
             p.last = Some(Err(why.clone()));
         }
@@ -365,13 +369,15 @@ impl App {
         }
         let logs = self.paths.logs();
         let (game_dir, root) = (self.settings.game_dir.clone(), self.paths.root.clone());
+        let card = self.card.as_ref().map(|c| c.summary());
+        let runs = crate::runs::all_kept(crate::VERSION, card.as_deref(), &self.settings.runs);
         self.problems.zip = None;
         self.problems.zipping = Pending::spawn("problems-zip", self.wake.clone(), move || {
             let to = crate::update::downloads().filter(|d| d.is_dir()).unwrap_or_else(|| logs.clone());
             let private = Private::of_this_pc(&game_dir, &root);
             let (token, _) = kept_token();
             let secrets: Vec<&str> = token.iter().map(token::Token::secret).collect();
-            let saved = pack::save(&logs, &to, &private, &secrets, fmt::now());
+            let saved = pack::save(&logs, &to, &private, &secrets, fmt::now(), runs.as_deref());
             if let Ok(path) = &saved {
                 crate::run::open(path.parent().unwrap_or(&to));
             }
@@ -485,13 +491,15 @@ impl App {
                     icon_line(ui, Icon::Info, &waiting, WEAK);
                 }
                 divider(ui);
-                let send_about = send_words(p.clips);
+                let runs_kept = self.settings.runs.len();
+                let send_about = send_words(p.clips, runs_kept, p.tests);
                 setting(
                     ui,
                     "Send problems",
                     &send_about,
                     |ui| {
-                        let can = (has_log || p.queued > 0 || p.clips > 0) && p.zipping.is_none();
+                        let can = (has_log || p.queued > 0 || p.clips > 0 || runs_kept > 0 || p.tests > 0)
+                            && p.zipping.is_none();
                         if button(ui, Some(Icon::Folder), "Send problems", false, can).clicked() {
                             act = Some(Act::Zip);
                         }
@@ -574,15 +582,32 @@ enum Act {
 }
 
 /// What the Send problems row says, with the freeze clips kept in game
-/// (Scroll Lock) when there are some.
-fn send_words(clips: usize) -> String {
-    let base = "Saves the log and the problems waiting, taken out as above, in a zip in Downloads and opens \
-                the folder: drop it into the chat.";
+/// (Scroll Lock), the runs kept and the Test my PC reports it takes, when
+/// there are some.
+fn send_words(clips: usize, runs: usize, tests: usize) -> String {
+    let mut text = "Saves the log and the problems waiting, taken out as above, in a zip in Downloads and opens \
+                    the folder: drop it into the chat."
+        .to_owned();
     match clips {
-        0 => base.to_owned(),
-        1 => format!("{base} With the freeze clip Scroll Lock kept in game."),
-        n => format!("{base} With the {n} freeze clips Scroll Lock kept in game."),
+        0 => {}
+        1 => text.push_str(" With the freeze clip Scroll Lock kept in game."),
+        n => text.push_str(&format!(" With the {n} freeze clips Scroll Lock kept in game.")),
     }
+    let mut played = Vec::new();
+    match runs {
+        0 => {}
+        1 => played.push("the frame rate of the run kept".to_owned()),
+        r => played.push(format!("the frame rates of the {r} runs kept")),
+    }
+    match tests {
+        0 => {}
+        1 => played.push("your newest Test my PC report".to_owned()),
+        t => played.push(format!("your {t} newest Test my PC reports")),
+    }
+    if !played.is_empty() {
+        text.push_str(&format!(" How it played goes in too: {}.", played.join(" and ")));
+    }
+    text
 }
 
 #[cfg(test)]
@@ -599,11 +624,25 @@ mod tests {
 
     #[test]
     fn send_problems_says_the_freeze_clips_it_takes() {
-        let none = send_words(0);
+        let none = send_words(0, 0, 0);
         assert!(none.ends_with("drop it into the chat."), "unchanged without a clip: {none}");
         assert!(!none.contains("clip"));
-        assert!(send_words(1).ends_with("With the freeze clip Scroll Lock kept in game."));
-        assert!(send_words(3).ends_with("With the 3 freeze clips Scroll Lock kept in game."));
+        assert!(send_words(1, 0, 0).ends_with("With the freeze clip Scroll Lock kept in game."));
+        assert!(send_words(3, 0, 0).ends_with("With the 3 freeze clips Scroll Lock kept in game."));
+    }
+
+    #[test]
+    fn send_problems_says_it_takes_how_the_game_played() {
+        assert!(send_words(0, 1, 0).ends_with("How it played goes in too: the frame rate of the run kept."));
+        assert!(send_words(0, 0, 2).ends_with("How it played goes in too: your 2 newest Test my PC reports."));
+        let both = send_words(1, 8, 1);
+        assert!(
+            both.ends_with(
+                "With the freeze clip Scroll Lock kept in game. How it played goes in too: the frame rates of \
+                 the 8 runs kept and your newest Test my PC report."
+            ),
+            "{both}"
+        );
     }
 
     #[test]
@@ -657,7 +696,7 @@ mod tests {
         assert!(found.iter().all(|f| !f.ends_with(token::FILE)), "{found:?}");
         // Send problems' zip strips a token wherever it shows.
         std::fs::write(root.join("logs").join(store::LOG_FILE), format!("pasted {}\r\n", t.secret())).unwrap();
-        let zip = pack::save(&root.join("logs"), &home, &Private::default(), &[t.secret()], 1_797_330_700).unwrap();
+        let zip = pack::save(&root.join("logs"), &home, &Private::default(), &[t.secret()], 1_797_330_700, None).unwrap();
         let bytes = std::fs::read(&zip).unwrap();
         let (mut z, entries) = crate::update::zip::Zip::open(&zip).unwrap();
         let text: String = entries.iter().map(|e| String::from_utf8(z.read(e, 1 << 20).unwrap()).unwrap()).collect();

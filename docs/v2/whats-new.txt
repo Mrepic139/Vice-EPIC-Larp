@@ -8,6 +8,15 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.16 | Send problems says how it played
+[Better]
+- Tools, Send problems: the zip now also takes how the game played:
+  the frame rates of every run kept (fps, 1% low, what reached the
+  screen, and the switches each run started with) and your two
+  newest Test my PC reports, with your name and folders taken out
+  as before. A zip after a stuttery run that never crashed used to
+  say "nothing to send"; now it says how it went.
+
 == 2026-12-16.15 | Fixes from larp itself
 [Better]
 - Textures: after a busy stretch lowered texture detail to save
