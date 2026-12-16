@@ -309,6 +309,10 @@ pub struct Settings {
     pub update_channel: String,
     /// When GitHub was last checked, in seconds since 1970 (0: never).
     pub github_checked: u64,
+    /// When GitHub was last asked, at a start, about newer releases of the
+    /// mods installed from the library (the mod update watcher), in seconds
+    /// since 1970 (0: never).
+    pub mods_checked: u64,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
     /// Seconds played through the launcher, all runs together.
@@ -432,6 +436,7 @@ impl Default for Settings {
             github_updates: "download".into(),
             update_channel: "stable".into(),
             github_checked: 0,
+            mods_checked: 0,
             extra_env: String::new(),
             play_seconds: 0,
             sessions: 0,
@@ -582,6 +587,7 @@ const KNOWN_KEYS: &[&str] = &[
     "minimize_while_playing",
     "mod_menu",
     "mod_run",
+    "mods_checked",
     "moving_background",
     "no_tearing",
     "not_mine",
@@ -649,6 +655,7 @@ impl Settings {
         self.prep_failed_why = now.prep_failed_why.clone();
         self.update_skipped = now.update_skipped.clone();
         self.github_checked = now.github_checked;
+        self.mods_checked = now.mods_checked;
         self.saves_searched = now.saves_searched;
         self.saves_searched_for = now.saves_searched_for.clone();
         self.saves_found = now.saves_found.clone();
@@ -779,6 +786,7 @@ impl Settings {
                 "github_updates" => choice(&mut s.github_updates, crate::update::github::MODES),
                 "update_channel" => choice(&mut s.update_channel, crate::update::github::CHANNELS),
                 "github_checked" => s.github_checked = value.parse().unwrap_or(0),
+                "mods_checked" => s.mods_checked = value.parse().unwrap_or(0),
                 "env" => extra.push(value.to_owned()),
                 "play_seconds" => s.play_seconds = value.parse().unwrap_or(0),
                 "sessions" => s.sessions = value.parse().unwrap_or(0),
@@ -955,6 +963,9 @@ impl Settings {
         }
         if self.github_checked > 0 {
             put("github_checked", &self.github_checked.to_string());
+        }
+        if self.mods_checked > 0 {
+            put("mods_checked", &self.mods_checked.to_string());
         }
         for line in self
             .extra_env
@@ -1698,9 +1709,11 @@ mod tests {
             last_played: 1_796_774_399,
             window: "120,80,1180,780".into(),
             update_channel: "beta".into(),
+            mods_checked: 1_796_770_000,
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.to_ini()), s);
+        assert!(!Settings::default().to_ini().contains("mods_checked"));
         // Stable is the default and is not written; anything unknown is stable.
         assert!(!Settings::default().to_ini().contains("update_channel"));
         assert_eq!(Settings::parse("update_channel=nightly\n").update_channel, "stable");

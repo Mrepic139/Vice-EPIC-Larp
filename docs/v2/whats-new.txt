@@ -8,6 +8,18 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-16.4 | Mod update watcher
+[New]
+- ViceLarp asks GitHub about the mods you installed from the library by
+  itself now, at a start, twice a day at most (not while the game runs,
+  and not when Tools, Updates has GitHub checks off).
+- When one has a newer release: a notice says so, the Mods badge counts
+  it, and its row under Your mods (Glass) says "v1.5.0 is out (you have
+  v1.4.0)" with an Update button beside its switch.
+- Update shows the same check sheet as a first install: the mod goes on
+  trial again, with a new checkpoint of your saves. Until it is checked
+  again, its sign in the library says Not tested.
+
 == 2026-12-16.3 | Freeze clip: Scroll Lock right after a stutter
 [New]
 - In game: press Scroll Lock right after a stutter. The last 10 s of

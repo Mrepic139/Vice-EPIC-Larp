@@ -536,6 +536,8 @@ impl App {
         app.modlib_at_start();
         // Mods installed on trial: an install or a turn-off cut short, finished.
         app.trial_at_start();
+        // The mod update watcher: newer releases of those mods, twice a day at most.
+        app.trial_watch();
         // No saves here (and none moved in above)? Look for them on every drive.
         app.saves_at_start();
         // A new build's first start: what changed, in a card over the rest.

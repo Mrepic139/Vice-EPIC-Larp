@@ -4,13 +4,15 @@
 //! one confirmation sheet, the install with its checkpoint, and on the Play
 //! page the notice after a crash turned a mod on trial off.
 //!
-//! Nothing here happens by itself but two things: a normal run's end is
-//! read once ([`App::trial_after_run`]), and the start reads the notes
-//! ([`App::trial_at_start`]). GitHub is asked only on a click, and never
-//! while the game runs.
+//! Nothing here happens by itself but three things: a normal run's end is
+//! read once ([`App::trial_after_run`]), the start reads the notes
+//! ([`App::trial_at_start`]), and the start asks GitHub about the mods
+//! installed from the library, every [`WATCH_EVERY_SECS`] at most, for
+//! newer releases ([`App::trial_watch`]; not when GitHub checks are off).
+//! Otherwise GitHub is asked only on a click, and never while the game runs.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -94,6 +96,72 @@ pub(super) struct TrialView {
     preview: bool,
     /// Bumped when what the rows show of installed mods changed.
     pub(super) version: u64,
+    /// The start's look for newer releases is under way: once its answers
+    /// are in, what it found is said once.
+    watching: bool,
+}
+
+/// Seconds between the start's looks for newer releases of installed
+/// mods: a few questions to GitHub twice a day at most, well inside its
+/// limit without an account (60 an hour).
+pub(super) const WATCH_EVERY_SECS: u64 = 12 * 3600;
+
+/// Whether the start's look is due: never made, the clock set back, or
+/// [`WATCH_EVERY_SECS`] past.
+pub(super) fn watch_due(last: u64, now: u64) -> bool {
+    last == 0 || now < last || now - last >= WATCH_EVERY_SECS
+}
+
+/// An installed library mod with a newer release on GitHub.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Newer {
+    pub(super) id: u64,
+    pub(super) repo: String,
+    /// Its shown name.
+    pub(super) name: String,
+    /// The tag installed, and the newer one.
+    pub(super) have: String,
+    pub(super) out: String,
+    /// Its mod files, as places under the mods folder.
+    pub(super) files: Vec<String>,
+}
+
+impl Newer {
+    /// The words on its row under Your mods (Glass).
+    pub(super) fn row_words(&self) -> String {
+        format!(
+            "{} is out (you have {}). Update puts it on trial again, with a new checkpoint.",
+            self.out, self.have
+        )
+    }
+}
+
+/// What the start's look says once its answers are in: nothing when no
+/// installed mod has a newer release.
+pub(super) fn watch_words(newer: &[Newer]) -> Option<String> {
+    match newer {
+        [] => None,
+        [one] => Some(format!("{} {} is out (you have {}): Mods, Update", one.name, one.out, one.have)),
+        [first, rest @ ..] => Some(format!(
+            "Newer releases are out for {} and {} more: Mods, Update",
+            first.name,
+            rest.len()
+        )),
+    }
+}
+
+/// Whether `path`, a mod file as the Mods list has it (turned off or not),
+/// is `rel`, one of a record's files under `mods_dir` (`/` between parts).
+/// Read from the names only: nothing on the disk is looked at.
+pub(super) fn is_file_of(mods_dir: &Path, path: &Path, rel: &str) -> bool {
+    let Ok(under) = path.strip_prefix(mods_dir) else {
+        return false;
+    };
+    let mut name = under.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+    if name.get(name.len().saturating_sub(4)..).is_some_and(|t| t.eq_ignore_ascii_case(".off")) {
+        name.truncate(name.len() - 4);
+    }
+    name.eq_ignore_ascii_case(rel)
 }
 
 /// What [`TrialView::wanting`] counts.
@@ -162,14 +230,40 @@ impl TrialView {
             if r.crashed_off {
                 w.crashed += 1;
             }
-            let name = r.repo.rsplit('/').next().unwrap_or(&r.repo);
-            if let Some(Rel::Known(rels)) = self.releases.get(&r.id)
-                && modget::pick_release(rels, name).is_some_and(|(rel, _)| rel.tag != r.tag)
-            {
+            if self.newer_tag(r).is_some() {
                 w.updates += 1;
             }
         }
         w
+    }
+
+    /// The newer release's tag GitHub offers for an installed mod, once
+    /// asked this session.
+    fn newer_tag<'a>(&'a self, r: &trial::Record) -> Option<&'a str> {
+        let name = r.repo.rsplit('/').next().unwrap_or(&r.repo);
+        match self.releases.get(&r.id) {
+            Some(Rel::Known(rels)) => modget::pick_release(rels, name).map(|(rel, _)| rel.tag.as_str()).filter(|t| *t != r.tag),
+            _ => None,
+        }
+    }
+
+    /// The installed mods with a newer release known: what the Your mods
+    /// rows and the start's look say.
+    pub(super) fn newer(&self) -> Vec<Newer> {
+        self.state
+            .mods
+            .iter()
+            .filter_map(|r| {
+                Some(Newer {
+                    id: r.id,
+                    repo: r.repo.clone(),
+                    name: r.name.clone(),
+                    have: r.tag.clone(),
+                    out: self.newer_tag(r)?.to_owned(),
+                    files: r.mod_files().cloned().collect(),
+                })
+            })
+            .collect()
     }
 
     /// What is known of a mod's release now, for its sign
@@ -311,6 +405,28 @@ impl App {
         self.trial_queue();
     }
 
+    /// The mod update watcher, at a start: GitHub is asked about the mods
+    /// installed from the library, every [`WATCH_EVERY_SECS`] at most, so
+    /// a newer release shows on the Mods badge and the mod's row (and its
+    /// sign in the library falls back to Not tested until it is checked
+    /// again, [`crate::sandboxed::holds`]). Nothing when GitHub checks are
+    /// off (Tools, Updates), in a preview, or while the game runs.
+    pub(super) fn trial_watch(&mut self) {
+        if self.trial.preview || self.settings.github_updates == "off" || self.game.phase().busy() {
+            return;
+        }
+        if !self.trial.state.mods.iter().any(|r| r.id != 0) {
+            return;
+        }
+        let now = fmt::now();
+        if !watch_due(self.settings.mods_checked, now) {
+            return;
+        }
+        self.settings.mods_checked = now;
+        self.trial_refresh();
+        self.trial.watching = true;
+    }
+
     /// The mod changes asked for in the game (F9, Mods), made now that it
     /// is not running: at the launcher's start and when a run ends. They
     /// wait while a mod hunt has the mods folder or the trial notes cannot
@@ -435,6 +551,13 @@ impl App {
                 }
             }
             Flow::Idle | Flow::Review { .. } => {}
+        }
+        // The start's look, once its last answer is in.
+        if self.trial.watching && self.trial.asking.is_none() && self.trial.queue.is_empty() {
+            self.trial.watching = false;
+            if let Some(words) = watch_words(&self.trial.newer()) {
+                self.toast(ctx, Icon::Spark, ACCENT, words);
+            }
         }
     }
 
@@ -1138,5 +1261,96 @@ pub(super) fn info_panel(ui: &mut egui::Ui, key: u64, t: f32, lines: &[(String, 
     if (used - full).abs() > 0.5 {
         ui.ctx().data_mut(|d| d.insert_temp(Id::unique(("mod-info-h", key)), used));
         ui.ctx().request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::modget::Asset;
+
+    fn record(id: u64, name: &str, tag: &str, files: &[&str]) -> trial::Record {
+        trial::Record {
+            repo: format!("someone/{name}"),
+            id,
+            name: name.to_owned(),
+            tag: tag.to_owned(),
+            asset: format!("{name}.asi"),
+            sha256: String::new(),
+            installed: 0,
+            stage: Stage::Kept,
+            clean: 0,
+            crashed_off: false,
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+            replaced: Vec::new(),
+            checkpoint: Vec::new(),
+            were_on: Vec::new(),
+            can: String::new(),
+        }
+    }
+
+    fn release(tag: &str, file: &str) -> Release {
+        Release {
+            tag: tag.to_owned(),
+            published: 0,
+            prerelease: false,
+            assets: vec![Asset { name: file.to_owned(), size: 4_096, url: String::new(), digest: None }],
+        }
+    }
+
+    #[test]
+    fn the_watch_is_due_twice_a_day_at_most() {
+        assert!(watch_due(0, 1_000));
+        assert!(!watch_due(1_000, 1_000 + WATCH_EVERY_SECS - 1));
+        assert!(watch_due(1_000, 1_000 + WATCH_EVERY_SECS));
+        // A clock set back counts as due.
+        assert!(watch_due(5_000, 4_000));
+    }
+
+    #[test]
+    fn only_a_newer_tag_than_the_installed_one_is_named() {
+        let mut v = TrialView::default();
+        v.state.mods.push(record(1, "Trainer", "v1.2", &["Trainer.asi", "Trainer/data.ini"]));
+        v.state.mods.push(record(2, "Speedo", "v2.0", &["Speedo.asi"]));
+        v.state.mods.push(record(3, "NotAsked", "v1.0", &["NotAsked.asi"]));
+        v.releases.insert(1, Rel::Known(vec![release("v1.3", "Trainer.asi"), release("v1.2", "Trainer.asi")]));
+        v.releases.insert(2, Rel::Known(vec![release("v2.0", "Speedo.asi")]));
+        v.releases.insert(3, Rel::Limited);
+        let newer = v.newer();
+        assert_eq!(newer.len(), 1);
+        let n = &newer[0];
+        assert_eq!((n.id, n.repo.as_str(), n.have.as_str(), n.out.as_str()), (1, "someone/Trainer", "v1.2", "v1.3"));
+        // Only the files the game loads, for matching rows.
+        assert_eq!(n.files, vec!["Trainer.asi".to_owned()]);
+        assert_eq!(v.wanting().updates, 1);
+        assert!(n.row_words().starts_with("v1.3 is out (you have v1.2)."), "{}", n.row_words());
+        assert!(n.row_words().contains("on trial again"));
+    }
+
+    #[test]
+    fn the_start_says_one_mod_by_name_and_more_as_a_count() {
+        let n = |name: &str| Newer { id: 1, repo: format!("o/{name}"), name: name.into(), have: "v1".into(), out: "v2".into(), files: Vec::new() };
+        assert_eq!(watch_words(&[]), None);
+        assert_eq!(watch_words(&[n("Trainer")]).as_deref(), Some("Trainer v2 is out (you have v1): Mods, Update"));
+        assert_eq!(
+            watch_words(&[n("Trainer"), n("Speedo"), n("Radio")]).as_deref(),
+            Some("Newer releases are out for Trainer and 2 more: Mods, Update")
+        );
+    }
+
+    #[test]
+    fn a_row_is_a_record_file_on_or_off_and_nothing_else() {
+        let dir = Path::new("/larp/mods");
+        assert!(is_file_of(dir, Path::new("/larp/mods/Trainer.asi"), "Trainer.asi"));
+        assert!(is_file_of(dir, Path::new("/larp/mods/trainer.ASI.off"), "Trainer.asi"));
+        assert!(is_file_of(dir, Path::new("/larp/mods/sub/Hook.dll"), "sub/Hook.dll"));
+        assert!(!is_file_of(dir, Path::new("/larp/mods/sub/Hook.dll"), "Hook.dll"));
+        assert!(!is_file_of(dir, Path::new("/larp/bin/mods/Trainer.asi"), "Trainer.asi"));
+        assert!(!is_file_of(dir, Path::new("/larp/mods/Trainer.asi.old"), "Trainer.asi"));
+        // A short or non-ASCII name does not trip the ".off" check.
+        assert!(is_file_of(dir, Path::new("/larp/mods/é"), "é"));
+        assert!(!is_file_of(dir, Path::new("/larp/mods/off"), ""));
     }
 }

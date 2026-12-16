@@ -216,6 +216,7 @@ impl App {
         }
         let mods = self.mods.clone();
         let mut toggle_mod: Option<(usize, bool)> = None;
+        let mut update_mod: Option<(u64, String)> = None;
         let mut rescan = false;
         let mut open = false;
         let (tool_title, tool_output) = self.tool.snapshot();
@@ -263,7 +264,10 @@ impl App {
             if glass {
                 if self.settings.mod_menu {
                     let tool = (tool_title.as_str(), &*tool_output, getting, tool_busy);
-                    let asked = mods_rows_glass(ui, &mods, &self.paths.root, have_extras, tool);
+                    // The mod update watcher: library mods with a newer release.
+                    let newer = (self.trial.newer(), self.paths.root.join("mods"));
+                    let asked = mods_rows_glass(ui, &mods, &self.paths.root, have_extras, tool, (&newer.0, &newer.1));
+                    update_mod = asked.update;
                     get_kerosene = asked.get_kerosene;
                     add_gg = asked.add_gg;
                     open = asked.open;
@@ -458,6 +462,10 @@ impl App {
         }
         if rescan {
             self.refresh_mods();
+        }
+        if let Some((id, repo)) = update_mod {
+            let ctx = ui.ctx().clone();
+            self.trial_download(&ctx, id, &repo);
         }
         if open {
             let dir = self.mods_folder();
@@ -2929,6 +2937,14 @@ struct ModsAsked {
     open: bool,
     rescan: bool,
     toggle: Option<(usize, bool)>,
+    /// Update pressed on a library mod's row: its id and `owner/name`.
+    update: Option<(u64, String)>,
+}
+
+/// The newer release out for the mod in `m`'s row, when it is one of a
+/// library mod's files (`mods_dir`: where those are, `mods\`).
+pub(super) fn newer_for<'a>(m: &modman::ModEntry, newer: &'a [super::modtrial::Newer], mods_dir: &std::path::Path) -> Option<&'a super::modtrial::Newer> {
+    newer.iter().find(|n| n.files.iter().any(|f| super::modtrial::is_file_of(mods_dir, &m.path, f)))
 }
 
 /// The Kerosene row's words, by whether it is in (and on).
@@ -2963,13 +2979,15 @@ pub(super) fn installed_words(on: usize, total: usize) -> String {
 /// Glass: Kerosene, GG Extras, the installed count and each mod, as rows
 /// with their actions at the right (Classic draws headings and lines).
 /// `tool` is the running tool's title, its output, whether Kerosene is
-/// being fetched, and whether a tool or the game is busy.
+/// being fetched, and whether a tool or the game is busy; `newer`, the
+/// library mods with a newer release and the folder their files are in.
 fn mods_rows_glass(
     ui: &mut egui::Ui,
     mods: &[modman::ModEntry],
     root: &std::path::Path,
     have_extras: bool,
     tool: (&str, &str, bool, bool),
+    newer: (&[super::modtrial::Newer], &std::path::Path),
 ) -> ModsAsked {
     let (tool_title, tool_output, getting, busy) = tool;
     let mut asked = ModsAsked::default();
@@ -3027,10 +3045,26 @@ fn mods_rows_glass(
         // hand its switch's motion to the next row.
         ui.push_id(m.display.to_ascii_lowercase(), |ui| {
             divider(ui);
-            setting(ui, &m.display, &mod_row_words(m, root), |ui| {
+            let update = newer_for(m, newer.0, newer.1);
+            let mut words = mod_row_words(m, root);
+            if let Some(n) = update {
+                words = format!("{words}\n{}", n.row_words());
+            }
+            setting(ui, &m.display, &words, |ui| {
                 let mut en = m.enabled;
                 if toggle(ui, &mut en).changed() {
                     asked.toggle = Some((i, en));
+                }
+                if let Some(n) = update
+                    && button(ui, None, "Update", true, !busy)
+                        .on_hover_text(format!(
+                            "Downloads {} {} into the quarantine and shows what it is before anything changes. \
+                             Until it is checked again, its sign in the library says Not tested.",
+                            n.name, n.out
+                        ))
+                        .clicked()
+                {
+                    asked.update = Some((n.id, n.repo.clone()));
                 }
             });
         });
@@ -3053,6 +3087,28 @@ mod tests {
         assert_eq!(super::mod_row_words(&off, root), "Off: left in bin\\mods\\ as Trainer.dll.off, not loaded");
         let outside = ModEntry { display: "x.asi".into(), path: PathBuf::from("/appdata/larp/mods/x.asi"), enabled: true };
         assert_eq!(super::mod_row_words(&outside, root), "Loads with the game, from /appdata/larp/mods");
+    }
+
+    #[test]
+    fn a_library_mods_row_finds_its_newer_release() {
+        use crate::modman::ModEntry;
+        use std::path::{Path, PathBuf};
+        let n = super::super::modtrial::Newer {
+            id: 7,
+            repo: "someone/Trainer".into(),
+            name: "Trainer".into(),
+            have: "v1.2".into(),
+            out: "v1.3".into(),
+            files: vec!["Trainer.asi".into()],
+        };
+        let dir = Path::new("/larp/mods");
+        let row = |p: &str, on: bool| ModEntry { display: "Trainer.asi".into(), path: PathBuf::from(p), enabled: on };
+        let newer = std::slice::from_ref(&n);
+        assert_eq!(super::newer_for(&row("/larp/mods/Trainer.asi", true), newer, dir).map(|n| n.id), Some(7));
+        assert_eq!(super::newer_for(&row("/larp/mods/Trainer.asi.off", false), newer, dir).map(|n| n.id), Some(7));
+        // The same name loaded from elsewhere is not the library's.
+        assert!(super::newer_for(&row("/larp/bin/mods/Trainer.asi", true), newer, dir).is_none());
+        assert!(super::newer_for(&row("/larp/mods/Trainer.asi", true), &[], dir).is_none());
     }
 
     #[test]
