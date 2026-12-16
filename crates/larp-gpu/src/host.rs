@@ -24818,6 +24818,14 @@ const WM_APP_WINDOWED: u32 = 0x8000 + 0x4D;
 /// not (`borderless`, asked only for such a message): `Some(true)` to
 /// switch, `Some(false)` to stay as it is (it is in the mode asked for
 /// already), `None` for any other message.
+/// Whether a `WM_ACTIVATE` puts the game in the back (the 30 fps cap):
+/// it went inactive, and not to another window of this process (`to`, the
+/// activated window's process when the message names one). A helper or
+/// menu window of ours in front leaves the game at full rate.
+fn goes_to_back(inactive: bool, to: Option<u32>, ours: u32) -> bool {
+    inactive && to.is_none_or(|process| process != ours)
+}
+
 fn mode_switch(message: u32, borderless: impl FnOnce() -> bool) -> Option<bool> {
     let wants_borderless = match message {
         WM_APP_BORDERLESS => true,
@@ -24860,7 +24868,16 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
         return true;
     }
     if message == WM_ACTIVATE && hwnd as usize == SHOWN_IN.load(Ordering::Acquire) {
-        crate::frame::set_background((wparam & 0xFFFF) == WA_INACTIVE as usize);
+        let inactive = (wparam & 0xFFFF) == WA_INACTIVE as usize;
+        let to = (inactive && lparam != 0).then(|| {
+            let mut process = 0;
+            // SAFETY: the window being activated, from the message; `process` is local.
+            let _ = unsafe { GetWindowThreadProcessId(HWND(lparam as *mut _), Some(&mut process)) };
+            process
+        });
+        // SAFETY: no arguments.
+        let ours = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
+        crate::frame::set_background(goes_to_back(inactive, to, ours));
         let topmost = WINDOWED
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -25150,7 +25167,18 @@ fn switch_borderless(hwnd: HWND) {
 mod alt_enter_tests {
     use std::sync::atomic::{AtomicU8, Ordering};
 
-    use super::{WINDOWED, WINDOWPLACEMENT, Windowed, report_key_switch};
+    #[test]
+    fn only_another_program_in_front_caps_the_game() {
+        // Alt-tab to another program, named or not.
+        assert!(goes_to_back(true, Some(7), 42));
+        assert!(goes_to_back(true, None, 42));
+        // A window of the game's own process in front: full rate.
+        assert!(!goes_to_back(true, Some(42), 42));
+        // Active again.
+        assert!(!goes_to_back(false, None, 42));
+    }
+
+    use super::{WINDOWED, WINDOWPLACEMENT, Windowed, goes_to_back, report_key_switch};
 
     /// What the callback was last given: 0 nothing, 1 windowed, 2 borderless.
     static GIVEN: AtomicU8 = AtomicU8::new(0);
