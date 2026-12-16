@@ -33,6 +33,10 @@
   and gives your mouse back, instead of carrying on half-hooked.
 - Built shader replacements are no longer hidden by a folder that
   holds only their source.
+- Buffer uploads: when one is dropped halfway, a load waiting for
+  room hears it at once instead of up to a second later, and
+  uploads still being read keep their room, so the 256 MB bound
+  holds.
 
 == 2026-12-16.14 | Small windows say it whole
 [Fixed]

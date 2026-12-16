@@ -53,8 +53,9 @@
 //!   to the graphics queue ahead of the next host submission's lists,
 //!   behind the mappings of their chunks there (`Host::pieces_send`,
 //!   `Host::pieces_up`, [`take`]). Upload bytes waiting are bounded
-//!   ([`MOST`]): a making past the bound waits for a submission to take
-//!   them, at most a second. The table's lock protects the table: upload
+//!   ([`MOST`]), counting those still being read: a making past the bound
+//!   waits for a submission to take them or for another making to give its
+//!   room back, at most a second. The table's lock protects the table: upload
 //!   memory is made with no lock held and installed under the lock
 //!   afterwards ([`upload`]).
 //! - **A piece lives as long as its buffer object.** It is made where the
@@ -859,7 +860,12 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     let s = g.get_or_insert_with(State::default);
     let Some(to) = s.pieces.get(&address).filter(|p| p.id == id).and_then(|p| Some((s.buffers.get(&p.slot)?.resource.clone(), p.offset)))
     else {
+        // The piece went while its bytes were read: its room goes back, and
+        // a making waiting for room hears it now, not at the next
+        // submission (or a second later, with none coming).
         s.bytes = s.bytes.saturating_sub(len as u64);
+        drop(g);
+        DRAINED.notify_all();
         return;
     };
     let (to, offset_in) = to;
@@ -875,7 +881,10 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
 }
 
 /// Waits, if upload bytes over the bound wait for a submission, until one
-/// took them (at most a second, counted); then counts `len` with them.
+/// took them or a making gave its room back (at most a second, counted);
+/// then counts `len` with them. The room stays counted while the bytes are
+/// read and queued, until a submission takes the copy ([`take`]) or the
+/// making gives it back ([`release_room`]).
 fn wait_for_room(len: u64) {
     let mut g = state();
     let busy = |g: &Option<State>| g.as_ref().is_some_and(|s| s.bytes > 0 && s.bytes + len > MOST);
@@ -894,10 +903,24 @@ fn wait_for_room(len: u64) {
     g.get_or_insert_with(State::default).bytes += len;
 }
 
+/// A making's room given back (its bytes will not go up): under the lock,
+/// and the makings waiting for room hear it after it is let go.
 fn release_room(len: u64) {
-    if let Some(s) = state().as_mut() {
+    let mut g = state();
+    if let Some(s) = g.as_mut() {
         s.bytes = s.bytes.saturating_sub(len);
     }
+    drop(g);
+    DRAINED.notify_all();
+}
+
+/// The upload bytes still counted once a submission takes copies of
+/// `taken` bytes: the rest are makings whose bytes are still being read,
+/// which keep their room until they are queued and taken, or give it back.
+/// (Setting the count to nothing at each submission forgot them, and the
+/// bound ([`MOST`]) was not kept.)
+fn left_after_take(bytes: u64, taken: u64) -> u64 {
+    bytes.saturating_sub(taken)
 }
 
 /// The copies waiting for the submission about to start (`Host::pieces_send`,
@@ -913,13 +936,13 @@ pub(crate) fn take() -> Vec<crate::host::CopyUp> {
     let settled_drop = s.settle();
     let copies = std::mem::take(&mut s.copies);
     HAS_COPIES.store(false, Ordering::Release);
-    let had = s.bytes;
-    s.bytes = 0;
+    let taken: u64 = copies.iter().map(|c| c.len).sum();
+    s.bytes = left_after_take(s.bytes, taken);
     drop(g);
     if !settled_drop.is_empty() {
         crate::host::reap_now(0, settled_drop);
     }
-    if had != 0 {
+    if taken != 0 {
         DRAINED.notify_all();
     }
     copies
@@ -1718,5 +1741,36 @@ mod tests {
         assert_eq!(piece.with_source(from, 49, || Some(())), None);
         released(from, 1);
         assert_eq!(piece.with_source(from, 48, || Some(())), None);
+    }
+
+    /// A submission takes only the queued copies' bytes: a making still
+    /// reading its bytes keeps its room.
+    #[test]
+    fn a_submission_leaves_the_room_of_makings_still_reading() {
+        // 100 being read, 50 queued: the submission takes the 50.
+        assert_eq!(left_after_take(150, 50), 100);
+        assert_eq!(left_after_take(150, 150), 0);
+        assert_eq!(left_after_take(0, 0), 0);
+        // Never below nothing, whatever the count says.
+        assert_eq!(left_after_take(10, 50), 0);
+    }
+
+    /// A making waiting for room hears room given back at once, not when a
+    /// submission comes (none comes here) or its second is up.
+    #[test]
+    fn room_given_back_wakes_a_making_waiting_for_it() {
+        // Added to whatever other tests count, and taken off again.
+        state().get_or_insert_with(State::default).bytes += MOST;
+        let waiter = std::thread::spawn(|| {
+            let began = std::time::Instant::now();
+            wait_for_room(1);
+            let waited = began.elapsed();
+            release_room(1);
+            waited
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        release_room(MOST);
+        let waited = waiter.join().unwrap();
+        assert!(waited < std::time::Duration::from_millis(700), "waited {waited:?}");
     }
 }
