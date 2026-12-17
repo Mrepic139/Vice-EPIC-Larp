@@ -1680,7 +1680,7 @@ pub(crate) fn fg_async() -> bool {
                 delay_us = ASYNC_DELAY.as_micros() as u64,
                 "frame generation: FSR's generation runs on a compute queue of its own, beside the title's next frame \
                  (LARP_FG_ASYNC); its pictures are sent once it has run, or behind this many lists of the title's \
-                 next frame, or this long after the title's present"
+                 next frame, or this long after the title's present at most (sooner at a higher frame rate)"
             );
         }
         on
@@ -1702,7 +1702,10 @@ fn the_title_picture_follows_an_async_generation_by_a_step_but_ahead_of_its_next
     let ms = |n: u64| Duration::from_millis(n);
     // 60 frames a second, FG 2x: a step of 8 ms. Sent 3 ms after the present: 8 ms later.
     assert_eq!(async_kept_at(t + ms(3), t, ms(8)), t + ms(11));
-    // Sent late (by time, 14 ms): no later than 3 ms before the next present at 16 ms.
+    // Sent at the latest (5 ms at this step): a step later, 3 ms before the next present.
+    assert_eq!(async_latest(ms(8)), ms(5));
+    assert_eq!(async_kept_at(t + async_latest(ms(8)), t, ms(8)), t + ms(13));
+    // Sent later than that (lists): no later than 3 ms before the next present at 16 ms.
     assert_eq!(async_kept_at(t + ms(14), t, ms(8)), t + ms(13));
     // A step shorter than 3 ms: a step before the next present.
     assert_eq!(async_kept_at(t + ms(2), t, ms(2)), t + ms(2));
@@ -1722,9 +1725,71 @@ fn own_compute_queue_only_where_asked_for() {
     assert!(!wants_async(Off, true, false));
 }
 
+/// Whether `generator` is given the title's picture without its interface
+/// ([`crate::hudless`]), the interface then put back over its pictures,
+/// unmoved ([`crate::mvfg::interface`]): DittoSR, whose generation ignores
+/// the picture without the interface its configuration names and moves all
+/// it is given, and MVFG, whose rules only guess at the interface and moved
+/// a minimap or wanted stars over a moving scene with it (in every
+/// generated picture: five of six at 6x). Only once that pass can run
+/// (`interface_ready`) and the picture without the interface is the shown
+/// one's size and format (`same`). FSR and DLSS take it as an input of
+/// their own.
+fn generates_from_bare(generator: Generator, interface_ready: bool, same: bool) -> bool {
+    matches!(generator, Generator::Ditto | Generator::Mvfg) && interface_ready && same
+}
+
+/// `a` and `b` are pictures of the same size and format.
+fn same_picture(a: &ID3D12Resource, b: &ID3D12Resource) -> bool {
+    // SAFETY: live resources.
+    let (a, b) = unsafe { (a.GetDesc(), b.GetDesc()) };
+    (a.Width, a.Height, a.Format) == (b.Width, b.Height, b.Format)
+}
+
+#[cfg(test)]
+#[test]
+fn mvfg_and_dittosr_generate_from_the_picture_without_the_interface() {
+    for g in [Generator::Mvfg, Generator::Ditto] {
+        assert!(generates_from_bare(g, true, true), "{g:?}");
+        assert!(!generates_from_bare(g, false, true), "{g:?}: no interface pass");
+        assert!(!generates_from_bare(g, true, false), "{g:?}: another size or format");
+    }
+    for g in [Generator::Fsr, Generator::Dlss] {
+        assert!(!generates_from_bare(g, true, true), "{g:?} takes it as an input of its own");
+    }
+}
+
 /// How long after the title's present the pictures of a generation on the
-/// compute queue go to the graphics queue at the latest.
+/// compute queue go to the graphics queue at the latest, at most
+/// ([`async_latest`]).
 const ASYNC_DELAY: Duration = Duration::from_micros(14_000);
+
+/// How long after the title's present, `step` before its own picture is
+/// shown, the pictures of a generation on the compute queue go to the
+/// graphics queue at the latest: [`ASYNC_DELAY`] (set at about 30 frames a
+/// second), and no later than 3 ms (or a step if shorter) before a step, so
+/// the title's own picture still follows the generated one by a whole step
+/// ahead of its next present ([`async_kept_at`]). A fixed 14 ms came after
+/// the next present from 72 frames a second up, and both pictures were let go.
+fn async_latest(step: Duration) -> Duration {
+    ASYNC_DELAY.min(step.saturating_sub(Duration::from_millis(3).min(step)))
+}
+
+#[cfg(test)]
+#[test]
+fn an_async_generation_leaves_the_title_picture_a_step_before_its_next_present() {
+    // Sent at the latest, at every cap from 30 to 120: the title's own
+    // picture a whole step after the generated one, and before the next
+    // present (at 80 and above, 14 ms came after it, and both were let go).
+    for fps in [30u64, 45, 60, 80, 120] {
+        let t = Instant::now();
+        let interval = Duration::from_nanos(1_000_000_000 / fps);
+        let step = interval / 2;
+        let sent = t + async_latest(step);
+        assert_eq!(async_kept_at(sent, t, step), sent + step, "{fps} fps");
+        assert!(sent + step < t + interval, "{fps} fps");
+    }
+}
 
 /// The lists of its next frame the title sends to the graphics queue before
 /// the pictures of a generation on the compute queue go there: what the
@@ -1927,33 +1992,20 @@ fn take_due(waiting: &mut VecDeque<(Instant, Shown)>, now: Instant) -> Option<(S
     None
 }
 
-/// From 4× up (three or more pictures waiting), shifting every pending
-/// deadline can consume the entire gap before the next render. Fit them
-/// between the first generated frame and the original title-frame deadline
-/// instead. The title frame never moves later: when the first generated frame
-/// is ready only after its deadline, the generated ones are clamped to it and
-/// `take_due` skips them. 2× and 3× keep the uniform shift.
+/// Moves every picture that waits by `shift` (the time from the title's
+/// present to when the first generated picture was made or waited for), so
+/// each follows the one before by a whole step, at every frame generation.
 ///
-/// Our `present()` queues the first generated picture too (due at once: the
-/// pacer shows it when the card has made it), where upstream's shows it
-/// straight away; the rule counts and fits only the pictures after it
-/// ([`queued_after_first`]), so it is the same rule for the same frame
-/// generation (3× keeps the uniform shift) and the first one is not moved
-/// later than the card made it.
-fn anchor_deadlines(waiting: &mut VecDeque<(Instant, Shown)>, start: Instant, shift: Duration) {
-    let first_queued = usize::from(matches!(waiting.front(), Some((_, Shown::Generated(0)))));
-    let n = queued_after_first(waiting);
-    if n >= 3 {
-        let last = waiting.back().unwrap().0;
-        let first = (start + shift).min(last);
-        let span = last.saturating_duration_since(first);
-        for (i, (at, _)) in waiting.iter_mut().skip(first_queued).enumerate() {
-            *at = first + span * (i as u32 + 1) / n;
-        }
-    } else {
-        for (at, _) in waiting {
-            *at += shift;
-        }
+/// The pacer moves them by at most half a step ([`made_shift`]), so the
+/// title's own picture (`Kept`, queued a step before the next present) stays
+/// at least half a step ahead of the next frame's first picture at 4x to 6x as
+/// at 2x and 3x. (A fit of the pictures after the first between it and
+/// `Kept`'s own time, kept from when the shift could take nearly a whole
+/// step, made each frame short-short-short-long from 4x up: 6.9, 6.9, 6.9 and
+/// 12.5 ms at 30 fps and 4x.)
+fn anchor_deadlines(waiting: &mut VecDeque<(Instant, Shown)>, shift: Duration) {
+    for (at, _) in waiting {
+        *at += shift;
     }
 }
 
@@ -1967,27 +2019,28 @@ fn queued_after_first(waiting: &VecDeque<(Instant, Shown)>) -> u32 {
 
 #[cfg(test)]
 #[test]
-fn four_x_anchor_preserves_the_title_deadline() {
+fn every_frame_generation_moves_its_pictures_by_the_same_shift() {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
     let times = |q: &VecDeque<(Instant, Shown)>| q.iter().map(|(at, _)| *at).collect::<Vec<_>>();
-    let mut pending = VecDeque::from([
+    // 4x at a 32 ms interval (steps of 8), moved by half a step: whole steps,
+    // the title's own half a step before the next present.
+    let mut four_x = VecDeque::from([
         (at(8), Shown::Generated(1)),
         (at(16), Shown::Generated(2)),
         (at(24), Shown::Kept),
     ]);
-    anchor_deadlines(&mut pending, start, Duration::from_millis(6));
-    assert_eq!(times(&pending), [at(12), at(18), at(24)]);
-
-    // 5× and 6×: the title's own deadline stays, the generated ones are fitted before it.
+    anchor_deadlines(&mut four_x, Duration::from_millis(4));
+    assert_eq!(times(&four_x), [at(12), at(20), at(28)]);
+    // 5x (50 ms, steps of 10) and 6x (48 ms, steps of 8).
     let mut five_x = VecDeque::from([
         (at(10), Shown::Generated(1)),
         (at(20), Shown::Generated(2)),
         (at(30), Shown::Generated(3)),
         (at(40), Shown::Kept),
     ]);
-    anchor_deadlines(&mut five_x, start, Duration::from_millis(8));
-    assert_eq!(times(&five_x), [at(16), at(24), at(32), at(40)]);
+    anchor_deadlines(&mut five_x, Duration::from_millis(5));
+    assert_eq!(times(&five_x), [at(15), at(25), at(35), at(45)]);
     let mut six_x = VecDeque::from([
         (at(8), Shown::Generated(1)),
         (at(16), Shown::Generated(2)),
@@ -1995,37 +2048,23 @@ fn four_x_anchor_preserves_the_title_deadline() {
         (at(32), Shown::Generated(4)),
         (at(40), Shown::Kept),
     ]);
-    anchor_deadlines(&mut six_x, start, Duration::from_millis(5));
-    assert_eq!(times(&six_x), [at(12), at(19), at(26), at(33), at(40)]);
-
-    // 2× and 3× keep the uniform shift.
+    anchor_deadlines(&mut six_x, Duration::from_millis(4));
+    assert_eq!(times(&six_x), [at(12), at(20), at(28), at(36), at(44)]);
+    // 2x and 3x, as before.
     let mut two_x = VecDeque::from([(at(16), Shown::Kept)]);
-    anchor_deadlines(&mut two_x, start, Duration::from_millis(6));
+    anchor_deadlines(&mut two_x, Duration::from_millis(6));
     assert_eq!(times(&two_x), [at(22)]);
     let mut three_x = VecDeque::from([(at(10), Shown::Generated(1)), (at(20), Shown::Kept)]);
-    anchor_deadlines(&mut three_x, start, Duration::from_millis(6));
+    anchor_deadlines(&mut three_x, Duration::from_millis(6));
     assert_eq!(times(&three_x), [at(16), at(26)]);
-
-    // A first frame made after the title's deadline keeps the title at 24 ms;
-    // the late generated frames are clamped to it and skipped.
-    let mut late = VecDeque::from([
-        (at(8), Shown::Generated(1)),
-        (at(16), Shown::Generated(2)),
-        (at(24), Shown::Kept),
-    ]);
-    anchor_deadlines(&mut late, start, Duration::from_millis(30));
-    assert_eq!(times(&late), [at(24), at(24), at(24)]);
-    assert!(take_due(&mut late, at(24)) == Some((Shown::Kept, 2)));
-    assert!(late.is_empty());
 }
 
 #[cfg(test)]
 #[test]
 fn our_queued_first_picture_keeps_the_rule_of_its_frame_generation() {
     // Our `present()` queues the first generated picture as well (due at
-    // once). The rule counts the pictures after it: 3x keeps the uniform
-    // shift, as before the fit for 4x came, and 4x fits the ones after it
-    // as upstream fits its queue without it.
+    // once); the pacer counts the pictures after it for its step, and moves
+    // them all by the same shift.
     let start = Instant::now();
     let at = |us: u64| start + Duration::from_micros(us);
     let times = |q: &VecDeque<(Instant, Shown)>| q.iter().map(|(at, _)| *at).collect::<Vec<_>>();
@@ -2038,17 +2077,17 @@ fn our_queued_first_picture_keeps_the_rule_of_its_frame_generation() {
         (at(11_111), Shown::Kept),
     ]);
     assert_eq!(queued_after_first(&three_x), 2);
-    anchor_deadlines(&mut three_x, start, Duration::from_millis(2));
+    anchor_deadlines(&mut three_x, Duration::from_millis(2));
     assert_eq!(times(&three_x), [at(2_000), at(7_556), at(13_111)]);
 
     // 2x: one picture after the first, so the steps are halves of the frame.
     let mut two_x = VecDeque::from([(at(0), Shown::Generated(0)), (at(8_000), Shown::Kept)]);
     assert_eq!(queued_after_first(&two_x), 1);
-    anchor_deadlines(&mut two_x, start, Duration::from_millis(3));
+    anchor_deadlines(&mut two_x, Duration::from_millis(3));
     assert_eq!(times(&two_x), [at(3_000), at(11_000)]);
 
-    // 4x (32 ms, steps of 8): the first stays due; the rest are fitted
-    // between the made picture and the title's own time, as upstream's.
+    // 4x (32 ms, steps of 8), the first picture made after 4 ms: all move
+    // by it, whole steps apart, as at 2x and 3x.
     let mut four_x = VecDeque::from([
         (at(0), Shown::Generated(0)),
         (at(8_000), Shown::Generated(1)),
@@ -2056,9 +2095,9 @@ fn our_queued_first_picture_keeps_the_rule_of_its_frame_generation() {
         (at(24_000), Shown::Kept),
     ]);
     assert_eq!(queued_after_first(&four_x), 3);
-    anchor_deadlines(&mut four_x, start, Duration::from_millis(6));
-    assert_eq!(times(&four_x), [at(0), at(12_000), at(18_000), at(24_000)]);
-    assert!(take_due(&mut four_x, at(1_000)) == Some((Shown::Generated(0), 0)));
+    anchor_deadlines(&mut four_x, Duration::from_millis(4));
+    assert_eq!(times(&four_x), [at(4_000), at(12_000), at(20_000), at(28_000)]);
+    assert!(take_due(&mut four_x, at(4_000)) == Some((Shown::Generated(0), 0)));
 
     // A queue without it (a picture already shown) is counted whole.
     let rest = VecDeque::from([(at(8_000), Shown::Generated(1)), (at(16_000), Shown::Kept)]);
@@ -2067,24 +2106,27 @@ fn our_queued_first_picture_keeps_the_rule_of_its_frame_generation() {
 
 #[cfg(test)]
 #[test]
-fn four_x_wake_past_the_cap_keeps_the_title_deadline() {
+fn four_x_wake_past_half_a_step_keeps_the_title_deadline() {
     // The pacer's own path at 4x: a 32 ms title interval, a fence wake at
-    // 25 ms, the shift capped by `anchor_wait_cap` (7 ms).
+    // 25 ms: moved by half a step (4 ms), under `anchor_wait_cap` (7 ms).
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
     let most = anchor_wait_cap(Duration::from_millis(32), 3);
     assert_eq!(most, Duration::from_millis(7));
     let took = Duration::from_millis(25);
+    let shift = made_shift(took, Duration::from_millis(8)).min(most);
+    assert_eq!(shift, Duration::from_millis(4));
     let mut pending = VecDeque::from([
         (at(8), Shown::Generated(1)),
         (at(16), Shown::Generated(2)),
         (at(24), Shown::Kept),
     ]);
-    anchor_deadlines(&mut pending, start, took.min(most));
-    assert_eq!(pending.back().map(|&(at, _)| at), Some(at(24)));
-    // A uniform shift would leave `Kept` due at 31 ms and show `Generated(2)` at 25.
-    assert!(take_due(&mut pending, start + took) == Some((Shown::Kept, 2)));
-    assert!(pending.is_empty());
+    anchor_deadlines(&mut pending, shift);
+    // Late: the newest generated picture due is shown, the title's own waits
+    // for its time, half a step before the next present.
+    assert!(take_due(&mut pending, start + took) == Some((Shown::Generated(2), 1)));
+    assert_eq!(pending.back().map(|&(at, _)| at), Some(at(28)));
+    assert!(at(28) < at(32));
 }
 
 #[cfg(test)]
@@ -2136,6 +2178,9 @@ struct Presenting {
     #[cfg(feature = "diagnostics")]
     long_interval_reported: bool,
     interval: Duration,
+    /// The title's last three frame steps, clamped ([`next_interval`]); none
+    /// before the first is measured.
+    recent: Option<[Duration; 3]>,
     /// The last frame's camera, if the frame before this one was generated to.
     earlier: Option<View>,
     /// How far that camera had moved since the frame before it (none after
@@ -2227,6 +2272,7 @@ impl Presenting {
             #[cfg(feature = "diagnostics")]
             long_interval_reported: false,
             interval: Duration::from_micros(33_333),
+            recent: None,
             earlier: None,
             moving: [0.0; 3],
             anew: true,
@@ -3311,10 +3357,7 @@ fn queue_shown(
         if p.step <= Duration::from_millis(100) {
             p.long_interval_reported = false;
         }
-        // Half the last step and half the one before: one long frame does
-        // not double the next frame's steps.
-        let step = clamp_step(p.step);
-        p.interval = (p.interval + step) / 2;
+        p.interval = next_interval(p.interval, &mut p.recent, p.step);
     }
     let inputs = held(&SUBMITTED).take();
     // Why this frame is presented as it is, if it is.
@@ -3563,15 +3606,9 @@ fn queue_shown(
                         }
                     }
                     Of::Fsr(context) => {
-                        // DittoSR's generation ignores the picture without the
-                        // interface its configuration names, and moves all it is
-                        // given: it is given that picture, and the interface is
-                        // put back over its frame, unmoved ([`crate::mvfg::interface`]).
+                        let of = if context.library() == crate::ffx::Library::Ditto { Generator::Ditto } else { Generator::Fsr };
                         let bare = hudless.as_ref().filter(|h| {
-                            context.library() == crate::ffx::Library::Ditto && crate::mvfg::interface_ready() && {
-                                let (a, b) = (h.GetDesc(), pictures.kept.GetDesc());
-                                (a.Width, a.Height, a.Format) == (b.Width, b.Height, b.Format)
-                            }
+                            generates_from_bare(of, crate::mvfg::interface_ready(), same_picture(h, &pictures.kept))
                         });
                         let frame = crate::fsrfg::Frame { picture: bare.unwrap_or(&pictures.kept), ..fsr_frame() };
                         failure = context.generate(list, &frame).err();
@@ -3586,10 +3623,13 @@ fn queue_shown(
                         }
                     }
                     Of::Mvfg(context) => {
+                        let bare = hudless.as_ref().filter(|h| {
+                            generates_from_bare(Generator::Mvfg, crate::mvfg::interface_ready(), same_picture(h, &pictures.kept))
+                        });
                         let frame = crate::mvfg::Frame {
                             depth: &inputs.copies.depth,
                             vectors: &inputs.copies.vectors,
-                            picture: &pictures.kept,
+                            picture: bare.unwrap_or(&pictures.kept),
                             outputs: &pictures.generated,
                             size,
                             format,
@@ -3598,8 +3638,18 @@ fn queue_shown(
                             planes: inputs.planes,
                             depth_inverted: inputs.depth_inverted,
                             reset,
+                            bare: bare.is_some(),
                         };
                         failure = context.generate(list, &frame).err();
+                        if let (None, Some(bare)) = (&failure, bare) {
+                            let generated = &pictures.generated[..pictures.generated.len().min(crate::mvfg::MOST as usize)];
+                            if let Err(why) = crate::mvfg::interface(list, &pictures.kept, bare, generated, size, format) {
+                                static SAID: AtomicBool = AtomicBool::new(false);
+                                if !SAID.swap(true, Relaxed) {
+                                    tracing::warn!("MVFG frame generation: the interface not put back ({why})");
+                                }
+                            }
+                        }
                     }
                 }
                 // (On the compute queue, these follow the generation, in the
@@ -3641,11 +3691,12 @@ fn queue_shown(
         let inputs_value = p.sent;
         match p.run_compute(host, inputs_value, |list| context.generate(list, &fsr_frame())) {
             Ok(value) => {
+                let step = p.interval / (each + 1) * each;
                 batch = Some(Batch {
                     value,
                     at: now,
-                    due: now + ASYNC_DELAY,
-                    step: p.interval / (each + 1) * each,
+                    due: now + async_latest(step),
+                    step,
                     each,
                     after,
                     keep: Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone())),
@@ -3894,6 +3945,28 @@ fn pacing_from_the_made_picture_is_on_until_an_off_word_turns_it_off() {
 /// frame's first picture whatever either frame's wait.
 fn made_shift(took: Duration, step: Duration) -> Duration {
     took.min(step / 2)
+}
+
+/// The frame interval the pictures of the next frame are spaced by, after a
+/// title step of `step` ([`clamp_step`]): half the last interval and half the
+/// middle of the last three steps (`recent`). One long frame (a hitch) never
+/// reaches it: fed the step itself, a 100 ms one at an 80 cap made the next
+/// three frames' steps 28, 17 and 12 ms, past the next present, and the
+/// title's own pictures were let go, half-rate frames after every hitch. A
+/// real slowdown (two long steps) is taken a frame later; steps that
+/// alternate give the same as before. The first step measured sets it, with
+/// no 33 ms guess to work off.
+fn next_interval(interval: Duration, recent: &mut Option<[Duration; 3]>, step: Duration) -> Duration {
+    let step = clamp_step(step);
+    let Some(steps) = recent.as_mut() else {
+        *recent = Some([step; 3]);
+        return step;
+    };
+    steps.rotate_left(1);
+    steps[2] = step;
+    let mut sorted = *steps;
+    sorted.sort_unstable();
+    (interval + sorted[1]) / 2
 }
 
 /// Clamps a measured title frame step before smoothing into `Presenting::interval`.
@@ -4283,9 +4356,8 @@ fn pacer() {
         // at every quarter millisecond; waited for and moved by at most half
         // a step ([`made_shift`]), so the title's own picture (`Kept`, queued
         // at `interval * each / (each + 1)`) stays at least half a step ahead
-        // of the next frame's first picture across 2x, 3x and 4x, and never
-        // past `anchor_wait_cap`. From 4x up, [`anchor_deadlines`] keeps
-        // `Kept` at its own time and fits the generated pictures before it.
+        // of the next frame's first picture at every frame generation, and
+        // never past `anchor_wait_cap` ([`anchor_deadlines`]).
         if let Some(p) = presenting.as_mut()
             && let Some((value, since)) = p.anchor
         {
@@ -4301,7 +4373,7 @@ fn pacer() {
                 p.anchor = None;
                 p.meter.anchored(made, since, took);
                 let shift = made_shift(took, step).min(most);
-                anchor_deadlines(&mut p.waiting, since, shift);
+                anchor_deadlines(&mut p.waiting, shift);
             } else {
                 // Without the lock: the title's present may come meanwhile.
                 drop(presenting);
@@ -5000,6 +5072,73 @@ mod streamline_camera_tests {
 #[cfg(test)]
 mod pacing_tests {
     use super::{Duration, anchor_wait_cap, clamp_step, made_shift};
+
+    /// When the title's own picture is shown at 2x, `interval` after its
+    /// present, the first generated one made 3 ms after it.
+    fn kept_at(interval: Duration) -> Duration {
+        interval / 2 + made_shift(Duration::from_millis(3), interval / 2)
+    }
+
+    #[test]
+    fn one_long_frame_does_not_drop_the_title_pictures_after_it() {
+        use super::next_interval;
+        let ms = |v: f64| Duration::from_secs_f64(v / 1000.0);
+        // 2x at an 80 cap (12.5 ms), one 100 ms hitch: every frame after it
+        // shows its own picture before the next present.
+        let (mut iv, mut recent) = (ms(12.5), Some([ms(12.5); 3]));
+        for step in [100.0, 12.5, 12.5, 12.5] {
+            iv = next_interval(iv, &mut recent, ms(step));
+            assert!(kept_at(iv) < ms(12.5), "after {step} ms: interval {iv:?}");
+        }
+        // Steps that alternate (10, 15 ms) keep the average of the two last,
+        // as before: the title's picture never passes the next present.
+        let (mut iv, mut recent) = (ms(12.5), Some([ms(12.5); 3]));
+        for i in 0..20 {
+            let step = if i % 2 == 0 { 10.0 } else { 15.0 };
+            iv = next_interval(iv, &mut recent, ms(step));
+            if step == 15.0 {
+                assert!(kept_at(iv) <= ms(10.0), "step {i}: interval {iv:?}");
+            }
+        }
+        // A real slowdown (12.5 to 25 ms) is taken within five frames.
+        let (mut iv, mut recent) = (ms(12.5), Some([ms(12.5); 3]));
+        for _ in 0..5 {
+            iv = next_interval(iv, &mut recent, ms(25.0));
+        }
+        assert!(iv >= ms(23.0), "{iv:?}");
+        // The first step measured sets it (no 33 ms seed to work off).
+        let mut fresh = None;
+        assert_eq!(next_interval(ms(33.333), &mut fresh, ms(12.5)), ms(12.5));
+        assert_eq!(fresh, Some([ms(12.5); 3]));
+    }
+
+    #[test]
+    fn four_to_six_x_show_every_picture_a_whole_step_apart() {
+        use super::{Instant, Shown, VecDeque, anchor_deadlines};
+        // The queue `present()` makes, moved as the pacer moves it, then the
+        // next frame's first picture moved by the same wait: every shown
+        // picture a whole step after the one before, at 4x, 5x and 6x as at
+        // 2x and 3x, and the title's own before the next frame's present.
+        let interval = Duration::from_micros(33_333);
+        for each in 1..=5u32 {
+            let since = Instant::now();
+            let step = interval / (each + 1);
+            let shift = made_shift(Duration::from_millis(20), step).min(anchor_wait_cap(interval, each));
+            let mut q = VecDeque::from([(since, Shown::Generated(0))]);
+            for k in 1..each {
+                q.push_back((since + step * k, Shown::Generated(k as usize)));
+            }
+            q.push_back((since + step * each, Shown::Kept));
+            anchor_deadlines(&mut q, shift);
+            let mut shown: Vec<Instant> = q.iter().map(|(at, _)| *at).collect();
+            shown[0] = shown[0].max(since + shift);
+            assert!(*shown.last().unwrap() < since + interval, "{each}x: the title's own past the next present");
+            shown.push(since + interval + shift);
+            let gaps: Vec<Duration> = shown.windows(2).map(|w| w[1] - w[0]).collect();
+            let (lo, hi) = (gaps.iter().min().unwrap(), gaps.iter().max().unwrap());
+            assert!(*hi - *lo < Duration::from_micros(200), "{}x gaps {gaps:?}", each + 1);
+        }
+    }
 
     #[test]
     fn made_shift_keeps_the_title_picture_half_a_step_from_the_next_frame() {

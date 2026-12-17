@@ -79,6 +79,19 @@ mod hdr_tests {
     use super::*;
 
     #[test]
+    fn a_frame_with_and_one_without_the_interface_are_never_blended() {
+        // Same kind as the frame before: generated between the two.
+        assert!(!starts_anew(true, false, true, true));
+        assert!(!starts_anew(true, false, false, false));
+        // The kind changed (the interface composite came or went): anew.
+        assert!(starts_anew(true, false, false, true));
+        assert!(starts_anew(true, false, true, false));
+        // No frame before, or the title asked.
+        assert!(starts_anew(false, false, true, true));
+        assert!(starts_anew(true, true, true, true));
+    }
+
+    #[test]
     fn pq_tracks_active_r10g10b10a2_and_passes_compile_with_fxc() {
         assert!(pq_with(DXGI_FORMAT_R10G10B10A2_UNORM, true));
         assert!(!pq_with(DXGI_FORMAT_R10G10B10A2_UNORM, false));
@@ -164,6 +177,16 @@ pub(crate) struct Frame<'a> {
     pub planes: [f32; 2],
     pub depth_inverted: bool,
     pub reset: bool,
+    /// `picture` is the title's without its interface ([`crate::hudless`]); the interface is put back over the
+    /// generated pictures by [`interface`].
+    pub bare: bool,
+}
+
+/// Whether a generation starts anew (shows the frame's own picture, `F_SHOW_B`): no frame before it, the title
+/// asked, or the frame before was given with its interface and this one without it, or the other way round (the
+/// two are never blended).
+fn starts_anew(valid: bool, reset: bool, was_bare: bool, bare: bool) -> bool {
+    !valid || reset || was_bare != bare
 }
 
 /// The root signature, the pipelines and the heap, made once for the run.
@@ -295,6 +318,8 @@ struct History {
     render: [u32; 2],
     vectors_scale: [f32; 2],
     valid: bool,
+    /// The picture kept was the title's without its interface ([`Frame::bare`]).
+    bare: bool,
 }
 
 /// A frame generation context: for pictures of one size and format, and inputs of one render size at most.
@@ -425,6 +450,7 @@ impl Context {
                 render: [0, 0],
                 vectors_scale: [0.0, 0.0],
                 valid: false,
+                bare: false,
             }),
             memory,
         })
@@ -471,7 +497,7 @@ impl Context {
         let (Some(depth_a), Some(vectors_a)) = (history.depth.clone(), history.vectors.clone()) else {
             return Err("no copies of the frame before".to_owned());
         };
-        let show_b = !history.valid || f.reset;
+        let show_b = starts_anew(history.valid, f.reset, history.bare, f.bare);
         let mut flags = switches();
         if f.depth_inverted {
             flags |= F_DEPTH_INVERTED;
@@ -621,6 +647,7 @@ impl Context {
         history.render = f.render;
         history.vectors_scale = f.vectors_scale;
         history.valid = true;
+        history.bare = f.bare;
         Ok(())
     }
 }
