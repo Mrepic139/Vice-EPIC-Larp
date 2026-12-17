@@ -8,6 +8,16 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-17.25 | No hidden 60 fps cap
+[Fixed]
+- No more hidden 60 fps cap: with no frame-rate cap set anywhere (not in
+  the launcher, not in F10, not in your own variables), the game held its
+  own 60, so frame generation showed 120 at most. Such a start now caps
+  at your screen's rate, or at the screen's rate divided by frame
+  generation's multiplier (165 Hz with 2x: 80, so 160 reach the screen).
+  A cap you chose anywhere is never changed. Graphics > Frame-rate cap
+  changes it, and F10 can too.
+
 == 2026-12-16.24 | 2K output by default, fewer stutters in busy chases
 [Faster]
 - 2K by default: on a 2560 x 1440 or 1920 x 1080 screen (Series X, 16 GB

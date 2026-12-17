@@ -187,6 +187,58 @@ pub fn nvidia_rtx(device: u32) -> bool {
 
 /// The largest frame-rate cap the launcher offers at or under `hz`, 30 at
 /// least.
+/// Where a start's frame-rate cap could come from ([`cap_for_unset`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Unset<'a> {
+    /// The launcher's pick ("": F10 menu decides).
+    pub launcher: &'a str,
+    /// `frame_rate` in the F10 menu's file (none: no line).
+    pub f10: Option<&'a str>,
+    /// A variable of the player's sets `LARP_FRAME_RATE`.
+    pub fixed: bool,
+    /// The frame generation the start runs with (`off`, `2x` ...).
+    pub generation: &'a str,
+}
+
+/// The cap a start takes when nobody chose one: none in the launcher, none
+/// in F10's file, no variable. The game then ran its own 60 (an invisible
+/// cap: frame generation showed 120 at most). On a display faster than
+/// that: the display's rate over frame generation's multiplier
+/// ([`cap_at_most`]), when that is above 60; otherwise none.
+pub fn cap_for_unset(u: Unset<'_>, hz: Option<u32>) -> Option<&'static str> {
+    let f10_chose = u.f10.map(str::trim).is_some_and(|v| !v.is_empty() && !v.eq_ignore_ascii_case("default"));
+    if !u.launcher.is_empty() || f10_chose || u.fixed {
+        return None;
+    }
+    let times: u32 = u.generation.trim().trim_end_matches(['x', 'X']).parse().unwrap_or(1).max(1);
+    let cap = cap_at_most(hz? / times);
+    (cap.parse::<u32>().ok()? > 60).then_some(cap)
+}
+
+/// [`cap_for_unset`] for a start: `f10` is F10's file, `vars` the
+/// player's own variables. Sets the launcher's row (F10's file takes it at
+/// Play and F10 can change it there) and says what changed.
+pub fn fill_unset_cap(s: &mut Settings, f10: Option<&str>, vars: &[(String, String)], hz: Option<u32>) -> Option<String> {
+    let var = |name: &str| vars.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str());
+    let from_f10 = |key: &str| f10.and_then(|t| crate::holdswitch::value_of(t, key));
+    let generation = var("LARP_FRAME_GENERATION")
+        .or((!s.frame_generation.is_empty()).then_some(s.frame_generation.as_str()))
+        .or(from_f10("frame_generation"))
+        .unwrap_or("off");
+    let unset = Unset {
+        launcher: &s.frame_rate,
+        f10: from_f10("frame_rate"),
+        fixed: var("LARP_FRAME_RATE").is_some() || std::env::var_os("LARP_FRAME_RATE").is_some(),
+        generation,
+    };
+    let cap = cap_for_unset(unset, hz)?;
+    s.frame_rate = cap.into();
+    Some(format!(
+        "No frame-rate cap was set, so the game held its own 60. Now {cap}, from your screen's {} Hz. Graphics > Frame-rate cap changes it.",
+        hz.unwrap_or_default()
+    ))
+}
+
 pub fn cap_at_most(hz: u32) -> &'static str {
     config::FRAME_RATES
         .iter()
@@ -503,6 +555,63 @@ pub fn undo(s: &mut Settings, a: &Applied) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nothing anywhere asks for a cap (the launcher leaves it to F10, F10's
+    /// file has none, no variable sets one): the game ran its own 60, an
+    /// invisible cap, and frame generation showed 120 at most. Such a start
+    /// takes the screen's rate, over frame generation's multiplier.
+    #[test]
+    fn a_cap_nobody_chose_takes_the_screens_rate() {
+        let none = Unset { launcher: "", f10: None, fixed: false, generation: "off" };
+        assert_eq!(cap_for_unset(none, Some(165)), Some("165"));
+        assert_eq!(cap_for_unset(none, Some(144)), Some("144"));
+        assert_eq!(cap_for_unset(Unset { f10: Some("default"), ..none }, Some(165)), Some("165"));
+        // Frame generation: what reaches the screen stays at its rate.
+        assert_eq!(cap_for_unset(Unset { generation: "2x", ..none }, Some(165)), Some("80"));
+        assert_eq!(cap_for_unset(Unset { generation: "2x", ..none }, Some(240)), Some("120"));
+        // At or under 60 the game's own 60 already is the answer.
+        assert_eq!(cap_for_unset(Unset { generation: "2x", ..none }, Some(120)), None);
+        assert_eq!(cap_for_unset(Unset { generation: "3x", ..none }, Some(165)), None);
+        assert_eq!(cap_for_unset(none, Some(60)), None);
+        assert_eq!(cap_for_unset(none, None), None);
+        // A cap chosen anywhere stays: the launcher, F10's file, a variable.
+        assert_eq!(cap_for_unset(Unset { launcher: "60", ..none }, Some(165)), None);
+        assert_eq!(cap_for_unset(Unset { launcher: "uncap", ..none }, Some(165)), None);
+        assert_eq!(cap_for_unset(Unset { f10: Some("60"), ..none }, Some(165)), None);
+        assert_eq!(cap_for_unset(Unset { f10: Some("uncap"), ..none }, Some(165)), None);
+        assert_eq!(cap_for_unset(Unset { fixed: true, ..none }, Some(165)), None);
+    }
+
+    /// The fill reads frame generation where the start takes it from: a
+    /// variable of the player's, then the launcher, then F10's file.
+    #[test]
+    fn the_fill_sets_the_launcher_row_and_says_so() {
+        let mut s = Settings::default();
+        s.frame_rate.clear();
+        s.frame_generation.clear();
+        let f10 = "[picture]\nframe_generation = 2x\n";
+        let note = fill_unset_cap(&mut s, Some(f10), &[], Some(165)).unwrap();
+        assert_eq!(s.frame_rate, "80");
+        assert!(note.contains("80") && note.contains("165"), "{note}");
+        // Once set, it is a choice like any other: nothing changes again.
+        assert_eq!(fill_unset_cap(&mut s, Some(f10), &[], Some(240)), None);
+        assert_eq!(s.frame_rate, "80");
+        // The launcher's frame generation over F10's.
+        let mut s = Settings { frame_rate: String::new(), frame_generation: "off".into(), ..Settings::default() };
+        fill_unset_cap(&mut s, Some(f10), &[], Some(165));
+        assert_eq!(s.frame_rate, "165");
+        // A variable of the player's over both, in any case.
+        let mut s = Settings { frame_rate: String::new(), frame_generation: "off".into(), ..Settings::default() };
+        fill_unset_cap(&mut s, None, &[("larp_frame_generation".into(), "2x".into())], Some(165));
+        assert_eq!(s.frame_rate, "80");
+        // A variable that sets the cap stops the fill.
+        let mut s = Settings { frame_rate: String::new(), ..Settings::default() };
+        assert_eq!(fill_unset_cap(&mut s, None, &[("Larp_Frame_Rate".into(), "60".into())], Some(165)), None);
+        assert_eq!(s.frame_rate, "");
+        // F10's file with a cap stops it.
+        assert_eq!(fill_unset_cap(&mut s, Some("[picture]\nframe_rate = 60\n"), &[], Some(165)), None);
+        assert_eq!(s.frame_rate, "");
+    }
 
     const RX_9070_XT: Machine =
         Machine { vendor: gpu::AMD, device: 0x7550, vram_mb: Some(16_304), refresh_hz: Some(165), wine: false, display: None };

@@ -377,10 +377,9 @@ impl App {
                 .flatten()
                 .map(|f| crate::fitscreen::words(&f));
             let followed = screen_files(&settings, &paths).follow(&mut settings, vram_mb);
-            match (fitted, followed) {
-                (Some(a), Some(b)) => Some(format!("{a} {b}")),
-                (a, b) => a.or(b),
-            }
+            // A frame-rate cap nobody chose: the game held its own 60.
+            let capped = (settings.sessions > 0).then(|| screen_files(&settings, &paths).cap(&mut settings, refresh_hz)).flatten();
+            [fitted, followed, capped].into_iter().flatten().reduce(|a, b| format!("{a} {b}"))
         };
         let ctx = cc.egui_ctx.clone();
         let wake: Wake = Arc::new(move || ctx.request_repaint());
@@ -1101,6 +1100,10 @@ impl App {
         // start runs with (Autopilot's or the player's changes since).
         let vram_mb = self.card.as_ref().map(|c| c.vram_mb);
         if let Some(note) = screen_files(&self.settings, &self.paths).follow(&mut self.settings, vram_mb) {
+            self.game.push(format!("[launcher] {note}"));
+            self.toast(ctx, Icon::Display, GOOD, note);
+        }
+        if let Some(note) = screen_files(&self.settings, &self.paths).cap(&mut self.settings, self.refresh_hz) {
             self.game.push(format!("[launcher] {note}"));
             self.toast(ctx, Icon::Display, GOOD, note);
         }
@@ -2407,6 +2410,8 @@ struct ScreenFiles {
     f10: Option<String>,
     menu: Option<String>,
     fixed: bool,
+    /// The player's own variables (the frame-rate cap's fill reads them).
+    vars: Vec<(String, String)>,
 }
 
 fn screen_files(settings: &Settings, paths: &Paths) -> ScreenFiles {
@@ -2419,6 +2424,7 @@ fn screen_files(settings: &Settings, paths: &Paths) -> ScreenFiles {
         // Windows reads variable names in any case, as the launcher passes
         // the player's lines.
         fixed: crate::fitscreen::fixed_by(|v| std::env::var_os(v).is_some() || extra.iter().any(|(k, _)| k.eq_ignore_ascii_case(v))),
+        vars: extra,
     }
 }
 
@@ -2438,5 +2444,11 @@ impl ScreenFiles {
 
     fn follow(&self, s: &mut Settings, vram_mb: Option<u64>) -> Option<String> {
         crate::fitscreen::follow(s, self.around(vram_mb))
+    }
+
+    /// A frame-rate cap nobody chose filled from the screen's rate
+    /// (`perfprofile::fill_unset_cap`).
+    fn cap(&self, s: &mut Settings, hz: Option<u32>) -> Option<String> {
+        crate::perfprofile::fill_unset_cap(s, self.f10.as_deref(), &self.vars, hz)
     }
 }
