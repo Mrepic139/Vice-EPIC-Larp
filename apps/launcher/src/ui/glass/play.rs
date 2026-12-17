@@ -183,6 +183,25 @@ pub fn middle(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
 }
 
 /// Asks the section titled `title` to be scrolled to on the next frame.
+/// Where a row of Your setup goes when clicked.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Goes {
+    /// Another page.
+    Page(Page),
+    /// A card of this page, by its title.
+    Card(&'static str),
+}
+
+/// Your setup's rows: each one's name and where its setting is. The console
+/// profile is set in This session, on this page; Graphics' own "Profile" is
+/// the performance profile, another thing.
+const SETUP_GOES: [(&str, Goes); 4] = [
+    ("Console profile", Goes::Card("This session")),
+    ("Controls", Goes::Page(Page::Controls)),
+    ("Upscaler", Goes::Page(Page::Graphics)),
+    ("Frame gen", Goes::Page(Page::Graphics)),
+];
+
 pub fn jump_to(ctx: &egui::Context, title: &'static str) {
     ctx.data_mut(|d| d.insert_temp(jump_id(), title));
     ctx.request_repaint();
@@ -308,12 +327,8 @@ impl App {
             "" => "From F10".to_owned(),
             u => config::label(config::UPSCALERS, u),
         };
-        let setup: [(Icon, &str, String, Page); 4] = [
-            (Icon::Display, "Profile", short_console(&self.settings.console).to_owned(), Page::Graphics),
-            (Icon::Pad, "Controls", short_controls(&self.settings.controls).to_owned(), Page::Controls),
-            (Icon::Spark, "Upscaler", upscaler, Page::Graphics),
-            (Icon::Bolt, "Frame gen", frame_gen, Page::Graphics),
-        ];
+        let values = [short_console(&self.settings.console).to_owned(), short_controls(&self.settings.controls).to_owned(), upscaler, frame_gen];
+        let icons = [Icon::Display, Icon::Pad, Icon::Spark, Icon::Bolt];
         let mut mods_act = None;
         let ready_list = |ui: &mut Ui, fix: &mut Option<Fix>, mods_act: &mut Option<Act>| {
             glass::section_head(ui, "Ready", "What a start needs, checked before you play", |_| {});
@@ -365,9 +380,9 @@ impl App {
             });
         };
         let setup_list = |ui: &mut Ui, go: &mut Option<Page>| {
-            glass::section_head(ui, "Your setup", "How the next run is set; each opens its page", |_| {});
+            glass::section_head(ui, "Your setup", "How the next run is set; each opens where it is set", |_| {});
             glass::group(ui, |ui| {
-                for (i, (icon, label, value, page)) in setup.iter().enumerate() {
+                for (i, ((label, goes), (icon, value))) in SETUP_GOES.iter().zip(icons.iter().zip(&values)).enumerate() {
                     if i > 0 {
                         glass::icon_divider(ui);
                     }
@@ -375,7 +390,10 @@ impl App {
                         ui.add(egui::Label::new(RichText::new(value.as_str()).font(body(BODY)).color(TEXT_2)).truncate());
                     });
                     if response.clicked() {
-                        *go = Some(*page);
+                        match goes {
+                            Goes::Page(page) => *go = Some(*page),
+                            Goes::Card(title) => jump_to(ui.ctx(), title),
+                        }
                     }
                 }
             });
@@ -521,6 +539,16 @@ fn status_line(ui: &mut Ui, status: Status, words: &str) {
 mod tests {
     use super::*;
     use crate::readysum;
+
+    #[test]
+    fn each_setup_row_goes_where_its_setting_is() {
+        // The console profile is set in This session on this page, not on
+        // Graphics (whose own "Profile" is the performance profile).
+        assert_eq!(SETUP_GOES[0], ("Console profile", Goes::Card("This session")));
+        assert_eq!(SETUP_GOES[1], ("Controls", Goes::Page(Page::Controls)));
+        assert_eq!(SETUP_GOES[2], ("Upscaler", Goes::Page(Page::Graphics)));
+        assert_eq!(SETUP_GOES[3], ("Frame gen", Goes::Page(Page::Graphics)));
+    }
 
     #[test]
     fn the_grid_has_twelve_columns_and_24_px_gutters() {

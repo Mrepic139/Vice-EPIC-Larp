@@ -629,7 +629,7 @@ pub fn subtitle(title: &str) -> &'static str {
         "Display" => "Window, resolution and HDR",
         "Fixes (need Administrator)" => "Windows changes that need your permission",
         "Folders and cache" => "Where things are kept, and how big they are",
-        "Font" => "The font of the game's subtitles and menus",
+        "Font" => "The font of ViceLarp's own menus",
         "Frame rate" => "The cap and how frames are paced",
         "Freezes" => "Hitches the last runs logged",
         "Game folder" => "Where the game is installed",
@@ -1182,6 +1182,10 @@ pub fn icon_row(
                         vec![c + vec2(-2.5, -5.0), c + vec2(2.5, 0.0), c + vec2(-2.5, 5.0)],
                         Stroke::new(1.6, mix(TEXT_3, TEXT_2, t)),
                     );
+                } else {
+                    // The chevron's room kept, so what follows lines up with
+                    // the rows that have one.
+                    ui.add_space(12.0 + ui.spacing().item_spacing.x);
                 }
                 trailing(ui);
             });
@@ -1377,5 +1381,27 @@ mod tests {
             assert!(!s.is_empty() && !s.contains('\n') && s.len() < 70, "{t}: {s}");
         }
         assert_eq!(subtitle("Something new"), "");
+        // Font sets ViceLarp's own menus; the game's text has its own list
+        // under Game text.
+        assert_eq!(subtitle("Font"), "The font of ViceLarp's own menus");
+    }
+
+    #[test]
+    fn a_rows_status_sits_in_one_column_with_or_without_a_chevron() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::theme::classic_fonts());
+        let mut rights = Vec::new();
+        let mut pass = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(500.0);
+            for (i, more) in [true, false].into_iter().enumerate() {
+                icon_row(ui, ("t", i), Icon::Check, TIDE, "Row", "Its detail", more, |ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(60.0, 20.0), Sense::hover());
+                    rights.push(r.right());
+                });
+            }
+        });
+        pass.textures_delta.clear();
+        assert_eq!(rights.len(), 2);
+        assert!((rights[0] - rights[1]).abs() < 0.5, "chip right edges {rights:?}");
     }
 }

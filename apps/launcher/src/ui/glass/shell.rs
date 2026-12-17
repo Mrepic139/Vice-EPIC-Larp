@@ -411,12 +411,13 @@ pub fn running_line(secs: u64) -> String {
     format!("In game for {}", crate::fmt::play_time(secs))
 }
 
-/// The bar's line at rest: the profile, and when the game was last played.
+/// The bar's line at rest: the console profile, and when the game was last
+/// played, as the other pages' lines start.
 pub fn context_line(profile: &str, sessions: u32, ago: &str) -> String {
     if sessions == 0 {
-        format!("Profile: {profile} · No runs yet")
+        format!("{profile} · No runs yet")
     } else {
-        format!("Profile: {profile} · Last run {ago}")
+        format!("{profile} · Last run {ago}")
     }
 }
 
@@ -464,7 +465,7 @@ mod tests {
         // Even that does not fit: handed back for the label to cut.
         assert_eq!(fit_pieces(line, under(10)), "144 fps cap × 2x FSR = 288 on screen");
         // The Play page's line, with its own spacing.
-        let rest = "Profile: Console by card · Last run 4 days ago";
+        let rest = "Console by card · Last run 4 days ago";
         assert_eq!(fit_pieces(rest, under(20)), "Last run 4 days ago");
         // One piece: unchanged.
         assert_eq!(fit_pieces("bin\\larp.exe is missing", under(5)), "bin\\larp.exe is missing");
@@ -505,8 +506,9 @@ mod tests {
 
     #[test]
     fn the_bar_says_the_profile_and_the_last_run() {
-        assert_eq!(context_line("Console by card", 0, "never"), "Profile: Console by card · No runs yet");
-        assert_eq!(context_line("Series X", 4, "3 days ago"), "Profile: Series X · Last run 3 days ago");
+        // Read as on every other page: the console, then the runs.
+        assert_eq!(context_line("Console by card", 0, "never"), "Console by card · No runs yet");
+        assert_eq!(context_line("Series X", 4, "3 days ago"), "Series X · Last run 3 days ago");
     }
 
     #[test]

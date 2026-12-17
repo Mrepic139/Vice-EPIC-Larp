@@ -39,6 +39,8 @@ const LATIN: &str = "ViceLarp · 120 fps";
 const ARABIC: &str = "العربية";
 /// What Arabic covers, in both languages: one line each.
 const NOTE: &str = "This is ViceLarp's menus and panels. The game's own subtitles and menus are under Game text.";
+/// Glass's [`NOTE`], its first sentence whole (Classic keeps its words).
+const NOTE_GLASS: &str = "This is for ViceLarp's menus and panels. The game's own subtitles and menus are under Game text.";
 const NOTE_AR: &str = "هذه لقوائم ViceLarp ولوحاته. أما ترجمة اللعبة نفسها وقوائمها ففي «نص اللعبة».";
 /// The live example: rows of the F10 menu as they read in Arabic.
 const ROWS: [(&str, &str); 3] =
@@ -102,7 +104,7 @@ impl App {
         anim::entering(ui, |ui, _| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let on = lang == "en" || lang.is_empty();
+                let on = english_lit(&lang, super::glass::on());
                 if big_choice(ui, half, Word::Latin("English"), "Default", on).clicked() {
                     pick = Some("en");
                 }
@@ -469,7 +471,7 @@ fn note(ui: &mut egui::Ui, family: &'static str) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add(Label::new(RichText::new(NOTE).size(13.0).color(SOFT)).wrap());
+            ui.add(Label::new(RichText::new(note_words(super::glass::on())).size(13.0).color(SOFT)).wrap());
             let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
             let ask = Ask::new(ui.ctx(), NOTE_AR, family, 15.0, 400, SOFT, false);
             if !paint_line(ui, ask, row.right(), row.top() + 20.0, true, row.width()) {
@@ -857,5 +859,39 @@ impl FontSamples {
     /// Looks for the picture again (after a download).
     fn forget(&mut self) {
         *self = Self::default();
+    }
+}
+
+/// Whether the English card is lit for the `lang` setting. In Glass only
+/// once picked: with none, menus follow F10 or Windows, as the line under
+/// the cards says. Classic lights it for none, as it always did.
+fn english_lit(lang: &str, glass: bool) -> bool {
+    lang == "en" || (lang.is_empty() && !glass)
+}
+
+/// The note's words in the look in use.
+fn note_words(glass: bool) -> &'static str {
+    if glass { NOTE_GLASS } else { NOTE }
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::*;
+
+    #[test]
+    fn english_is_lit_only_once_picked_in_glass() {
+        assert!(english_lit("en", true) && english_lit("en", false));
+        assert!(!english_lit("ar", true) && !english_lit("ar", false));
+        // Nothing picked: menus follow F10 or Windows, so Glass lights
+        // neither card; Classic keeps how it always looked.
+        assert!(!english_lit("", true));
+        assert!(english_lit("", false));
+    }
+
+    #[test]
+    fn the_note_reads_as_a_sentence_in_glass() {
+        assert!(note_words(true).starts_with("This is for ViceLarp's menus and panels."));
+        // Classic keeps its words exactly.
+        assert_eq!(note_words(false), NOTE);
     }
 }

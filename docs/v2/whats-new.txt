@@ -8,6 +8,31 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-17.28 | A tidier launcher at 2K
+[Fixed]
+- This card's title ran past its right edge when it was long. It now
+  shrinks to fit, and ends with "…" if it still does not.
+- Play: the Ready list's status chips stand in one column, with or
+  without an arrow beside them.
+- Play: Your setup's first row is now Console profile, and it goes to
+  This session, where that is set. It used to open Graphics, whose
+  Profile is the performance profile. The bar at the foot now reads
+  "Console by card · Last run …", as on the other pages.
+- Play: with three figures under Time played, the last takes the whole
+  row instead of leaving an empty box.
+- Runs: Find my best settings keeps its note clear of the Play at button.
+- Mods: a drop-in mod's chip says "Drop-in", not "Needs Drop-in"; it
+  needs nothing.
+- Language: English no longer shows as picked when no language is.
+  Until one is, the menus follow F10, then Windows, as the line under
+  the cards says.
+- Language: Font says it sets ViceLarp's own menus (the game's text has
+  its fonts under Game text), and the note's first sentence reads right.
+- Tools and Controls: the rows of a group are even (Newest zip, On
+  GitHub, Go back, Key bindings), and the two update fields are the
+  same width whichever choice is picked.
+- All but the first are the Glass look; Classic looks as it did.
+
 == 2026-12-17.27 | Even frame pacing, steadier frame generation, options that work
 [Fixed]
 - Even pacing (the launcher toggle, the Frame Gen profile, the advice card

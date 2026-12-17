@@ -1645,7 +1645,6 @@ impl App {
     /// Glass's Play with group: the choice as a row with what it means, the
     /// choice's own switches, and the key bindings' file.
     fn glass_play_with(&mut self, ui: &mut egui::Ui) {
-        use super::glass::{rows, tokens};
         let mode = match self.settings.controls.as_str() {
             "kbm" => "Mouse look and driving keys, set below.",
             "playstation" => "DualSense or DualShock 4, its triggers set below.",
@@ -1706,14 +1705,11 @@ impl App {
         divider(ui);
         let ini = self.paths.root.join("controls.ini");
         let mut edit = false;
-        rows::list_row(
+        // An option row like the stick settings above it, so the rows are even.
+        setting(
             ui,
-            "key-bindings",
-            Icon::Keyboard,
-            tokens::TIDE,
             "Key bindings",
             "controls.ini, as the game reads it at start.",
-            false,
             |ui| {
                 if button(ui, None, "Edit", false, true)
                     .on_hover_text("Press a key to bind it, here in the launcher")

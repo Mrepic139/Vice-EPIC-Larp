@@ -399,7 +399,21 @@ fn header(ui: &egui::Ui, rect: Rect, content: &Content, entries: &[Entry], age: 
     let eyebrow_rect = widgets::paint_caps(p, pos2(x, top), Align2::LEFT_TOP, &eyebrow, 11.0, ACCENT);
     // A lamp beside the eyebrow, lit.
     widgets::lamp(p, pos2(eyebrow_rect.right() + 10.0, eyebrow_rect.center().y), ACCENT_HI);
-    p.text(pos2(x - 1.0, top + 18.0), Align2::LEFT_TOP, title, display(30.0), TEXT);
+    // A title that fits keeps its full size; a longer one shrinks, then is
+    // cut with "…", so it never runs past the card's edge.
+    let room = rect.right() - PAD - x;
+    let full = p.layout_no_wrap(title.clone(), display(TITLE_SIZE), TEXT);
+    if full.size().x <= room {
+        p.galley(pos2(x - 1.0, top + 18.0), full, TEXT);
+    } else {
+        let size = title_size(full.size().x, room);
+        let mut job = egui::text::LayoutJob::single_section(title, egui::TextFormat::simple(display(size), TEXT));
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(40.0));
+        let galley = p.layout_job(job);
+        // Kept on the full-size line's middle so the line under it does not move.
+        let y = top + 18.0 + (full.size().y - galley.size().y) / 2.0;
+        p.galley(pos2(x - 1.0, y), galley, TEXT);
+    }
     p.text(pos2(x, top + 58.0), Align2::LEFT_TOP, line, regular(13.0), WEAK);
     // How much changed, by kind.
     let mut counts: Vec<(Kind, usize)> = Vec::new();
@@ -420,6 +434,19 @@ fn header(ui: &egui::Ui, rect: Rect, content: &Content, entries: &[Entry], age: 
         p.galley(pos2(r.left() + 16.0, r.center().y - galley.size().y / 2.0), galley, SOFT);
         cx = r.right() + 8.0;
     }
+}
+
+/// The card title's size when it fits.
+const TITLE_SIZE: f32 = 30.0;
+/// The smallest the title shrinks to before it is cut.
+const TITLE_FLOOR: f32 = 22.0;
+
+/// The title's size, given how wide it is at full size and the room it has.
+fn title_size(width_at_full: f32, room: f32) -> f32 {
+    if width_at_full <= room {
+        return TITLE_SIZE;
+    }
+    (TITLE_SIZE * room / width_at_full).clamp(TITLE_FLOOR, TITLE_SIZE)
 }
 
 fn kind_colour(kind: Kind) -> Color32 {
@@ -604,5 +631,18 @@ mod tests {
         assert_eq!(fitted_height(2000.0, 680.0), 680.0);
         // A window shorter than the floor still wins.
         assert_eq!(fitted_height(40.0, 280.0), 280.0);
+    }
+
+    #[test]
+    fn a_long_title_shrinks_to_fit_its_card_and_a_short_one_stays_as_it_was() {
+        // Fits at full size: unchanged, so short titles look exactly as before.
+        assert_eq!(title_size(400.0, 500.0), TITLE_SIZE);
+        assert_eq!(title_size(500.0, 500.0), TITLE_SIZE);
+        // A little too long: shrinks just enough to fit.
+        assert_eq!(title_size(600.0, 500.0), 25.0);
+        // Far too long: stops at the floor and the rest is cut with "…".
+        assert_eq!(title_size(1200.0, 500.0), TITLE_FLOOR);
+        // No room at all never gives a size below the floor.
+        assert_eq!(title_size(600.0, 0.0), TITLE_FLOOR);
     }
 }

@@ -66,7 +66,7 @@ pub fn setting_icon(title: &str) -> (Icon, Color32) {
         "Shader cache" | "Shader compile threads" | "NVIDIA shader heap" | "Prepare automatically before Play"
         | "Prepare after a driver update while I'm away" | "Low priority" | "This build" => Icon::Chip,
         "Device" | "Adaptive triggers and light bar" | "Vehicle camera re-centers" => Icon::Pad,
-        "Keyboard driving" | "Direct mouse camera" => Icon::Keyboard,
+        "Keyboard driving" | "Direct mouse camera" | "Key bindings" => Icon::Keyboard,
         "Language" | "More languages" | "Subtitles and menus" | "On GitHub" | "From GitHub" | "Show what I play"
         | "Your phone becomes the map" | "Build channel" => Icon::Globe,
         "Arabic pack" | "Newest zip" | "Chosen zip" | "In Downloads" | "On the Desktop" | "In the Larp folder" => Icon::Disk,
@@ -75,7 +75,7 @@ pub fn setting_icon(title: &str) -> (Icon, Color32) {
         "Back up saves before every start and after every new save" | "Windows Defender exclusion"
         | "Repair install" | "Make changes without asking" => Icon::Shield,
         "Offer to resume where I left off" | "Skip the intro movie" | "Minimize while playing" | "New builds on GitHub"
-        | "Background recording" => Icon::Clock,
+        | "Background recording" | "Go back" => Icon::Clock,
         // A mod's own row on the Mods page, by its file name.
         t if is_mod_file(t) => Icon::Puzzle,
         _ => Icon::Tools,
@@ -231,7 +231,8 @@ pub fn empty_state(ui: &mut Ui, icon: Icon, line: &str, footnote: &str, action: 
     let mut pressed = false;
     set_inset(ui.ctx(), LEAD);
     let width = ui.available_width();
-    let action_w = if action.is_some() { 180.0 } else { 0.0 };
+    let label_w = action.map(|(label, ..)| ui.painter().layout_no_wrap(label.to_owned(), strong(14.0), TEXT).size().x);
+    let action_w = empty_action_w(label_w);
     let top = ui.cursor().min;
     let words = ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -256,6 +257,13 @@ pub fn empty_state(ui: &mut Ui, icon: Icon, line: &str, footnote: &str, action: 
         });
     }
     pressed
+}
+
+/// The room an empty group keeps at its right for a button whose words are
+/// `label_w` wide: the 180 px it always kept, or the button's own width
+/// (its 32 px padding) and a 16 px gap when that is more.
+fn empty_action_w(label_w: Option<f32>) -> f32 {
+    label_w.map_or(0.0, |w| (w + 32.0 + 16.0).max(180.0))
 }
 
 /// A suggestion set apart from its list: a raised glass card lit in Tide,
@@ -533,8 +541,21 @@ mod tests {
         assert_eq!(setting_icon("Installed mods").0, Icon::Folder);
         assert_eq!(setting_icon("Trainer.DLL").0, Icon::Puzzle);
         assert_eq!(setting_icon("Mod Menu (GG Engine)").0, Icon::Tools);
+        // The rows Tools and Controls draw as option rows.
+        assert_eq!(setting_icon("Key bindings").0, Icon::Keyboard);
+        assert_eq!(setting_icon("Go back").0, Icon::Clock);
         // Anything not known still gets one.
         assert_eq!(setting_icon("Something new"), (Icon::Tools, TIDE));
+    }
+
+    #[test]
+    fn an_empty_groups_button_keeps_its_words_clear_of_it() {
+        // A short button keeps the 180 px it always had.
+        assert_eq!(empty_action_w(Some(100.0)), 180.0);
+        // A wider one ("Play at Native (AA only)") gets its own width, its
+        // padding and a gap, so a wrapped footnote never runs under it.
+        assert_eq!(empty_action_w(Some(159.0)), 159.0 + 32.0 + 16.0);
+        assert_eq!(empty_action_w(None), 0.0);
     }
 
     #[test]

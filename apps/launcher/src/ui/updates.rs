@@ -37,6 +37,10 @@ use crate::update::{self, Candidate, Relation, Stamp};
 mod repair;
 
 const COMBO_W: f32 = 270.0;
+/// Glass's two stacked update fields: wide enough for the longest choice
+/// ("Check, and ask before downloading") with its chevron, so both fields
+/// keep the same edges whichever is picked.
+const GLASS_COMBO_W: f32 = 310.0;
 /// How long the first click of Install waits for the second.
 const ARM_SECS: f64 = 6.0;
 /// After `--updated`: how often, and how many times, the old launcher's
@@ -1059,7 +1063,8 @@ impl App {
                 let choosing = self.updates.choosing.is_some();
                 let looking = self.updates.looking.is_some();
                 let armed_path = self.updates.armed.clone();
-                rows::list_row(ui, "upd-zip", Icon::Disk, g::TIDE, title, &line, false, |ui| {
+                // An option row like the group's others, so the rows are even.
+                setting(ui, title, &line, |ui| {
                     if let Some((c, relation)) = &target {
                         let armed = armed_path.as_ref().is_some_and(|(path, at)| *path == c.path && now - at < ARM_SECS);
                         let label = if armed {
@@ -1107,7 +1112,7 @@ impl App {
                         self.waiting_place(&back)
                     );
                     let armed = armed_path.as_ref().is_some_and(|(path, at)| *path == back.path && now - at < ARM_SECS);
-                    rows::list_row(ui, "upd-back", Icon::Clock, g::TIDE, "Go back", &line, false, |ui| {
+                    setting(ui, "Go back", &line, |ui| {
                         let label = if armed {
                             format!("Go back to {} now? This closes ViceLarp and restarts it", back.short())
                         } else {
@@ -1138,7 +1143,7 @@ impl App {
                         let (got, size) = (github::downloaded(&f.release, &self.paths.root), f.release.zip.size);
                         let short = update::short(&f.release.build.commit);
                         let words = format!("Downloading {short}: {} of {}", fmt::bytes(got.min(size)), fmt::bytes(size));
-                        rows::list_row(ui, "upd-github", Icon::Globe, g::TIDE, "On GitHub", &words, false, |ui| {
+                        setting(ui, "On GitHub", &words, |ui| {
                             rows::icon_chip(ui, None, "Downloading", rows::Tone::Tide);
                         });
                         let pct = (got.min(size) * 100).checked_div(size).unwrap_or(0) as u32;
@@ -1153,7 +1158,7 @@ impl App {
                             Err(_) => Err(()),
                         });
                         let accent = !ready && offer.is_some();
-                        rows::list_row(ui, "upd-github", Icon::Globe, g::TIDE, "On GitHub", &line, false, |ui| {
+                        setting(ui, "On GitHub", &line, |ui| {
                             if let Some(r) = &offer {
                                 let label = format!("Download {}", update::short(&r.build.commit));
                                 let tip = if idle {
@@ -1215,14 +1220,14 @@ impl App {
                     "Checked at start, once an hour at most; a newer build is downloaded into updates\\ and \
                      checked first. Nothing is installed without your click.",
                     |ui| {
-                        combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, COMBO_W);
+                        combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, GLASS_COMBO_W);
                     },
                 );
                 divider(ui);
                 let mut channel_changed = false;
                 setting(ui, "Build channel", channel_words(&self.settings.update_channel), |ui| {
                     channel_changed =
-                        combo(ui, "update_channel", &mut self.settings.update_channel, github::CHANNELS, COMBO_W)
+                        combo(ui, "update_channel", &mut self.settings.update_channel, github::CHANNELS, GLASS_COMBO_W)
                             .changed();
                 });
                 if channel_changed {

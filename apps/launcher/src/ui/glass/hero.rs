@@ -724,6 +724,25 @@ impl App {
     }
 }
 
+/// The time strip's cells for `n` figures: two rows of two, at most four;
+/// a lone third figure takes the whole bottom row, so no cell stands empty.
+fn strip_cells(strip: Rect, n: usize) -> Vec<Rect> {
+    let (cw, ch) = (strip.width() / 2.0, strip.height() / 2.0);
+    (0..n.min(4))
+        .map(|i| {
+            let at = pos2(strip.left() + cw * (i % 2) as f32, strip.top() + ch * (i / 2) as f32);
+            let w = if n == 3 && i == 2 { strip.width() } else { cw };
+            Rect::from_min_size(at, vec2(w, ch))
+        })
+        .collect()
+}
+
+/// Where the strip's middle divider ends: through both rows when four
+/// figures fill them, at the top row otherwise.
+fn divider_end(strip: Rect, n: usize) -> f32 {
+    if n >= 4 { strip.bottom() - 8.0 } else { strip.center().y - 4.0 }
+}
+
 /// Text in `font` cut to `width` with an ellipsis.
 fn fitted(p: &egui::Painter, text: &str, font: egui::FontId, colour: Color32, width: f32) -> Arc<Galley> {
     let mut job = super::widgets::label_job(text, font, colour);
@@ -784,11 +803,11 @@ fn time_panel(
         let strip = Rect::from_min_size(pos2(left, r.top() + 130.0), vec2(inner_w, 56.0));
         p.rect_filled(strip, corner(12.0), white(4));
         p.rect_stroke(strip, corner(12.0), Stroke::new(1.0, white(8)), egui::StrokeKind::Inside);
-        let (cw, ch) = (strip.width() / 2.0, strip.height() / 2.0);
-        p.line_segment([pos2(strip.center().x, strip.top() + 8.0), pos2(strip.center().x, strip.bottom() - 8.0)], Stroke::new(1.0, white(9)));
+        let cells = strip_cells(strip, highlights.len());
+        p.line_segment([pos2(strip.center().x, strip.top() + 8.0), pos2(strip.center().x, divider_end(strip, highlights.len()))], Stroke::new(1.0, white(9)));
         p.line_segment([pos2(strip.left() + 12.0, strip.center().y), pos2(strip.right() - 12.0, strip.center().y)], Stroke::new(1.0, white(7)));
-        for (i, h) in highlights.iter().enumerate().take(4) {
-            let cell = Rect::from_min_size(pos2(strip.left() + cw * (i % 2) as f32, strip.top() + ch * (i / 2) as f32), vec2(cw, ch));
+        for (i, (h, cell)) in highlights.iter().zip(cells).enumerate() {
+            let cw = cell.width();
             let t = if age >= INTRO_SECS { 1.0 } else { motion::ease_out(motion::progress(age - 0.35 - i as f32 * 0.07, 0.4)) };
             let rise = 4.0 * (1.0 - t);
             let mid = cell.center().y + rise;
@@ -992,6 +1011,25 @@ fn facts_panel(p: &egui::Painter, r: Rect, facts: &[Fact], age: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_strip_of_three_figures_has_no_empty_cell() {
+        let strip = Rect::from_min_size(pos2(0.0, 0.0), vec2(376.0, 56.0));
+        // Four: two rows of two, the divider down both.
+        let four = strip_cells(strip, 4);
+        assert_eq!(four.len(), 4);
+        assert_eq!(four[3], Rect::from_min_size(pos2(188.0, 28.0), vec2(188.0, 28.0)));
+        assert_eq!(divider_end(strip, 4), strip.bottom() - 8.0);
+        // Three: the last takes the whole bottom row, and the divider stops
+        // at the top row instead of running through an empty cell.
+        let three = strip_cells(strip, 3);
+        assert_eq!(three.len(), 3);
+        assert_eq!(three[0], Rect::from_min_size(pos2(0.0, 0.0), vec2(188.0, 28.0)));
+        assert_eq!(three[2], Rect::from_min_size(pos2(0.0, 28.0), vec2(376.0, 28.0)));
+        assert_eq!(divider_end(strip, 3), strip.center().y - 4.0);
+        // More than four: four shown.
+        assert_eq!(strip_cells(strip, 6).len(), 4);
+    }
 
     #[test]
     fn a_facts_line_keeps_its_first_parts_as_they_fit() {

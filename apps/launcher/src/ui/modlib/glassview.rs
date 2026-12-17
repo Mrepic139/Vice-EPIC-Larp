@@ -214,11 +214,30 @@ pub(super) fn paint_row(ui: &mut egui::Ui, row: &Row, state: Option<&RowState>, 
     }
     // What it needs when its page or a scan says; nothing when neither does.
     if row.needs != Needs::Unknown {
-        rows::icon_chip(&mut c, None, &format!("Needs {}", row.needs.label()), Tone::Plain).on_hover_text(row.needs.about());
+        rows::icon_chip(&mut c, None, &needs_words(row.needs), Tone::Plain).on_hover_text(row.needs.about());
     }
     if let Some(stars) = row.stars {
         rows::icon_chip(&mut c, None, &format!("★ {}", fmt::count(u64::from(stars))), Tone::Plain)
             .on_hover_text("Stars on GitHub");
     }
     todo
+}
+
+/// A mod's need chip: a drop-in loads by itself, so it is not said to need
+/// anything (Classic's chip keeps its own words).
+fn needs_words(needs: Needs) -> String {
+    if needs == Needs::DropIn { "Drop-in".to_owned() } else { format!("Needs {}", needs.label()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drop_in_mod_is_not_said_to_need_something() {
+        // A drop-in loads by itself: it needs nothing.
+        assert_eq!(needs_words(Needs::DropIn), "Drop-in");
+        assert_eq!(needs_words(Needs::Kerosene), format!("Needs {}", Needs::Kerosene.label()));
+        assert_eq!(needs_words(Needs::ViceHook), format!("Needs {}", Needs::ViceHook.label()));
+    }
 }
