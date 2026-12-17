@@ -26,6 +26,12 @@
 //!   first start, or the file cannot be read or replaced), that one start
 //!   passes the rows as variables, as before, and says so in its log.
 //!
+//! HDR10 follows the same rules beside the rows, as a switch: the file's
+//! `hdr` (`on` / `off`; `default` or no line is off, said by nobody) and
+//! the launcher's toggle, kept in `f10_synced` as `hdr=on|off`. On is also
+//! passed as `LARP_HDR=1`, as before. A launcher.ini from before this
+//! takes F10's `on` (it ran on), and keeps its own on over F10's off.
+//!
 //! Also here: the rows as the next start takes them ([`Seen`]), so a page
 //! can say what will run and not only what was picked.
 
@@ -112,6 +118,31 @@ pub fn synced_of(settings: &Settings) -> String {
         .join("|")
 }
 
+/// The HDR10 key of the F10 menu's file.
+const HDR: &str = "hdr";
+
+fn hdr_word(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+/// The file's `hdr` where it says `on` or `off`; none for `default`, no
+/// line or another word (off, said by nobody).
+fn hdr_said(text: &str) -> Option<bool> {
+    match value_of(text, HDR)?.trim().to_ascii_lowercase().as_str() {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// `f10_synced` after a start whose file was written: the rows picked and
+/// HDR10.
+pub fn synced_at_start(settings: &Settings) -> String {
+    let rows = synced_of(settings);
+    let hdr = format!("{HDR}={}", hdr_word(settings.hdr));
+    if rows.is_empty() { hdr } else { format!("{rows}|{hdr}") }
+}
+
 /// The settings file's `text` with the launcher's picks put in: each row
 /// picked whose value the file does not already hold. Every other line
 /// stays. None when nothing changes.
@@ -128,19 +159,20 @@ pub fn merged(text: &str, settings: &Settings) -> Option<String> {
         }
         out = Some(with_entry(now, row.key, pick));
     }
+    let now = out.as_deref().unwrap_or(text);
+    if hdr_said(now).unwrap_or(false) != settings.hdr {
+        out = Some(with_entry(now, HDR, hdr_word(settings.hdr)));
+    }
     out
 }
 
 /// Takes into `settings` the rows the file's `text` holds otherwise than
 /// `settings.f10_synced` says: changed in F10 or by hand since the launcher
-/// last wrote or saw them. The labels of the rows taken. Nothing without
-/// synced values (see the module's rules).
+/// last wrote or saw them. The labels of the rows taken. A row never
+/// synced is not read (see the module's rules), HDR10 as they say.
 pub fn read_back(settings: &mut Settings, text: &str) -> Vec<&'static str> {
     let was = settings.f10_synced.clone();
     let was = synced(&was);
-    if was.is_empty() {
-        return Vec::new();
-    }
     let mut taken = Vec::new();
     for row in ROWS {
         let Some((_, seen)) = was.iter().find(|(k, _)| *k == row.key) else { continue };
@@ -151,11 +183,26 @@ pub fn read_back(settings: &mut Settings, text: &str) -> Vec<&'static str> {
         }
     }
     // What the file holds now is what was seen, for the rows still picked.
-    let next: Vec<String> = ROWS
+    let mut next: Vec<String> = ROWS
         .iter()
         .filter(|r| !(r.get)(settings).is_empty() && was.iter().any(|(k, _)| *k == r.key))
         .map(|r| format!("{}={}", r.key, as_row(r, value_of(text, r.key))))
         .collect();
+    // HDR10: F10's word since the launcher last saw another is taken; with
+    // none seen yet, only `on` (as it ran). A file that says nothing keeps
+    // what was seen.
+    let seen = was.iter().find(|(k, _)| *k == HDR).map(|(_, v)| *v);
+    let said = hdr_said(text);
+    if let Some(on) = said
+        && on != settings.hdr
+        && seen.map_or(on, |w| w != hdr_word(on))
+    {
+        settings.hdr = on;
+        taken.push(HDR);
+    }
+    if let Some(word) = said.map(hdr_word).or(seen) {
+        next.push(format!("{HDR}={word}"));
+    }
     settings.f10_synced = next.join("|");
     taken
 }
@@ -170,23 +217,26 @@ pub fn file(settings: &Settings, layout: &Layout) -> Option<std::path::PathBuf> 
 /// `Ok` with what was done, for the run's log; `Err` with why the file was
 /// left as it is (the start then passes the rows as variables).
 pub fn write_at_start(settings: &Settings, layout: &Layout) -> Result<String, String> {
-    if synced_of(settings).is_empty() {
-        return Ok("graphics rows: all left to the F10 menu".into());
-    }
+    // With no row picked, only HDR10 may need the file, and where it cannot
+    // be had HDR needs nothing of it: off is the game's own, on goes as
+    // `LARP_HDR=1`.
+    let left = || Ok("graphics rows: all left to the F10 menu".into());
+    let picked = !synced_of(settings).is_empty();
     let Some(path) = file(settings, layout) else {
-        return Err("the game has no settings folder before its first start".into());
+        return if picked { Err("the game has no settings folder before its first start".into()) } else { left() };
     };
     // A file that is there but cannot be read is left alone: written from
     // nothing, it would lose the player's other settings.
     let text = match std::fs::read(&path) {
         Ok(bytes) => crate::runs::decode_text(&bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) if !picked => return left(),
         Err(e) => return Err(format!("{} could not be read ({e})", path.display())),
     };
     match merged(&text, settings) {
         None => Ok(format!("graphics rows: {} already holds them; F10 can change them", path.display())),
         Some(new) => config::write_replacing(&path, new)
-            .map(|()| format!("graphics rows written to {}: {}; F10 can change them", path.display(), synced_of(settings)))
+            .map(|()| format!("graphics rows written to {}: {}; F10 can change them", path.display(), synced_at_start(settings)))
             .map_err(|e| format!("{} could not be written ({e})", path.display())),
     }
 }
@@ -194,9 +244,6 @@ pub fn write_at_start(settings: &Settings, layout: &Layout) -> Result<String, St
 /// [`read_back`] from the file the next start reads. Nothing where there is
 /// no file.
 pub fn read_back_file(settings: &mut Settings, layout: &Layout) -> Vec<&'static str> {
-    if settings.f10_synced.is_empty() {
-        return Vec::new();
-    }
     let Some(bytes) = file(settings, layout).and_then(|path| std::fs::read(path).ok()) else {
         return Vec::new();
     };
@@ -421,6 +468,75 @@ mod tests {
         assert_eq!(s.frame_generation, "2x");
         // All rows left to F10: the file is not touched, missing or not.
         assert!(write_at_start(&Settings::default(), &Layout::find(&root.join("none"), |_| false)).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_launchers_hdr_switch_and_f10s_hdr_row_follow_each_other() {
+        let on = "[picture]\nhdr = on\n";
+        // Turned off here after it was on in both: the file says off at Play.
+        let mut s = Settings { hdr: false, f10_synced: "hdr=on".into(), ..Settings::default() };
+        assert!(read_back(&mut s, on).is_empty());
+        assert!(!s.hdr);
+        assert_eq!(merged(on, &s).as_deref(), Some("[picture]\nhdr = off\n"));
+        assert_eq!(synced_at_start(&s), "hdr=off");
+        // Turned on in F10 since the launcher saw off: the launcher takes it.
+        let mut s = Settings { hdr: false, f10_synced: "hdr=off".into(), ..Settings::default() };
+        assert_eq!(read_back(&mut s, on), ["hdr"]);
+        assert!(s.hdr);
+        assert_eq!(s.f10_synced, "hdr=on");
+        // On in both: nothing taken, nothing written.
+        let mut s = Settings { hdr: true, f10_synced: "hdr=on".into(), ..Settings::default() };
+        assert!(read_back(&mut s, on).is_empty());
+        assert_eq!(merged(on, &s), None);
+        // F10's `default` (or no line) is off, said by nobody: the launcher keeps its own.
+        let mut s = Settings { hdr: true, f10_synced: "hdr=on".into(), ..Settings::default() };
+        assert!(read_back(&mut s, "[picture]\nhdr = default\n").is_empty());
+        assert!(s.hdr);
+        assert_eq!(s.f10_synced, "hdr=on");
+        assert_eq!(merged("", &Settings::default()), None);
+        // The rows keep the HDR entry beside them.
+        let mut s = Settings { hdr: true, ..picked() };
+        s.f10_synced = synced_at_start(&s);
+        assert_eq!(s.f10_synced, "frame_rate=144|upscaler=fsr|upscaler_mode=quality|frame_generation=6x|hdr=on");
+        let file = merged("", &s).unwrap();
+        assert!(read_back(&mut s, &with_entry(&file, "frame_rate", "90")) == ["frame_rate"]);
+        assert_eq!(s.f10_synced, "frame_rate=90|upscaler=fsr|upscaler_mode=quality|frame_generation=6x|hdr=on");
+    }
+
+    #[test]
+    fn hdr_turned_on_in_f10_before_the_launcher_kept_it_stays_on() {
+        // A launcher.ini from before: HDR off here, on in F10, and it ran on.
+        let mut s = Settings { hdr: false, ..Settings::default() };
+        assert_eq!(read_back(&mut s, "[picture]\nhdr = on\n"), ["hdr"]);
+        assert!(s.hdr);
+        assert_eq!(s.f10_synced, "hdr=on");
+        assert_eq!(merged("[picture]\nhdr = on\n", &s), None);
+        // On here and off in F10 ran on too (the variable won): still on,
+        // and the next Play writes it.
+        let mut s = Settings { hdr: true, ..Settings::default() };
+        assert!(read_back(&mut s, "[picture]\nhdr = off\n").is_empty());
+        assert!(s.hdr);
+        assert_eq!(s.f10_synced, "hdr=off");
+        assert_eq!(merged("[picture]\nhdr = off\n", &s).as_deref(), Some("[picture]\nhdr = on\n"));
+    }
+
+    #[test]
+    fn hdr_is_written_and_read_back_on_disk_with_no_row_picked() {
+        let root = std::env::temp_dir().join(format!("larp-f10hdr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let title = root.join("data").join("1A2B3C4D");
+        let layout = Layout::find(&root, |_| false);
+        std::fs::create_dir_all(&title).unwrap();
+        std::fs::write(title.join("settings.ini"), "[picture]\nhdr = on\n").unwrap();
+        // Nothing synced yet: F10's on is taken.
+        let mut s = Settings::default();
+        assert_eq!(read_back_file(&mut s, &layout), ["hdr"]);
+        assert!(s.hdr);
+        // Turned off here: Play writes it, with no row picked.
+        s.hdr = false;
+        write_at_start(&s, &layout).unwrap();
+        assert_eq!(std::fs::read_to_string(title.join("settings.ini")).unwrap(), "[picture]\nhdr = off\n");
         let _ = std::fs::remove_dir_all(&root);
     }
 

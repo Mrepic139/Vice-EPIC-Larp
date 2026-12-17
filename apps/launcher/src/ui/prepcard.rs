@@ -410,6 +410,14 @@ impl App {
             check: check.as_ref(),
             failed: &self.settings.prep_failed,
         });
+        // A game this launcher did not start (outside it, or by one that
+        // ended mid-run) keeps it away too: read only when about to act.
+        if matches!(step, Step::Look | Step::Check | Step::Start)
+            && idleprep::game_on(false, &self.paths.logs(), std::time::SystemTime::now())
+        {
+            ctx.request_repaint_after(idleprep::AWAY);
+            return;
+        }
         match step {
             Step::Rest => {}
             Step::LookIn(after) => ctx.request_repaint_after(after),

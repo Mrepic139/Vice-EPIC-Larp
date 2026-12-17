@@ -1230,9 +1230,8 @@ impl Settings {
             "playstation" => {
                 set("LARP_CONTROLS", "pad");
                 set("LARP_PROMPTS", "playstation");
-                if self.adaptive_triggers {
-                    set("LARP_DS_TRIGGERS", "1");
-                }
+                // Off said as off: unset, the game's own `auto` turns them on.
+                set("LARP_DS_TRIGGERS", flag(self.adaptive_triggers));
             }
             _ => {}
         }
@@ -1969,6 +1968,10 @@ mod tests {
         assert_eq!(get(&ps, "LARP_PROMPTS"), Some("playstation"));
         assert_eq!(get(&ps, "LARP_DS_TRIGGERS"), Some("1"));
         assert_eq!(get(&ps, "LARP_MOUSE_CAMERA"), None);
+        // Off says off: left unset, the game's own `auto` turned them on.
+        let off = Settings { controls: "playstation".into(), adaptive_triggers: false, ..Settings::default() }
+            .environment(&layout());
+        assert_eq!(get(&off, "LARP_DS_TRIGGERS"), Some("0"));
     }
 
     #[test]

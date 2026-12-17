@@ -284,6 +284,16 @@ pub fn on_screen(frame_rate: &str, runs: Runs) -> Option<u32> {
     Some(cap * runs.shown()?)
 }
 
+/// The cap a start runs for a cap word: with none asked anywhere (`""`,
+/// `default`), the game's own 60 (`larp_gpu::frame`: the title's interval
+/// stands when nothing asks for a cap); any other word as it is.
+pub fn cap_at_start(frame_rate: &str) -> &str {
+    match frame_rate.trim() {
+        "" | "default" => "60",
+        _ => frame_rate,
+    }
+}
+
 /// The display's rate where frame generation makes more than it shows
 /// ([`on_screen`] past `refresh_hz`, by more than 2% for a rate read a
 /// little low): the frames past it are never seen whole (torn, or dropped
@@ -500,5 +510,17 @@ mod tests {
         assert_eq!(past_display("144", fsr2, None), None);
         assert_eq!(past_display("144", fsr2, Some(0)), None);
         assert_eq!(past_display("144", runs("2x", "", NVIDIA), Some(165)), None);
+    }
+
+    #[test]
+    fn no_cap_anywhere_runs_the_games_own_60() {
+        assert_eq!(cap_at_start(""), "60");
+        assert_eq!(cap_at_start("default"), "60");
+        assert_eq!(cap_at_start("144"), "144");
+        assert_eq!(cap_at_start("uncap"), "uncap");
+        // 6x with MVFG and no cap: 360 a second on a 165 Hz screen.
+        assert_eq!(past_display(cap_at_start(""), runs("6x", "mvfg", AMD), Some(165)), Some(165));
+        // 2x on the game's 60: 120 fits.
+        assert_eq!(past_display(cap_at_start(""), runs("2x", "", AMD), Some(165)), None);
     }
 }

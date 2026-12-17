@@ -455,8 +455,11 @@ impl App {
         if let Some((i, en)) = toggle_mod
             && !self.mods_held(ui.ctx())
         {
-            if let Some(m) = self.mods.get(i) {
-                let _ = crate::modman::set_enabled(m, en);
+            if let Some(m) = self.mods.get(i).cloned() {
+                let switched = crate::modman::set_enabled(&m, en);
+                if let Some(why) = crate::modman::switch_failed(&m.display, &switched) {
+                    self.toast(ui.ctx(), Icon::Info, BAD, why);
+                }
             }
             self.refresh_mods();
         }

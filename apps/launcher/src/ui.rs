@@ -1123,7 +1123,7 @@ impl App {
         let mut settings = self.settings.clone();
         let rows = crate::f10rows::write_at_start(&self.settings, &self.paths);
         match &rows {
-            Ok(_) => self.settings.f10_synced = crate::f10rows::synced_of(&self.settings),
+            Ok(_) => self.settings.f10_synced = crate::f10rows::synced_at_start(&self.settings),
             Err(_) => settings.live_as_env = true,
         }
         // The settings this run starts with, kept aside: they become the

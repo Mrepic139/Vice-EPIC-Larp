@@ -113,6 +113,13 @@ pub fn add_copy(src: &Path, mods_dir: &Path) -> std::io::Result<PathBuf> {
     Ok(dest)
 }
 
+/// What the launcher says when switching mod `name` failed (`r`, from
+/// [`set_enabled`]): why, so the switch that flips back is not a mystery;
+/// nothing when it worked.
+pub fn switch_failed(name: &str, r: &std::io::Result<PathBuf>) -> Option<String> {
+    r.as_ref().err().map(|e| format!("Couldn't switch {name}: {e}"))
+}
+
 /// Turn a mod on or off by renaming it (`…​.off` when off). Returns the file's
 /// new path. A no-op rename (already in the wanted state) still succeeds.
 ///
@@ -286,15 +293,17 @@ mod tests {
         std::fs::write(base.join("a.asi"), b"new").unwrap();
         std::fs::write(base.join("a.asi.off"), b"old").unwrap();
         let on = ModEntry { display: "a.asi".into(), path: base.join("a.asi"), enabled: true };
-        let e = set_enabled(&on, false).expect_err("refused");
-        assert!(e.to_string().contains("differ"), "{e}");
+        let said = switch_failed("a.asi", &set_enabled(&on, false)).expect("refused, and said why");
+        assert!(said.starts_with("Couldn't switch a.asi:") && said.contains("a.asi.off") && said.contains("differ"), "{said}");
         assert_eq!(std::fs::read(base.join("a.asi")).unwrap(), b"new");
         assert_eq!(std::fs::read(base.join("a.asi.off")).unwrap(), b"old");
         // The same bytes twice: one copy goes, the switch is done.
         std::fs::write(base.join("b.dll"), b"same").unwrap();
         std::fs::write(base.join("b.dll.off"), b"same").unwrap();
         let off = ModEntry { display: "b.dll".into(), path: base.join("b.dll.off"), enabled: false };
-        assert_eq!(set_enabled(&off, true).unwrap(), base.join("b.dll"));
+        let done = set_enabled(&off, true);
+        assert_eq!(switch_failed("b.dll", &done), None);
+        assert_eq!(done.unwrap(), base.join("b.dll"));
         assert!(!base.join("b.dll.off").exists());
         assert_eq!(std::fs::read(base.join("b.dll")).unwrap(), b"same");
         let _ = std::fs::remove_dir_all(&base);

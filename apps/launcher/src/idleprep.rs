@@ -152,6 +152,15 @@ pub enum Step {
 }
 
 /// Whether to start the prep now, or what to find out first.
+/// Whether a game runs: the one this launcher started (`phase_busy`), or one
+/// whose live file in `logs` is fresh ([`crate::live::read`]): started
+/// outside the launcher, or by one that ended mid-run. A prep beside it
+/// would take CPU from it, and playing with a controller only does not
+/// count as input ([`idle`]).
+pub fn game_on(phase_busy: bool, logs: &std::path::Path, now: std::time::SystemTime) -> bool {
+    phase_busy || crate::live::read(logs, 0, now).is_some()
+}
+
 pub fn step(i: &Inputs) -> Step {
     if !i.enabled || !i.ready || i.game || i.prepping || i.held {
         return Step::Rest;
@@ -221,6 +230,24 @@ mod tests {
             check,
             failed: "",
         }
+    }
+
+    #[test]
+    fn a_game_the_launcher_did_not_start_keeps_the_prep_away() {
+        let logs = std::env::temp_dir().join(format!("vicelarp-idleprep-live-{}", std::process::id()));
+        let empty = logs.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(logs.join(crate::live::FILE), format!("pid={}\ngame_fps=60\n", std::process::id())).unwrap();
+        let now = std::time::SystemTime::now();
+        assert!(game_on(false, &logs, now), "a fresh live file");
+        assert!(!game_on(false, &logs, now + Duration::from_secs(60)), "a stale one");
+        assert!(!game_on(false, &empty, now));
+        assert!(game_on(true, &empty, now), "the launcher's own run");
+        let check = known(Need::Stale(vec![Why::Driver]));
+        assert_eq!(step(&base(Some(&check))), Step::Start);
+        let running = Inputs { game: game_on(false, &logs, now), ..base(Some(&check)) };
+        assert_eq!(step(&running), Step::Rest);
+        let _ = std::fs::remove_dir_all(&logs);
     }
 
     #[test]

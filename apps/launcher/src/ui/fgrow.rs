@@ -61,9 +61,12 @@ impl App {
         self.past_display(&cap, runs)
     }
 
-    /// [`fgtruth::past_display`], in the Glass look only.
+    /// [`fgtruth::past_display`], in the Glass look only; with no cap asked
+    /// anywhere, for the game's own 60 ([`fgtruth::cap_at_start`]).
     fn past_display(&self, cap: &str, runs: Runs) -> Option<u32> {
-        super::glass::on().then(|| fgtruth::past_display(cap, runs, self.refresh_hz)).flatten()
+        super::glass::on()
+            .then(|| fgtruth::past_display(fgtruth::cap_at_start(cap), runs, self.refresh_hz))
+            .flatten()
     }
 
     /// Under the Graphics page's frame generation rows.
@@ -78,7 +81,9 @@ impl App {
             }
         }
         let cap = self.fg_cap();
-        if let (Some(hz), Some(made)) = (self.past_display(&cap, runs), fgtruth::on_screen(&cap, runs)) {
+        if let (Some(hz), Some(made)) =
+            (self.past_display(&cap, runs), fgtruth::on_screen(fgtruth::cap_at_start(&cap), runs))
+        {
             ui.add_space(6.0);
             callout(ui, Icon::Warn, WARN, &past_words(made, hz));
         }
