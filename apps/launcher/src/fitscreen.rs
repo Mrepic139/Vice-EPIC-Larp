@@ -112,17 +112,72 @@ pub struct Around<'a> {
 /// card's memory as `larp setup` draws the line. Series S's own output is
 /// already 1920x1080 or less, and has no room for native there.
 fn series_x(s: &Settings, around: Around<'_>) -> bool {
+    console(s, around) == Some(true)
+}
+
+/// The console the next start runs as: Some(true) Series X, Some(false)
+/// Series S, None not known (Auto with the card's memory unknown).
+fn console(s: &Settings, around: Around<'_>) -> Option<bool> {
     match s.console.as_str() {
-        "series-x" => return true,
-        "series-s" => return false,
+        "series-x" => return Some(true),
+        "series-s" => return Some(false),
         _ => {}
     }
     let menu = around.menu.map(larp_core::menufile::values).unwrap_or_default();
     match menu.get("console").map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("series-x") => true,
-        Some("series-s") => false,
-        _ => around.vram_mb.is_some_and(|mb| mb >= crate::gpu::SERIES_X_FROM_MB),
+        Some("series-x") => Some(true),
+        Some("series-s") => Some(false),
+        _ => around.vram_mb.map(|mb| mb >= crate::gpu::SERIES_X_FROM_MB),
     }
+}
+
+/// At each launcher start and before each Play: the fit kept in step with
+/// what changed since.
+/// - Resolution put back to "Game default" with the fit's render size
+///   still there: the render size goes back to what it was, so 4K is not
+///   drawn at the raised size.
+/// - The console is no longer Series X (Autopilot's Series S step, the
+///   launcher's or F10's console switch) with the fit's values still
+///   there: both go back to what they were.
+/// - Series S at 2560x1440 or 1920x1080 with the render size native or
+///   ultra quality (the boot crash at +0x2219650), however it came about:
+///   quality, as Autopilot's "not native" step does.
+///
+/// Returns what it changed, for the player's note and the run's log.
+pub fn follow(s: &mut Settings, around: Around<'_>) -> Option<String> {
+    let mut said = Vec::new();
+    let record: Vec<String> = s.screen_fit.split('|').map(str::to_owned).collect();
+    if let [screen, set, before] = record.as_slice() {
+        let size = screen.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+        let fitted = fits(size).unwrap_or("");
+        let untouched_scale = s.upscaler_scale == *set;
+        let back = s.resolution.is_empty() && untouched_scale;
+        let away = !series_x(s, around) && s.resolution == fitted && untouched_scale;
+        if back || away {
+            if away {
+                s.resolution.clear();
+                said.push("The console is not Series X now, so the game's output is back to its own default.".to_owned());
+            }
+            s.upscaler_scale = before.clone();
+            said.push(format!(
+                "Render size back to {}, as before the output was fitted to your screen.",
+                if before.is_empty() { "F10 menu decides" } else { before.as_str() }
+            ));
+            s.screen_fit = screen.clone();
+        }
+    }
+    if console(s, around) == Some(false)
+        && matches!(s.resolution.as_str(), "2560x1440" | "1920x1080")
+        && matches!(s.upscaler_scale.as_str(), "native" | "ultra quality")
+    {
+        said.push(format!(
+            "Series S has no room for a render size of {} at {}: quality for this start and the next.",
+            s.upscaler_scale,
+            s.resolution.replace('x', " x ")
+        ));
+        s.upscaler_scale = "quality".to_owned();
+    }
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 /// Once: the resolution fitted to `display` where nothing chose one.
@@ -158,6 +213,7 @@ pub fn fit(s: &mut Settings, display: Option<(u32, u32)>, around: Around<'_>) ->
         s.upscaler_scale.clone()
     };
     let now = scale_at(&was, GAME_DEFAULT_HEIGHT, height_of(resolution).unwrap_or(GAME_DEFAULT_HEIGHT));
+    s.screen_fit = format!("{w}x{h}|{now}|{}", s.upscaler_scale);
     s.resolution = resolution.to_owned();
     s.upscaler_scale = now.to_owned();
     Some(Fitted { resolution, scale: Some((was, now)) })
@@ -222,7 +278,7 @@ mod tests {
         assert_eq!(f.resolution, "2560x1440");
         assert_eq!(f.scale, Some(("balanced".into(), "ultra quality")));
         assert_eq!((s.resolution.as_str(), s.upscaler_scale.as_str()), ("2560x1440", "ultra quality"));
-        assert_eq!(s.screen_fit, "2560x1440");
+        assert_eq!(s.screen_fit, "2560x1440|ultra quality|balanced");
         // Put back to Game default: it stays.
         s.resolution.clear();
         assert_eq!(fit(&mut s, QHD, BIG), None);
@@ -322,6 +378,74 @@ mod tests {
         assert_eq!(f.scale, Some(("quality".into(), "native")));
         assert_eq!(scale_at("0.667", 2160, 1440), "native");
         assert_eq!(scale_at("0.5", 2160, 1440), "ultra quality");
+    }
+
+    #[test]
+    fn the_fit_records_what_it_set_and_what_was_there() {
+        let mut s = Settings { upscaler_scale: "performance".into(), ..Settings::default() };
+        fit(&mut s, QHD, BIG).expect("fitted");
+        assert_eq!(s.screen_fit, "2560x1440|ultra quality|performance");
+        let mut s = Settings::default();
+        fit(&mut s, FHD, BIG).expect("fitted");
+        assert_eq!(s.screen_fit, "1920x1080|native|");
+        // Nothing changed since: nothing to follow.
+        assert_eq!(follow(&mut s, BIG), None);
+        assert_eq!((s.resolution.as_str(), s.upscaler_scale.as_str()), ("1920x1080", "native"));
+    }
+
+    /// Game default put back: the render size the 4K output had comes back
+    /// with it, not native at 4K.
+    #[test]
+    fn game_default_put_back_brings_the_render_size_back() {
+        let mut s = Settings { upscaler_scale: "performance".into(), ..Settings::default() };
+        fit(&mut s, FHD, BIG).expect("fitted");
+        s.resolution.clear();
+        assert!(follow(&mut s, BIG).is_some());
+        assert_eq!((s.resolution.as_str(), s.upscaler_scale.as_str()), ("", "performance"));
+        assert_eq!(s.screen_fit, "1920x1080", "decided, never fitted again");
+        assert_eq!(fit(&mut s, FHD, BIG), None);
+        // A render size changed by the player since stays.
+        let mut s = Settings { upscaler_scale: "performance".into(), ..Settings::default() };
+        fit(&mut s, FHD, BIG).expect("fitted");
+        s.resolution.clear();
+        s.upscaler_scale = "quality".into();
+        assert_eq!(follow(&mut s, BIG), None);
+        assert_eq!(s.upscaler_scale, "quality");
+    }
+
+    /// Autopilot's Series S step (or a console switch) after the fit: both
+    /// values go back, never Series S at native.
+    #[test]
+    fn series_s_after_the_fit_puts_both_back() {
+        let mut s = Settings::default();
+        fit(&mut s, FHD, BIG).expect("fitted");
+        s.console = "series-s".into();
+        assert!(follow(&mut s, BIG).is_some());
+        assert_eq!((s.resolution.as_str(), s.upscaler_scale.as_str()), ("", ""));
+        // The same through F10's switch.
+        let mut s = Settings { upscaler_scale: "quality".into(), ..Settings::default() };
+        fit(&mut s, QHD, BIG).expect("fitted");
+        assert!(follow(&mut s, Around { menu: Some("console = series-s\n"), ..BIG }).is_some());
+        assert_eq!((s.resolution.as_str(), s.upscaler_scale.as_str()), ("", "quality"));
+    }
+
+    /// However Series S meets native or ultra quality at 1080p or 1440p (a
+    /// profile, a pick), it starts at quality.
+    #[test]
+    fn series_s_never_starts_at_native_at_1080p_or_1440p() {
+        for (res, scale) in [("1920x1080", "native"), ("2560x1440", "ultra quality")] {
+            let mut s = Settings { console: "series-s".into(), resolution: res.into(), upscaler_scale: scale.into(), ..Settings::default() };
+            assert!(follow(&mut s, BIG).is_some(), "{res} {scale}");
+            assert_eq!(s.upscaler_scale, "quality");
+        }
+        // Series X, or a smaller output, or quality already: left as it is.
+        let mut s = Settings { console: "series-x".into(), resolution: "1920x1080".into(), upscaler_scale: "native".into(), ..Settings::default() };
+        assert_eq!(follow(&mut s, BIG), None);
+        let mut s = Settings { console: "series-s".into(), resolution: "1280x720".into(), upscaler_scale: "native".into(), ..Settings::default() };
+        assert_eq!(follow(&mut s, BIG), None);
+        // Auto with the memory unknown is not taken for Series S.
+        let mut s = Settings { resolution: "1920x1080".into(), upscaler_scale: "native".into(), ..Settings::default() };
+        assert_eq!(follow(&mut s, Around { vram_mb: None, ..BIG }), None);
     }
 
     #[test]

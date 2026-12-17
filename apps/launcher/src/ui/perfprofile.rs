@@ -40,13 +40,16 @@ impl App {
     /// The PC as the profiles see it, and the card's name.
     pub(super) fn tune_machine(&self) -> (Machine, Option<String>) {
         let wine = *self.tune.wine.get_or_init(autotune::on_wine);
+        // The output fitted to the screen only where the launcher has not
+        // picked Series S (`crate::fitscreen`).
+        let display = self.display.filter(|_| self.settings.console != "series-s");
         match &self.tune.again {
             Some((card, hz, wine)) => (
-                Machine::of(card.as_ref(), *hz, *wine).on_display(self.display),
+                Machine::of(card.as_ref(), *hz, *wine).on_display(display),
                 card.as_ref().map(|c| c.name.clone()),
             ),
             None => (
-                Machine::of(self.card.as_ref(), self.refresh_hz, wine).on_display(self.display),
+                Machine::of(self.card.as_ref(), self.refresh_hz, wine).on_display(display),
                 self.card.as_ref().map(|c| c.name.clone()),
             ),
         }

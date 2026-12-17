@@ -20,7 +20,12 @@
   resolution, a variable of yours sets the output, or the game's own
   upscaler is in use; Graphics > Resolution can put it back. The
   profiles pick the same on such a screen. Series S is left as it is:
-  its own output is already 1080p.
+  its own output is already 1080p. Put Resolution back to Game default,
+  or move to Series S, and the render size goes back to what it was.
+[Fixed]
+- Series S at 1920 x 1080 or 2560 x 1440 with the render size at native
+  or ultra quality (the boot crash at the start screens) now starts at
+  quality, however it was picked.
 - When the game lets go of many textures at once (a fast drive or a
   chase), they are freed on the background thread again, as in the
   builds before the December update. Since the update only 64 at a time

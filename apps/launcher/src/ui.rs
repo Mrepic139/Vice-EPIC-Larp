@@ -369,25 +369,19 @@ impl App {
         let display = gpu::display_size();
         // Once, for a player who has played: the output fitted to a 1440p or
         // 1080p screen where nothing chose one (a first start's profile
-        // picks it with the rest).
-        let screen_note = (settings.sessions > 0)
-            .then(|| {
-                let f10_path = crate::f10rows::file(&settings, &paths);
-                let read = |p: Option<std::path::PathBuf>| p.and_then(|p| std::fs::read(p).ok()).map(|b| crate::runs::decode_text(&b));
-                let f10 = read(f10_path.clone());
-                let menu = read(f10_path.map(|p| p.with_file_name(larp_core::menufile::NAME)));
-                let extra = config::extra_vars(&settings.extra_env);
-                let fixed = crate::fitscreen::fixed_by(|v| std::env::var_os(v).is_some() || extra.iter().any(|(k, _)| k == v));
-                let around = crate::fitscreen::Around {
-                    f10: f10.as_deref(),
-                    menu: menu.as_deref(),
-                    vram_mb: card.as_ref().map(|c| c.vram_mb).filter(|&mb| mb > 0),
-                    fixed,
-                };
-                crate::fitscreen::fit(&mut settings, display, around)
-            })
-            .flatten()
-            .map(|f| crate::fitscreen::words(&f));
+        // picks it with the rest); then kept in step (`fitscreen::follow`).
+        let screen_note = {
+            let vram_mb = card.as_ref().map(|c| c.vram_mb);
+            let fitted = (settings.sessions > 0)
+                .then(|| screen_files(&settings, &paths).fit(&mut settings, display, vram_mb))
+                .flatten()
+                .map(|f| crate::fitscreen::words(&f));
+            let followed = screen_files(&settings, &paths).follow(&mut settings, vram_mb);
+            match (fitted, followed) {
+                (Some(a), Some(b)) => Some(format!("{a} {b}")),
+                (a, b) => a.or(b),
+            }
+        };
         let ctx = cc.egui_ctx.clone();
         let wake: Wake = Arc::new(move || ctx.request_repaint());
         // The preview opens on the page it is asked for, for screenshots.
@@ -1103,6 +1097,13 @@ impl App {
         // The PC test's run has "Where frame time goes" on, before its
         // switches are read.
         let test = if mode == run::Mode::Normal { self.test_before_launch() } else { None };
+        // The screen fit kept in step with the console and resolution this
+        // start runs with (Autopilot's or the player's changes since).
+        let vram_mb = self.card.as_ref().map(|c| c.vram_mb);
+        if let Some(note) = screen_files(&self.settings, &self.paths).follow(&mut self.settings, vram_mb) {
+            self.game.push(format!("[launcher] {note}"));
+            self.toast(ctx, Icon::Display, GOOD, note);
+        }
         // Nothing is asked of the card while the game starts and runs.
         self.fsr_probe.stop();
         // Read now, as larp.exe takes them at its start: what the F10 menu
@@ -1480,10 +1481,15 @@ impl App {
         }
         s.console = String::new();
         s.upscaler = card.recommended_upscaler().into();
-        s.upscaler_scale = if card.vram_mb >= gpu::SERIES_X_FROM_MB {
-            "quality"
-        } else {
-            "balanced"
+        let scale = if card.vram_mb >= gpu::SERIES_X_FROM_MB { "quality" } else { "balanced" };
+        // These sizes are for the game's own 4K output; at an output fitted
+        // to a 1440p or 1080p screen (Series X), the same rendered rows.
+        let fitted = crate::fitscreen::fits(self.display)
+            .filter(|r| *r == s.resolution && card.vram_mb >= gpu::SERIES_X_FROM_MB)
+            .and_then(|r| r.split_once('x')?.1.parse::<u32>().ok());
+        s.upscaler_scale = match fitted {
+            Some(h) => crate::fitscreen::scale_at(scale, crate::fitscreen::GAME_DEFAULT_HEIGHT, h),
+            None => scale,
         }
         .into();
         s.frame_rate = match self.refresh_hz {
@@ -2391,5 +2397,46 @@ mod preview {
             },
             _ => return None,
         })
+    }
+}
+
+/// The files the screen fit reads beside the launcher's settings
+/// (`crate::fitscreen`): the F10 menu's settings file and the menu's own
+/// file beside it, and whether a variable of the player's fixes the output.
+struct ScreenFiles {
+    f10: Option<String>,
+    menu: Option<String>,
+    fixed: bool,
+}
+
+fn screen_files(settings: &Settings, paths: &Paths) -> ScreenFiles {
+    let f10_path = crate::f10rows::file(settings, paths);
+    let read = |p: Option<std::path::PathBuf>| p.and_then(|p| std::fs::read(p).ok()).map(|b| crate::runs::decode_text(&b));
+    let extra = config::extra_vars(&settings.extra_env);
+    ScreenFiles {
+        f10: read(f10_path.clone()),
+        menu: read(f10_path.map(|p| p.with_file_name(larp_core::menufile::NAME))),
+        // Windows reads variable names in any case, as the launcher passes
+        // the player's lines.
+        fixed: crate::fitscreen::fixed_by(|v| std::env::var_os(v).is_some() || extra.iter().any(|(k, _)| k.eq_ignore_ascii_case(v))),
+    }
+}
+
+impl ScreenFiles {
+    fn around(&self, vram_mb: Option<u64>) -> crate::fitscreen::Around<'_> {
+        crate::fitscreen::Around {
+            f10: self.f10.as_deref(),
+            menu: self.menu.as_deref(),
+            vram_mb: vram_mb.filter(|&mb| mb > 0),
+            fixed: self.fixed,
+        }
+    }
+
+    fn fit(&self, s: &mut Settings, display: Option<(u32, u32)>, vram_mb: Option<u64>) -> Option<crate::fitscreen::Fitted> {
+        crate::fitscreen::fit(s, display, self.around(vram_mb))
+    }
+
+    fn follow(&self, s: &mut Settings, vram_mb: Option<u64>) -> Option<String> {
+        crate::fitscreen::follow(s, self.around(vram_mb))
     }
 }
