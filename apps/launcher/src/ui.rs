@@ -378,7 +378,7 @@ impl App {
                 .map(|f| crate::fitscreen::words(&f));
             let followed = screen_files(&settings, &paths).follow(&mut settings, vram_mb);
             // A frame-rate cap nobody chose: the game held its own 60.
-            let capped = (settings.sessions > 0).then(|| screen_files(&settings, &paths).cap(&mut settings, refresh_hz)).flatten();
+            let capped = (settings.sessions > 0).then(|| screen_files(&settings, &paths).cap(&mut settings, refresh_hz, vram_mb)).flatten();
             [fitted, followed, capped].into_iter().flatten().reduce(|a, b| format!("{a} {b}"))
         };
         let ctx = cc.egui_ctx.clone();
@@ -1103,7 +1103,7 @@ impl App {
             self.game.push(format!("[launcher] {note}"));
             self.toast(ctx, Icon::Display, GOOD, note);
         }
-        if let Some(note) = screen_files(&self.settings, &self.paths).cap(&mut self.settings, self.refresh_hz) {
+        if let Some(note) = screen_files(&self.settings, &self.paths).cap(&mut self.settings, self.refresh_hz, vram_mb) {
             self.game.push(format!("[launcher] {note}"));
             self.toast(ctx, Icon::Display, GOOD, note);
         }
@@ -2448,7 +2448,7 @@ impl ScreenFiles {
 
     /// A frame-rate cap nobody chose filled from the screen's rate
     /// (`perfprofile::fill_unset_cap`).
-    fn cap(&self, s: &mut Settings, hz: Option<u32>) -> Option<String> {
-        crate::perfprofile::fill_unset_cap(s, self.f10.as_deref(), &self.vars, hz)
+    fn cap(&self, s: &mut Settings, hz: Option<u32>, vram_mb: Option<u64>) -> Option<String> {
+        crate::perfprofile::fill_unset_cap(s, self.f10.as_deref(), &self.vars, hz, vram_mb)
     }
 }

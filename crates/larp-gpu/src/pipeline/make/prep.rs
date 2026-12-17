@@ -426,8 +426,9 @@ pub fn pipelines(plan: Plan, cancel: &AtomicBool, report: &mut dyn FnMut(Stage, 
     if fills && !cancelled && workers() {
         // Nothing else asks for the workers: the fill may have them all.
         FILL_LIMIT.store(usize::MAX, Ordering::Relaxed);
-        start_fill();
-        let fill_total = QUEUE.lock().unwrap_or_else(|e| e.into_inner()).fill.len() as u64;
+        // The count pushed: woken workers may take some before a read of
+        // the lane would see them.
+        let fill_total = start_fill() as u64;
         cancelled = wait_while(cancel, || {
             let made = at(&FILL_MADE).saturating_sub(before[5]);
             report(Stage::Fill, made, fill_total);

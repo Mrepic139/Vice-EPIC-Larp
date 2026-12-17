@@ -3998,6 +3998,9 @@ fn pipelines_line(s: crate::pipeline::SinceReport) -> Option<String> {
                 s.in_play_compiled_us as f64 / 1e3,
             ));
         }
+        if s.fill_made > 0 || s.filling_now > 0 {
+            line.push_str(&format!("; AMD fill: {} made, {} workers on it", s.fill_made, s.filling_now));
+        }
         line
     })
 }
@@ -20089,6 +20092,24 @@ mod meter_tests {
             "under way now: 0 title threads waiting, 0 of them making it, \
              8 workers making one, 40 queued"
         )));
+    }
+
+    /// The AMD fill's work beside the rest: `made` and `workers_making`
+    /// count it, `queued` never does, so a fill showed as workers busy with
+    /// nothing queued.
+    #[test]
+    fn the_pipelines_line_says_the_fill_apart() {
+        use crate::pipeline::SinceReport;
+        let filling = SinceReport { made: 5, workers_making: 2, fill_made: 3, filling_now: 2, ..SinceReport::default() };
+        assert!(
+            pipelines_line(filling).is_some_and(|l| l.ends_with("; AMD fill: 3 made, 2 workers on it")),
+            "{:?}",
+            pipelines_line(filling)
+        );
+        let no_fill = SinceReport { made: 5, ..SinceReport::default() };
+        assert!(pipelines_line(no_fill).is_some_and(|l| !l.contains("AMD fill")));
+        // A stretch with only fill work still has a line.
+        assert!(pipelines_line(SinceReport { fill_made: 1, ..SinceReport::default() }).is_some());
     }
 
     #[test]

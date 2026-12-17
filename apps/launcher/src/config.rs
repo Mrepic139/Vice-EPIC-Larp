@@ -302,6 +302,9 @@ pub struct Settings {
     /// The screen size the resolution fit was decided for
     /// (`crate::fitscreen`), once: empty, not yet.
     pub screen_fit: String,
+    /// The frame-rate cap filled in where nobody chose one
+    /// (`crate::perfprofile::fill_unset_cap`), once: empty, not yet.
+    pub cap_fill: String,
     /// This start passes the graphics rows as variables, as before they
     /// went into the F10 menu's file (which locks their F10 rows for the
     /// run): only where the file could not be written. Never kept.
@@ -443,6 +446,7 @@ impl Default for Settings {
             whats_new_seen: String::new(),
             f10_synced: String::new(),
             screen_fit: String::new(),
+            cap_fill: String::new(),
             live_as_env: false,
             update_skipped: String::new(),
             github_updates: "download".into(),
@@ -635,6 +639,7 @@ const KNOWN_KEYS: &[&str] = &[
     "whats_new_seen",
     "f10_synced",
     "screen_fit",
+    "cap_fill",
     "window",
 ];
 
@@ -664,6 +669,7 @@ impl Settings {
         self.whats_new_seen = now.whats_new_seen.clone();
         self.autotune_seen = now.autotune_seen.clone();
         self.screen_fit = now.screen_fit.clone();
+        self.cap_fill = now.cap_fill.clone();
         self.prep_away_seen = now.prep_away_seen.clone();
         self.prep_failed = now.prep_failed.clone();
         self.prep_failed_why = now.prep_failed_why.clone();
@@ -797,6 +803,7 @@ impl Settings {
                 "whats_new_seen" => s.whats_new_seen = value.to_owned(),
                 "f10_synced" => s.f10_synced = value.to_owned(),
                 "screen_fit" => s.screen_fit = value.to_owned(),
+                "cap_fill" => s.cap_fill = value.to_owned(),
                 "update_skipped" => s.update_skipped = value.to_owned(),
                 "github_updates" => choice(&mut s.github_updates, crate::update::github::MODES),
                 "update_channel" => choice(&mut s.update_channel, crate::update::github::CHANNELS),
@@ -968,6 +975,9 @@ impl Settings {
         }
         if !self.screen_fit.is_empty() {
             put("screen_fit", &one_line(&self.screen_fit));
+        }
+        if !self.cap_fill.is_empty() {
+            put("cap_fill", &one_line(&self.cap_fill));
         }
         if !self.whats_new_seen.is_empty() {
             put("whats_new_seen", &one_line(&self.whats_new_seen));

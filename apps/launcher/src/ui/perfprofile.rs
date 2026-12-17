@@ -107,10 +107,11 @@ impl App {
         };
         let suggest = |ui: &mut egui::Ui, pick: &mut Option<Profile>, not_now: &mut bool| {
             if let Offer::Suggest(p) = offer {
+                let about = crate::perfprofile::about_on(p, &m);
                 let body = match (m.wine, m.rdna4()) {
-                    (true, true) => format!("{} Running under Wine/Proton: FSR 4 is left as it is there.", p.about()),
-                    (true, false) => format!("{} Running under Wine/Proton.", p.about()),
-                    _ => p.about().to_owned(),
+                    (true, true) => format!("{about} Running under Wine/Proton: FSR 4 is left as it is there."),
+                    (true, false) => format!("{about} Running under Wine/Proton."),
+                    _ => about.into_owned(),
                 };
                 let clicked = if super::glass::on() {
                     // Glass: a card of its own over the list, lit in Tide.
@@ -145,13 +146,10 @@ impl App {
             if !glass {
                 suggest(ui, pick, not_now);
             }
-            let about = if current == recommended {
-                format!("{} Recommended for this PC.", current.about())
-            } else {
-                current.about().to_owned()
-            };
+            let line = crate::perfprofile::about_on(current, &m);
+            let about = if current == recommended { format!("{line} Recommended for this PC.") } else { line.into_owned() };
             setting(ui, "Performance profile", &about, |ui| {
-                if let Some(p) = profile_combo(ui, current, recommended) {
+                if let Some(p) = profile_combo(ui, current, recommended, &m) {
                     *pick = Some(p);
                 }
             });
@@ -278,7 +276,7 @@ impl App {
 
 /// The profiles' drop-down: the one in force shown, the one that suits this
 /// PC marked. Gives the profile picked.
-fn profile_combo(ui: &mut egui::Ui, current: Profile, recommended: Profile) -> Option<Profile> {
+fn profile_combo(ui: &mut egui::Ui, current: Profile, recommended: Profile, m: &Machine) -> Option<Profile> {
     let mut picked = None;
     let open = egui::Id::unique("perf_profile_open");
     let words = |p: Profile| {
@@ -294,7 +292,7 @@ fn profile_combo(ui: &mut egui::Ui, current: Profile, recommended: Profile) -> O
                 let t = widgets::unfold(ui, open, i);
                 ui.scope(|ui| {
                     ui.multiply_opacity(t);
-                    let r = ui.selectable_label(p == current, words(p)).on_hover_text(p.about());
+                    let r = ui.selectable_label(p == current, words(p)).on_hover_text(crate::perfprofile::about_on(p, m));
                     if r.clicked() && p != current {
                         picked = Some(p);
                     }

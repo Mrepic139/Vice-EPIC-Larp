@@ -8,15 +8,29 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
-== 2026-12-17.25 | No hidden 60 fps cap
+== 2026-12-17.25 | No hidden 60 fps cap, a quieter shader fill on AMD
 [Fixed]
 - No more hidden 60 fps cap: with no frame-rate cap set anywhere (not in
   the launcher, not in F10, not in your own variables), the game held its
-  own 60, so frame generation showed 120 at most. Such a start now caps
-  at your screen's rate, or at the screen's rate divided by frame
+  own 60, so frame generation showed 120 at most. On a 16 GB card such a
+  start now caps at your screen's rate, 120 at most, divided by frame
   generation's multiplier (165 Hz with 2x: 80, so 160 reach the screen).
-  A cap you chose anywhere is never changed. Graphics > Frame-rate cap
-  changes it, and F10 can too.
+  Done once. A cap you chose anywhere is never changed, nor is it done
+  while F10's Hold my frame rate is on. Graphics > Frame-rate cap changes
+  it, and F10 can too.
+[Faster]
+- AMD: the background shader fill after the game's start runs at the
+  lowest priority every time. After some starts it ran level with the
+  game's own streaming thread, so a fresh shader cache could slow loading
+  in the first minutes.
+[Better]
+- On a 2K or 1080p screen the performance profiles say the render size
+  they really set there (High FPS: Ultra quality at 2560 x 1440), not the
+  4K one.
+- The log's pipelines line says how many of the shaders made were the AMD
+  background fill and how many threads are on it, and the start's line
+  says how many compile threads stay in play. The fill's thread count in
+  the log is the real one.
 
 == 2026-12-16.24 | 2K output by default, fewer stutters in busy chases
 [Faster]

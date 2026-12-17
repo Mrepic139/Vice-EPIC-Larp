@@ -936,6 +936,21 @@ fn role(index: usize, steady: usize, background: usize, after_drawn: bool) -> Ro
     }
 }
 
+/// The workers [`role`] keeps in play: all of `steady` until a `drawn` hold
+/// ends, then worker 0 and the `background` ones.
+fn in_play_workers(steady: usize, background: usize, after_drawn: bool) -> usize {
+    if after_drawn && steady >= 2 { 1 + background.min(steady - 1) } else { steady }
+}
+
+/// The fill entries made at once: at most `limit`, and after a `drawn` hold
+/// at most the `background` workers, the only ones that take them ([`role`]).
+fn effective_fill_workers(limit: usize, background: usize, after_drawn: bool) -> usize {
+    if after_drawn { limit.min(background) } else { limit }
+}
+
+/// The steady worker count ([`worker_count`]), once the workers started.
+static STEADY_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
 /// Whether draws of earlier runs asked for the pipeline `key` ([`drawn_list`]).
 fn drawn_before(key: &str) -> bool {
     drawn_list().contains(key)
@@ -1853,7 +1868,15 @@ pub(crate) struct SinceReport {
     /// The same, compiled without a blob.
     pub(crate) in_play_compiled: u64,
     pub(crate) in_play_compiled_us: u64,
+    /// AMD fill pipelines made in the stretch ([`start_fill`]): part of
+    /// `made`, never of `queued`.
+    pub(crate) fill_made: u64,
+    /// Workers making a fill pipeline now ([`FILLING`]): part of
+    /// `workers_making`.
+    pub(crate) filling_now: u64,
 }
+
+static FILL_MADE_AT_REPORT: AtomicU64 = AtomicU64::new(0);
 
 /// The pipelines made and the ended waits since the last call, and what is
 /// under way now ([`SinceReport`]).
@@ -1879,6 +1902,11 @@ pub(crate) fn since_report() -> SinceReport {
         in_play_from_blob_us: in_play.from_blob_us,
         in_play_compiled: in_play.compiled,
         in_play_compiled_us: in_play.compiled_us,
+        fill_made: {
+            let fill_made = FILL_MADE.load(Ordering::Relaxed);
+            fill_made.saturating_sub(FILL_MADE_AT_REPORT.swap(fill_made, Ordering::Relaxed))
+        },
+        filling_now: FILLING.load(Ordering::Relaxed) as u64,
     }
 }
 
@@ -3184,6 +3212,7 @@ fn progress() {
                     } else {
                         start_fill();
                     }
+                    let in_play = in_play_workers(STEADY_WORKERS.load(Ordering::Relaxed), background_workers(), drawn);
                     let (shader_cache_hits, shader_cache_misses) = crate::shader_cache::counts();
                     // The `_s` times are thread-seconds summed over every
                     // thread since the start, as in the "host pipelines: all
@@ -3209,6 +3238,7 @@ fn progress() {
                         worker_priority_boosts = BOOSTS.load(Ordering::Relaxed),
                         held_ms = held_ms(),
                         hold = if drawn { "drawn" } else { "all" },
+                        planned_workers_in_play = in_play,
                         made_in_the_background = if drawn { WAITING.load(Ordering::Relaxed) } else { 0 },
                         new_shader_weight = progress_shader_weight(measured),
                         new_shader_weight_measured = measured.is_some(),
@@ -3633,10 +3663,10 @@ fn fill_order(drawn: &[bool], seen: &[bool]) -> Vec<usize> {
 /// draw creates them from the cache in about a millisecond; one with its
 /// blob on disk is created from it all the same ([`passes_over_for_blob`]).
 /// The hold and the render phases do not wait for them: the start is as
-/// long as without.
-fn start_fill() {
+/// long as without. The count queued.
+fn start_fill() -> usize {
     if !fills_on(amd_host(), crate::host::on_wine()) || !workers() {
-        return;
+        return 0;
     }
     let order = LISTED_ORDER.lock().unwrap_or_else(|e| e.into_inner());
     let drawn: Vec<bool> = order
@@ -3658,10 +3688,15 @@ fn start_fill() {
     tracing::info!(
         queued,
         after = FILL_AFTER,
-        workers = FILL_LIMIT.load(Ordering::Relaxed),
+        workers = effective_fill_workers(
+            FILL_LIMIT.load(Ordering::Relaxed),
+            background_workers(),
+            DRAWN_RELEASED.load(Ordering::Relaxed)
+        ),
         "pipelines (AMD): those created after drawn ones are made in the background for the driver's cache"
     );
     AVAILABLE.notify_all();
+    queued
 }
 
 /// A graphics pipeline's first draw, once the fill started: the ones
@@ -4227,6 +4262,7 @@ fn workers() -> bool {
         let mut running = false;
         guard_start();
         let (steady, while_held) = worker_count();
+        STEADY_WORKERS.store(steady, Ordering::Relaxed);
         FILL_LIMIT.store((steady / 2).max(1), Ordering::Relaxed);
         #[cfg(all(windows, target_arch = "x86_64"))]
         let plan = affinity::plan(while_held);
@@ -4312,19 +4348,22 @@ enum Level {
     /// `LARP_PIPELINE_HOLD_PRIORITY=normal` ([`raised_now`]), and for a
     /// pipeline a title thread waits for ([`boost_maker`]).
     Normal,
-    /// Below the title's threads (loading, recording).
+    /// Below the title's render and game threads; level with its streaming
+    /// thread and the DirectStorage workers, also below normal.
     BelowNormal,
     /// The rest after a `drawn` hold ([`hold_drawn`]), made beside the world
-    /// for minutes: below any thread of the title's.
+    /// for minutes, and every AMD fill entry ([`start_fill`]): below any
+    /// thread of the title's, streaming included.
     Lowest,
 }
 
 /// The priority worker `of_rest` (taking one of the rest, [`Queue::pop`])
 /// sets for its next pipeline: [`Level::Lowest`] for the rest once a `drawn`
-/// hold is over (`after_drawn`), else normal while held with `raise_in_hold`
-/// ([`raised_now`]), else below normal.
-fn wanted_level(of_rest: bool, after_drawn: bool, holding: bool, raise_in_hold: bool) -> Level {
-    if of_rest && after_drawn {
+/// hold is over (`after_drawn`) and for an AMD fill entry (`fill`) after
+/// any hold, else normal while held with `raise_in_hold` ([`raised_now`]),
+/// else below normal.
+fn wanted_level(of_rest: bool, after_drawn: bool, holding: bool, raise_in_hold: bool, fill: bool) -> Level {
+    if fill || (of_rest && after_drawn) {
         Level::Lowest
     } else if raised_now(holding, raise_in_hold) {
         Level::Normal
@@ -4594,6 +4633,7 @@ fn spawn_worker_slot(hold_role: Option<HoldRole>) -> bool {
                 DRAWN_RELEASED.load(Ordering::Relaxed),
                 holding_input(),
                 raise_in_hold(),
+                fill,
             );
             raised = set_own_priority(lock, mark, raised, want, |level| {
                 set_own_thread_priority(level);
@@ -6903,13 +6943,46 @@ mod tests {
 
     #[test]
     fn only_the_rest_after_a_drawn_hold_is_made_at_the_lowest_priority() {
-        assert_eq!(wanted_level(true, true, false, false), Level::Lowest);
+        assert_eq!(wanted_level(true, true, false, false, false), Level::Lowest);
         // What is asked for and the first lanes, after the hold.
-        assert_eq!(wanted_level(false, true, false, false), Level::BelowNormal);
+        assert_eq!(wanted_level(false, true, false, false, false), Level::BelowNormal);
         // The rest during the hold, as before.
-        assert_eq!(wanted_level(true, false, true, false), Level::BelowNormal);
-        assert_eq!(wanted_level(true, false, true, true), Level::Normal);
-        assert_eq!(wanted_level(false, false, false, true), Level::BelowNormal);
+        assert_eq!(wanted_level(true, false, true, false, false), Level::BelowNormal);
+        assert_eq!(wanted_level(true, false, true, true, false), Level::Normal);
+        assert_eq!(wanted_level(false, false, false, true, false), Level::BelowNormal);
+    }
+
+    /// After an `all` hold the AMD fill ran below normal, level with the
+    /// title's streaming thread: at the lowest, as after a `drawn` hold.
+    #[test]
+    fn the_fill_is_made_at_the_lowest_priority_after_any_hold() {
+        assert_eq!(wanted_level(true, false, false, false, true), Level::Lowest);
+        assert_eq!(wanted_level(true, true, false, false, true), Level::Lowest);
+    }
+
+    /// The fill's log said `FILL_LIMIT` workers after a `drawn` hold, where
+    /// only the background ones take fill entries ([`role`]).
+    #[test]
+    fn the_fill_log_counts_the_workers_that_can_take_fill() {
+        assert_eq!(effective_fill_workers(4, 2, true), 2);
+        assert_eq!(effective_fill_workers(4, 2, false), 4);
+        assert_eq!(effective_fill_workers(1, 2, true), 1);
+        assert_eq!(effective_fill_workers(usize::MAX, 8, false), usize::MAX);
+    }
+
+    /// The workers left in play after a hold, as [`role`] keeps them.
+    #[test]
+    fn the_workers_in_play_are_those_role_keeps() {
+        assert_eq!(in_play_workers(8, 2, true), 3);
+        assert_eq!(in_play_workers(8, 2, false), 8);
+        assert_eq!(in_play_workers(1, 2, true), 1);
+        assert_eq!(in_play_workers(2, 5, true), 2);
+        for steady in 1..=8 {
+            for bg in 1..=4 {
+                let kept = (0..steady).filter(|&i| role(i, steady, bg, true) != Role::Leave).count();
+                assert_eq!(in_play_workers(steady, bg, true), kept, "steady {steady}, background {bg}");
+            }
+        }
     }
 
     #[test]
