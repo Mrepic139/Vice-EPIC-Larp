@@ -213,14 +213,22 @@ pub fn file(settings: &Settings, layout: &Layout) -> Option<std::path::PathBuf> 
     crate::runs::title_folder_at_start(settings, layout).map(|dir| dir.join("settings.ini"))
 }
 
+/// What [`write_at_start`] did: its words for the run's log, and whether the
+/// file now holds the launcher's values (written, or already there), so
+/// `f10_synced` may record them as seen in it.
+pub struct Done {
+    pub said: String,
+    pub holds: bool,
+}
+
 /// Before a start: the launcher's picks written into the F10 menu's file.
 /// `Ok` with what was done, for the run's log; `Err` with why the file was
 /// left as it is (the start then passes the rows as variables).
-pub fn write_at_start(settings: &Settings, layout: &Layout) -> Result<String, String> {
+pub fn write_at_start(settings: &Settings, layout: &Layout) -> Result<Done, String> {
     // With no row picked, only HDR10 may need the file, and where it cannot
     // be had HDR needs nothing of it: off is the game's own, on goes as
-    // `LARP_HDR=1`.
-    let left = || Ok("graphics rows: all left to the F10 menu".into());
+    // `LARP_HDR=1`. Nothing is then recorded as seen in it.
+    let left = || Ok(Done { said: "graphics rows: all left to the F10 menu".into(), holds: false });
     let picked = !synced_of(settings).is_empty();
     let Some(path) = file(settings, layout) else {
         return if picked { Err("the game has no settings folder before its first start".into()) } else { left() };
@@ -234,11 +242,22 @@ pub fn write_at_start(settings: &Settings, layout: &Layout) -> Result<String, St
         Err(e) => return Err(format!("{} could not be read ({e})", path.display())),
     };
     match merged(&text, settings) {
-        None => Ok(format!("graphics rows: {} already holds them; F10 can change them", path.display())),
+        None => Ok(Done { said: format!("graphics rows: {} already holds them; F10 can change them", path.display()), holds: true }),
         Some(new) => config::write_replacing(&path, new)
-            .map(|()| format!("graphics rows written to {}: {}; F10 can change them", path.display(), synced_at_start(settings)))
+            .map(|()| Done {
+                said: format!("graphics rows written to {}: {}; F10 can change them", path.display(), synced_at_start(settings)),
+                holds: true,
+            })
             .map_err(|e| format!("{} could not be written ({e})", path.display())),
     }
+}
+
+/// At Play, before the rows are read or written: what F10 (or a hand)
+/// changed since the launcher last read the file (a run it did not read
+/// back: a mod hunt's round, a start without the launcher). Changed in
+/// both, F10's wins, as at a game's close.
+pub fn take_changes(settings: &mut Settings, layout: &Layout) -> Vec<&'static str> {
+    read_back_file(settings, layout)
 }
 
 /// [`read_back`] from the file the next start reads. Nothing where there is
@@ -535,8 +554,36 @@ mod tests {
         assert!(s.hdr);
         // Turned off here: Play writes it, with no row picked.
         s.hdr = false;
-        write_at_start(&s, &layout).unwrap();
+        assert!(write_at_start(&s, &layout).unwrap().holds);
         assert_eq!(std::fs::read_to_string(title.join("settings.ini")).unwrap(), "[picture]\nhdr = off\n");
+        // Already held: still recorded.
+        assert!(write_at_start(&s, &layout).unwrap().holds);
+        // A file that cannot be read, or no folder: left alone, and nothing
+        // is recorded as seen in it.
+        std::fs::remove_file(title.join("settings.ini")).unwrap();
+        std::fs::create_dir(title.join("settings.ini")).unwrap();
+        let left = write_at_start(&Settings { hdr: true, ..Settings::default() }, &layout).unwrap();
+        assert!(!left.holds, "{}", left.said);
+        assert!(!write_at_start(&Settings { hdr: true, ..Settings::default() }, &Layout::find(&root.join("none"), |_| false)).unwrap().holds);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn play_takes_what_f10_changed_in_a_run_not_read_back_before_writing() {
+        // HDR turned on in F10 in a mod hunt's round (not read back): the
+        // next Play keeps it, and does not write the launcher's off.
+        let root = std::env::temp_dir().join(format!("larp-f10play-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let title = root.join("data").join("1A2B3C4D");
+        let layout = Layout::find(&root, |_| false);
+        std::fs::create_dir_all(&title).unwrap();
+        std::fs::write(title.join("settings.ini"), "[picture]\nhdr = on\nframe_rate = 90\n").unwrap();
+        let mut s = Settings { hdr: false, frame_rate: "60".into(), f10_synced: "frame_rate=60|hdr=off".into(), ..Settings::default() };
+        assert_eq!(take_changes(&mut s, &layout), ["frame_rate", "hdr"]);
+        assert!(write_at_start(&s, &layout).unwrap().holds);
+        assert!(s.hdr);
+        assert_eq!(s.frame_rate, "90");
+        assert_eq!(std::fs::read_to_string(title.join("settings.ini")).unwrap(), "[picture]\nhdr = on\nframe_rate = 90\n");
         let _ = std::fs::remove_dir_all(&root);
     }
 

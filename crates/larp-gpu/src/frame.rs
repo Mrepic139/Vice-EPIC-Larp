@@ -364,7 +364,7 @@ pub(crate) extern "system" fn wait(
         last(kind).fetch_max(tick, Ordering::Relaxed);
         if even {
             let mut presented = LAST_PRESENT.lock().unwrap_or_else(|e| e.into_inner());
-            *presented = Some(even_mark(*presented, clock_interval(), Instant::now()));
+            *presented = Some(even_mark(*presented, clock_interval(), Instant::now(), !wait.is_zero()));
         }
         S_OK
     };
@@ -418,11 +418,13 @@ fn even_wait(last: Option<Instant>, interval: Duration, now: Instant) -> Duratio
 }
 
 /// When an evenly paced wait that ended `now` counts as having ended: on the
-/// even schedule when on time (the sleep's few hundred microseconds over do
-/// not add up), now when late.
-fn even_mark(last: Option<Instant>, interval: Duration, now: Instant) -> Instant {
+/// even schedule when it `slept` to it (the sleep's few hundred microseconds
+/// over do not add up), now when it came late and did not sleep. A frame a
+/// little late counted as on time let the next quick one come that much
+/// sooner (11 ms after a frame 1.5 ms late at an 80 cap).
+fn even_mark(last: Option<Instant>, interval: Duration, now: Instant, slept: bool) -> Instant {
     let target = last.map_or(now, |l| l + interval);
-    if now.saturating_duration_since(target) < Duration::from_millis(2) { target } else { now }
+    if slept && now.saturating_duration_since(target) < Duration::from_millis(2) { target } else { now }
 }
 
 /// What a wait that slept `slept` gives the frame-rate hold, in microseconds:
@@ -551,7 +553,7 @@ mod tests {
                 wait
             };
             now += slept;
-            last_end = Some(even_mark(last_end, iv, at(now)));
+            last_end = Some(even_mark(last_end, iv, at(now), slept > 0.0));
             out.push(now);
         }
         out
@@ -576,6 +578,15 @@ mod tests {
         // Frames on time present on the interval either way.
         let steady = present_times(&[5.0; 6], 8.333, true);
         assert!(gaps(&steady).iter().all(|g| (g - 8.333).abs() < 0.05), "{steady:?}");
+    }
+
+    #[test]
+    fn a_frame_a_little_late_does_not_count_as_on_time() {
+        // An 80 cap (12.5 ms): a frame 1.5 ms late, then a quick one. Counted
+        // as on time, the quick one came 11 ms after it, the catch-up even
+        // pacing is there to stop.
+        let even = present_times(&[5.0, 14.0, 8.0, 8.0], 12.5, true);
+        assert!(gaps(&even).iter().all(|g| *g >= 12.45), "even {even:?}");
     }
 
     #[test]

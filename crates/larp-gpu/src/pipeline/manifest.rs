@@ -94,6 +94,10 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_FRAME_RATE",
     "LARP_EVEN_PACING",
     "LARP_NO_TEARING",
+    // HDR10 output picks the swap chain's colour space and the layer's own
+    // passes' transfer; no title pipeline's description. F10's `hdr` row
+    // already switches it without a variable.
+    "LARP_HDR",
     "LARP_SWAP_BUFFERS",
     "LARP_DISPLAY_MODE",
     "LARP_DARK_TITLE",
@@ -1250,6 +1254,8 @@ mod tests {
             ("LARP_GG", "off"),
             ("LARP_NO_MODS", "1"),
             ("LARP_TEXTURE_DETAIL", "2 levels down"),
+            // HDR10 output: the launcher's switch, F10's `hdr` row as a variable.
+            ("LARP_HDR", "1"),
         ] {
             let mut launched = base.clone();
             launched.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));

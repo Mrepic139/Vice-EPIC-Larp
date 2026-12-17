@@ -194,7 +194,10 @@ fn pace_words(cap: &str, runs: Runs, past: Option<u32>) -> String {
         "uncap" => "uncapped".to_owned(),
         r => format!("{r} fps cap"),
     };
-    let shown = fgtruth::on_screen(cap, runs)
+    // Past the screen (Glass) is measured from the cap the start runs: with
+    // none asked, the game's own 60 ([`fgtruth::cap_at_start`]).
+    let at = if past.is_some() { fgtruth::cap_at_start(cap) } else { cap };
+    let shown = fgtruth::on_screen(at, runs)
         .map(|n| match past {
             Some(hz) => format!(" = {n}, but your screen shows {hz}"),
             None => format!(" = {n} on screen"),
@@ -250,6 +253,11 @@ mod tests {
         );
         // Nothing to compare with: the words stay as they were.
         assert_eq!(pace_words("uncap", runs("2x", "", amd), Some(165)), "uncapped × 2x FSR");
+        // No cap anywhere runs the game's own 60, and the amber line says so.
+        assert_eq!(
+            pace_words("", runs("2x", "", amd), Some(100)),
+            "frame rate from F10 × 2x FSR = 120, but your screen shows 100"
+        );
         assert_eq!(pace_words("144", runs("off", "", amd), Some(165)), "144 fps cap");
         let warn = past_words(288, 165);
         assert!(warn.starts_with("That makes 288 frames a second, past your 165 Hz screen: it shows 165"));

@@ -1093,6 +1093,11 @@ impl App {
         {
             return;
         }
+        // What F10 changed in a run not read back (a mod hunt's round, a
+        // start without the launcher) is taken before anything here reads
+        // or writes the rows, not written over at this start.
+        crate::f10rows::take_changes(&mut self.settings, &self.paths);
+        self.f10_seen.forget();
         // The PC test's run has "Where frame time goes" on, before its
         // switches are read.
         let test = if mode == run::Mode::Normal { self.test_before_launch() } else { None };
@@ -1123,7 +1128,8 @@ impl App {
         let mut settings = self.settings.clone();
         let rows = crate::f10rows::write_at_start(&self.settings, &self.paths);
         match &rows {
-            Ok(_) => self.settings.f10_synced = crate::f10rows::synced_at_start(&self.settings),
+            Ok(done) if done.holds => self.settings.f10_synced = crate::f10rows::synced_at_start(&self.settings),
+            Ok(_) => {}
             Err(_) => settings.live_as_env = true,
         }
         // The settings this run starts with, kept aside: they become the
@@ -1146,7 +1152,7 @@ impl App {
             self.wake.clone(),
         );
         self.game.push(match rows {
-            Ok(done) => format!("[launcher] {done}"),
+            Ok(done) => format!("[launcher] {}", done.said),
             Err(why) => format!(
                 "[launcher] graphics rows passed as variables for this start, so their F10 rows are fixed until the next one: {why}"
             ),

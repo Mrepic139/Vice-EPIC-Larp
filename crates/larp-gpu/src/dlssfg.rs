@@ -1734,9 +1734,9 @@ fn own_compute_queue_only_where_asked_for() {
 /// generated picture: five of six at 6x). Only once that pass can run
 /// (`interface_ready`) and the picture without the interface is the shown
 /// one's size and format (`same`). FSR and DLSS take it as an input of
-/// their own.
-fn generates_from_bare(generator: Generator, interface_ready: bool, same: bool) -> bool {
-    matches!(generator, Generator::Ditto | Generator::Mvfg) && interface_ready && same
+/// their own, and never ask: the pass's first asking builds MVFG's shaders.
+fn generates_from_bare(generator: Generator, interface_ready: impl FnOnce() -> bool, same: impl FnOnce() -> bool) -> bool {
+    matches!(generator, Generator::Ditto | Generator::Mvfg) && interface_ready() && same()
 }
 
 /// `a` and `b` are pictures of the same size and format.
@@ -1750,12 +1750,20 @@ fn same_picture(a: &ID3D12Resource, b: &ID3D12Resource) -> bool {
 #[test]
 fn mvfg_and_dittosr_generate_from_the_picture_without_the_interface() {
     for g in [Generator::Mvfg, Generator::Ditto] {
-        assert!(generates_from_bare(g, true, true), "{g:?}");
-        assert!(!generates_from_bare(g, false, true), "{g:?}: no interface pass");
-        assert!(!generates_from_bare(g, true, false), "{g:?}: another size or format");
+        assert!(generates_from_bare(g, || true, || true), "{g:?}");
+        assert!(!generates_from_bare(g, || false, || true), "{g:?}: no interface pass");
+        assert!(!generates_from_bare(g, || true, || false), "{g:?}: another size or format");
     }
+    // FSR and DLSS never ask for the interface pass: its first asking
+    // builds MVFG's eight shaders, on the present thread.
     for g in [Generator::Fsr, Generator::Dlss] {
-        assert!(!generates_from_bare(g, true, true), "{g:?} takes it as an input of its own");
+        let asked = std::cell::Cell::new(false);
+        let ready = || {
+            asked.set(true);
+            true
+        };
+        assert!(!generates_from_bare(g, ready, || true), "{g:?} takes it as an input of its own");
+        assert!(!asked.get(), "{g:?} asked for the interface pass");
     }
 }
 
@@ -3608,7 +3616,7 @@ fn queue_shown(
                     Of::Fsr(context) => {
                         let of = if context.library() == crate::ffx::Library::Ditto { Generator::Ditto } else { Generator::Fsr };
                         let bare = hudless.as_ref().filter(|h| {
-                            generates_from_bare(of, crate::mvfg::interface_ready(), same_picture(h, &pictures.kept))
+                            generates_from_bare(of, crate::mvfg::interface_ready, || same_picture(h, &pictures.kept))
                         });
                         let frame = crate::fsrfg::Frame { picture: bare.unwrap_or(&pictures.kept), ..fsr_frame() };
                         failure = context.generate(list, &frame).err();
@@ -3624,7 +3632,7 @@ fn queue_shown(
                     }
                     Of::Mvfg(context) => {
                         let bare = hudless.as_ref().filter(|h| {
-                            generates_from_bare(Generator::Mvfg, crate::mvfg::interface_ready(), same_picture(h, &pictures.kept))
+                            generates_from_bare(Generator::Mvfg, crate::mvfg::interface_ready, || same_picture(h, &pictures.kept))
                         });
                         let frame = crate::mvfg::Frame {
                             depth: &inputs.copies.depth,
@@ -3953,9 +3961,11 @@ fn made_shift(took: Duration, step: Duration) -> Duration {
 /// reaches it: fed the step itself, a 100 ms one at an 80 cap made the next
 /// three frames' steps 28, 17 and 12 ms, past the next present, and the
 /// title's own pictures were let go, half-rate frames after every hitch. A
-/// real slowdown (two long steps) is taken a frame later; steps that
-/// alternate give the same as before. The first step measured sets it, with
-/// no 33 ms guess to work off.
+/// real slowdown (two long steps) is taken a frame later; a shorter step is
+/// taken at once (a too-long interval lets the title's picture pass the next
+/// present, a short one only shows it early); steps that alternate give the
+/// same as before. The first step measured sets it, with no 33 ms guess to
+/// work off.
 fn next_interval(interval: Duration, recent: &mut Option<[Duration; 3]>, step: Duration) -> Duration {
     let step = clamp_step(step);
     let Some(steps) = recent.as_mut() else {
@@ -3966,7 +3976,7 @@ fn next_interval(interval: Duration, recent: &mut Option<[Duration; 3]>, step: D
     steps[2] = step;
     let mut sorted = *steps;
     sorted.sort_unstable();
-    (interval + sorted[1]) / 2
+    (interval + sorted[1].min(step)) / 2
 }
 
 /// Clamps a measured title frame step before smoothing into `Presenting::interval`.
@@ -5106,6 +5116,14 @@ mod pacing_tests {
             iv = next_interval(iv, &mut recent, ms(25.0));
         }
         assert!(iv >= ms(23.0), "{iv:?}");
+        // A lasting rise (30 to 60 fps) is followed at once: a too-long
+        // interval lets the title's picture pass the next present, a short
+        // one only shows it early.
+        let (mut iv, mut recent) = (ms(33.333), Some([ms(33.333); 3]));
+        for n in 0..4 {
+            iv = next_interval(iv, &mut recent, ms(16.667));
+            assert!(kept_at(iv) < ms(16.667), "frame {n} at 60: interval {iv:?}");
+        }
         // The first step measured sets it (no 33 ms seed to work off).
         let mut fresh = None;
         assert_eq!(next_interval(ms(33.333), &mut fresh, ms(12.5)), ms(12.5));
