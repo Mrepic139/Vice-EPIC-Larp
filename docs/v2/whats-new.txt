@@ -10,15 +10,17 @@
 
 == 2026-12-16.24 | 2K output by default, fewer stutters in busy chases
 [Faster]
-- On a 2560 x 1440 or 1920 x 1080 screen the game now outputs at the
-  screen's own size. Left at "Game default" it made 4K frames that
+- On a 2560 x 1440 or 1920 x 1080 screen, running as Series X (16 GB
+  cards), the game now outputs at the screen's own size. Left at "Game default" it made 4K frames that
   Windows squeezed down, so FSR, the post passes and frame generation
   all worked on 4K's pixels, and tearing and VRR were off. The render
   size moves up a step to keep the rendered pixels (performance becomes
   ultra quality at 1440p, native at 1080p), so the picture keeps its
   detail. Done once, only where neither the launcher nor F10 picked a
-  resolution; Graphics > Resolution can put it back. The profiles pick
-  the same on such a screen.
+  resolution, a variable of yours sets the output, or the game's own
+  upscaler is in use; Graphics > Resolution can put it back. The
+  profiles pick the same on such a screen. Series S is left as it is:
+  its own output is already 1080p.
 - When the game lets go of many textures at once (a fast drive or a
   chase), they are freed on the background thread again, as in the
   builds before the December update. Since the update only 64 at a time

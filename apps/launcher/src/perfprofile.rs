@@ -352,7 +352,9 @@ pub fn targets(p: Profile, m: &Machine) -> Vec<(Field, &'static str)> {
     };
     // A 1440p or 1080p screen: output at its size, rendering the rows the
     // scale rendered at the game's 4K output (`crate::fitscreen`).
-    let fitted = crate::fitscreen::fits(m.display);
+    // Series X only (by memory, as `larp setup` picks the console left at
+    // Auto): Series S's own output is already 1920x1080 or less.
+    let fitted = crate::fitscreen::fits(m.display).filter(|_| m.big_card());
     let scale = match fitted.and_then(|r| r.split_once('x')?.1.parse::<u32>().ok()) {
         Some(h) => crate::fitscreen::scale_at(scale, crate::fitscreen::GAME_DEFAULT_HEIGHT, h),
         None => scale,
@@ -613,9 +615,13 @@ mod tests {
             assert_eq!(value(p, &qhd, Field::Resolution), Some("2560x1440"), "{p:?}");
             assert_eq!(value(p, &qhd, Field::UpscalerScale), Some(scale), "{p:?}");
         }
-        let fhd = Machine { display: Some((1920, 1080)), ..RTX_4070 };
+        let fhd = Machine { display: Some((1920, 1080)), ..ARC_A770 };
         assert_eq!(value(Profile::HighFps, &fhd, Field::Resolution), Some("1920x1080"));
         assert_eq!(value(Profile::Competitive, &fhd, Field::UpscalerScale), Some("native"));
+        // A 12 GB card runs as Series S: never fitted, never native at 1080p.
+        let small = Machine { display: Some((1920, 1080)), ..RTX_4070 };
+        assert_eq!(value(Profile::Competitive, &small, Field::Resolution), None);
+        assert_eq!(value(Profile::Competitive, &small, Field::UpscalerScale), Some("performance"));
         for other in [None, Some((3840, 2160)), Some((3440, 1440))] {
             let m = Machine { display: other, ..RX_9070_XT };
             assert_eq!(value(Profile::HighFps, &m, Field::Resolution), None, "{other:?}");

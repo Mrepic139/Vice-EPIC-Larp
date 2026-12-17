@@ -372,10 +372,19 @@ impl App {
         // picks it with the rest).
         let screen_note = (settings.sessions > 0)
             .then(|| {
-                let f10 = crate::f10rows::file(&settings, &paths)
-                    .and_then(|p| std::fs::read(p).ok())
-                    .map(|b| crate::runs::decode_text(&b));
-                crate::fitscreen::fit(&mut settings, display, f10.as_deref())
+                let f10_path = crate::f10rows::file(&settings, &paths);
+                let read = |p: Option<std::path::PathBuf>| p.and_then(|p| std::fs::read(p).ok()).map(|b| crate::runs::decode_text(&b));
+                let f10 = read(f10_path.clone());
+                let menu = read(f10_path.map(|p| p.with_file_name(larp_core::menufile::NAME)));
+                let extra = config::extra_vars(&settings.extra_env);
+                let fixed = crate::fitscreen::fixed_by(|v| std::env::var_os(v).is_some() || extra.iter().any(|(k, _)| k == v));
+                let around = crate::fitscreen::Around {
+                    f10: f10.as_deref(),
+                    menu: menu.as_deref(),
+                    vram_mb: card.as_ref().map(|c| c.vram_mb).filter(|&mb| mb > 0),
+                    fixed,
+                };
+                crate::fitscreen::fit(&mut settings, display, around)
             })
             .flatten()
             .map(|f| crate::fitscreen::words(&f));
