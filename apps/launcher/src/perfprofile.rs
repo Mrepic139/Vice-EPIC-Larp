@@ -178,6 +178,17 @@ pub fn nvidia_rtx(device: u32) -> bool {
 
 /// The largest frame-rate cap the launcher offers at or under `hz`, 30 at
 /// least.
+/// The cap a start takes when none is set ("F10 menu decides"): the game
+/// ran its own 60 then, and frame generation showed 120 at most with no
+/// sign of why. On a display of 120 Hz or more the display's cap
+/// ([`cap_at_most`]); otherwise none. A cap he chose is left as it is.
+pub fn cap_for_unset(frame_rate: &str, hz: Option<u32>) -> Option<&'static str> {
+    if !frame_rate.is_empty() {
+        return None;
+    }
+    hz.filter(|&hz| hz >= 120).map(cap_at_most)
+}
+
 pub fn cap_at_most(hz: u32) -> &'static str {
     config::FRAME_RATES
         .iter()
@@ -481,6 +492,22 @@ pub fn undo(s: &mut Settings, a: &Applied) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With no cap set ("F10 menu decides") the game ran its own 60, so frame
+    /// generation showed 120 at most. On a fast display a start with no cap
+    /// takes the display's; a cap he chose stays, and a 60 Hz display or an
+    /// unknown one changes nothing.
+    #[test]
+    fn a_start_with_no_cap_takes_the_displays() {
+        assert_eq!(cap_for_unset("", Some(165)), Some("165"));
+        assert_eq!(cap_for_unset("", Some(144)), Some("144"));
+        assert_eq!(cap_for_unset("", Some(120)), Some("120"));
+        assert_eq!(cap_for_unset("", Some(100)), None);
+        assert_eq!(cap_for_unset("", Some(60)), None);
+        assert_eq!(cap_for_unset("", None), None);
+        assert_eq!(cap_for_unset("60", Some(165)), None);
+        assert_eq!(cap_for_unset("uncap", Some(165)), None);
+    }
 
     const RX_9070_XT: Machine =
         Machine { vendor: gpu::AMD, device: 0x7550, vram_mb: Some(16_304), refresh_hz: Some(165), wine: false };

@@ -1076,6 +1076,11 @@ impl App {
         let test = if mode == run::Mode::Normal { self.test_before_launch() } else { None };
         // Nothing is asked of the card while the game starts and runs.
         self.fsr_probe.stop();
+        // No cap set: the display's, so the game does not hold its own 60.
+        // Kept, so the Graphics page shows the cap the run had.
+        if let Some(cap) = crate::perfprofile::cap_for_unset(&self.settings.frame_rate, self.refresh_hz) {
+            self.settings.frame_rate = cap.into();
+        }
         // Read now, as larp.exe takes them at its start: what the F10 menu
         // changes during the run counts for the next one.
         let mut switches = runs::switches_at_start(&self.settings, &self.paths, |k| std::env::var(k).ok());
