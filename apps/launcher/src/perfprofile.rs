@@ -123,6 +123,9 @@ pub struct Machine {
     pub refresh_hz: Option<u32>,
     /// Running under Wine or Proton (`crate::autotune::on_wine`).
     pub wine: bool,
+    /// The primary display's size (`gpu::display_size`): a 1440p or 1080p
+    /// one gets its own output size (`crate::fitscreen`).
+    pub display: Option<(u32, u32)>,
 }
 
 impl Machine {
@@ -133,7 +136,13 @@ impl Machine {
             vram_mb: card.map(|c| c.vram_mb).filter(|&mb| mb > 0),
             refresh_hz,
             wine,
+            display: None,
         }
+    }
+
+    /// The same, on a display of `size`.
+    pub fn on_display(self, size: Option<(u32, u32)>) -> Self {
+        Self { display: size, ..self }
     }
 
     pub fn rdna4(&self) -> bool {
@@ -341,7 +350,18 @@ pub fn targets(p: Profile, m: &Machine) -> Vec<(Field, &'static str)> {
         Profile::Quiet => ("balanced", "off", if hz.is_multiple_of(40) { "40" } else { "30" }, true),
         Profile::Potato | Profile::Custom => return Vec::new(),
     };
-    let mut out = vec![(Field::Upscaler, m.upscaler()), (Field::UpscalerScale, scale)];
+    // A 1440p or 1080p screen: output at its size, rendering the rows the
+    // scale rendered at the game's 4K output (`crate::fitscreen`).
+    let fitted = crate::fitscreen::fits(m.display);
+    let scale = match fitted.and_then(|r| r.split_once('x')?.1.parse::<u32>().ok()) {
+        Some(h) => crate::fitscreen::scale_at(scale, crate::fitscreen::GAME_DEFAULT_HEIGHT, h),
+        None => scale,
+    };
+    let mut out = Vec::new();
+    if let Some(resolution) = fitted {
+        out.push((Field::Resolution, resolution));
+    }
+    out.extend([(Field::Upscaler, m.upscaler()), (Field::UpscalerScale, scale)]);
     if m.fsr4() {
         out.push((Field::FsrVersion, "default"));
     }
@@ -483,13 +503,13 @@ mod tests {
     use super::*;
 
     const RX_9070_XT: Machine =
-        Machine { vendor: gpu::AMD, device: 0x7550, vram_mb: Some(16_304), refresh_hz: Some(165), wine: false };
+        Machine { vendor: gpu::AMD, device: 0x7550, vram_mb: Some(16_304), refresh_hz: Some(165), wine: false, display: None };
     const RTX_4070: Machine =
-        Machine { vendor: gpu::NVIDIA, device: 0x2786, vram_mb: Some(12_282), refresh_hz: Some(144), wine: false };
+        Machine { vendor: gpu::NVIDIA, device: 0x2786, vram_mb: Some(12_282), refresh_hz: Some(144), wine: false, display: None };
     const GTX_1660: Machine =
-        Machine { vendor: gpu::NVIDIA, device: 0x2184, vram_mb: Some(6_144), refresh_hz: Some(60), wine: false };
+        Machine { vendor: gpu::NVIDIA, device: 0x2184, vram_mb: Some(6_144), refresh_hz: Some(60), wine: false, display: None };
     const ARC_A770: Machine =
-        Machine { vendor: gpu::INTEL, device: 0x56a0, vram_mb: Some(16_032), refresh_hz: Some(60), wine: false };
+        Machine { vendor: gpu::INTEL, device: 0x56a0, vram_mb: Some(16_032), refresh_hz: Some(60), wine: false, display: None };
 
     fn mine() -> Settings {
         Settings {
@@ -574,6 +594,38 @@ mod tests {
             vec![(Upscaler, "fsr"), (UpscalerScale, "balanced"), (FsrVersion, "default"), (FrameGeneration, "off"), (FrameRate, "30"), (EvenPacing, "1")]
         );
         assert!(t(Profile::Potato).is_empty() && t(Profile::Custom).is_empty());
+    }
+
+    /// On a 2560x1440 or 1920x1080 screen every profile outputs at the
+    /// screen's size, with the render size that keeps the rows its 4K
+    /// output rendered; other screens keep the game's output.
+    #[test]
+    fn on_a_2k_or_1080p_screen_the_profiles_output_at_its_size() {
+        let qhd = Machine { display: Some((2560, 1440)), ..RX_9070_XT };
+        for (p, scale) in [
+            (Profile::MaxQuality, "native"),
+            (Profile::Balanced, "native"),
+            (Profile::HighFps, "ultra quality"),
+            (Profile::Competitive, "ultra quality"),
+            (Profile::FrameGen, "native"),
+            (Profile::Quiet, "ultra quality"),
+        ] {
+            assert_eq!(value(p, &qhd, Field::Resolution), Some("2560x1440"), "{p:?}");
+            assert_eq!(value(p, &qhd, Field::UpscalerScale), Some(scale), "{p:?}");
+        }
+        let fhd = Machine { display: Some((1920, 1080)), ..RTX_4070 };
+        assert_eq!(value(Profile::HighFps, &fhd, Field::Resolution), Some("1920x1080"));
+        assert_eq!(value(Profile::Competitive, &fhd, Field::UpscalerScale), Some("native"));
+        for other in [None, Some((3840, 2160)), Some((3440, 1440))] {
+            let m = Machine { display: other, ..RX_9070_XT };
+            assert_eq!(value(Profile::HighFps, &m, Field::Resolution), None, "{other:?}");
+            assert_eq!(value(Profile::HighFps, &m, Field::UpscalerScale), Some("balanced"), "{other:?}");
+        }
+        // A profile applied on the 2K screen still holds.
+        let mut s = Settings::default();
+        apply(&mut s, Profile::HighFps, &qhd);
+        assert_eq!(current(&s, &qhd), Profile::HighFps);
+        assert_eq!((s.resolution.as_str(), s.upscaler_scale.as_str()), ("2560x1440", "ultra quality"));
     }
 
     #[test]

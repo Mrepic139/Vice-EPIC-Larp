@@ -41,9 +41,12 @@ impl App {
     pub(super) fn tune_machine(&self) -> (Machine, Option<String>) {
         let wine = *self.tune.wine.get_or_init(autotune::on_wine);
         match &self.tune.again {
-            Some((card, hz, wine)) => (Machine::of(card.as_ref(), *hz, *wine), card.as_ref().map(|c| c.name.clone())),
+            Some((card, hz, wine)) => (
+                Machine::of(card.as_ref(), *hz, *wine).on_display(self.display),
+                card.as_ref().map(|c| c.name.clone()),
+            ),
             None => (
-                Machine::of(self.card.as_ref(), self.refresh_hz, wine),
+                Machine::of(self.card.as_ref(), self.refresh_hz, wine).on_display(self.display),
                 self.card.as_ref().map(|c| c.name.clone()),
             ),
         }

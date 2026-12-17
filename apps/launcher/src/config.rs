@@ -299,6 +299,9 @@ pub struct Settings {
     /// pairs apart by `|`. Empty: never yet, as in a `launcher.ini` from
     /// before the rows went into the file.
     pub f10_synced: String,
+    /// The screen size the resolution fit was decided for
+    /// (`crate::fitscreen`), once: empty, not yet.
+    pub screen_fit: String,
     /// This start passes the graphics rows as variables, as before they
     /// went into the F10 menu's file (which locks their F10 rows for the
     /// run): only where the file could not be written. Never kept.
@@ -439,6 +442,7 @@ impl Default for Settings {
             prep_failed_why: String::new(),
             whats_new_seen: String::new(),
             f10_synced: String::new(),
+            screen_fit: String::new(),
             live_as_env: false,
             update_skipped: String::new(),
             github_updates: "download".into(),
@@ -630,6 +634,7 @@ const KNOWN_KEYS: &[&str] = &[
     "welcome_seen",
     "whats_new_seen",
     "f10_synced",
+    "screen_fit",
     "window",
 ];
 
@@ -658,6 +663,7 @@ impl Settings {
         self.welcome_seen = now.welcome_seen.clone();
         self.whats_new_seen = now.whats_new_seen.clone();
         self.autotune_seen = now.autotune_seen.clone();
+        self.screen_fit = now.screen_fit.clone();
         self.prep_away_seen = now.prep_away_seen.clone();
         self.prep_failed = now.prep_failed.clone();
         self.prep_failed_why = now.prep_failed_why.clone();
@@ -790,6 +796,7 @@ impl Settings {
                 "prep_failed_why" => s.prep_failed_why = value.to_owned(),
                 "whats_new_seen" => s.whats_new_seen = value.to_owned(),
                 "f10_synced" => s.f10_synced = value.to_owned(),
+                "screen_fit" => s.screen_fit = value.to_owned(),
                 "update_skipped" => s.update_skipped = value.to_owned(),
                 "github_updates" => choice(&mut s.github_updates, crate::update::github::MODES),
                 "update_channel" => choice(&mut s.update_channel, crate::update::github::CHANNELS),
@@ -958,6 +965,9 @@ impl Settings {
         }
         if !self.f10_synced.is_empty() {
             put("f10_synced", &one_line(&self.f10_synced));
+        }
+        if !self.screen_fit.is_empty() {
+            put("screen_fit", &one_line(&self.screen_fit));
         }
         if !self.whats_new_seen.is_empty() {
             put("whats_new_seen", &one_line(&self.whats_new_seen));

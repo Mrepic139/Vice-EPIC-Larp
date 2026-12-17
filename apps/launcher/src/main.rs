@@ -21,6 +21,7 @@ mod crc32;
 mod detect;
 mod f10rows;
 mod fgtruth;
+mod fitscreen;
 mod firstrun;
 mod discord;
 mod faces;

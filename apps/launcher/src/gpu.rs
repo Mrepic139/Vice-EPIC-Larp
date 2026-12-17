@@ -285,6 +285,33 @@ pub fn refresh_hz() -> Option<u32> {
     }
 }
 
+/// The primary display's size in pixels now (`crate::fitscreen`).
+#[cfg(windows)]
+pub fn display_size() -> Option<(u32, u32)> {
+    use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+    use windows::core::PCWSTR;
+    // SAFETY: a query of the primary display into a zeroed DEVMODEW of the
+    // size its dmSize names.
+    unsafe {
+        let mut mode: DEVMODEW = std::mem::zeroed();
+        mode.dmSize = size_of::<DEVMODEW>() as u16;
+        let ok = EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut mode).as_bool();
+        let size = (mode.dmPelsWidth, mode.dmPelsHeight);
+        (ok && (320..=16_384).contains(&size.0) && (200..=16_384).contains(&size.1)).then_some(size)
+    }
+}
+
+/// The preview's stand-in, beside [`detect`]'s: 2560x1440, or 1920x1080
+/// with `LARPCITY_PREVIEW_CARD=4gb`, or 2560x1600 with `laptop`.
+#[cfg(not(windows))]
+pub fn display_size() -> Option<(u32, u32)> {
+    match std::env::var("LARPCITY_PREVIEW_CARD").as_deref() {
+        Ok("4gb") => Some((1920, 1080)),
+        Ok("laptop") => Some((2560, 1600)),
+        _ => Some((2560, 1440)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

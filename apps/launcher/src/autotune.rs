@@ -182,7 +182,7 @@ mod tests {
     use crate::perfprofile::{self, Field, targets};
 
     fn pc(vendor: u32, device: u32, gb: Option<u64>, hz: Option<u32>, wine: bool) -> Machine {
-        Machine { vendor, device, vram_mb: gb.map(|g| g * 1024 - 80), refresh_hz: hz, wine }
+        Machine { vendor, device, vram_mb: gb.map(|g| g * 1024 - 80), refresh_hz: hz, wine, display: None }
     }
 
     fn upscaler(m: &Machine) -> &'static str {

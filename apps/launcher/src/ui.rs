@@ -150,6 +150,11 @@ pub struct App {
     saved: Settings,
     card: Option<Card>,
     refresh_hz: Option<u32>,
+    /// The primary display's size (`gpu::display_size`).
+    display: Option<(u32, u32)>,
+    /// What the screen fit changed at this start, said once
+    /// (`crate::fitscreen`).
+    screen_note: Option<String>,
     page: Page,
     page_since: f64,
     /// Which way the last page change went along the tabs (`anim::begin_page`).
@@ -361,6 +366,19 @@ impl App {
         crate::f10rows::read_back_file(&mut settings, &paths);
         crate::saves::set_mirror(config::clean_path(&settings.backup_mirror).map(std::path::PathBuf::from));
         let (card, refresh_hz) = gpu::detect();
+        let display = gpu::display_size();
+        // Once, for a player who has played: the output fitted to a 1440p or
+        // 1080p screen where nothing chose one (a first start's profile
+        // picks it with the rest).
+        let screen_note = (settings.sessions > 0)
+            .then(|| {
+                let f10 = crate::f10rows::file(&settings, &paths)
+                    .and_then(|p| std::fs::read(p).ok())
+                    .map(|b| crate::runs::decode_text(&b));
+                crate::fitscreen::fit(&mut settings, display, f10.as_deref())
+            })
+            .flatten()
+            .map(|f| crate::fitscreen::words(&f));
         let ctx = cc.egui_ctx.clone();
         let wake: Wake = Arc::new(move || ctx.request_repaint());
         // The preview opens on the page it is asked for, for screenshots.
@@ -396,6 +414,8 @@ impl App {
             paths,
             card,
             refresh_hz,
+            display,
+            screen_note,
             page,
             page_since: 0.0,
             page_travel: 0.0,
@@ -1521,6 +1541,9 @@ impl eframe::App for App {
         self.poll_detect(&ctx);
         self.poll_saves(&ctx);
         self.poll_firstrun(&ctx);
+        if let Some(note) = self.screen_note.take() {
+            self.toast(&ctx, Icon::Display, GOOD, note);
+        }
         self.poll_modlib(&ctx);
         self.poll_trial(&ctx);
         self.poll_prep(&ctx);
