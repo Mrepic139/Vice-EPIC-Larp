@@ -8,6 +8,14 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-17.26 | FSR starts clean after a missed frame
+[Fixed]
+- FSR (3.1 and 4): after a frame it could not upscale (a resource not
+  ready, or the upscaler refused one), the next frame blended the old
+  history as if nothing was missed, which can leave a short smear or
+  ghost. It now starts that frame clean, as DLSS already did. Frames that
+  go through as normal are unchanged.
+
 == 2026-12-17.25 | No hidden 60 fps cap, a quieter shader fill on AMD
 [Fixed]
 - No more hidden 60 fps cap: with no frame-rate cap set anywhere (not in

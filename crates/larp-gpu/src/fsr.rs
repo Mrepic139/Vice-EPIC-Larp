@@ -274,6 +274,31 @@ struct Runtime {
     library: ffx::Library,
     /// One caller at a time (`crate::ffx::Api`).
     context: Mutex<ffx::Context>,
+    /// The title's dispatches so far, numbered from one, and whether FSR's
+    /// history follows the next ([`History`]).
+    dispatches: AtomicU64,
+    history: History,
+}
+
+/// Whether FSR's history follows a dispatch: not after one that recorded
+/// nothing (no host list or host copy) or failed, as `crate::dlss` does for
+/// DLSS. The title's motion vectors span one frame, so FSR is told to reset
+/// rather than blend a frame it never saw.
+#[derive(Default)]
+struct History {
+    /// The dispatch that follows the history; zero: none.
+    next_dispatch: AtomicU64,
+}
+
+impl History {
+    /// Under the context's lock, with the dispatch.
+    fn needs_reset(&self, dispatch: u64, title_reset: bool) -> bool {
+        title_reset || self.next_dispatch.load(Relaxed) != dispatch
+    }
+
+    fn evaluated(&self, dispatch: u64, ok: bool) {
+        self.next_dispatch.store(if ok { dispatch.wrapping_add(1) } else { 0 }, Relaxed);
+    }
 }
 
 // SAFETY: the runtime's handle, used under its lock.
@@ -462,7 +487,7 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         );
     }
     record_made(library, true, running, refusals.into_iter().next().map(|(v, _)| v));
-    (Context { runtime: Some(Arc::new(Runtime { library, context: Mutex::new(context) })) }, ffx::OK)
+    (Context { runtime: Some(Arc::new(Runtime { library, context: Mutex::new(context), dispatches: AtomicU64::new(0), history: History::default() })) }, ffx::OK)
 }
 
 /// `ffxQuery` on an FSR context: the jitter phase count, jitter offset and
@@ -541,6 +566,8 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         SKIPPED.fetch_add(1, Relaxed);
         return ffx::ERROR;
     };
+    let dispatch = runtime.dispatches.fetch_add(1, Relaxed).wrapping_add(1);
+    let mut reset = title.reset != 0;
     let Some(api) = ffx::api(runtime.library) else { return ffx::ERROR };
     let mut code = ffx::ERROR;
     let mut ran = false;
@@ -595,9 +622,13 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 }
             }
             let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
+            reset = runtime.history.needs_reset(dispatch, reset);
+            d.reset = u8::from(reset);
             // SAFETY: the runtime's context, an open host list and live
             // host resources.
-            result = Some(unsafe { (api.dispatch)(&mut *context, &d.header) });
+            let code = unsafe { (api.dispatch)(&mut *context, &d.header) };
+            runtime.history.evaluated(dispatch, code == ffx::OK);
+            result = Some(code);
         } else {
             SKIPPED.fetch_add(1, Relaxed);
             static SAID: AtomicBool = AtomicBool::new(false);
@@ -636,7 +667,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 upscale: title.upscale,
                 vectors_scale: title.vectors_scale,
                 jitter: title.jitter,
-                reset: title.reset != 0,
+                reset,
                 planes: title.planes,
                 fov: title.fov,
                 depth_inverted: ctx_flags & DEPTH_INVERTED != 0,
@@ -672,6 +703,25 @@ pub(crate) fn report(frames: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{missing_slots, parse_pre_exposure, parse_without_auto_exposure, REQUIRED, RESOURCE_COUNT};
+
+    /// A dispatch that recorded nothing (no host copy, no host list) or
+    /// failed leaves FSR's history a frame behind: the next one resets it,
+    /// as DLSS does (`crate::dlss`).
+    #[test]
+    fn a_dispatch_after_one_that_recorded_nothing_resets_the_history() {
+        let history = super::History::default();
+        assert!(history.needs_reset(1, false), "the first has no history");
+        history.evaluated(1, true);
+        assert!(!history.needs_reset(2, false));
+        // 2 recorded nothing: 3 does not follow the history.
+        assert!(history.needs_reset(3, false));
+        history.evaluated(3, true);
+        assert!(!history.needs_reset(4, false));
+        history.evaluated(4, false);
+        assert!(history.needs_reset(5, false), "after a failed one");
+        history.evaluated(5, true);
+        assert!(history.needs_reset(6, true), "the title's own reset stays");
+    }
 
     #[test]
     fn missing_slots_report_only_absent_required_resources_in_dispatch_order() {
