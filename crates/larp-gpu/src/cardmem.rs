@@ -648,13 +648,25 @@ fn admit(bytes: u64, in_flight: bool) -> Admit {
     admitted
 }
 
+/// What [`admit_in`] lets the use reach: four fifths of the budget, or on a
+/// card of 12 GB or more the budget less two [`Figures::reserve`]s (14 GB of
+/// 16), below the target the streamed textures' trim defends. At Ultra a
+/// 16 GB card's use passes four fifths, and the windows went to the PC's RAM.
+fn place_ceiling(f: &Figures) -> u64 {
+    if f.budget >= 12 << 30 {
+        f.budget.saturating_sub(2 * f.reserve())
+    } else {
+        f.budget / 10 * 8
+    }
+}
+
 /// [`admit`]'s check and charge, on a look already refreshed: the use, what
-/// was allowed since the look and what is in flight stay under four fifths
-/// of the budget.
+/// was allowed since the look and what is in flight stay under
+/// [`place_ceiling`].
 fn admit_in(l: &mut Look, bytes: u64, in_flight: bool) -> Admit {
     let Some(f) = l.figures else { return Admit::NoFigures };
     let with = f.used.saturating_add(l.placed_since).saturating_add(l.in_flight).saturating_add(bytes);
-    if with > f.budget / 10 * 8 {
+    if with > place_ceiling(&f) {
         return Admit::Refused;
     }
     if in_flight {
@@ -1136,6 +1148,21 @@ mod tests {
         assert_eq!(admit_in(&mut l, 16 << 20, true), Admit::Refused);
         assert_eq!(admit_in(&mut l, 1, false), Admit::Refused);
         assert_eq!((l.placed_since, l.in_flight), (84 << 20, 16 << 20));
+    }
+
+    /// On a card of 12 GB or more, window and copy buffers stay in the card's
+    /// memory up to the budget less two reserves, not four fifths: on a 16 GB
+    /// card at Ultra the use passes four fifths and they went to the PC's RAM.
+    #[test]
+    fn a_big_card_places_past_four_fifths() {
+        let budget: u64 = 16 << 30;
+        let figures = Figures { budget, system: budget, used: 13 << 30 };
+        let mut l = Look { frame: 0, at: None, figures: Some(figures), heaps: 0, placed_since: 0, in_flight: 0, look: 0 };
+        assert_eq!(admit_in(&mut l, 512 << 20, false), Admit::Granted);
+        assert_eq!(admit_in(&mut l, 600 << 20, false), Admit::Refused);
+        assert_eq!(place_ceiling(&figures), budget - 2 * figures.reserve());
+        let small = Figures { budget: 8 << 30, system: 8 << 30, used: 0 };
+        assert_eq!(place_ceiling(&small), (8u64 << 30) / 10 * 8);
     }
 
     /// A look clears what was placed since the last (the use now has it), not what is in flight.

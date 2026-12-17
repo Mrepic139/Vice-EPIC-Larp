@@ -285,9 +285,10 @@ fn make_allocator(host: &crate::host::Host) -> Option<Allocator> {
                 &mut allocator,
             )
             .ok()?;
-            // Empty heaps are kept, and given back by the layer's ceiling, on Intel
-            // adapters only; other hosts' pools give them back as the allocator does upstream.
-            larp_d3d12ma_set_keep_empty(allocator, i32::from(crate::host::is_intel_vendor()));
+            // Empty heaps are kept, and given back by the layer's ceiling, on Intel and
+            // AMD adapters ([`keeps_empty_heaps`]); other hosts' pools give them back as
+            // the allocator does upstream.
+            larp_d3d12ma_set_keep_empty(allocator, i32::from(keeps_empty_heaps(crate::host::host_vendor())));
             Ok(Allocator(allocator))
         })()
     };
@@ -638,9 +639,16 @@ pub(crate) fn empty_bytes() -> u64 {
 /// pool holds it. The ceiling is `crate::cardmem::spare_bytes`'s, said once
 /// a frame. The late reads that removed the device came 5.0 s and 5.4 s
 /// after the texture went, so the heaps kept are the ones emptied last.
+/// Whether an adapter's pools keep their empty heaps for [`keep_empty`]'s
+/// ceiling to give back: Intel's (#6591) and AMD's. AMD's gave each back at
+/// once, so streaming across a 64 MB boundary made and freed heaps.
+fn keeps_empty_heaps(vendor: u32) -> bool {
+    matches!(vendor, 0x8086 | 0x1002)
+}
+
 pub(crate) fn keep_empty(most: u64) {
     EMPTY_CEILING.store(most, Ordering::Relaxed);
-    if !crate::host::is_intel_vendor() {
+    if !keeps_empty_heaps(crate::host::host_vendor()) {
         return;
     }
     let Some(allocator) = ALLOCATOR.get() else {
@@ -1013,6 +1021,17 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// AMD's pools keep their empty heaps under the layer's ceiling as Intel's
+    /// do: given back at once, streaming made and freed 64 MB heaps in a chase.
+    #[test]
+    fn amd_and_intel_keep_empty_heaps() {
+        assert!(keeps_empty_heaps(0x1002));
+        assert!(keeps_empty_heaps(0x8086));
+        for vendor in [0, 0x10de, 0x1414, 0x5143] {
+            assert!(!keeps_empty_heaps(vendor), "{vendor:#06x}");
+        }
+    }
 
     #[test]
     fn a_failed_make_rests_before_the_next_try() {

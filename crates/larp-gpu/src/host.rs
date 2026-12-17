@@ -3016,10 +3016,11 @@ static REAPER_PENDING_TIMESTAMPS: Mutex<std::collections::VecDeque<(u64, std::ti
 const REAPER_BYTE_BUDGET: usize = 64 * 1024 * 1024;
 const REAPER_ENTRY_BUDGET: usize = 4096;
 const MIN_ENTRY_BYTES: usize = 4096;
-// Allow at most two 32-item descriptor bursts across queued and in-flight
-// work. Charging 1 MiB per unknown item against the same budget makes sized
-// work reduce that allowance too. This limits count, not physical allocation size.
-const UNKNOWN_ENTRY_BYTES: usize = REAPER_BYTE_BUDGET / 64;
+// An item of unknown size is charged like the smallest sized one, so the
+// entry budget bounds it. Charging 1 MiB each capped unknown items at 64, and
+// a sweep-sized burst of ended views then ran its destructors on the title,
+// submit and landing threads, which the stable build never did.
+const UNKNOWN_ENTRY_BYTES: usize = MIN_ENTRY_BYTES;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ReaperStats {
@@ -7393,9 +7394,15 @@ fn inflight_fetch() -> bool {
 }
 
 /// The bytes of the PC's memory pieces fetched inside flights go to
-/// ([`inflight_fetch`]): 64 MiB, 1,024 slots ([`inflight_slots`]). A
-/// flight whose flagged pieces find no free slot lands the old way.
-const INFLIGHT_FETCH_BYTES: u64 = 64 << 20;
+/// ([`inflight_fetch`]): 256 MiB, 4,096 slots ([`inflight_slots`]). A
+/// flight whose flagged pieces find no free slot lands the old way, behind
+/// newer frames' work on the card; 1,024 slots ran out in busy scenes.
+const INFLIGHT_FETCH_BYTES: u64 = 256 << 20;
+
+/// The card compare's result area: 16 MiB, 4,194,304 pieces. Once half is
+/// taken by plans in the air the next submission drains every flight first
+/// (`card_results_low`); a megabyte filled in heavy scenes.
+const CARD_RESULTS: u64 = 16 << 20;
 
 /// A slot of [`CARD_FETCH`]: a 64 KiB piece as the compare cuts it, widened
 /// to 16 bytes at both ends (one more 16-byte step where the copy does not
@@ -7412,6 +7419,16 @@ pub(crate) const INFLIGHT_SLOT: u64 = (64 << 10) + 16;
 pub(crate) fn inflight_slots(bytes: u64) -> u32 {
     let wanted = (bytes >> 16).clamp(1, 1 << 15);
     1u32 << (63 - wanted.leading_zeros())
+}
+
+/// A chase's flights flag more pieces than 1,024 slots hold, and one piece
+/// with no slot lands the whole flight the old way, behind newer frames'
+/// work on the card; the compare's result area is drained once half taken.
+#[cfg(test)]
+#[test]
+fn a_busy_frame_finds_fetch_slots_and_result_room() {
+    assert_eq!(inflight_slots(INFLIGHT_FETCH_BYTES), 4096);
+    assert_eq!(CARD_RESULTS, 16 << 20);
 }
 
 /// [`CARD_FETCH`]'s table entry for a piece the compare did not flag.
@@ -12245,9 +12262,7 @@ impl Host {
         }
         let code = code.ok_or_else(windows::core::Error::empty)?;
         let list = || self.own_pair().ok_or_else(windows::core::Error::empty);
-        // A megabyte of results: 262,144 pieces, 16 GB of declared ranges
-        // in one submission.
-        const RESULTS: u64 = 1 << 20;
+        const RESULTS: u64 = CARD_RESULTS;
         let (differs, data) = self.shared_buffer(Pool::ReadBack, RESULTS).ok_or_else(windows::core::Error::empty)?;
         name(&differs, || "card compare results".into());
         let root = card_compare_root_signature(&self.device)?;
@@ -21783,7 +21798,7 @@ mod execute_own_retirement_tests {
         wait_for_reaper_drained();
         let entered = Arc::new(Barrier::new(2));
         let release = Arc::new(Barrier::new(2));
-        reap_now(63 * 1024 * 1024, vec![GateDrop {
+        reap_now(REAPER_BYTE_BUDGET - UNKNOWN_ENTRY_BYTES, vec![GateDrop {
             entered: entered.clone(),
             release: release.clone(),
         }]);
@@ -21822,7 +21837,7 @@ mod execute_own_retirement_tests {
         wait_for_reaper_drained();
         let entered = Arc::new(Barrier::new(2));
         let release = Arc::new(Barrier::new(2));
-        reap_now(0, vec![GateDrop {
+        reap_now(REAPER_BYTE_BUDGET - 63 * UNKNOWN_ENTRY_BYTES, vec![GateDrop {
             entered: entered.clone(),
             release: release.clone(),
         }]);
@@ -21855,6 +21870,33 @@ mod execute_own_retirement_tests {
     }
 
     #[test]
+    fn a_burst_of_unknown_size_releases_leaves_the_calling_thread() {
+        // The stable build sent a sweep-sized burst of unknown-size releases to
+        // larp-reaper whole. Charging each one a mebibyte capped that at 64, and
+        // the rest were destroyed on the title, submit or landing thread.
+        let _state = StateGuard::enter(485, 485);
+        wait_for_reaper_drained();
+        let entered = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        reap_now(0, vec![GateDrop {
+            entered: entered.clone(),
+            release: release.clone(),
+        }]);
+        entered.wait();
+
+        let burst = Arc::new(AtomicUsize::new(0));
+        reap_now(0, (0..512).map(|_| CountDrop(burst.clone())).collect());
+        let inline = burst.load(Ordering::SeqCst);
+        let stats = reaper_stats();
+        release.wait();
+        wait_for_reaper_drained();
+
+        assert_eq!(inline, 0);
+        assert_eq!(stats.queued_entries, 513);
+        assert_eq!(burst.load(Ordering::SeqCst), 512);
+    }
+
+    #[test]
     fn reaper_unknown_batches_offload_until_shared_allowance_is_full() {
         let _state = StateGuard::enter(490, 490);
         wait_for_reaper_drained();
@@ -21862,7 +21904,7 @@ mod execute_own_retirement_tests {
         let release = Arc::new(Barrier::new(2));
         STARTED.store(491, Ordering::SeqCst);
         retire_release(
-            1,
+            REAPER_BYTE_BUDGET - 63 * UNKNOWN_ENTRY_BYTES,
             GateDrop {
                 entered: entered.clone(),
                 release: release.clone(),
@@ -21898,7 +21940,7 @@ mod execute_own_retirement_tests {
         assert_eq!(before_fence, 0);
         assert_eq!(inline, (0, 1, 1));
         assert_eq!(stats.queued_entries, 64);
-        assert_eq!(stats.accounted_bytes, MIN_ENTRY_BYTES + 63 * UNKNOWN_ENTRY_BYTES);
+        assert_eq!(stats.accounted_bytes, REAPER_BYTE_BUDGET);
         assert_eq!(burst.load(Ordering::SeqCst), 32);
         assert_eq!(fenced.load(Ordering::SeqCst), 32);
         assert_eq!(reaper_stats().accounted_bytes, 0);

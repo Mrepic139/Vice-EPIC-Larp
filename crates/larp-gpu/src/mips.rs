@@ -1872,7 +1872,7 @@ fn drop_reason(limit: u64, kept: u64, room: Option<Room>) -> Option<crate::cardm
 fn kept_limit(target: Option<u64>, cap: Option<u64>) -> u64 {
     match (cap, target) {
         (Some(cap), _) => cap,
-        (None, Some(target)) => (target / 24).clamp(128 << 20, 512 << 20),
+        (None, Some(target)) => (target / 12).clamp(128 << 20, 1 << 30),
         (None, None) => 0,
     }
 }
@@ -1901,10 +1901,18 @@ mod kept_cap_tests {
     #[test]
     fn the_mip_ceiling_scales_with_the_target_and_honours_explicit_limits() {
         assert_eq!(kept_limit(Some(0), None), 128 << 20);
-        assert_eq!(kept_limit(Some(7680 << 20), None), 320 << 20);
-        assert_eq!(kept_limit(Some(u64::MAX), None), 512 << 20);
+        assert_eq!(kept_limit(Some(7680 << 20), None), 640 << 20);
+        assert_eq!(kept_limit(Some(u64::MAX), None), 1 << 30);
         assert_eq!(kept_limit(Some(7680 << 20), Some(0)), 0);
         assert_eq!(kept_limit(Some(7680 << 20), Some(1024 << 20)), 1024 << 20);
+    }
+
+    /// A 16 GB card (a target near 14.5 GB) keeps a gigabyte of streamed-out
+    /// textures, so a chase that drives back past them reads them from there.
+    #[test]
+    fn a_sixteen_gigabyte_card_keeps_a_gigabyte() {
+        assert_eq!(kept_limit(Some(14_848 << 20), None), 1 << 30);
+        assert_eq!(kept_limit(Some(5_632 << 20), None), (5_632 << 20) / 12);
     }
 
     #[test]
