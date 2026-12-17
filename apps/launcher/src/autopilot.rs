@@ -235,8 +235,8 @@ impl Cause {
             // The Runs page's own first steps for a card at its limit
             // (`advice::card_held`).
             Cause::CardLimit => &[RenderSize, FrameGeneration],
-            // `LARP_EVEN_PACING`: a frame begins at least one frame interval
-            // after the last, never early to catch up after a late one.
+            // `LARP_EVEN_PACING`: a frame is presented at least one frame
+            // interval after the last, never early to catch up after a late one.
             Cause::Pacing => &[EvenPacing],
             _ => &[],
         }
