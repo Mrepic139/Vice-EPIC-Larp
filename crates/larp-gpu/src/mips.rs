@@ -1870,9 +1870,14 @@ fn drop_reason(limit: u64, kept: u64, room: Option<Room>) -> Option<crate::cardm
 /// with a budget for the card's memory (`target`) or without one (then
 /// nothing is kept unless the limit asks for it).
 fn kept_limit(target: Option<u64>, cap: Option<u64>) -> u64 {
+    const BIG_CARD_TARGET: u64 = 12 << 30;
     match (cap, target) {
         (Some(cap), _) => cap,
-        (None, Some(target)) => (target / 12).clamp(128 << 20, 1 << 30),
+        // A card with a target of 12 GiB or more keeps a twelfth, up to 1 GiB
+        // (a 16 GB card's chase drives back past what streamed out); smaller
+        // cards keep a twenty-fourth, at most 512 MiB, as before.
+        (None, Some(target)) if target >= BIG_CARD_TARGET => (target / 12).min(1 << 30),
+        (None, Some(target)) => (target / 24).clamp(128 << 20, 512 << 20),
         (None, None) => 0,
     }
 }
@@ -1901,7 +1906,7 @@ mod kept_cap_tests {
     #[test]
     fn the_mip_ceiling_scales_with_the_target_and_honours_explicit_limits() {
         assert_eq!(kept_limit(Some(0), None), 128 << 20);
-        assert_eq!(kept_limit(Some(7680 << 20), None), 640 << 20);
+        assert_eq!(kept_limit(Some(7680 << 20), None), 320 << 20);
         assert_eq!(kept_limit(Some(u64::MAX), None), 1 << 30);
         assert_eq!(kept_limit(Some(7680 << 20), Some(0)), 0);
         assert_eq!(kept_limit(Some(7680 << 20), Some(1024 << 20)), 1024 << 20);
@@ -1912,7 +1917,10 @@ mod kept_cap_tests {
     #[test]
     fn a_sixteen_gigabyte_card_keeps_a_gigabyte() {
         assert_eq!(kept_limit(Some(14_848 << 20), None), 1 << 30);
-        assert_eq!(kept_limit(Some(5_632 << 20), None), (5_632 << 20) / 12);
+        // Smaller cards keep what they kept: a 24th, at most 512 MB.
+        assert_eq!(kept_limit(Some(5_632 << 20), None), (5_632 << 20) / 24);
+        assert_eq!(kept_limit(Some((12 << 30) - 1), None), ((12 << 30) - 1) / 24);
+        assert_eq!(kept_limit(Some(12 << 30), None), 1 << 30);
     }
 
     #[test]

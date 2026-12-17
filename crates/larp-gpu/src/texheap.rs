@@ -634,11 +634,6 @@ pub(crate) fn empty_bytes() -> u64 {
     empty
 }
 
-/// Gives the pools' empty heaps back to the driver until they hold `most`
-/// bytes or fewer together, the heap empty the longest first, whichever
-/// pool holds it. The ceiling is `crate::cardmem::spare_bytes`'s, said once
-/// a frame. The late reads that removed the device came 5.0 s and 5.4 s
-/// after the texture went, so the heaps kept are the ones emptied last.
 /// Whether an adapter's pools keep their empty heaps for [`keep_empty`]'s
 /// ceiling to give back: Intel's (#6591) and AMD's. AMD's gave each back at
 /// once, so streaming across a 64 MB boundary made and freed heaps.
@@ -646,6 +641,11 @@ fn keeps_empty_heaps(vendor: u32) -> bool {
     matches!(vendor, 0x8086 | 0x1002)
 }
 
+/// Gives the pools' empty heaps back to the driver until they hold `most`
+/// bytes or fewer together, the heap empty the longest first, whichever
+/// pool holds it. The ceiling is `crate::cardmem::spare_bytes`'s, said once
+/// a frame. The late reads that removed the device came 5.0 s and 5.4 s
+/// after the texture went, so the heaps kept are the ones emptied last.
 pub(crate) fn keep_empty(most: u64) {
     EMPTY_CEILING.store(most, Ordering::Relaxed);
     if !keeps_empty_heaps(crate::host::host_vendor()) {

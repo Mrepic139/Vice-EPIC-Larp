@@ -8,13 +8,7 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
-== 2026-12-16.24 | No hidden 60 cap, and fewer stutters in busy chases
-[Fixed]
-- With the frame-rate cap left on "F10 menu decides", the game ran its
-  own 60, so frame generation showed 120 at most however strong the
-  card. On a display of 120 Hz or more a start with no cap now takes the
-  display's (165 on a 165 Hz screen) and the Graphics page shows it. A
-  cap you picked is never changed.
+== 2026-12-16.24 | Fewer stutters in busy chases
 [Faster]
 - When the game lets go of many textures at once (a fast drive or a
   chase), they are freed on the background thread again, as in the
@@ -23,17 +17,15 @@
 - AMD cards keep emptied texture memory for a moment instead of handing
   it straight back, so streaming no longer makes and frees 64 MB blocks
   over and over while you drive. Intel cards already did this.
-- A 12 GB or bigger card keeps more in its own memory: buffers the game
-  rewrites every frame stayed in the card up to four fifths of it and
-  then went to the PC's memory. On a 16 GB card at Ultra they now stay up
-  to 14 GB.
 - Textures that streamed out are kept for a quick return: up to 1 GB on
   a 16 GB card (512 MB before), so driving back past them reads them
-  from the card again. Nothing looks different.
+  from the card again. Nothing looks different. Smaller cards keep what
+  they kept.
 - Busy scenes ran out of room for the GPU's change checks (1,024 slots,
   1 MB of results), which made the next frame wait for every frame in
   flight. Both are larger now (4,096 slots, 16 MB).
 
+== 2026-12-16.23 | Arabic game text is back, and shader prep tells the truth
 [Fixed]
 - Arabic game text: with an Arabic choice picked, the game stayed in
   English since the December update. The pause menu's new Settings PC
