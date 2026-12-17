@@ -79,6 +79,14 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_WORKER_STACK_MB",
     "LARP_LOG",
     "LARP_CARD_TIMES",
+    // The frame-time CSV (`larp_core::frametimes`), the in-game mod menu
+    // (`larp_hle::gg`) and the mods folders (`larp` `mods`): a log writer, a
+    // menu and script layers, none reaching a pipeline's description. Turned
+    // on to measure a run or off to rule mods out, they kept the warm
+    // manifest from that very run.
+    "LARP_FRAMETIMES",
+    "LARP_GG",
+    "LARP_NO_MODS",
     "LARP_TRACY_FINE",
     "LARP_TRACY_WAIT",
     "LARP_INPUT_SCRIPT",
@@ -147,6 +155,11 @@ const RUNTIME_ONLY: &[&str] = &[
     // ceiling. A texture is made with the same description at any ceiling,
     // so no pipeline's description or translation follows from it.
     "LARP_KEPT_MIPS_MB",
+    // The player's streamed-texture detail step (`cardmem::ask_texture_drop`):
+    // which mip bands stay resident, a choice F10 changes live. A texture's
+    // description and every pipeline's stay the same (if it ever picks
+    // formats, it comes back into the identity).
+    "LARP_TEXTURE_DETAIL",
     // Host-runtime knobs, none reaching a pipeline's description or a
     // translation's settings: `LARP_DESCRIPTOR_STRIPES` picks the descriptor
     // slot locks (`descriptor::host`), `LARP_COPY_MEMO` memoizes a list's
@@ -1231,6 +1244,12 @@ mod tests {
             ("LARP_DISPLAY_MODE", "windowed"),
             ("LARP_SKIP_INTRO", "0"),
             ("LARP_LANGUAGE", "de"),
+            // The frame-time log, the mod menu and the mods folders off (safe
+            // mode, or to rule mods out), and a texture-detail step.
+            ("LARP_FRAMETIMES", "1"),
+            ("LARP_GG", "off"),
+            ("LARP_NO_MODS", "1"),
+            ("LARP_TEXTURE_DETAIL", "2 levels down"),
         ] {
             let mut launched = base.clone();
             launched.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));

@@ -5928,8 +5928,8 @@ pub(crate) struct HostList {
     mesh_bound: std::sync::atomic::AtomicBool,
     /// Number of times `crate::mesh_rest` replaced a mesh pipeline on this list.
     mesh_rests: std::sync::atomic::AtomicU64,
-    /// How often the last use of a texture the list names changed
-    /// ([`HostList::uses_key`]), and how often to one that writes it
+    /// How often the last use of a texture the list had already named
+    /// changed ([`HostList::uses_key`]), and how often to one that writes it
     /// ([`HostList::texture_writes`]).
     uses_changed: std::sync::atomic::AtomicU64,
     texture_writes: std::sync::atomic::AtomicU64,
@@ -15640,7 +15640,9 @@ impl HostList {
         if before == class {
             return false;
         }
-        self.uses_changed.fetch_add(1, Ordering::Relaxed);
+        if bumps_uses_key(before, class) {
+            self.uses_changed.fetch_add(1, Ordering::Relaxed);
+        }
         // (A texture the list names first has no draw of the list that
         // made it readable.)
         if write && before != 0 {
@@ -15666,9 +15668,9 @@ impl HostList {
         named.get(&(std::sync::Arc::as_ptr(copy) as usize)).map(|n| n.last).filter(|&last| last != 0)
     }
 
-    /// The list's number and how often the last use of a texture it names
-    /// changed since: while the key is the same, the last use noted of
-    /// every texture is the one noted when the key was read.
+    /// The list's number and how often the last use of a texture it had
+    /// already named changed since: while the key is the same, the last use
+    /// of every texture named when the key was read is unchanged.
     pub(crate) fn uses_key(&self) -> (u64, u64) {
         (self.id(), self.uses_changed.load(Ordering::Relaxed))
     }
@@ -23819,6 +23821,36 @@ pub(crate) const TEXTURE_READ: u32 = 0x20 | 0x40 | 0x80;
 /// [`TEXTURE_READ`] for one that reads it.
 pub(crate) fn use_class(state: u32) -> u32 {
     if state & WRITE_STATES != 0 { state } else { TEXTURE_READ }
+}
+
+/// Whether a texture's use going from `before` (0: the list has not named
+/// it) to another, `class`, moves [`HostList::uses_key`]: only a named
+/// texture's. One the list names for the first time changes no other's last
+/// use, so the targets noted under the key (whose use is never 0,
+/// [`use_class`]) need no noting again; moved for it, every draw that bound
+/// a material texture new to the list noted every target and the depth
+/// texture again (locks and reference counts each), most in a busy street.
+pub(crate) fn bumps_uses_key(before: u32, class: u32) -> bool {
+    before != 0 && before != class
+}
+
+#[cfg(test)]
+#[test]
+fn a_texture_named_first_keeps_the_uses_key() {
+    const RENDER_TARGET: u32 = 0x4;
+    const UNORDERED_ACCESS: u32 = 0x8;
+    // The uses a target is noted with are never "not named".
+    assert_ne!(use_class(RENDER_TARGET), 0);
+    assert_ne!(use_class(0), 0);
+    // A material's texture the list names for the first time changes no
+    // texture's last use: the targets noted under the key stay noted.
+    assert!(!bumps_uses_key(0, TEXTURE_READ));
+    assert!(!bumps_uses_key(0, RENDER_TARGET));
+    // A named texture whose use changes moves it, as before.
+    assert!(bumps_uses_key(RENDER_TARGET, TEXTURE_READ));
+    assert!(bumps_uses_key(TEXTURE_READ, RENDER_TARGET));
+    assert!(bumps_uses_key(UNORDERED_ACCESS, TEXTURE_READ));
+    assert!(!bumps_uses_key(RENDER_TARGET, RENDER_TARGET));
 }
 
 /// `state` without the bits a host texture's flags `flags` forbid: the
