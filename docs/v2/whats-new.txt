@@ -8,6 +8,50 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-17.27 | Even frame pacing, steadier frame generation, options that work
+[Fixed]
+- Even pacing (the launcher toggle, the Frame Gen profile, the advice card
+  and Autopilot) only timed when a frame began, not when it reached the
+  screen: after a late frame the next one could still come 14 ms later,
+  the judder it was meant to stop. It now spaces the frames as they reach
+  the screen, and a frame a little late no longer lets the next one come
+  early.
+- Hold my frame rate (F10) never saw the spare time slept before a
+  present, so grass and object detail it lowered in a busy scene did not
+  come back. It now sees the whole frame's spare time.
+- Frame generation at 4x to 6x showed its pictures short, short, short,
+  long (6.9, 6.9, 6.9 and 12.5 ms at 30 fps and 4x). Every picture is now
+  a whole step apart, as at 2x and 3x.
+- After one hitch (a 100 ms frame), frame generation spaced the next
+  frames too short and let the game's own pictures go. One hitch no
+  longer moves the spacing, and a frame rate that goes up is followed at
+  once.
+- Frame generation on async compute sent its pictures too late from
+  72 fps up, and both were let go. It now keeps to the frame.
+- MVFG (3x to 6x on any card) moved the minimap and wanted stars with
+  the scene. It now generates from the picture without the HUD and puts
+  the HUD back still, as DittoSR does.
+- Launcher: adaptive triggers Off really turns the trigger effects off.
+- Launcher: HDR10 Off now turns off HDR that was turned on in F10, and
+  HDR turned on in F10 shows as on in the launcher. If HDR ran on for
+  you before, it stays on.
+- Launcher: a mod that can't be switched on or off says why, instead of
+  nothing happening.
+- Launcher: shader prep waits while the game runs, also when it was
+  started without the launcher.
+- Launcher: what you change in F10 in a game started without the
+  launcher, or in a mod hunt round, is kept at the next Play instead of
+  written over.
+- Graphics (Glass look): the frame generation past-the-screen warning
+  counts no cap as the game's own 60.
+[Faster]
+- Less CPU work per draw where many new materials stream in (a city
+  chase): bound render targets were noted again for every new texture.
+  Same on every card.
+- Turning on the frame-time log, the mod menu, mods off, HDR10 or a
+  texture detail step no longer makes the next start describe every
+  pipeline again.
+
 == 2026-12-17.26 | FSR starts clean after a missed frame
 [Fixed]
 - FSR (3.1 and 4): after a frame it could not upscale (a resource not
