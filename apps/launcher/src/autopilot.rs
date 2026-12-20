@@ -1006,6 +1006,21 @@ fn line_value(extra: &str, var: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
+/// The value of `var`'s extra line where Autopilot put it there: the last
+/// fix of it is not undone, and it is the only line of it and still at the
+/// fix's value.
+pub fn own_line(s: &Settings, var: &str) -> Option<String> {
+    let mut lines = config::extra_vars(&s.extra_env).into_iter().filter(|(k, _)| k.eq_ignore_ascii_case(var));
+    let (_, value) = lines.next().filter(|_| lines.next().is_none())?;
+    let fix = s.autopilot_fixes.iter().rev().find(|f| matches!(f.knob, Knob::Var(v) if v.eq_ignore_ascii_case(var)))?;
+    (!fix.undone && fix.to == value).then_some(value)
+}
+
+/// Takes `var`'s extra lines out.
+pub fn drop_line(s: &mut Settings, var: &str) {
+    set_line(&mut s.extra_env, var, "");
+}
+
 /// Whether a line is `var=...` (not a comment).
 fn names(line: &str, var: &str) -> bool {
     let l = line.trim();

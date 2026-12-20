@@ -42,6 +42,7 @@ pub const RESOLUTIONS: &[Choice] = &[
     ("1664x936", "1664 x 936"),
     ("1280x720", "1280 x 720"),
     ("3440x1440", "3440 x 1440 (ultrawide)"),
+    ("3840x1200", "3840 x 1200 (super ultrawide)"),
     ("5120x1440", "5120 x 1440 (super ultrawide)"),
 ];
 
@@ -1143,7 +1144,6 @@ impl Settings {
                 dir(&["bin", "shader-replace"]),
             ),
             ("LARP_CONTROLS_INI".into(), dir(&["controls.ini"])),
-            ("LARP_DISPLAY_MODE".into(), self.display_mode.clone()),
             ("LARP_SKIP_INTRO".into(), flag(self.skip_intro).into()),
             // Plain lines in play.log: the log's colour codes are for a
             // console, and its output goes to the window and a file here.
@@ -1154,26 +1154,16 @@ impl Settings {
                 env.push((k.to_owned(), v.to_owned()));
             }
         };
-        set("LARP_RESOLUTION", &self.resolution);
-        // The rows F10 changes while the game runs (cap, upscaler, render
-        // size, frame generation and its generator) are not variables: a
-        // variable fixes its F10 row for the run. The launcher writes them
-        // into the F10 menu's file before the start (`crate::f10rows`), and
-        // passes them here only where that file could not be written.
+        // The options F10 changes too are not variables: a variable fixes its
+        // F10 row for the run. The launcher writes them into the F10 menu's
+        // files before the start (`crate::f10rows`), and passes them here
+        // only where those could not be written.
         if self.live_as_env {
-            for row in crate::f10rows::ROWS {
-                set(row.var, (row.get)(self));
+            for (var, value) in crate::f10rows::variables(self) {
+                set(var, &value);
             }
         }
-        // FSR's versions and AMD's frame generation switches: unset leaves
-        // F10's choice (`larp run` sets the menu's only where no variable
-        // names one).
-        set("LARP_FSR_VERSION", &self.fsr_version);
-        set("LARP_FSR_FG_VERSION", &self.fsr_fg_version);
-        set("LARP_FSR_FG_PROXY", &self.fsr_fg_pacing);
-        set("LARP_FG_ASYNC", &self.fg_async);
         set("LARP_PRELOAD_THREADS", &self.compile_threads);
-        set("LARP_LANGUAGE", &self.language);
         // Check folders (`larp config`) reports the game folder and its save
         // paths from this, and `census` / `translate` default to it; `run`
         // is given the executable itself.
@@ -1237,6 +1227,9 @@ impl Settings {
         }
         // The extra lines last: they win over the launcher's own.
         for (k, v) in extra_vars(&self.extra_env) {
+            if !self.live_as_env && crate::f10rows::line_in_file(self, &k) {
+                continue;
+            }
             env.retain(|(name, _)| !name.eq_ignore_ascii_case(&k));
             env.push((k, v));
         }
@@ -1267,6 +1260,8 @@ impl Settings {
             backup_mirror: self.backup_mirror.clone(),
             minimize_while_playing: self.minimize_while_playing,
             mod_menu: false,
+            // Nothing is written into the F10 menu's files.
+            live_as_env: true,
             ..Settings::default()
         }
     }
@@ -1283,18 +1278,43 @@ impl Settings {
         env
     }
 
-    /// `larp.exe run`'s arguments for this run.
+    /// `larp.exe run`'s arguments for this run. The console is one only where
+    /// the F10 menu's file does not hold it: the argument fixes its F10 row.
+    /// The language goes by `--lang`, which fixes nothing, for what larp says
+    /// before it reads that file.
     pub fn run_args(&self, game_exe: &Path) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec![
             "run".into(),
             game_exe.as_os_str().to_owned(),
             "--execute".into(),
         ];
-        if !self.console.is_empty() {
+        if self.live_as_env && !self.console.is_empty() {
             args.push("--console".into());
             args.push(self.console.clone().into());
         }
+        args.extend(self.lang_args());
         args
+    }
+
+    /// The language picked, for a command of `larp.exe`: none for the
+    /// system's.
+    pub fn lang_args(&self) -> Vec<OsString> {
+        if self.language.is_empty() {
+            return Vec::new();
+        }
+        vec!["--lang".into(), self.language.clone().into()]
+    }
+
+    /// [`Self::environment`] for `larp prep`, whose cache is named by the
+    /// variables a run has. `larp run` sets FSR frame generation's version
+    /// from the menu's file; a pick not yet written there is given here.
+    pub fn prep_environment(&self, layout: &Layout) -> Vec<(String, String)> {
+        const VERSION: &str = "LARP_FSR_FG_VERSION";
+        let mut env = self.environment(layout);
+        if self.fsr_fg_version == "3.1" && !env.iter().any(|(k, _)| k.eq_ignore_ascii_case(VERSION)) {
+            env.push((VERSION.into(), self.fsr_fg_version.clone()));
+        }
+        env
     }
 }
 
@@ -1788,6 +1808,8 @@ mod tests {
             "LARP_CONTROLS",
             "LARP_PROMPTS",
             "LARP_RESOLUTION",
+            "LARP_DISPLAY_MODE",
+            "LARP_LANGUAGE",
             "LARP_HDR",
         ] {
             assert_eq!(get(&env, k), None, "{k} was set");
@@ -1797,7 +1819,6 @@ mod tests {
             get(&env, "LARP_CACHE_DIR"),
             Some(cache.to_string_lossy().as_ref())
         );
-        assert_eq!(get(&env, "LARP_DISPLAY_MODE"), Some("borderless"));
         assert_eq!(get(&env, "LARP_SKIP_INTRO"), Some("1"));
         assert_eq!(get(&env, "LARP_PRELOAD_THREADS"), Some("high"));
     }
@@ -1853,13 +1874,15 @@ mod tests {
             ("LARP_FSR_PATH", bin("fsr")),
             ("LARP_SHADER_REPLACE", bin("shader-replace")),
             ("LARP_CONTROLS_INI", dir("controls.ini")),
-            // The launcher's default, not the player's windowed.
-            ("LARP_DISPLAY_MODE", "borderless".into()),
             // The player's own: how he plays, not how it looks.
             ("LARP_SKIP_INTRO", "0".into()),
             ("NO_COLOR", "1".into()),
-            ("LARP_PRELOAD_THREADS", "low".into()),
+            // The rows of the F10 menu's files as variables: nothing is
+            // written there.
             ("LARP_LANGUAGE", "de".into()),
+            // The launcher's default, not the player's windowed.
+            ("LARP_DISPLAY_MODE", "borderless".into()),
+            ("LARP_PRELOAD_THREADS", "low".into()),
             ("LARP_GAME_DIR", game_dir),
             // Every mod out, as the Mod Menu switch turned off does it.
             ("LARP_GG", "off".into()),
@@ -1903,7 +1926,7 @@ mod tests {
         }
         // The console is the player's; his settings are left as they were.
         let exe = Path::new("D:\\G\\game_scarlett_master.exe");
-        assert_eq!(s.safe_mode().run_args(exe), s.run_args(exe));
+        assert_eq!(s.safe_mode().run_args(exe)[3..], ["--console", "series-s", "--lang", "de"].map(OsString::from));
         assert_eq!(s, before);
         assert_eq!(get(&s.environment(&layout()), "LARP_FRAME_GENERATION"), Some("6x"));
         assert_eq!(get(&s.environment(&layout()), "LARP_NO_MODS"), Some("0"));
@@ -1914,7 +1937,8 @@ mod tests {
 
     #[test]
     fn safe_mode_from_the_defaults_differs_only_by_its_own_values() {
-        let plain = Settings::default().environment(&layout());
+        // A plain start that passes its rows as variables too.
+        let plain = Settings { live_as_env: true, ..Settings::default() }.environment(&layout());
         let safe = Settings::default().safe_environment(&layout());
         let added: Vec<(&str, &str)> = safe
             .iter()
@@ -2016,12 +2040,18 @@ mod tests {
             auto,
             ["run", "D:\\G\\game_scarlett_master.exe", "--execute"].map(OsString::from)
         );
-        let x = Settings {
+        // Written into the F10 menu's file instead; the argument, which fixes
+        // the F10 row, only where that could not be done.
+        let mut x = Settings {
             console: "series-x".into(),
             ..Settings::default()
-        }
-        .run_args(exe);
-        assert_eq!(x[3..], ["--console", "series-x"].map(OsString::from));
+        };
+        assert_eq!(x.run_args(exe), auto);
+        x.live_as_env = true;
+        assert_eq!(x.run_args(exe)[3..], ["--console", "series-x"].map(OsString::from));
+        // The language fixes nothing either way.
+        let ar = Settings { language: "ar".into(), ..Settings::default() };
+        assert_eq!(ar.run_args(exe)[3..], ["--lang", "ar"].map(OsString::from));
     }
 
     #[test]
@@ -2194,15 +2224,24 @@ mod tests {
             frame_generator: "ditto".into(),
             ..Settings::default()
         };
+        // F10 changes each of them too: no variables, written into its files
+        // (`crate::f10rows`).
         let env = s.environment(&layout());
+        for k in ["LARP_FSR_VERSION", "LARP_FSR_FG_VERSION", "LARP_FSR_FG_PROXY", "LARP_FG_ASYNC", "LARP_FRAME_GENERATION"] {
+            assert_eq!(get(&env, k), None, "{k} was set");
+        }
+        // Where those could not be written, as variables.
+        let env = Settings { live_as_env: true, ..s.clone() }.environment(&layout());
         assert_eq!(get(&env, "LARP_FSR_VERSION"), Some("3.1"));
         // `default`: the runtime's newest, over a 3.1 kept in F10.
         assert_eq!(get(&env, "LARP_FSR_FG_VERSION"), Some("default"));
         assert_eq!(get(&env, "LARP_FSR_FG_PROXY"), Some("1"));
         assert_eq!(get(&env, "LARP_FG_ASYNC"), Some("0"));
-        // Frame generation and its generator are rows F10 changes live: no
-        // variables, written into the F10 menu's file (`crate::f10rows`).
-        assert_eq!(get(&env, "LARP_FRAME_GENERATION"), None);
+        // The shader prep makes its cache for the version the run will have.
+        assert_eq!(get(&s.prep_environment(&layout()), "LARP_FSR_FG_VERSION"), None);
+        let pinned = Settings { fsr_fg_version: "3.1".into(), ..s.clone() };
+        assert_eq!(get(&pinned.environment(&layout()), "LARP_FSR_FG_VERSION"), None);
+        assert_eq!(get(&pinned.prep_environment(&layout()), "LARP_FSR_FG_VERSION"), Some("3.1"));
         assert_eq!(crate::f10rows::pick_for_var(&s, "LARP_FRAME_GENERATION").as_deref(), Some("6x"));
         assert_eq!(crate::f10rows::pick_for_var(&s, "LARP_FRAME_GENERATOR").as_deref(), Some("ditto"));
         assert_eq!(Settings::parse(&s.to_ini()), s);
@@ -2481,11 +2520,10 @@ mod tests {
         let edited = ini.replace("font=Readex Pro", "font=Comic Sans MS").replace("font_size=130", "font_size=500");
         let read = Settings::parse(&edited);
         assert_eq!((read.text.family, read.text.size), (None, 100));
-        // Only the language reaches larp.exe as a variable; the text's choice
-        // goes into the F10 menu's file.
-        let plain = Settings { language: "ar".into(), ..Settings::default() };
-        assert_eq!(s.environment(&layout()), plain.environment(&layout()));
-        assert!(s.environment(&layout()).contains(&("LARP_LANGUAGE".to_owned(), "ar".to_owned())));
+        // Neither is a variable: both go into the F10 menu's files, and the
+        // language also by `--lang`.
+        assert_eq!(s.environment(&layout()), Settings::default().environment(&layout()));
+        assert_eq!(s.lang_args(), ["--lang", "ar"].map(OsString::from));
     }
 
     #[test]

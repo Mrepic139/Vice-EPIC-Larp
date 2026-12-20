@@ -420,6 +420,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake:
         ];
         let mut cmd = quiet(&layout.larp_exe);
         cmd.args(&args)
+            .args(settings.lang_args())
             .envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(&layout.root);
         // In the game's slot meanwhile: Cancel ends it.
