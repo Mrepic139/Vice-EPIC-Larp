@@ -59,6 +59,7 @@ pub mod screenfx;
 pub mod modules;
 pub mod inputnames;
 mod registry;
+mod textlines;
 pub mod playtime;
 pub mod rainrange;
 pub mod namehash;
