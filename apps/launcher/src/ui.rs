@@ -10,6 +10,7 @@ mod cmdpal;
 mod fgrow;
 mod firstrun;
 mod language;
+mod less;
 mod markpaint;
 mod modkeys;
 mod bestset;

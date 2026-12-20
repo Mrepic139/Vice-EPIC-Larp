@@ -5,7 +5,7 @@
 
 /// The keys [`Prefs`] reads and writes (`config::Settings::parse` hands
 /// them over).
-pub const KEYS: &[&str] = &["window_maximized", "last_page", "start_on_play", "accent", "text_size", "density"];
+pub const KEYS: &[&str] = &["window_maximized", "last_page", "start_on_play", "accent", "text_size", "density", "all_options"];
 
 /// The pages a start can open on, by their key.
 pub const PAGES: [&str; 8] = ["play", "mods", "runs", "graphics", "controls", "tools", "language", "about"];
@@ -31,6 +31,8 @@ pub struct Prefs {
     pub text_size: u32,
     /// Glass's grouped lists with their rows closer together.
     pub compact: bool,
+    /// Every row of the Graphics page shown, the rare ones too.
+    pub all_options: bool,
 }
 
 impl Default for Prefs {
@@ -42,6 +44,7 @@ impl Default for Prefs {
             accent: "sodium".into(),
             text_size: 100,
             compact: false,
+            all_options: false,
         }
     }
 }
@@ -83,6 +86,9 @@ impl Prefs {
         if let Some(v) = get("density") {
             p.compact = v.trim() == "compact";
         }
+        if let Some(v) = get("all_options").and_then(flag) {
+            p.all_options = v;
+        }
         p
     }
 
@@ -106,6 +112,9 @@ impl Prefs {
         }
         if self.compact != d.compact {
             put("density", "compact");
+        }
+        if self.all_options != d.all_options {
+            put("all_options", "1");
         }
     }
 
@@ -156,6 +165,7 @@ mod tests {
             accent: "tide".into(),
             text_size: 130,
             compact: true,
+            all_options: true,
         };
         let lines = written(&p);
         let pairs: Vec<(&str, &str)> = lines.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();

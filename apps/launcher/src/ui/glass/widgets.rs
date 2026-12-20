@@ -616,6 +616,7 @@ pub fn subtitle(title: &str) -> &'static str {
         "AMD FSR" => "AMD's upscaler and frame generation versions on this card",
         "Your photos" => "The newest from photo mode and share cards, in Pictures",
         "What each setting costs here" => "What one change did to your frame rate, from your own runs",
+        "More options" => "The ones for one problem, a comparison or a log",
         "Advanced" => "The launcher's language and the less used switches",
         "All updates" => "What changed in each build, newest first",
         "Arabic text" => "Shaping and numerals for the Arabic pack",

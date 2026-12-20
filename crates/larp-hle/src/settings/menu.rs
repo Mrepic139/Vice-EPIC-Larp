@@ -191,6 +191,8 @@ pub(super) struct Menu {
     values: Option<std::collections::BTreeMap<String, String>>,
     /// Where the cursor is in the new look.
     pub(super) look: super::look::Place,
+    /// The rows shown only for their value, while the menu is open.
+    pub(super) kept: super::less::Kept,
     /// The recommended settings for this PC, asked about (`super::recommend`):
     /// while it is there the menu shows it and it takes every press.
     pub(super) review: Option<super::recommend::Review>,
@@ -331,12 +333,12 @@ fn on_page(s: &State, page: usize) -> Vec<usize> {
         _ => return Vec::new(),
     };
     let mut list: Vec<usize> = (0..s.opts.len())
-        .filter(|&i| s.opts[i].def.page == target)
+        .filter(|&i| s.opts[i].def.page == target && super::less::opt(s, i))
         .collect();
-    // The first page ends with the menu's style (the way to the new look) and
-    // the export and import of the settings.
+    // The first page ends with the switch for every option, the menu's style
+    // (the way to the new look) and the export and import of the settings.
     if page == TAB_PICTURE {
-        list.extend([STYLE_ROW, EXPORT_ROW, IMPORT_ROW, RECOMMEND_ROW]);
+        list.extend([ALL_ROW, STYLE_ROW, EXPORT_ROW, IMPORT_ROW, RECOMMEND_ROW]);
     }
     list
 }
@@ -348,10 +350,18 @@ const EXPORT_ROW: usize = usize::MAX - 1;
 const IMPORT_ROW: usize = usize::MAX - 2;
 /// The recommended settings for this PC, reviewed before anything changes.
 const RECOMMEND_ROW: usize = usize::MAX - 3;
+/// Every option shown, or the ones a player needs (`super::less`).
+const ALL_ROW: usize = usize::MAX - 4;
 
 /// Whether a row of a page is one of these and no option.
 fn special(o: usize) -> bool {
-    o >= RECOMMEND_ROW
+    o >= ALL_ROW
+}
+
+/// The page `step` on from `page`, past the untested one while it is empty.
+fn page_after(s: &State, page: usize, step: usize) -> usize {
+    let to = (page + step) % PAGE_COUNT;
+    if to == TAB_UNTESTED && on_page(s, to).is_empty() { (to + step) % PAGE_COUNT } else { to }
 }
 
 /// Where `pick` stands in an option's picks: the default first.
@@ -664,6 +674,7 @@ pub(super) fn close(s: &mut State) {
     s.menu.open = false;
     s.menu.review = None;
     s.menu.look.choosing = None;
+    s.menu.kept = super::less::Kept::default();
     super::set_menu_open(false);
     s.menu.edit = None;
     s.menu.rebind = None;
@@ -710,6 +721,12 @@ fn act_on(s: &mut State, act: u32) {
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let Some(&o) = list.get(at) else { return };
     s.menu.note = None;
+    if o == ALL_ROW && act & CONFIRM != 0 {
+        super::less::set_all(s, !super::less::all(s));
+        s.menu.cursor[page] = on_page(s, page).iter().position(|&o| o == ALL_ROW).unwrap_or(0);
+        keep_cursor_in_view(s);
+        return;
+    }
     if o == STYLE_ROW && act & CONFIRM != 0 {
         switch_style(s);
         return;
@@ -745,9 +762,9 @@ fn act_on(s: &mut State, act: u32) {
     } else if act & DOWN != 0 {
         s.menu.cursor[page] = (at + 1) % list.len();
     } else if act & (LEFT | PREV_PAGE) != 0 {
-        s.menu.page = (page + PAGE_COUNT - 1) % PAGE_COUNT;
+        s.menu.page = page_after(s, page, PAGE_COUNT - 1);
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
-        s.menu.page = (page + 1) % PAGE_COUNT;
+        s.menu.page = page_after(s, page, 1);
     } else if act & CONFIRM != 0 && !special(o) {
         match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
             Some(var) => {
@@ -1009,9 +1026,9 @@ fn act_on_controls(s: &mut State, act: u32) {
     } else if act & DOWN != 0 {
         s.menu.cursor[TAB_CONTROLS] = (at + 1) % rows.len();
     } else if act & (LEFT | PREV_PAGE) != 0 {
-        s.menu.page = (TAB_CONTROLS + PAGE_COUNT - 1) % PAGE_COUNT;
+        s.menu.page = page_after(s, TAB_CONTROLS, PAGE_COUNT - 1);
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
-        s.menu.page = (TAB_CONTROLS + 1) % PAGE_COUNT;
+        s.menu.page = page_after(s, TAB_CONTROLS, 1);
     } else if act & CONFIRM != 0 {
         match cur {
             ControlRow::Enabled if mouse::controls_mode() == mouse::ControlsMode::Pad => {
@@ -1178,9 +1195,11 @@ const PAGE_NAMES: [&str; 3] = [
     "menu.page.untested",
 ];
 
-fn title_row(page: usize) -> Row {
+fn title_row(s: &State, page: usize) -> Row {
     let mut title = vec![span(1, larp_core::i18n::text("menu.title"), Tone::Heading)];
-    let page_names = PAGE_NAMES.map(larp_core::i18n::text);
+    let untested = !on_page(s, TAB_UNTESTED).is_empty();
+    let page_names: Vec<&str> =
+        PAGE_NAMES[..if untested { PAGE_COUNT } else { TAB_UNTESTED }].iter().map(|name| larp_core::i18n::text(name)).collect();
     let tabs_width: u16 = page_names
         .iter()
         .map(|name| larp_core::i18n::display_width(name) as u16 + 4)
@@ -1332,7 +1351,7 @@ fn show_controls(s: &State) {
     let at = s.menu.cursor[TAB_CONTROLS].min(list.len().saturating_sub(1));
     let top = s.menu.top[TAB_CONTROLS];
     let mut rows = Vec::new();
-    rows.push(title_row(TAB_CONTROLS));
+    rows.push(title_row(s, TAB_CONTROLS));
     rows.push(row(
         Band::Plain,
         vec![
@@ -1473,6 +1492,7 @@ fn show_rows(mut rows: Vec<Row>, s: &State) {
 /// The menu as it stands, shown from the next present: the new look, or
 /// the classic panel if it is chosen or the new look cannot be painted.
 fn show(s: &mut State) {
+    super::less::keep(s);
     s.menu.playtime = crate::playtime::minutes(Instant::now());
     s.menu.clock = clock_now(s);
     if s.menu.review.is_some() {
@@ -1496,7 +1516,7 @@ fn show_classic(s: &State) {
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let top = s.menu.top[page];
     let mut rows = Vec::new();
-    rows.push(title_row(page));
+    rows.push(title_row(s, page));
     let about_page = match page {
         TAB_PICTURE => larp_core::i18n::text("menu.page_about.picture"),
         _ => larp_core::i18n::text("menu.page_about.untested"),
@@ -1518,6 +1538,11 @@ fn show_classic(s: &State) {
         if special(o) {
             let tone = if selected { Tone::Heading } else { Tone::Text };
             let (label, value, when) = match o {
+                ALL_ROW => (
+                    "look.all.label",
+                    if super::less::all(s) { "menu.choice.on" } else { "menu.choice.off" },
+                    "menu.when.now",
+                ),
                 STYLE_ROW => ("look.menu_style.label", "look.menu_style.classic", "menu.when.now"),
                 EXPORT_ROW => ("look.share.export.label", "look.share.export.value", "menu.when.now"),
                 RECOMMEND_ROW => ("recommend.row.label", "recommend.row.value", "menu.when.now"),
@@ -1578,6 +1603,7 @@ fn show_classic(s: &State) {
     let selected = list.get(at).filter(|&&o| !special(o)).map(|&o| &s.opts[o]);
     let mut about = match (selected, special_row) {
         (Some(o), _) => wrap(setting_about(o.def), (COLUMNS - 2) as usize),
+        (None, Some(ALL_ROW)) => wrap(larp_core::i18n::text("look.all.about"), (COLUMNS - 2) as usize),
         (None, Some(STYLE_ROW)) => wrap(larp_core::i18n::text("look.menu_style.about"), (COLUMNS - 2) as usize),
         (None, Some(EXPORT_ROW)) => wrap(&larp_core::i18n::format("look.share.export.about", &[&share::FILE_NAME]), (COLUMNS - 2) as usize),
         (None, Some(RECOMMEND_ROW)) => wrap(larp_core::i18n::text("recommend.row.about"), (COLUMNS - 2) as usize),
@@ -1953,5 +1979,55 @@ mod dialog_cap_tests {
             assert!(!s.menu.open, "a held key opened the menu: {action:#x}");
             assert!(s.menu.dialog_release.is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod less_tests {
+    use super::*;
+
+    /// The classic panel's lists, pages and switch go by `super::less`.
+    #[test]
+    fn the_classic_panel_hides_rare_rows_and_the_empty_page_until_the_switch() {
+        let _globals = super::super::test_globals();
+        let dir = std::env::temp_dir().join(format!("larp-classic-less-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let mut s = State {
+            path: dir.join("settings.ini"),
+            file: super::super::file::File::parse(""),
+            opts: super::super::SETTINGS
+                .iter()
+                .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
+                .collect(),
+            menu: Menu::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        set_value(&mut s, "style", Some("classic"));
+        let keys = |s: &State| -> Vec<&str> {
+            on_page(s, TAB_PICTURE).into_iter().filter(|&o| !special(o)).map(|o| s.opts[o].def.key).collect()
+        };
+        let few = keys(&s);
+        let (empty, after_controls) = (on_page(&s, TAB_UNTESTED).is_empty(), page_after(&s, TAB_CONTROLS, 1));
+        let before_picture = page_after(&s, TAB_PICTURE, PAGE_COUNT - 1);
+
+        s.menu.cursor[TAB_PICTURE] = on_page(&s, TAB_PICTURE).iter().position(|&o| o == ALL_ROW).expect("the switch");
+        act_on(&mut s, CONFIRM);
+        let every = keys(&s);
+        let under_cursor = on_page(&s, TAB_PICTURE)[s.menu.cursor[TAB_PICTURE]];
+        let (untested, next) = (on_page(&s, TAB_UNTESTED).len(), page_after(&s, TAB_CONTROLS, 1));
+        act_on(&mut s, CONFIRM);
+        let off_again = keys(&s);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(few.contains(&"frame_generation") && few.contains(&"upscaler_mode") && !few.contains(&"taa"), "{few:?}");
+        assert!(empty);
+        assert_eq!((after_controls, before_picture), (TAB_PICTURE, TAB_CONTROLS));
+        assert!(every.contains(&"taa") && every.len() > few.len());
+        assert_eq!(under_cursor, ALL_ROW, "the cursor stays on the switch");
+        assert!(untested > 50);
+        assert_eq!(next, TAB_UNTESTED);
+        assert_eq!(off_again, few);
     }
 }
