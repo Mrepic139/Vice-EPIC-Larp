@@ -482,8 +482,18 @@ fn resolve_hud_state(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The menu state this thread's tests play, in place of the title's.
+    pub(crate) static HUD_FOR_TEST: std::cell::Cell<Option<HudMenuState>> = const { std::cell::Cell::new(None) };
+}
+
 /// Queries `(radial_wheel_active, hud_menu_state)` from the title's HUD flags and table.
 fn query_hud_state() -> (bool, HudMenuState) {
+    #[cfg(test)]
+    if let Some(menu) = HUD_FOR_TEST.get() {
+        return (false, menu);
+    }
     let base = hud_query_base();
     if base == 0 {
         return resolve_hud_state(false, false, false, None);

@@ -28,6 +28,7 @@ use crate::{HleExport, HleModule};
 pub mod mouse;
 mod drop_pause;
 mod haptics;
+mod mapkey;
 mod taps;
 mod takeover;
 mod playstation;
