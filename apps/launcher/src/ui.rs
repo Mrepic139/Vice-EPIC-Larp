@@ -1951,6 +1951,7 @@ impl App {
             // Safe mode and the mod hunt say so while their start runs.
             (colour, _, status) if phase.busy() && self.run_kind == RunKind::Safe => (colour, "Safe mode", status),
             (colour, _, status) if phase.busy() && self.run_kind == RunKind::Hunt => (colour, "Mod hunt", status),
+            (colour, _, status) if phase.busy() && self.game.recovering() => (colour, "Safe mode", status),
             other => other,
         };
         let launch = match &phase {
@@ -1978,6 +1979,9 @@ impl App {
                 "This start only: every mod off, plain graphics, 60 fps cap. Nothing is saved.".into()
             }
             _ if hunt_words.is_some() => hunt_words.unwrap_or_default(),
+            _ if phase.busy() && self.game.recovering() => {
+                "The last run crashed at its start, so this one has no mods and no frame generation, whatever F10 and the Graphics page say. The next Play is a normal one.".into()
+            }
             Phase::Running { .. } if test_hint.is_some() => test_hint.unwrap_or_default(),
             Phase::Ended { zip: Some(zip), .. } => format!("Logs zipped: {}", zip.display()),
             Phase::Failed(e) => e.clone(),

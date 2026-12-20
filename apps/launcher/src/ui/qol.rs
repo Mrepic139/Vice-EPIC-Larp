@@ -131,7 +131,7 @@ impl App {
         // The window's title: the page, or that the game runs.
         let page = super::PAGES.iter().find(|p| p.0 == self.page).map_or("", |p| p.2);
         let phase = self.game.phase();
-        let title = window_title(page, &phase, self.run_kind == super::RunKind::Safe);
+        let title = window_title(page, &phase, self.run_kind == super::RunKind::Safe || self.game.recovering());
         if title != self.qol.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.qol.title = title;

@@ -281,7 +281,7 @@ impl App {
                     std::sync::Arc::clone(&self.game),
                     self.paths.clone(),
                     settings,
-                    run::Mode::Normal,
+                    run::Mode::Hunt,
                     self.wake.clone(),
                 );
                 self.run_kind = RunKind::Hunt;

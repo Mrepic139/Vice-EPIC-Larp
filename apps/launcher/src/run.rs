@@ -209,6 +209,8 @@ pub struct Game {
     /// the game, it is not: the lines wait and the window sleeps (a change
     /// of phase wakes it all the same).
     watching: std::sync::atomic::AtomicBool,
+    /// The run is in larp.exe's own Safe Mode ([`crate::saferun`]).
+    recovering: std::sync::atomic::AtomicBool,
 }
 
 impl Default for Game {
@@ -222,6 +224,7 @@ impl Default for Game {
             stop: Mutex::new(false),
             fresh: std::sync::atomic::AtomicBool::new(false),
             watching: std::sync::atomic::AtomicBool::new(true),
+            recovering: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -237,6 +240,11 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Game {
     pub fn phase(&self) -> Phase {
         lock(&self.phase).clone()
+    }
+
+    /// Whether the latest start went into larp.exe's own Safe Mode.
+    pub fn recovering(&self) -> bool {
+        self.recovering.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn set(&self, phase: Phase, wake: &Wake) {
@@ -322,6 +330,9 @@ pub enum Mode {
     /// roam, whether to go back to the spot it kept. The switch on the
     /// Play page is left as it is.
     Resume,
+    /// A round of the mod hunt: as Normal, and never in larp.exe's own Safe
+    /// Mode, which loads no mods.
+    Hunt,
 }
 
 /// Whether a start in `mode` writes Quick Resume's switch on, the Play
@@ -339,6 +350,7 @@ pub fn start_as(game: Arc<Game>, layout: Layout, settings: Settings, mode: Mode,
     lock(&game.lines).clear();
     *lock(&game.report) = None;
     *lock(&game.stop) = false;
+    game.recovering.store(false, std::sync::atomic::Ordering::Relaxed);
     game.set(Phase::Preparing, &wake);
     std::thread::spawn(move || {
         let result = run(&game, &layout, &settings, mode, &wake);
@@ -351,7 +363,8 @@ pub fn start_as(game: Arc<Game>, layout: Layout, settings: Settings, mode: Mode,
 
 fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake: &Wake) -> Result<(), String> {
     let safe = mode == Mode::Safe;
-    let env = if safe { settings.safe_environment(layout) } else { settings.environment(layout) };
+    let mut env = if safe { settings.safe_environment(layout) } else { settings.environment(layout) };
+    env.extend(crate::saferun::variable(&env, &layout.root.join("cache"), &settings.mod_runs, mode == Mode::Hunt));
     let plain;
     let settings = if safe {
         plain = settings.safe_mode();
@@ -617,7 +630,11 @@ fn follow(
             let line = String::from_utf8_lossy(&buf)
                 .trim_end_matches(['\r', '\n'])
                 .to_owned();
-            game.push(strip_ansi(&line));
+            let line = strip_ansi(&line);
+            if crate::saferun::says_so(&line) {
+                game.recovering.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            game.push(line);
             // The run's loop wakes the window for these (`Game::fresh`).
             game.fresh.store(true, std::sync::atomic::Ordering::Relaxed);
         }
