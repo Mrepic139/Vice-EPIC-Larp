@@ -456,7 +456,7 @@ fn a_placement_of_the_pool_shares_by_its_need_on_hardware() {
     // Under 10 GiB the pool shares by the card alone; from 16 GiB on, on
     // another vendor's card, under Wine or with LARP_ALIAS_SHARE set, it
     // never shares by its need.
-    if !crate::cardmem::may_share_by_need() || !(10 << 30..16 << 30).contains(&budget) {
+    if !crate::cardmem::need_measured() || !(10 << 30..16 << 30).contains(&budget) {
         eprintln!(
             "skipped: needs a discrete NVIDIA card with a budget of 10 GiB to under 16 GiB on Windows, \
              without LARP_ALIAS_SHARE (budget here: {} MB)",
@@ -509,6 +509,71 @@ fn a_placement_of_the_pool_shares_by_its_need_on_hardware() {
     place_pool(base, many + 2);
     let [first] = TitleTexture::in_pool([(base, &small)]);
     assert!(first.1.pooled() && crate::cardmem::share_pool());
+}
+
+/// On any card: a placement of the pool with room on the card keeps a host
+/// copy each, and one made when the card has none left for that, as at a
+/// frame reset with the card full, shares.
+#[test]
+#[ignore = "requires a discrete card with a budget of 10 GiB or more and 1 GiB free on Windows; run in isolation without LARP_ALIAS_SHARE"]
+fn a_placement_of_the_pool_shares_on_a_full_card_on_hardware() {
+    if host().is_none() {
+        eprintln!("skipped: no D3D12 host with enhanced barriers here");
+        return;
+    }
+    let Some(before) = crate::cardmem::figures() else {
+        eprintln!("skipped: the card gives no memory figures");
+        return;
+    };
+    // A card that shares by itself, or by the pool's part of the budget,
+    // would share here with room too.
+    let large_bytes: u64 = 512 << 20;
+    if !crate::cardmem::may_share_by_need()
+        || crate::cardmem::share_pool()
+        || before.target().saturating_sub(before.used) < 2 * large_bytes
+    {
+        eprintln!(
+            "skipped: needs a card that does not share by itself, with room (budget here: {} MB, in use {} MB)",
+            before.budget >> 20,
+            before.used >> 20
+        );
+        return;
+    }
+    const PART: usize = 1 << 30;
+    let member = |side: u32| D3D12_RESOURCE_DESC1 {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: u64::from(side),
+        Height: side,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        ..Default::default()
+    };
+    let (small, large) = (member(64), member(8192));
+    // Addresses no one else has; nothing reads or writes them.
+    let base = 0x7000_0000_0000usize;
+    POOL_AT.store(base, Relaxed);
+    POOL_PART.store(PART, Relaxed);
+    crate::regions::mapped_pages_from(parts_share);
+
+    place_pool(base, 2);
+    let [first, second] = TitleTexture::in_pool([(base, &small), (base + PART, &large)]);
+    assert!(!first.1.pooled() && !second.1.pooled() && !crate::cardmem::share_pool());
+    drop((first, second));
+
+    // The budget goes to just above the use: what the large one takes with
+    // memory of its own no longer fits under the target.
+    crate::cardmem::ask(Some(before.used + large_bytes));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    place_pool(base, 2);
+    let [first, second] = TitleTexture::in_pool([(base, &small), (base + PART, &large)]);
+    crate::cardmem::ask(None);
+    assert!(first.1.pooled() && second.1.pooled() && crate::cardmem::share_pool());
 }
 
 /// The title's members of a pool that shares memory, through the calls the

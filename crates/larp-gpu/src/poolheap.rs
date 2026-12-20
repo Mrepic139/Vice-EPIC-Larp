@@ -52,7 +52,8 @@
 //!
 //! Sharing is for a card that has no room for a host copy each
 //! (`crate::cardmem::share_pool`). Where that hangs on what the members
-//! come to (`crate::cardmem::share_pool_of`), it is decided for a whole
+//! come to, or on what else is on the card
+//! (`crate::cardmem::share_pool_of`), it is decided for a whole
 //! placement at the first host copy asked for in it, so no member of it is
 //! made one way and the next another; with room, nothing else here is used.
 //!
@@ -647,16 +648,19 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
     }
     let own: u64 = ones.iter().map(|o| o.size).sum();
     // The figure [`crate::cardmem::share_pool_of`] goes by, for every run:
-    // read once, so the line states the budget the decision was made on.
-    let budget = crate::cardmem::figures().map(|f| f.budget);
+    // read once, so the line states the figures the decision was made on.
+    let figures = crate::cardmem::figures();
+    let (budget, used) = figures.map_or((0, 0), |f| (f.budget, f.used));
     let said = format!(
-        "alias pool: {} members, {} MB with memory of their own each ({}% of the card's budget of {} MB)",
+        "alias pool: {} members, {} MB with memory of their own each ({}% of the card's budget of {} MB, {} MB of it in \
+         use)",
         ones.len(),
         own >> 20,
-        (u128::from(own) * 100).checked_div(u128::from(budget.unwrap_or(0))).unwrap_or(0),
-        budget.unwrap_or(0) >> 20,
+        (u128::from(own) * 100).checked_div(u128::from(budget)).unwrap_or(0),
+        budget >> 20,
+        used >> 20,
     );
-    let Some(why) = crate::cardmem::share_pool_of(own, budget) else {
+    let Some(why) = crate::cardmem::share_pool_of(own, figures) else {
         tracing::info!("{said}: not shared, the card has room for it");
         return Err(Why::Room);
     };

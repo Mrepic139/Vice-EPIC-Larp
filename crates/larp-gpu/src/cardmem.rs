@@ -758,7 +758,7 @@ fn by_card() -> Option<&'static str> {
                 crate::host::on_wine(),
                 // Whether a pool of any size would share here by its need:
                 // the line of its layout then says the opposite of "off".
-                if !decision.share && shares_by_need(may_share_by_need(), budget, u64::MAX).is_some() {
+                if !decision.share && shares_by_need(need_measured(), budget, u64::MAX).is_some() {
                     format!("; a pool whose members would take over {SHARE_OVER}% of that budget still shares")
                 } else {
                     String::new()
@@ -778,28 +778,33 @@ fn share_asked() -> Option<bool> {
 
 /// Whether [`share_pool`] may still become true by what a placement of the
 /// pool needs ([`share_pool_of`]): only there is a placement's need worked
-/// out before its members get memory of their own. A discrete NVIDIA card's
-/// on Windows' own driver: no other was measured sharing above
-/// [`share_under`]. Not before there are figures to go by.
+/// out before its members get memory of their own. Any card's on Windows'
+/// own driver: a placement may find it full ([`shares_for_room`]). Not
+/// before there are figures to go by.
 pub(crate) fn may_share_by_need() -> bool {
+    share_asked().is_none() && figures().is_some() && !crate::host::on_wine()
+}
+
+/// Whether the pool shares by its part of the budget alone, with room on
+/// the card or not ([`shares_by_need`]): a discrete NVIDIA card's, for no
+/// other was measured sharing above [`share_under`].
+pub(crate) fn need_measured() -> bool {
     // Asked for every member placed while the pool does not share; the
     // card is the same one for the run.
     static NVIDIA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    share_asked().is_none()
-        && figures().is_some()
-        && !crate::host::on_wine()
-        && crate::host::host().is_some_and(|h| *NVIDIA.get_or_init(|| h.is_discrete_nvidia()))
+    may_share_by_need() && crate::host::host().is_some_and(|h| *NVIDIA.get_or_init(|| h.is_discrete_nvidia()))
 }
 
 /// Whether the members of a placement of the pool share memory, whose host
 /// copies come to `own` bytes with memory of their own each: the reason, if
 /// they do. Asked once for a placement, before any host copy of it is made.
-/// Once one shares, every later one does. `budget`: the card's
-/// ([`figures`]), as the caller read it for the line it logs, so the line
-/// and the decision go by one figure.
-pub(crate) fn share_pool_of(own: u64, budget: Option<u64>) -> Option<&'static str> {
+/// Once one shares, every later one does. `figures`: the card's
+/// ([`figures`]), as the caller read them for the line it logs, so the line
+/// and the decision go by the same ones.
+pub(crate) fn share_pool_of(own: u64, figures: Option<Figures>) -> Option<&'static str> {
     share_pool_why().or_else(|| {
-        let why = shares_by_need(may_share_by_need(), budget?, own)?;
+        let f = figures?;
+        let why = pool_shares(need_measured(), may_share_by_need(), &f, own)?;
         Some(*BY_NEED.get_or_init(|| why))
     })
 }
@@ -808,14 +813,33 @@ pub(crate) fn share_pool_of(own: u64, budget: Option<u64>) -> Option<&'static st
 /// ([`share_pool_of`]).
 static BY_NEED: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
+/// [`share_pool_of`]'s rules past the card's own: by the pool's part of the
+/// budget, and for want of room.
+fn pool_shares(by_need: bool, may: bool, f: &Figures, own: u64) -> Option<&'static str> {
+    shares_by_need(by_need, f.budget, own).or_else(|| shares_for_room(may, f, own))
+}
+
 /// [`share_pool_of`]'s rule past the card's own ([`share_decision`]): why a
 /// pool shares whose members come to `own` bytes with memory of their own
 /// each, on a card with `budget`. `by_need`: the card is one whose pool
-/// shares by what it needs ([`may_share_by_need`]). Only under
+/// shares by its part of the budget ([`need_measured`]). Only under
 /// [`SHARE_BY_NEED_UNDER`]: a card above it has room for the pool.
 fn shares_by_need(by_need: bool, budget: u64, own: u64) -> Option<&'static str> {
     (by_need && budget < SHARE_BY_NEED_UNDER && own > budget / 100 * SHARE_OVER)
         .then_some("memory of their own each would take too much of the card's budget")
+}
+
+/// [`share_pool_of`]'s rule for any card that may share
+/// ([`may_share_by_need`]): why a pool shares whose members come to `own`
+/// bytes with memory of their own each where `f` leaves less than that under
+/// the target. At the title's frame reset (a render scale changed while it
+/// runs) the pool is placed again while the host copies of the one before are
+/// still on the card: view slots show them, and what is let go waits for the
+/// submissions in flight. A card near its target then holds both pools, goes
+/// over its budget, and its driver pages or stops.
+fn shares_for_room(may: bool, f: &Figures, own: u64) -> Option<&'static str> {
+    (may && own > f.target().saturating_sub(f.used))
+        .then_some("the card has no room for memory of their own each beside what is on it")
 }
 
 /// What decided [`share_pool`], for the log line.
@@ -1482,6 +1506,27 @@ mod tests {
         // Another vendor's card, or Wine: as before, by the budget alone.
         assert!(shares_by_need(false, mb(11323), mb(5500)).is_none());
         assert!(shares_by_need(false, mb(15500), mb(15000)).is_none());
+    }
+
+    #[test]
+    fn a_pool_placed_on_a_card_without_room_for_it_shares() {
+        let mb = |n: u64| n << 20;
+        let f = |budget, used| Figures { budget: mb(budget), system: mb(budget), used: mb(used) };
+        // A 16 GB AMD card at a frame reset, as a Series X at 1080p: 635 MB
+        // were left under the target for a pool of about 1.8 GB.
+        assert!(shares_for_room(true, &f(13361, 12308), mb(1830)).is_some());
+        assert!(pool_shares(false, true, &f(13361, 12308), mb(1830)).is_some());
+        // The same pool at the start, and at a reset with room for both.
+        assert!(shares_for_room(true, &f(15419, 1922), mb(1830)).is_none());
+        assert!(shares_for_room(true, &f(13756, 10886), mb(1830)).is_none());
+        // Up to the target, not the budget; already over it, any pool.
+        let full = f(13361, 12308);
+        let left = full.target() - full.used;
+        assert!(shares_for_room(true, &full, left).is_none());
+        assert!(shares_for_room(true, &full, left + 1).is_some());
+        assert!(shares_for_room(true, &f(13361, 14187), mb(1)).is_some());
+        // Told otherwise, or under Wine: the pool stays as it is.
+        assert!(shares_for_room(false, &f(13361, 12308), mb(1830)).is_none());
     }
 
     #[test]
