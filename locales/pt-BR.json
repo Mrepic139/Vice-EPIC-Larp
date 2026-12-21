@@ -749,7 +749,7 @@
         "setting.weather_fix.label": "Correção do clima",
         "setting.game_text.about": "Árabe: as legendas da história, os menus e o telefone em árabe, do pacote árabe de Tetn_5 na pasta arabic (o launcher o obtém), na fonte que você escolher. Inglês é o texto original do jogo. Somente versão 1.0.2.1; a partir da próxima inicialização.",
         "setting.game_text.label": "Texto do jogo",
-        "setting.game_text_names.about": "Com o texto do jogo em árabe: ligado, a legenda diz quem fala, à direita após a primeira linha; desligado, só a fala.",
+        "setting.game_text_names.about": "Com o texto do jogo em árabe: ligado, a legenda diz quem fala após a primeira linha; acima, numa linha própria acima dela; desligado, só a fala.",
         "setting.game_text_names.label": "Nomes de quem fala",
         "setting.world_height_shadow_quality.about": "Qualidade das sombras do mapa de altura do mundo.",
         "setting.world_height_shadow_quality.label": "Qualidade sombra do relevo",
@@ -802,6 +802,13 @@
         "status.upscaler_missing": "{0} ausente: {1}.",
         "status.waits_frame_reset": "Aguardando a reinicialização de quadros do jogo.",
         "freezeclip.kept": "Clipe de travamento salvo: os últimos 10 s, em logs\\",
-        "freezeclip.failed": "Clipe de travamento não salvo: veja play.log"
+        "freezeclip.failed": "Clipe de travamento não salvo: veja play.log",
+        "look.start.font_weight.label": "Espessura do texto",
+        "look.start.font_weight.about": "A espessura das letras da fonte da biblioteca. O negrito se lê melhor sobre uma imagem carregada. Aplicado na hora.",
+        "look.weight.regular": "Normal",
+        "look.weight.bold": "Negrito",
+        "look.shadow.soft": "suave",
+        "look.shadow.strong": "forte",
+        "menu.choice.above": "acima"
     }
 }

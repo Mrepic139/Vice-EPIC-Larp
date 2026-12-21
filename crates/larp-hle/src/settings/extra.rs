@@ -268,8 +268,9 @@ pub(super) const STARTS: &[Start] = &[
     // The title's submissions sent on a thread of their own: off unless turned on, until it
     // has been seen working with frame generation on players' cards (`larp_gpu::submitahead`).
     Start { key: "submit_ahead", store: Store::Menu, values: OFF_ON, first: Some("LARP_SUBMIT_AHEAD") },
-    // V2's own text (`larp_core::uifont`): the library's font, its size, the digits and the dark
-    // edge, at once (`larp_gpu::overlay::text`). The launcher's Language page writes them too.
+    // V2's own text (`larp_core::uifont`): the library's font, its size, the digits, the dark
+    // edge's strength and the letters' weight, at once (`larp_gpu::overlay::text`,
+    // `larp_core::uifont::more`). The launcher's Language page writes them too.
     Start { key: "font", store: Store::Menu, values: FONTS, first: None },
     Start {
         key: "font_size",
@@ -283,7 +284,18 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("western", "look.numerals.western"), ("arabic", "look.numerals.arabic")],
         first: None,
     },
-    Start { key: "text_shadow", store: Store::Menu, values: ON_OFF, first: None },
+    Start {
+        key: "text_shadow",
+        store: Store::Menu,
+        values: &[("0", "menu.choice.off"), ("1", "look.shadow.soft"), ("2", "look.shadow.strong")],
+        first: None,
+    },
+    Start {
+        key: "font_weight",
+        store: Store::Menu,
+        values: &[("regular", "look.weight.regular"), ("bold", "look.weight.bold")],
+        first: None,
+    },
 ];
 
 /// The `font` row's values: the default (Cairo in Arabic, the menus' own faces otherwise), then
@@ -372,6 +384,7 @@ pub(super) fn live_now(o: &Start) -> bool {
                 | "haptics_gain"
         ) || o.key.starts_with("panel_")
             || larp_core::uifont::KEYS.contains(&o.key)
+            || larp_core::uifont::MORE_KEYS.contains(&o.key)
             || (o.key == "ds_haptics" && crate::modules::gameinput::dualsense_haptics_live()),
     }
 }
@@ -456,10 +469,22 @@ pub(super) fn selection(s: &State, i: usize) -> Selection {
         // (What shows now: F2 changes it too.)
         Store::Menu if o.key == "panel_shown" => larp_gpu::overlay::perf::size() as usize,
         Store::Menu => menu::value(s, o.key)
-            .and_then(|k| o.values.iter().position(|(v, _)| *v == k))
+            .and_then(|k| o.values.iter().position(|(v, _)| *v == k).or_else(|| text_index(o, &k)))
             .unwrap_or_else(|| default_of(o)),
     };
     Selection { index, custom: None }
+}
+
+/// The row of a text option (`larp_core::uifont`) for a word its file may hold that is not one
+/// of the row's own values, as the text reads it (`on` for the shadow of before, `700` for bold).
+fn text_index(o: &Start, raw: &str) -> Option<usize> {
+    use larp_core::uifont::{self, Shadow, Weight};
+    let key = match o.key {
+        uifont::SHADOW_KEY => Shadow::parse(raw)?.key(),
+        uifont::WEIGHT_KEY => Weight::parse(raw)?.key(),
+        _ => return None,
+    };
+    o.values.iter().position(|(v, _)| *v == key)
 }
 
 /// The preset index used by menu navigation and settings import/export.
@@ -575,10 +600,13 @@ fn match_first_value(o: &Start, raw: &str) -> Option<usize> {
 }
 
 /// The value an option has when the file has none: the first, but for the panels' and the text's
-/// sizes, whose default (100 %) is in the middle so that smaller sizes come before it.
+/// sizes, whose default (100 %) is in the middle so that smaller sizes come before it, and the
+/// text's shadow, soft between off and strong.
 fn default_of(o: &Start) -> usize {
     if o.key == "panel_scale" || o.key == larp_core::uifont::SIZE_KEY {
         o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0)
+    } else if o.key == larp_core::uifont::SHADOW_KEY {
+        o.values.iter().position(|(v, _)| *v == "1").unwrap_or(0)
     } else {
         0
     }
@@ -647,9 +675,11 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         return;
     }
     menu::set_value(s, o.key, (to != default_of(o) && !value.is_empty()).then_some(value));
-    if larp_core::uifont::KEYS.contains(&o.key) {
-        // At once: the menu and the panels are drawn again with it.
+    if larp_core::uifont::KEYS.contains(&o.key) || larp_core::uifont::MORE_KEYS.contains(&o.key) {
+        // At once: the menu and the panels are drawn again with it (the panels take the
+        // shadow as a switch and keep their weight).
         larp_gpu::overlay::text::set(o.key, value);
+        larp_core::uifont::set_more(o.key, value);
         println!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
         return;
     }
@@ -1739,8 +1769,39 @@ mod tests {
         for (v, _) in STARTS[start(uifont::SHADOW_KEY).unwrap()].values {
             assert!(uifont::parse_shadow(v).is_some(), "{v}");
         }
-        assert_eq!(default_of(&STARTS[start(uifont::SHADOW_KEY).unwrap()]), 0);
-        assert!(uifont::parse_shadow(STARTS[start(uifont::SHADOW_KEY).unwrap()].values[0].0).unwrap());
+        // The shadow's row is its strength: off, soft (the default, as before) and strong.
+        let shadow = &STARTS[start(uifont::SHADOW_KEY).unwrap()];
+        let strengths: Vec<_> = shadow.values.iter().map(|(v, _)| uifont::Shadow::parse(v)).collect();
+        assert_eq!(strengths, [Some(uifont::Shadow::Off), Some(uifont::Shadow::Soft), Some(uifont::Shadow::Strong)]);
+        assert_eq!(shadow.values[default_of(shadow)].0, uifont::Shadow::default().key());
+        assert!(uifont::parse_shadow(shadow.values[default_of(shadow)].0).unwrap());
+        // A word an older file holds finds its row.
+        assert_eq!(text_index(shadow, "on"), Some(1));
+        assert_eq!(text_index(shadow, "off"), Some(0));
+        assert_eq!(text_index(shadow, "strong"), Some(2));
+        assert_eq!(text_index(shadow, "loud"), None);
+        // The weight's row (`uifont::More`), at once like the rest, Regular by default.
+        for key in uifont::MORE_KEYS {
+            let o = &STARTS[start(key).unwrap_or_else(|| panic!("{key} is no start option"))];
+            assert_eq!(o.store, Store::Menu, "{key}");
+            assert_eq!(o.first, None, "{key}: no variable fixes it");
+            assert!(live_now(o), "{key}: at once");
+            assert!(shown_in(key, false) && shown_in(key, true), "{key}");
+        }
+        let weight = &STARTS[start(uifont::WEIGHT_KEY).unwrap()];
+        assert_eq!(weight.values[default_of(weight)].0, uifont::Weight::default().key());
+        for (v, _) in weight.values {
+            assert_eq!(uifont::Weight::parse(v).map(|w| w.key()), Some(*v));
+        }
+        assert_eq!(text_index(weight, "BOLD"), Some(1));
+        assert_eq!(text_index(weight, "700"), Some(1));
+        let more = uifont::More { weight: uifont::Weight::Bold, shadow: uifont::Shadow::Strong };
+        for (key, value) in more.values() {
+            let o = &STARTS[start(key).unwrap()];
+            let value = value.unwrap_or_else(|| panic!("{key}: not the default"));
+            let at = o.values.iter().position(|(v, _)| *v == value).unwrap_or_else(|| panic!("{key} = {value}"));
+            assert_ne!(at, default_of(o), "{key}");
+        }
         assert!(shown_in(uifont::NUMERALS_KEY, true));
         assert!(!shown_in(uifont::NUMERALS_KEY, false));
         for key in [uifont::FONT_KEY, uifont::SIZE_KEY, uifont::SHADOW_KEY] {

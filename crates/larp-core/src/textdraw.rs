@@ -170,6 +170,31 @@ fn grow(cover: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
     out
 }
 
+/// The dark edge drawn under `line`'s light letters for the shadow's strength `shadow`, the
+/// line's size: none when off; its halo when soft; when strong, the halo with a copy of it a
+/// pixel down and right (what spills past the mask's last row and column is left out). How
+/// dark it is drawn is [`crate::uifont::Shadow::alpha`].
+pub fn edge(line: &Line, shadow: crate::uifont::Shadow) -> std::borrow::Cow<'_, [u8]> {
+    use crate::uifont::Shadow;
+    use std::borrow::Cow;
+    match shadow {
+        Shadow::Off => Cow::Borrowed(&[]),
+        Shadow::Soft => Cow::Borrowed(&line.halo),
+        Shadow::Strong => {
+            let (w, h) = (line.width as usize, line.height as usize);
+            let mut out = line.halo.clone();
+            for y in 1..h {
+                for x in 1..w {
+                    let above_left = line.halo[(y - 1) * w + x - 1];
+                    let to = &mut out[y * w + x];
+                    *to = (*to).max(above_left);
+                }
+            }
+            Cow::Owned(out)
+        }
+    }
+}
+
 /// The halo's reach for an em of `px` pixels: one pixel at the menus'
 /// sizes, more only for large text.
 fn reach(px: u32) -> usize {
@@ -481,6 +506,40 @@ mod gdi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The dark edge drawn under a line for each strength: none when off, the halo as it is
+    /// when soft (today's look), and when strong the halo with a copy a pixel down and right.
+    #[test]
+    fn the_edge_is_the_halo_and_a_strong_one_drops_a_pixel_down_and_right() {
+        use crate::uifont::Shadow;
+        let line = Line::from_cover(
+            {
+                let mut c = vec![0u8; 7 * 7];
+                c[3 * 7 + 3] = 255;
+                c
+            },
+            (7, 7),
+            1,
+            5,
+            3,
+            16,
+        );
+        assert!(edge(&line, Shadow::Off).is_empty());
+        assert_eq!(&*edge(&line, Shadow::Soft), &line.halo[..]);
+        let strong = edge(&line, Shadow::Strong);
+        assert_eq!(strong.len(), line.halo.len());
+        for y in 0..7 {
+            for x in 0..7 {
+                let i = y * 7 + x;
+                let above_left = if x > 0 && y > 0 { line.halo[i - 8] } else { 0 };
+                assert_eq!(strong[i], line.halo[i].max(above_left), "({x}, {y})");
+            }
+        }
+        // The halo reaches (2..=4, 2..=4); the drop adds (5, 5) and the row and column past it.
+        assert_eq!(line.halo[5 * 7 + 5], 0);
+        assert_eq!(strong[5 * 7 + 5], 255);
+        assert_eq!(strong[7 + 1], 0, "nothing up and left");
+    }
 
     #[test]
     fn a_halo_grows_the_cover_on_every_side() {

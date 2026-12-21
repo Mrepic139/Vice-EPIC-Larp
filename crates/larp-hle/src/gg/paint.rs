@@ -332,6 +332,9 @@ pub(super) struct Mask {
     /// From the box's top to the visual middle of the letters.
     pub center: f32,
     pub cov: Vec<u8>,
+    /// How dark an edge is drawn under light letters, pixel by pixel (the size of `cov`);
+    /// empty for none (the menus' own faces, or the text's shadow off).
+    pub halo: Vec<u8>,
 }
 
 /// Where letters come from.
@@ -353,10 +356,13 @@ pub(super) struct Cached<G> {
     look: (u64, bool),
 }
 
-/// What changes every letter's look: the choice of V2's text (font, size, digits) and the
-/// language's direction.
+/// What changes every letter's look: the choice of V2's text (font, size, digits, shadow, and
+/// the weight and the shadow's strength) and the language's direction.
 pub(super) fn look_now() -> (u64, bool) {
-    (larp_gpu::overlay::text::changes(), larp_core::i18n::is_rtl())
+    (
+        larp_gpu::overlay::text::changes().wrapping_add(larp_core::uifont::more_changes()),
+        larp_core::i18n::is_rtl(),
+    )
 }
 
 impl<G: Glyphs> Cached<G> {
@@ -504,7 +510,7 @@ fn spaced_capitals<G: Glyphs>(glyphs: &mut G, text: &str, font: Font) -> (f32, O
             }
         }
     }
-    (width, Some(Mask { w, h, left, center: above, cov }))
+    (width, Some(Mask { w, h, left, center: above, cov, halo: Vec::new() }))
 }
 
 /// A fill: one colour (the look has no gradients).
@@ -517,6 +523,12 @@ impl Ink {
     fn at(self, _x: f32, _y: f32) -> [f32; 3] {
         let Ink::Solid(c) = self;
         lin(c)
+    }
+
+    /// Whether letters in it are light enough to want a dark edge (as the F10 menu decides).
+    fn light(self) -> bool {
+        let Ink::Solid((r, g, b)) = self;
+        u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 1000
     }
 }
 
@@ -748,6 +760,16 @@ impl Px {
         if oy < self.clip.3 && oy + m.h as i32 > self.clip.1 {
             let (l, r) = self.lettered.unwrap_or((i32::MAX, i32::MIN));
             self.lettered = Some((l.min(ox), r.max(ox + m.w as i32)));
+        }
+        // Light letters' dark edge first, under them.
+        if m.halo.len() == m.cov.len() && ink.light() {
+            let dark = lin((0x14, 0x00, 0x20));
+            for (i, &e) in m.halo.iter().enumerate() {
+                if e > 0 {
+                    let (px, py) = (ox + (i % m.w) as i32, oy + (i / m.w) as i32);
+                    self.put(px, py, dark, a * f32::from(e) / 255.0);
+                }
+            }
         }
         for my in 0..m.h {
             for mx in 0..m.w {
@@ -2086,6 +2108,7 @@ mod tests {
                 left: 0,
                 center: h as f32 / 2.0,
                 cov: vec![255; w * h],
+                halo: Vec::new(),
             })
         }
         fn icons(&mut self) -> bool {
@@ -3085,6 +3108,28 @@ mod tests {
         // One gone is left out; all gone is no picture.
         let gone = [ToastView { shown: 0.0, ..t[0].clone() }];
         assert!(paint_toasts(&gone, 1.0, (AMBER, AMBER), &mut g).is_none());
+    }
+
+    /// Letters drawn in the library's font carry a dark edge (`Mask::halo`, empty when the
+    /// shadow is off): drawn under a light ink around the letters, never under a dark one.
+    #[test]
+    fn a_mask_with_a_halo_puts_a_dark_edge_under_light_letters_only() {
+        // One letter pixel in the middle of a 3 x 3 box, the halo all around it.
+        let mut cov = vec![0u8; 9];
+        cov[4] = 255;
+        let m = Mask { w: 3, h: 3, left: 0, center: 1.5, cov, halo: vec![200; 9] };
+        let mut p = Px::new(3, 3);
+        p.stamp(&m, 0.0, 1.5, Ink::Solid((255, 255, 255)), 1.0);
+        let out = p.finish(1.0);
+        assert_eq!(out[4], [255, 255, 255, 255], "the letter over its edge");
+        assert!(out[0][3] > 150 && out[0][0] < 40, "a dark edge around it: {:?}", out[0]);
+        let mut p = Px::new(3, 3);
+        p.stamp(&m, 0.0, 1.5, Ink::Solid((20, 10, 30)), 1.0);
+        assert_eq!(p.finish(1.0)[0][3], 0, "no edge under dark letters");
+        let bare = Mask { halo: Vec::new(), ..m };
+        let mut p = Px::new(3, 3);
+        p.stamp(&bare, 0.0, 1.5, Ink::Solid((255, 255, 255)), 1.0);
+        assert_eq!(p.finish(1.0)[0][3], 0, "no halo, no edge");
     }
 
     #[test]

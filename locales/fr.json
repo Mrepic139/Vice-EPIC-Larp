@@ -753,7 +753,7 @@
         "setting.weather_fix.label": "Correctif météo",
         "setting.game_text.about": "Arabe : les sous-titres de l'histoire, les menus et le téléphone en arabe, depuis le pack arabe de Tetn_5 dans le dossier arabic (le launcher le récupère), dans la police choisie. Anglais est le texte d'origine du jeu. Version 1.0.2.1 du jeu uniquement ; au prochain démarrage.",
         "setting.game_text.label": "Texte du jeu",
-        "setting.game_text_names.about": "Avec le texte du jeu en arabe : activé, le sous-titre nomme qui parle, à droite après sa première ligne ; désactivé, la réplique seule.",
+        "setting.game_text_names.about": "Avec le texte du jeu en arabe : activé, le sous-titre nomme qui parle après sa première ligne ; au-dessus, sur une ligne à part au-dessus de lui ; désactivé, la réplique seule.",
         "setting.game_text_names.label": "Noms des personnages",
         "setting.world_height_shadow_quality.about": "Qualité des ombres de carte de hauteur.",
         "setting.world_height_shadow_quality.label": "Ombres relief monde",
@@ -806,6 +806,13 @@
         "status.upscaler_missing": "{0} indisponible : {1}.",
         "status.waits_frame_reset": "En attente de réinitialisation d'image du titre.",
         "freezeclip.kept": "Clip de gel enregistré : les 10 dernières secondes, dans logs\\",
-        "freezeclip.failed": "Clip de gel non enregistré : voir play.log"
+        "freezeclip.failed": "Clip de gel non enregistré : voir play.log",
+        "look.start.font_weight.label": "Graisse du texte",
+        "look.start.font_weight.about": "L'épaisseur des lettres de la police de la bibliothèque. Le gras se lit mieux sur une image chargée. Appliqué immédiatement.",
+        "look.weight.regular": "Normal",
+        "look.weight.bold": "Gras",
+        "look.shadow.soft": "léger",
+        "look.shadow.strong": "fort",
+        "menu.choice.above": "au-dessus"
     }
 }

@@ -261,6 +261,9 @@ const fn c(text: &'static str, value: f64) -> Choice {
 }
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
+/// Where an Arabic subtitle names who speaks (`larp_hle::gametext::Names`): nowhere, after its
+/// first line (`on`, as the switch of before had it), or on a line of its own above it.
+const NAMES: &[Choice] = &[c("off", 0.0), c("on", 1.0), c("above", 2.0)];
 /// The game's text: its own English, or the Arabic pack in one of its four
 /// fonts (`larp_hle::gametext::FONTS`, in this order).
 pub const GAME_TEXT: &[Choice] = &[
@@ -765,9 +768,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "game_text_names",
         page: Page::Picture,
         label: "Speaker names",
-        about: "With Arabic game text: on, a subtitle names who speaks, on the right after its first line; off, the line alone.",
+        about: "With Arabic game text: on, a subtitle names who speaks after its first line; above, on a line of its own above it; off, the line alone.",
         target: Target::GameTextNames,
-        choices: SWITCH,
+        choices: NAMES,
         when: When::Now,
         env: None,
     },
@@ -1081,6 +1084,9 @@ mod game_text_tests {
         assert_eq!(s.target.layer_default(), Some("on"));
         assert!(matches!(s.when, When::Now));
         assert!(!s.target.in_block());
+        // Off, after the first line (`on`, as before), or on a line of its own above.
+        let choices: Vec<(&str, f64)> = s.choices.iter().map(|c| (c.text, c.value)).collect();
+        assert_eq!(choices, [("off", 0.0), ("on", 1.0), ("above", 2.0)]);
     }
 }
 

@@ -158,7 +158,8 @@ impl Gdi {
     fn line_font(&self, font: Font) -> Option<(&'static str, u32, u16)> {
         use larp_gpu::overlay::text;
         let family = text::family().filter(|_| font.face != Face::Icon)?;
-        let weight = self.face(font.face).1.clamp(100, 900) as u16;
+        let base = self.face(font.face).1.clamp(100, 900) as u16;
+        let weight = larp_core::uifont::more().weight.apply(base);
         Some((family, (font.px as f32 * text::size()).round().max(6.0) as u32, weight))
     }
 
@@ -216,7 +217,9 @@ impl Glyphs for Gdi {
         if let Some((family, em, weight)) = self.line_font(font) {
             use larp_gpu::overlay::text;
             let line = text::line(&text::shown(text), family, em, weight)?;
-            return Some(line_mask(&line, em));
+            let more = larp_core::uifont::more().shadow;
+            let shadow = larp_core::uifont::Shadow::from_parts(text::shadow(), more);
+            return Some(line_mask(&line, em, shadow));
         }
         let ascent = self.select(font);
         let wide: Vec<u16> = text.encode_utf16().collect();
@@ -279,6 +282,7 @@ impl Glyphs for Gdi {
                 left: 2,
                 center,
                 cov,
+                halo: Vec::new(),
             })
         }
     }
@@ -301,12 +305,31 @@ impl Glyphs for Gdi {
     }
 }
 
-/// A whole line's mask as the menus' own: its text two pixels in from the box's left edge.
-fn line_mask(line: &larp_gpu::overlay::text::Line, em: u32) -> Mask {
+/// A whole line's mask as the menus' own: its text two pixels in from the box's left edge, with
+/// the dark edge drawn under light letters for the shadow's strength `shadow` (as dark as the
+/// F10 menu draws it; none when off).
+fn line_mask(
+    line: &larp_gpu::overlay::text::Line,
+    em: u32,
+    shadow: larp_core::uifont::Shadow,
+) -> Mask {
     let lw = line.width as usize;
     let cut = (line.origin as usize).saturating_sub(2).min(lw);
-    let cov = line.cover.chunks_exact(lw.max(1)).flat_map(|row| row[cut..].iter().copied()).collect();
-    Mask { w: lw - cut, h: line.height as usize, left: line.origin as usize - cut, center: line.middle(em), cov }
+    let rows = |of: &[u8]| -> Vec<u8> {
+        of.chunks_exact(lw.max(1)).flat_map(|row| row[cut..].iter().copied()).collect()
+    };
+    let cov = rows(&line.cover);
+    let edge = larp_core::textdraw::edge(line, shadow);
+    let dark = shadow.alpha(0.55);
+    let halo = rows(&edge).into_iter().map(|e| (f32::from(e) * dark).round() as u8).collect();
+    Mask {
+        w: lw - cut,
+        h: line.height as usize,
+        left: line.origin as usize - cut,
+        center: line.middle(em),
+        cov,
+        halo,
+    }
 }
 
 fn px_at(cov: &[u8], w: usize, x: usize, y: usize) -> u8 {
@@ -323,5 +346,39 @@ impl Drop for Gdi {
                 DeleteObject(f);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use larp_core::uifont::Shadow;
+
+    /// A line of the library's font carries its dark edge into the GG menus' mask, cut as its
+    /// letters are: none when the shadow is off, the line's halo darkened when soft, and when
+    /// strong a darker one that also drops a pixel down and right.
+    #[test]
+    fn a_line_mask_carries_its_edge_only_with_the_shadow_on() {
+        let mut cover = vec![0u8; 12 * 9];
+        cover[4 * 12 + 6] = 255;
+        let line = larp_gpu::overlay::text::Line::from_cover(cover, (12, 9), 4, 6, 4, 16);
+        let off = line_mask(&line, 16, Shadow::Off);
+        assert!(off.halo.is_empty());
+        let soft = line_mask(&line, 16, Shadow::Soft);
+        let strong = line_mask(&line, 16, Shadow::Strong);
+        for m in [&off, &soft, &strong] {
+            assert_eq!((m.w, m.h, m.left), (10, 9, 2), "two columns cut at the left");
+            assert_eq!(m.cov.len(), m.w * m.h);
+        }
+        assert_eq!(soft.halo.len(), soft.cov.len());
+        assert_eq!(strong.halo.len(), strong.cov.len());
+        let sum = |m: &Mask| m.halo.iter().map(|&h| u32::from(h)).sum::<u32>();
+        assert!(sum(&soft) > 0);
+        assert!(sum(&strong) > sum(&soft), "a strong edge is darker and wider");
+        // Under the letter's own pixel (6, 4), two columns in: the edge is there too.
+        assert!(soft.halo[4 * 10 + 4] > 0);
+        // The halo reaches (3..=5, 3..=5) in the mask; the drop adds (6, 6) only when strong.
+        assert_eq!(soft.halo[6 * 10 + 6], 0);
+        assert!(strong.halo[6 * 10 + 6] > 0);
     }
 }

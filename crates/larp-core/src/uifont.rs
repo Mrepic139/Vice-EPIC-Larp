@@ -7,11 +7,13 @@
 //!
 //! What the player picks is kept in the F10 menu's own file
 //! (`menu_style.ini`) under [`FONT_KEY`], [`SIZE_KEY`], [`NUMERALS_KEY`] and
-//! [`SHADOW_KEY`]; the launcher's Language page writes the same keys there.
+//! [`SHADOW_KEY`], and the letters' weight under [`WEIGHT_KEY`] ([`More`]);
+//! the launcher's Language page writes the same keys there.
 //! No font picked: Arabic is drawn in [`DEFAULT_ARABIC`], every other
 //! language in the menus' own faces as before.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use crate::i18n::Numerals;
 
@@ -309,7 +311,7 @@ pub const SIZE_KEY: &str = "font_size";
 /// The menu file's key of the digits figures are drawn in, in Arabic
 /// ([`Numerals::key`]).
 pub const NUMERALS_KEY: &str = "numerals";
-/// The menu file's key of the dark edge around the letters (`1` on, `0` off).
+/// The menu file's key of the dark edge around the letters (`1` on, `0` off, `2` strong).
 pub const SHADOW_KEY: &str = "text_shadow";
 /// Every key this module reads.
 pub const KEYS: [&str; 4] = [FONT_KEY, SIZE_KEY, NUMERALS_KEY, SHADOW_KEY];
@@ -334,13 +336,236 @@ pub fn parse_size(value: &str) -> Option<u16> {
     SIZES.contains(&n).then_some(n)
 }
 
-/// The shadow's switch as kept: `1`/`on`/`true`/`yes` or `0`/`off`/`false`/`no`.
+/// The shadow's switch as kept: on for any edge ([`Shadow`]: `1`/`on`/`true`/`yes`, or the
+/// strong `2`), off for `0`/`off`/`false`/`no`.
 pub fn parse_shadow(value: &str) -> Option<bool> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "on" | "true" | "yes" => Some(true),
-        "0" | "off" | "false" | "no" => Some(false),
-        _ => None,
+    Shadow::parse(value).map(|s| s != Shadow::Off)
+}
+
+/// The menu file's key of the letters' weight ([`Weight`]).
+pub const WEIGHT_KEY: &str = "font_weight";
+/// The keys of [`More`]: the weight, and the shadow's strength (the key [`Choice`] reads as a
+/// switch). [`KEYS`] stays the four the corner panels and `launcher.ini` know.
+pub const MORE_KEYS: [&str; 2] = [WEIGHT_KEY, SHADOW_KEY];
+
+/// How heavy the letters are, over the weight each place of the menus asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Weight {
+    /// As each place asks (today's look).
+    #[default]
+    Regular,
+    /// Three steps heavier (a 400 body is drawn at 700), never past 900.
+    Bold,
+}
+
+impl Weight {
+    /// A weight as kept: `regular`/`normal`/`400` or `bold`/`700`.
+    pub fn parse(value: &str) -> Option<Weight> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "regular" | "normal" | "400" => Some(Weight::Regular),
+            "bold" | "700" => Some(Weight::Bold),
+            _ => None,
+        }
     }
+
+    /// The value it is kept as.
+    pub fn key(self) -> &'static str {
+        match self {
+            Weight::Regular => "regular",
+            Weight::Bold => "bold",
+        }
+    }
+
+    /// The weight a place asking for `base` draws at.
+    pub fn apply(self, base: u16) -> u16 {
+        match self {
+            Weight::Regular => base,
+            Weight::Bold => base.saturating_add(300).min(900),
+        }
+    }
+}
+
+/// How strong the dark edge around light letters is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Shadow {
+    Off,
+    /// The edge of before (today's look).
+    #[default]
+    Soft,
+    /// A darker edge with a drop a pixel down and right, for bright pictures.
+    Strong,
+}
+
+impl Shadow {
+    /// A strength as kept: `0`/`off`/`false`/`no`, `1`/`on`/`true`/`yes`/`soft` (the switch of
+    /// before, on), or `2`/`strong`.
+    pub fn parse(value: &str) -> Option<Shadow> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "no" => Some(Shadow::Off),
+            "1" | "on" | "true" | "yes" | "soft" => Some(Shadow::Soft),
+            "2" | "strong" => Some(Shadow::Strong),
+            _ => None,
+        }
+    }
+
+    /// The value it is kept as.
+    pub fn key(self) -> &'static str {
+        match self {
+            Shadow::Off => "0",
+            Shadow::Soft => "1",
+            Shadow::Strong => "2",
+        }
+    }
+
+    /// How dark the edge is drawn where a soft one is drawn at `soft`.
+    pub fn alpha(self, soft: f32) -> f32 {
+        match self {
+            Shadow::Off => 0.0,
+            Shadow::Soft => soft,
+            Shadow::Strong => soft.max(0.9),
+        }
+    }
+
+    /// Whether the edge also drops a pixel down and right.
+    pub fn drop(self) -> bool {
+        self == Shadow::Strong
+    }
+
+    /// The strength from a switch (`Choice::shadow`) and a strength kept with it: off wins;
+    /// on keeps the strength, the soft edge at least.
+    pub fn from_parts(on: bool, strength: Shadow) -> Shadow {
+        match (on, strength) {
+            (false, _) => Shadow::Off,
+            (true, Shadow::Off) => Shadow::Soft,
+            (true, s) => s,
+        }
+    }
+}
+
+/// The text options beyond [`Choice`], kept in the same file: the weight and the shadow's
+/// strength. The F10 menu and the GG menus draw with them; the corner panels take the shadow as
+/// a switch and keep their weight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct More {
+    pub weight: Weight,
+    pub shadow: Shadow,
+}
+
+impl More {
+    /// The options from the values kept under [`MORE_KEYS`]; a value that is not one of its
+    /// key's is taken as not kept.
+    pub fn from_values(get: impl Fn(&str) -> Option<String>) -> More {
+        More {
+            weight: get(WEIGHT_KEY)
+                .as_deref()
+                .and_then(Weight::parse)
+                .unwrap_or_default(),
+            shadow: get(SHADOW_KEY)
+                .as_deref()
+                .and_then(Shadow::parse)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The values kept for these options under [`MORE_KEYS`]: none for a key at its default.
+    pub fn values(&self) -> [(&'static str, Option<String>); 2] {
+        [
+            (
+                WEIGHT_KEY,
+                (self.weight != Weight::default()).then(|| self.weight.key().to_owned()),
+            ),
+            (
+                SHADOW_KEY,
+                (self.shadow != Shadow::default()).then(|| self.shadow.key().to_owned()),
+            ),
+        ]
+    }
+}
+
+/// The values kept for `choice` and `more` together, as one writer puts them in the menu's
+/// file: [`KEYS`], then the weight. The shadow's key holds the strength, turned off where the
+/// choice's switch is off.
+pub fn kept(choice: &Choice, more: &More) -> Vec<(&'static str, Option<String>)> {
+    let both = More {
+        shadow: Shadow::from_parts(choice.shadow, more.shadow),
+        ..*more
+    };
+    let [weight, shadow] = both.values();
+    let mut kept: Vec<(&'static str, Option<String>)> = choice
+        .values()
+        .into_iter()
+        .filter(|(k, _)| *k != SHADOW_KEY)
+        .collect();
+    kept.push(shadow);
+    kept.push(weight);
+    kept
+}
+
+/// The [`More`] options the process draws with now, packed: the weight in bit 0, the shadow's
+/// strength above it.
+static MORE: AtomicU8 = AtomicU8::new(pack(More {
+    weight: Weight::Regular,
+    shadow: Shadow::Soft,
+}));
+/// Counts the changes of [`MORE`], for pictures that keep their own text.
+static MORE_CHANGES: AtomicU64 = AtomicU64::new(0);
+
+const fn pack(m: More) -> u8 {
+    let weight = match m.weight {
+        Weight::Regular => 0,
+        Weight::Bold => 1,
+    };
+    let shadow = match m.shadow {
+        Shadow::Off => 0,
+        Shadow::Soft => 1,
+        Shadow::Strong => 2,
+    };
+    weight | shadow << 1
+}
+
+fn unpack(bits: u8) -> More {
+    More {
+        weight: if bits & 1 == 1 {
+            Weight::Bold
+        } else {
+            Weight::Regular
+        },
+        shadow: match bits >> 1 {
+            0 => Shadow::Off,
+            2 => Shadow::Strong,
+            _ => Shadow::Soft,
+        },
+    }
+}
+
+/// The [`More`] options the process draws with now.
+pub fn more() -> More {
+    unpack(MORE.load(Ordering::Relaxed))
+}
+
+/// Takes the whole of the options (the menu's file read at the start).
+pub fn configure_more(m: More) {
+    if MORE.swap(pack(m), Ordering::Relaxed) != pack(m) {
+        MORE_CHANGES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Takes one kept value, under one of [`MORE_KEYS`]; false for another key. A value that is not
+/// one of its key's sets the key's default.
+pub fn set_more(key: &str, value: &str) -> bool {
+    let mut m = more();
+    match key {
+        WEIGHT_KEY => m.weight = Weight::parse(value).unwrap_or_default(),
+        SHADOW_KEY => m.shadow = Shadow::parse(value).unwrap_or_default(),
+        _ => return false,
+    }
+    configure_more(m);
+    true
+}
+
+/// How many times the options have changed.
+pub fn more_changes() -> u64 {
+    MORE_CHANGES.load(Ordering::Relaxed)
 }
 
 /// What the player chose for V2's text.
@@ -618,7 +843,151 @@ mod tests {
         assert_eq!(parse_size("95"), None);
         assert_eq!(parse_shadow("YES"), Some(true));
         assert_eq!(parse_shadow("0"), Some(false));
+        assert_eq!(parse_shadow("2"), Some(true));
         assert_eq!(parse_shadow("maybe"), None);
+    }
+
+    /// What older builds and the F10 menu kept under `text_shadow` still reads: on is the soft
+    /// edge of before, off is off; `2` is the strong edge added later, which the corner panels
+    /// (they read it as a switch) take as on.
+    #[test]
+    fn old_text_shadow_values_parse_and_strong_is_on_for_a_switch() {
+        for on in ["1", "on", "TRUE", " yes ", "soft"] {
+            assert_eq!(Shadow::parse(on), Some(Shadow::Soft), "{on}");
+        }
+        for off in ["0", "off", "False", "no"] {
+            assert_eq!(Shadow::parse(off), Some(Shadow::Off), "{off}");
+        }
+        for strong in ["2", "strong", "Strong"] {
+            assert_eq!(Shadow::parse(strong), Some(Shadow::Strong), "{strong}");
+            assert_eq!(parse_shadow(strong), Some(true), "{strong}");
+        }
+        assert_eq!(Shadow::parse("loud"), None);
+        assert_eq!(Shadow::default(), Shadow::Soft, "today's look");
+        for s in [Shadow::Off, Shadow::Soft, Shadow::Strong] {
+            assert_eq!(Shadow::parse(s.key()), Some(s));
+            assert_eq!(parse_shadow(s.key()), Some(s != Shadow::Off));
+        }
+        // The edge's strength over a soft one of `0.55`, and the drop only when strong.
+        assert_eq!(Shadow::Off.alpha(0.55), 0.0);
+        assert_eq!(Shadow::Soft.alpha(0.55), 0.55);
+        assert!(Shadow::Strong.alpha(0.55) > 0.8 && Shadow::Strong.alpha(0.55) <= 1.0);
+        assert!(Shadow::Strong.drop() && !Shadow::Soft.drop() && !Shadow::Off.drop());
+        // A switch and a strength together: off wins, on keeps the strength (soft at least).
+        assert_eq!(Shadow::from_parts(false, Shadow::Strong), Shadow::Off);
+        assert_eq!(Shadow::from_parts(true, Shadow::Strong), Shadow::Strong);
+        assert_eq!(Shadow::from_parts(true, Shadow::Off), Shadow::Soft);
+        assert_eq!(Shadow::from_parts(true, Shadow::Soft), Shadow::Soft);
+    }
+
+    #[test]
+    fn the_weight_parses_and_bold_is_heavier_but_never_past_black() {
+        assert_eq!(Weight::default(), Weight::Regular, "today's look");
+        for (v, w) in [
+            ("regular", Weight::Regular),
+            ("Normal", Weight::Regular),
+            ("400", Weight::Regular),
+            ("bold", Weight::Bold),
+            (" BOLD ", Weight::Bold),
+            ("700", Weight::Bold),
+        ] {
+            assert_eq!(Weight::parse(v), Some(w), "{v}");
+        }
+        assert_eq!(Weight::parse("heavy"), None);
+        for w in [Weight::Regular, Weight::Bold] {
+            assert_eq!(Weight::parse(w.key()), Some(w));
+        }
+        assert_eq!(Weight::Regular.apply(400), 400);
+        assert_eq!(Weight::Regular.apply(600), 600);
+        assert_eq!(Weight::Bold.apply(400), 700);
+        assert_eq!(Weight::Bold.apply(300), 600);
+        assert_eq!(Weight::Bold.apply(700), 900);
+        assert_eq!(Weight::Bold.apply(900), 900);
+    }
+
+    #[test]
+    fn more_options_read_back_and_defaults_are_left_out() {
+        let none = More::from_values(|_| None);
+        assert_eq!(none, More::default());
+        assert_eq!((none.weight, none.shadow), (Weight::Regular, Shadow::Soft));
+        assert!(none.values().iter().all(|(_, v)| v.is_none()));
+        assert_eq!(MORE_KEYS, [WEIGHT_KEY, SHADOW_KEY]);
+        assert!(
+            !KEYS.contains(&WEIGHT_KEY),
+            "the four keys others read stay four"
+        );
+
+        let m = More {
+            weight: Weight::Bold,
+            shadow: Shadow::Strong,
+        };
+        let kept = m.values();
+        assert_eq!(kept.each_ref().map(|(k, _)| *k), MORE_KEYS);
+        assert_eq!(kept[0].1.as_deref(), Some("bold"));
+        assert_eq!(kept[1].1.as_deref(), Some("2"));
+        let read = More::from_values(|k| {
+            kept.iter()
+                .find(|(key, _)| *key == k)
+                .and_then(|(_, v)| v.clone())
+        });
+        assert_eq!(read, m);
+        // A bad value is left at its default; an old `on` is the soft edge.
+        let old = More::from_values(|k| Some(if k == SHADOW_KEY { "on" } else { "x" }.to_owned()));
+        assert_eq!(old, More::default());
+    }
+
+    /// The choice and the more options share the shadow's key: written together, a strong edge
+    /// is not lost to the choice's plain "on", and the choice's "off" still turns it off.
+    #[test]
+    fn the_choice_and_the_more_options_are_kept_together_without_losing_strong() {
+        let get = |kept: &[(&'static str, Option<String>)], k: &str| {
+            kept.iter()
+                .find(|(key, _)| *key == k)
+                .and_then(|(_, v)| v.clone())
+        };
+        let strong = More {
+            weight: Weight::Bold,
+            shadow: Shadow::Strong,
+        };
+        let kept = kept(&Choice::default(), &strong);
+        assert_eq!(
+            kept.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+            [FONT_KEY, SIZE_KEY, NUMERALS_KEY, SHADOW_KEY, WEIGHT_KEY]
+        );
+        assert_eq!(get(&kept, SHADOW_KEY).as_deref(), Some("2"));
+        assert_eq!(get(&kept, WEIGHT_KEY).as_deref(), Some("bold"));
+        let c = Choice::from_values(|k| get(&kept, k));
+        assert!(c.shadow, "strong is on for the choice");
+        assert_eq!(More::from_values(|k| get(&kept, k)), strong);
+
+        let off = Choice {
+            shadow: false,
+            ..Choice::default()
+        };
+        let kept = super::kept(&off, &strong);
+        assert_eq!(get(&kept, SHADOW_KEY).as_deref(), Some("0"));
+        let kept = super::kept(&Choice::default(), &More::default());
+        assert!(kept.iter().all(|(_, v)| v.is_none()));
+    }
+
+    /// The options as the running game holds them: set from one kept value, each change
+    /// counted so a picture made with the old look is made again.
+    #[test]
+    fn the_more_options_held_now_follow_a_value_set_and_count_changes() {
+        let before = more_changes();
+        assert!(set_more(WEIGHT_KEY, "bold"));
+        assert_eq!(more().weight, Weight::Bold);
+        assert!(more_changes() > before);
+        assert!(set_more(SHADOW_KEY, "2"));
+        assert_eq!(more().shadow, Shadow::Strong);
+        let now = more_changes();
+        assert!(set_more(SHADOW_KEY, "2"));
+        assert_eq!(more_changes(), now, "the same value again is no change");
+        assert!(set_more(SHADOW_KEY, "nonsense"));
+        assert_eq!(more().shadow, Shadow::Soft, "a bad value is the default");
+        assert!(!set_more(FONT_KEY, "Amiri"), "not one of the more options");
+        configure_more(More::default());
+        assert_eq!(more(), More::default());
     }
 
     #[test]

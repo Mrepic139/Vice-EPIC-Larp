@@ -29,6 +29,7 @@ const RARE: &[&str] = &[
     "+ds_lightbar",
     "+fg_async",
     "+fg_backend",
+    "+font_weight",
     "+fsr_fg_swap_chain",
     "+fsr_fg_version",
     "+fsr_version",
@@ -131,6 +132,16 @@ mod tests {
             manager: None,
             live: false,
             applied: false,
+        }
+    }
+
+    /// The text's weight is a row for those who look for it, shown with every option on (or
+    /// once it has a value); the font, its size and its shadow stay in sight.
+    #[test]
+    fn the_text_weight_row_is_rare_and_the_other_text_rows_are_not() {
+        assert!(RARE.contains(&"+font_weight"));
+        for key in ["+font", "+font_size", "+text_shadow"] {
+            assert!(!RARE.contains(&key), "{key}");
         }
     }
 

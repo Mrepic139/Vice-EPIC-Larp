@@ -750,7 +750,7 @@
         "setting.weather_fix.label": "Correzione del meteo",
         "setting.game_text.about": "Arabo: i sottotitoli della storia, i menu e il telefono in arabo, dal pacchetto arabo di Tetn_5 nella cartella arabic (lo scarica il launcher), con il carattere scelto. Inglese è il testo originale del gioco. Solo versione 1.0.2.1; dal prossimo avvio.",
         "setting.game_text.label": "Testo del gioco",
-        "setting.game_text_names.about": "Con il testo del gioco in arabo: attivo, il sottotitolo indica chi parla, a destra dopo la prima riga; disattivo, solo la battuta.",
+        "setting.game_text_names.about": "Con il testo del gioco in arabo: attivo, il sottotitolo indica chi parla dopo la prima riga; sopra, su una riga a sé sopra di esso; disattivo, solo la battuta.",
         "setting.game_text_names.label": "Nomi di chi parla",
         "setting.world_height_shadow_quality.about": "Qualità delle ombre generate dalla mappa altimetrica del mondo.",
         "setting.world_height_shadow_quality.label": "Qualità ombre mappa altimetrica",
@@ -803,6 +803,13 @@
         "status.upscaler_missing": "{0} non presente: {1}.",
         "status.waits_frame_reset": "Attende il reset dei frame del gioco.",
         "freezeclip.kept": "Clip del blocco salvata: gli ultimi 10 s, in logs\\",
-        "freezeclip.failed": "Clip del blocco non salvata: vedi play.log"
+        "freezeclip.failed": "Clip del blocco non salvata: vedi play.log",
+        "look.start.font_weight.label": "Spessore del testo",
+        "look.start.font_weight.about": "Quanto sono spesse le lettere del carattere della libreria. Il grassetto si legge meglio su un'immagine piena di dettagli. Applicato subito.",
+        "look.weight.regular": "Normale",
+        "look.weight.bold": "Grassetto",
+        "look.shadow.soft": "leggera",
+        "look.shadow.strong": "forte",
+        "menu.choice.above": "sopra"
     }
 }

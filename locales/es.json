@@ -751,7 +751,7 @@
         "setting.weather_fix.label": "Corrección del clima",
         "setting.game_text.about": "Árabe: los subtítulos de la historia, los menús y el teléfono en árabe, del paquete árabe de Tetn_5 en la carpeta arabic (lo obtiene el launcher), con la fuente que elijas. Inglés es el texto propio del juego. Solo versión 1.0.2.1; desde el próximo inicio.",
         "setting.game_text.label": "Texto del juego",
-        "setting.game_text_names.about": "Con el texto del juego en árabe: activado, el subtítulo nombra a quien habla, a la derecha tras su primera línea; desactivado, solo la línea.",
+        "setting.game_text_names.about": "Con el texto del juego en árabe: activado, el subtítulo nombra a quien habla tras su primera línea; encima, en una línea propia sobre él; desactivado, solo la línea.",
         "setting.game_text_names.label": "Nombres de quien habla",
         "setting.world_height_shadow_quality.about": "Calidad de las sombras del mapa de alturas del mundo.",
         "setting.world_height_shadow_quality.label": "Sombras del mapa de alturas",
@@ -804,6 +804,13 @@
         "status.upscaler_missing": "{0} no está: {1}.",
         "status.waits_frame_reset": "Espera al reinicio de fotograma del juego.",
         "freezeclip.kept": "Clip de congelación guardado: los últimos 10 s, en logs\\",
-        "freezeclip.failed": "Clip de congelación no guardado: mira play.log"
+        "freezeclip.failed": "Clip de congelación no guardado: mira play.log",
+        "look.start.font_weight.label": "Grosor del texto",
+        "look.start.font_weight.about": "Qué tan gruesas son las letras de la fuente de la biblioteca. La negrita se lee mejor sobre una imagen recargada. Se aplica al instante.",
+        "look.weight.regular": "Normal",
+        "look.weight.bold": "Negrita",
+        "look.shadow.soft": "suave",
+        "look.shadow.strong": "fuerte",
+        "menu.choice.above": "encima"
     }
 }
