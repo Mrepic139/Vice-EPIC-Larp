@@ -7,6 +7,9 @@ use super::theme::*;
 use super::widgets::{Icon, button};
 use crate::profiles::{self, Profile};
 
+/// What the picker shows when no profile matches the setup now.
+const OWN_SETUP: &str = "Your own setup";
+
 /// The profiles row's state: the name being typed for "Save as".
 #[derive(Default)]
 pub(super) struct ProfilesView {
@@ -29,7 +32,7 @@ impl App {
             ui.add_space(6.0);
             let words = match &now {
                 Some(p) => format!("Now: {}", p.name),
-                None => "Now: your own setup".to_owned(),
+                None => format!("Now: {}", OWN_SETUP.to_lowercase()),
             };
             ui.label(RichText::new(words).size(12.5).color(WEAK));
         });
@@ -91,17 +94,68 @@ impl App {
             self.profiles.remove(&name);
             self.save_profiles(ui.ctx());
         }
-        if let Some(p) = apply
-            && !self.mods_held(ui.ctx())
-        {
-            // Read the folders again: a mod may have been added since.
-            self.refresh_mods();
-            let done = profiles::apply(&p, &self.mods, &mut self.settings, &mut self.profiles);
-            self.refresh_mods();
-            self.save_profiles(ui.ctx());
-            let colour = if done.failed.is_empty() { GOOD } else { ACCENT };
-            self.toast(ui.ctx(), Icon::Spark, colour, done.describe(&p.name));
+        if let Some(p) = apply {
+            self.apply_profile(ui.ctx(), &p);
         }
+    }
+
+    /// The profile in use as one drop-down (Glass Mods page): picking
+    /// another puts its mods and settings in place; its last line starts
+    /// keeping the setup now as a profile of your own.
+    pub(super) fn profile_picker(&mut self, ui: &mut egui::Ui) {
+        if !self.mods_scanned {
+            self.refresh_mods();
+        }
+        let busy = self.game.phase().busy() || self.tool.is_busy();
+        let all = self.profiles.all();
+        let now = all.iter().find(|p| profiles::matches(p, &self.mods, &self.settings)).map(|p| p.name.clone());
+        let mut pick: Option<Profile> = None;
+        let mut keep = false;
+        ui.add_enabled_ui(!busy, |ui| {
+            egui::ComboBox::from_id_salt("mod-profile")
+                .width(170.0)
+                .selected_text(now.clone().unwrap_or_else(|| OWN_SETUP.to_owned()))
+                .show_ui(ui, |ui| {
+                    for p in &all {
+                        let current = now.as_deref() == Some(p.name.as_str());
+                        let about = if p.about.is_empty() { "Your profile: the mods and settings it was saved with." } else { &p.about };
+                        if ui.selectable_label(current, &p.name).on_hover_text(about).clicked() && !current {
+                            pick = Some(p.clone());
+                        }
+                    }
+                    ui.separator();
+                    if ui.selectable_label(false, "Keep this setup as a profile…").clicked() {
+                        keep = true;
+                    }
+                })
+        })
+        .response
+        .on_disabled_hover_text("Close the game first");
+        if keep {
+            self.profiles_view.naming = Some(String::new());
+        }
+        if let Some(p) = pick {
+            self.apply_profile(ui.ctx(), &p);
+        }
+    }
+
+    /// Whether a profile's name is being typed (its row then stays in sight).
+    pub(super) fn profile_naming(&self) -> bool {
+        self.profiles_view.naming.is_some()
+    }
+
+    /// Puts profile `p`'s mods and settings in place, and says how it went.
+    fn apply_profile(&mut self, ctx: &egui::Context, p: &Profile) {
+        if self.mods_held(ctx) {
+            return;
+        }
+        // Read the folders again: a mod may have been added since.
+        self.refresh_mods();
+        let done = profiles::apply(p, &self.mods, &mut self.settings, &mut self.profiles);
+        self.refresh_mods();
+        self.save_profiles(ctx);
+        let colour = if done.failed.is_empty() { GOOD } else { ACCENT };
+        self.toast(ctx, Icon::Spark, colour, done.describe(&p.name));
     }
 
     fn save_profiles(&mut self, ctx: &egui::Context) {

@@ -10,7 +10,7 @@
 
 use eframe::egui::{self, CursorIcon, Id, Key as Pressed, Label, Modifiers, PointerButton, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
-use super::super::{App, anim};
+use super::super::{App, anim, pages};
 use super::tokens::*;
 use super::{bench, keyboard, padview, widgets as glass};
 use crate::keybind::{self, Group, Keys, Sticks};
@@ -31,17 +31,10 @@ struct Flight {
     since: f64,
 }
 
-/// When the file was last read: the page's entry, and whether the window
-/// was in front.
-#[derive(Clone, Copy, PartialEq)]
-struct Stamp {
-    entered: f64,
-    focused: bool,
-}
-
 #[derive(Default)]
 pub(in crate::ui) struct ControlsView {
-    stamp: Option<Stamp>,
+    /// When the file was last read.
+    stamp: Option<pages::KeyStamp>,
     keys: Keys,
     sticks: Sticks,
     /// Why nothing can be changed: the file could not be read.
@@ -115,10 +108,9 @@ impl App {
     /// the window comes back to the front (it may have been changed by hand,
     /// or by the game).
     fn controls_follow(&mut self, ctx: &egui::Context) {
-        let stamp = Stamp { entered: self.page_since, focused: ctx.input(|i| i.focused) };
+        let stamp = pages::KeyStamp { entered: self.page_since, focused: ctx.input(|i| i.focused) };
         let was = self.controls.stamp.replace(stamp);
-        let due = was.is_none_or(|w| w.entered != stamp.entered || (stamp.focused && !w.focused));
-        if !due {
+        if !pages::key_files_due(was, stamp) {
             return;
         }
         let (text, closed) = match keybind::read(&self.controls_path()) {

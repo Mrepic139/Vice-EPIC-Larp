@@ -96,10 +96,11 @@ impl App {
                 ui.multiply_opacity(anim::page_fade(ui.ctx()));
                 let page = self.page;
                 let parts = bench::arrange(page, panel.width() - 2.0 * GUTTER);
-                bench::begin(ui.ctx(), page, parts.panel.is_some());
+                // Mods' panel is its picked mod's, not an option's.
+                bench::begin(ui.ctx(), page, parts.panel.is_some() && bench::has(page));
                 let from = panel.left() + GUTTER;
-                let right = parts.panel.map_or(parts.column.0 + parts.column.1, |x| x + bench::PANEL_W);
-                self.parts_at = bench::has(page).then(|| (from + parts.nav.unwrap_or(parts.column.0), from + right));
+                let right = parts.panel.map_or(parts.column.0 + parts.column.1, |x| x + parts.panel_w);
+                self.parts_at = (bench::has(page) || parts.panel.is_some()).then(|| (from + parts.nav.unwrap_or(parts.column.0), from + right));
                 let path = (page == Page::Graphics).then(|| self.frame_path());
                 let out = egui::ScrollArea::vertical()
                     .id_salt(("g-page", page as u8))
@@ -146,15 +147,19 @@ impl App {
                     bench::nav(ui, at(x, bench::NAV_W), top + 90.0, at_end);
                 }
                 if let Some(x) = parts.panel {
-                    let mut room = at(x, bench::PANEL_W);
-                    // Each page's live instrument, then the option told.
-                    room.min.y = match page {
-                        Page::Controls => self.controls_panel(ui, room),
-                        Page::Language => self.language_panel(ui, room),
-                        Page::Tools => self.this_pc_panel(ui, room),
-                        _ => room.min.y,
-                    };
-                    bench::panel(ui, room, path.as_ref());
+                    let mut room = at(x, parts.panel_w);
+                    if bench::has_detail(page) {
+                        self.mods_detail_panel(ui, room);
+                    } else {
+                        // Each page's live instrument, then the option told.
+                        room.min.y = match page {
+                            Page::Controls => self.controls_panel(ui, room),
+                            Page::Language => self.language_panel(ui, room),
+                            Page::Tools => self.this_pc_panel(ui, room),
+                            _ => room.min.y,
+                        };
+                        bench::panel(ui, room, path.as_ref());
+                    }
                 }
                 self.top_bar_glass(ui, panel, offset, title(page));
             });

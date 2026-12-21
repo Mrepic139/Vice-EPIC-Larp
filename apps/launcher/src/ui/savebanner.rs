@@ -154,7 +154,7 @@ impl App {
         let mut cancel = false;
         ui.horizontal_wrapped(|ui| {
             if button(ui, Some(Icon::Spark), "Find my saves", false, !self.savefind.busy())
-                .on_hover_text("Looks for LarpCity saves on every drive and in larp's own folder; what it finds shows on the Play page")
+                .on_hover_text("Looks for your saves on every drive and in larp's own folder; what it finds shows on the Play page")
                 .clicked()
             {
                 find = true;
@@ -187,7 +187,7 @@ impl App {
         ui.add(
             egui::Label::new(
                 RichText::new(words.unwrap_or_else(|| {
-                    "Lost your saves after moving or unzipping LarpCity? This looks for them on every drive.".to_owned()
+                    "Lost your saves after moving or unzipping ViceLarp? This looks for them on every drive.".to_owned()
                 }))
                 .size(12.5)
                 .color(WEAK),
@@ -385,7 +385,7 @@ impl App {
                         ui,
                         "Keep them somewhere else, like a USB stick or a backup? Choose the folder yourself: \
                          the data folder, a folder named like 5E1A2B3C, or the saves folder inside one. \
-                         New to LarpCity? Then there is nothing to find yet.",
+                         New to ViceLarp? Then there is nothing to find yet.",
                     );
                     if let Some(problem) = problem {
                         ui.add_space(2.0);
@@ -519,7 +519,7 @@ impl App {
 #[cfg(windows)]
 fn pick_saves_folder() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Choose the folder with your LarpCity saves (data, a 5E1A2B3C folder, or its saves folder)")
+        .set_title("Choose the folder with your saves (data, a 5E1A2B3C folder, or its saves folder)")
         .pick_folder()
 }
 

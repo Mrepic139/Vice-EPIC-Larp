@@ -592,13 +592,13 @@ Addons > GG Extras to Kerosene: auto teleport to waypoint, blink forward,
 sky drop, drop to ground, back to where you died, last vehicle, go back.
 Rows marked EXP aren't checked in game yet; mission skip, mission unlock
 and force save are marked N/A because the game has no native for them.
-Mission Skipper (extras\MissionSkipper.asi, "Tested" on the Mods page) adds
-Addons > Mission Skipper to Kerosene: it marks a mission on offer as
+Mission Skipper (extras\MissionSkipper.asi, "Not tested" on the Mods page)
+adds Addons > Mission Skipper to Kerosene: it marks a mission on offer as
 completed through ViceHook, after copying and checking your saves
 (data\<title>\mission-skip-backups). Not for a mission that is already
 running: quit it first. Not checked in game yet. To go back to a copy, close
 the game and run Restore-Mission-Skip-Backup.cmd in the Larp folder.
-GG Police (extras\GG-Police.asi, "Tested" on the Mods page) adds
+GG Police (extras\GG-Police.asi, "Not tested" on the Mods page) adds
 F9 > Addons > Police: go on duty, bring a police vehicle through
 Kerosene's spawner, take the police loadout and put your own weapons back,
 detain the person you aim at, order them away, and ask dispatch for a

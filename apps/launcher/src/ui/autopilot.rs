@@ -597,7 +597,7 @@ impl App {
             && self.autopilot_aside(ui.ctx().input(|i| i.time));
         let now = fmt::now();
         let mut act = None;
-        card(ui, Icon::Spark, "Autopilot", |ui| {
+        card(ui, Icon::Spark, "Automatic help", |ui| {
             setting(ui, "Autopilot", "Offers one fix after a crash or a slow run.", |ui| {
                 if toggle(ui, &mut self.settings.autopilot).changed() && !self.settings.autopilot {
                     // Off takes its changes without asking, and its notice, with it.

@@ -19,7 +19,6 @@ mod modlib;
 mod diagram;
 mod modtrial;
 mod modfile;
-mod discordcard;
 mod glass;
 mod guideui;
 mod hidden;
@@ -39,7 +38,7 @@ mod history;
 mod undo;
 mod runspage;
 mod savebanner;
-mod sharecard;
+mod benchcard;
 mod skyline;
 mod testcard;
 mod freezes;
@@ -94,8 +93,8 @@ const PAGES: [(Page, Icon, &str, &str); 8] = [
     (Page::Runs, Icon::Gauge, "Runs", "Ctrl+3"),
     (Page::Graphics, Icon::Display, "Graphics", "Ctrl+4"),
     (Page::Controls, Icon::Pad, "Controls", "Ctrl+5"),
-    (Page::Tools, Icon::Tools, "Tools", "Ctrl+6"),
-    (Page::Language, Icon::Globe, "Language", "Ctrl+7"),
+    (Page::Language, Icon::Globe, "Language", "Ctrl+6"),
+    (Page::Tools, Icon::Tools, "Tools", "Ctrl+7"),
     (Page::About, Icon::Info, "About", "Ctrl+8"),
 ];
 
@@ -181,6 +180,8 @@ pub struct App {
     controls: glass::controls::ControlsView,
     /// Potato mode's two-click switch (`crate::potato::Confirm`).
     potato_confirm: crate::potato::Confirm,
+    /// Tools' fixes that need Administrator: which one asks first.
+    fix_asks: pages::FixAsks,
     close_blocked: bool,
     show_output: bool,
     save_error: Option<String>,
@@ -276,8 +277,8 @@ pub struct App {
     profiles_view: profiles::ProfilesView,
     /// The first start's "Getting ready" card (`firstrun`).
     firstrun: firstrun::FirstRunView,
-    /// The Runs page's benchmark results and share card (`sharecard`).
-    share: sharecard::Sharing,
+    /// The Runs page's benchmark results (`benchcard`).
+    benches: benchcard::Benches,
     /// "Test my PC" (`testcard`).
     testpc: testcard::TestView,
     /// The frame rate now and the Discord status, on a thread of their own.
@@ -449,6 +450,7 @@ impl App {
             wake,
             last_phase: Phase::Idle,
             confirm_clear: false,
+            fix_asks: pages::FixAsks::default(),
             parts_at: None,
             controls: glass::controls::ControlsView::default(),
             potato_confirm: {
@@ -516,7 +518,7 @@ impl App {
             profiles_unreadable,
             profiles_view: profiles::ProfilesView::default(),
             firstrun: firstrun::FirstRunView::default(),
-            share: sharecard::Sharing::default(),
+            benches: benchcard::Benches::default(),
             testpc: testcard::TestView::default(),
             presence: None,
             prepcard: prepcard::PrepCard::default(),
@@ -1293,6 +1295,7 @@ impl App {
             self.page_since = ctx.input(|i| i.time);
             self.confirm_clear = false;
             self.potato_confirm.cancel();
+            self.fix_asks.cancel();
             if page == Page::Runs {
                 // A play.log put in place by hand (or another launcher's run).
                 self.read_card_times();
@@ -1496,6 +1499,7 @@ impl App {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.confirm_clear = false;
             self.potato_confirm.cancel();
+            self.fix_asks.cancel();
         }
         // While a box takes typing, keys are the box's: no page change and
         // no start with half a path typed.

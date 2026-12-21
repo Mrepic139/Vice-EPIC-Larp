@@ -77,17 +77,13 @@ fn install_fonts(ctx: &egui::Context) {
     use crate::faces;
     let mut fonts = theme::classic_fonts();
     let mut loaded = Vec::new();
-    for face in faces::glass_faces() {
-        for (path, coords) in &face.files {
-            let Ok(bytes) = std::fs::read(path) else { continue };
-            let mut data = FontData::from_blob(Arc::new(bytes) as egui::epaint::text::Blob, 0);
-            if !coords.is_empty() {
-                data.tweak.coords = VariationCoords::new(coords.iter().map(|(t, v)| (*t, *v)));
-            }
-            fonts.font_data.insert(face.name.into(), Arc::new(data));
-            loaded.push(face.name);
-            break;
+    for (name, blob, coords) in face_blobs(&faces::glass_faces(), |path| std::fs::read(path).ok()) {
+        let mut data = FontData::from_blob(blob, 0);
+        if !coords.is_empty() {
+            data.tweak.coords = VariationCoords::new(coords.iter().map(|(t, v)| (*t, *v)));
         }
+        fonts.font_data.insert(name.into(), Arc::new(data));
+        loaded.push(name);
     }
     let first = |family: FontFamily, name: &'static str, fonts: &mut egui::FontDefinitions| {
         if loaded.contains(&name)
@@ -113,6 +109,36 @@ fn install_fonts(ctx: &egui::Context) {
     );
     fonts.families.insert(FontFamily::Name(DISPLAY_FAMILY.into()), display);
     ctx.set_fonts(fonts);
+}
+
+/// A face's name, the bytes of its file and the cut of it (its variation
+/// coordinates), as [`install_fonts`] installs it.
+type FaceBlob = (&'static str, egui::epaint::text::Blob, Vec<([u8; 4], f32)>);
+
+/// Each face's first file that `read` can read, with its cut. A file
+/// several faces name is read once and its bytes shared: `SegUIVar.ttf`
+/// holds all three Glass faces, so it is read once instead of three
+/// times; a file that cannot be read is not asked for again.
+fn face_blobs(faces: &[crate::faces::VarFace], mut read: impl FnMut(&std::path::Path) -> Option<Vec<u8>>) -> Vec<FaceBlob> {
+    let mut seen: Vec<(&std::path::Path, Option<egui::epaint::text::Blob>)> = Vec::new();
+    let mut out = Vec::new();
+    for face in faces {
+        for (path, coords) in &face.files {
+            let blob = match seen.iter().find(|(p, _)| *p == path.as_path()) {
+                Some((_, blob)) => blob.clone(),
+                None => {
+                    let blob = read(path).map(|bytes| Arc::new(bytes) as egui::epaint::text::Blob);
+                    seen.push((path, blob.clone()));
+                    blob
+                }
+            };
+            if let Some(blob) = blob {
+                out.push((face.name, blob, coords.clone()));
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// The accent egui's own widgets were last styled with (its place in
@@ -231,6 +257,45 @@ mod tests {
         assert_eq!(sentence(""), "");
         assert_eq!(sentence("éclat"), "Éclat");
         assert!(label_size(10.5) >= CAPTION && label_size(16.0) > 16.0);
+    }
+
+    #[test]
+    fn segoe_ui_variable_is_read_once_for_its_three_faces() {
+        let faces = crate::faces::glass_faces();
+        // Every file there: SegUIVar.ttf holds all three faces, read once.
+        let mut reads = Vec::new();
+        let got = face_blobs(&faces, |p| {
+            reads.push(p.to_owned());
+            Some(b"font".to_vec())
+        });
+        assert_eq!(reads.len(), 1, "{reads:?}");
+        assert!(reads[0].ends_with("SegUIVar.ttf"));
+        assert_eq!(got.iter().map(|f| f.0).collect::<Vec<_>>(), [crate::faces::GLASS_TEXT, crate::faces::GLASS_TEXT_SEMIBOLD, crate::faces::GLASS_DISPLAY]);
+        assert!(Arc::ptr_eq(&got[0].1, &got[1].1) && Arc::ptr_eq(&got[0].1, &got[2].1), "one copy, shared");
+        // Each face keeps its own cut of it.
+        assert_ne!(got[0].2, got[2].2);
+        // No SegUIVar.ttf: asked for once, then each face's next file, a
+        // file two faces share read once too (seguisb.ttf).
+        let mut reads = Vec::new();
+        let got = face_blobs(&faces, |p| {
+            reads.push(p.to_owned());
+            (!p.ends_with("SegUIVar.ttf")).then(|| b"font".to_vec())
+        });
+        assert_eq!(reads.iter().filter(|p| p.ends_with("SegUIVar.ttf")).count(), 1);
+        assert_eq!(reads.iter().filter(|p| p.ends_with("seguisb.ttf")).count(), 1);
+        assert_eq!(got.len(), 3);
+        assert!(got.iter().all(|f| f.2.is_empty()));
+        // Nothing to read: no face, and nothing asked twice.
+        let mut reads = Vec::new();
+        assert!(face_blobs(&faces, |p| {
+            reads.push(p.to_owned());
+            None
+        })
+        .is_empty());
+        let mut unique = reads.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), reads.len());
     }
 
     #[test]

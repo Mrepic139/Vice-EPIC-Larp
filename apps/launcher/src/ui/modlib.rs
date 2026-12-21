@@ -40,6 +40,7 @@ use crate::ready;
 use crate::run::Wake;
 use crate::vetted::{self, Source, Vetted};
 
+mod browse;
 mod glassview;
 
 /// A row of the list, and of the shelf.
@@ -72,6 +73,11 @@ pub(super) struct ModLib {
     old: bool,
     /// The installs' state the rows were worked out for (`TrialView::version`).
     shown_version: u64,
+    /// Glass: which mods the list holds, the one picked, and whether the
+    /// page was drawn once (`browse`).
+    filter: browse::Filter,
+    picked: Option<browse::Pick>,
+    started: bool,
 }
 
 impl ModLib {
@@ -246,7 +252,7 @@ impl<'a> Row<'a> {
                 license: v.license,
                 needs: Needs::of_vetted(v.needs),
                 vetted: Some(v),
-                sign: lib::Sign::Tested,
+                sign: lib::vetted_sign(v),
                 sign_tip: String::new(),
                 url: (!v.repo.is_empty()).then(|| lib::repo_url(v.repo)),
                 info: shelf_key(v.name),
@@ -259,7 +265,7 @@ impl<'a> Row<'a> {
         row.about = v.what;
         row.license = v.license;
         row.vetted = Some(v);
-        row.sign = lib::Sign::Tested;
+        row.sign = lib::vetted_sign(v);
         row.sign_tip = lib::tested_tip(v);
         row
     }
@@ -327,19 +333,22 @@ impl App {
             self.refresh_mods();
         }
         self.library_head(ui);
-        self.modfile_row(ui);
+        // Glass has the button beside its filters (`browse`).
+        if !super::glass::on() {
+            self.modfile_row(ui);
+        }
         // Autopilot for mods (Glass): a mod that came on before a crash or
         // a slower run, with its Turn off and Undo.
         self.modwatch_card(ui);
-        // Glass: the mods on this PC, their profiles and the Mod Menu
-        // switch, above the mods to get (Classic has them on Play).
+        // Glass: one list of your mods, the checked ones or the online
+        // library, and the picked one's detail (`browse`). Classic has your
+        // mods on Play, then the shelf and the library here.
         if super::glass::on() {
-            self.mods_card(ui);
-            // The keys the mods on ask for, and their clashes.
-            self.modkeys_card(ui);
+            self.browse(ui, &mut todo);
+        } else {
+            self.shelf(ui, &mut todo);
+            self.library_list(ui, &mut todo);
         }
-        self.shelf(ui, &mut todo);
-        self.library_list(ui, &mut todo);
         if let Some(d) = todo {
             self.apply(ui.ctx(), d);
         }
@@ -349,9 +358,6 @@ impl App {
     fn library_head(&mut self, ui: &mut egui::Ui) {
         let shelf = lib::tally(vetted::VETTED.iter().map(|v| lib::installed(&lib::files_of(v, &self.mods))));
         let library = lib::tally(self.trial_installed());
-        if super::glass::on() {
-            return glassview::head(ui, vetted::VETTED.len(), shelf.0 + library.0, shelf.1 + library.1);
-        }
         let sub = lib::head_words(vetted::VETTED.len(), shelf.0 + library.0, shelf.1 + library.1);
         super::pages::header(ui, "Mods", &sub);
     }
@@ -508,7 +514,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     toggle(ui, &mut lib_state.query.tested_only)
-                        .on_hover_text("Only the mods ViceLarp checked itself");
+                        .on_hover_text("Only the mods ViceLarp checked and ran in the game");
                     ui.label(RichText::new("Tested only").size(13.0).color(SOFT));
                     ui.add_space(10.0);
                     toggle(ui, &mut lib_state.query.installed_only)
@@ -1063,6 +1069,9 @@ fn shelf_info(v: &Vetted, found: Option<&Entry>, mods: &[modman::ModEntry]) -> V
     let needs = Needs::of_vetted(v.needs);
     let mut out = vec![("About".to_owned(), v.what.to_owned(), SOFT)];
     let mut put = |k: &str, w: String, c: Color32| out.push((k.to_owned(), w, c));
+    if !v.played {
+        put("Tested", lib::NOT_PLAYED.to_owned(), WARN);
+    }
     put("Checked", v.tested.to_owned(), SOFT);
     put("Version", v.commit.to_owned(), SOFT);
     if !v.keys.is_empty() {

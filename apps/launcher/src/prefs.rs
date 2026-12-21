@@ -8,7 +8,7 @@
 pub const KEYS: &[&str] = &["window_maximized", "last_page", "start_on_play", "accent", "text_size", "density", "all_options"];
 
 /// The pages a start can open on, by their key.
-pub const PAGES: [&str; 8] = ["play", "mods", "runs", "graphics", "controls", "tools", "language", "about"];
+pub const PAGES: [&str; 8] = ["play", "mods", "runs", "graphics", "controls", "language", "tools", "about"];
 
 /// Glass's accent: the colour of the main action (Play, a section's main
 /// button), by key and name. Sodium is the default.

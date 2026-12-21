@@ -1,7 +1,9 @@
-//! The Runs page: what to try next from the latest run's own figures, the
-//! latest run beside another kept one (the figures, the switches that
-//! differ, whether the two compare at all), the card's time a timing run
-//! logged as bars, the runs kept, and "Copy report". Also the Play page's
+//! The Runs page: before any run one empty state with Test my PC; after,
+//! the last run with what to try next from its own figures, the latest run
+//! beside another kept one (the figures, the switches that differ, whether
+//! the two compare at all), the runs kept, and "Copy report"; with "Show
+//! advanced options" the stutter map, the card's time a timing run logged
+//! as bars, the benchmarks and Find my best settings. Also the Play page's
 //! telemetry: the last run's figures against the one before, on a scale up
 //! to its frame-rate cap.
 
@@ -184,119 +186,99 @@ fn log_name(path: &Path) -> String {
 /// A section of the Runs page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Section {
-    Share,
+    /// Before any run: one empty state, with Test my PC.
+    Empty,
     Test,
-    Best,
-    Stutter,
-    Advice,
+    /// The last run, with what to try next.
+    LastRun,
     Compare,
-    Costs,
+    Kept,
+    Stutter,
     Times,
     Bench,
-    Kept,
+    Best,
 }
 
-/// Which of the Runs page's waiting cards have something to show now.
+/// What the Runs page has to show now.
 #[derive(Clone, Copy, Default)]
 struct Shows {
-    /// A test under way or just done.
+    /// A run is kept.
+    runs: bool,
+    /// Test my PC under way, done or stopped.
     test: bool,
-    /// A render-size ladder, or a try to put back.
-    best: bool,
-    /// A stutter map from the last run.
-    stutter: bool,
-    /// One setting's cost learned at least.
-    costs: bool,
-    /// The card's time by kind of work, from a timed run.
-    times: bool,
+    /// "Show advanced options".
+    all: bool,
+    /// The next run is timed ("Where frame time goes").
+    timing: bool,
+    /// Find my best settings has a try to put back.
+    best_try: bool,
 }
 
-/// Glass: the Runs page's sections, top to bottom. Before a run is kept,
-/// the ways to a first one lead. Once runs are kept, the cards with
-/// something to show lead, what to try next first, and the cards still
-/// waiting for a run go under them; each keeps its order in its group.
-fn glass_order(has_runs: bool, shows: Shows) -> Vec<Section> {
+/// The Runs page's sections, top to bottom: before any run one empty
+/// state; after, the last run, compare and the runs kept; the rest with
+/// "Show advanced options", or by itself while it has something you set.
+fn order(s: Shows) -> Vec<Section> {
     use Section::*;
-    if !has_runs {
-        return vec![Test, Share, Best, Stutter, Advice, Compare, Costs, Times, Bench, Kept];
+    let mut out = Vec::new();
+    if s.test {
+        out.push(Test);
+    } else if !s.runs {
+        out.push(Empty);
     }
-    let filled = |s: &Section| match s {
-        Test => shows.test,
-        Best => shows.best,
-        Stutter => shows.stutter,
-        Costs => shows.costs,
-        Times => shows.times,
-        // The share card shows only once opened; the rest show from a run.
-        Share | Advice | Compare | Bench | Kept => true,
-    };
-    let (mut lead, waiting): (Vec<_>, Vec<_>) =
-        [Test, Share, Advice, Compare, Best, Stutter, Costs, Times, Bench, Kept].into_iter().partition(filled);
-    lead.extend(waiting);
-    lead
+    if s.runs {
+        out.extend([LastRun, Compare, Kept]);
+    }
+    if s.all {
+        out.push(Stutter);
+    }
+    if s.all || s.timing {
+        out.push(Times);
+    }
+    if s.all {
+        out.push(Bench);
+    }
+    if s.all || s.best_try {
+        out.push(Best);
+    }
+    out
 }
 
 impl App {
     pub(super) fn runs_page(&mut self, ui: &mut egui::Ui) {
-        header(
-            ui,
-            "Runs",
-            &format!(
-                "Your last {} runs, kept when the game closes: compare two, what changed, where frame time goes.",
-                runs::KEPT
-            ),
-        );
+        header(ui, "Runs", "Each run is kept when the game closes: what to try next, and two compared.");
         // A copy, so the sections can set what they change on `self` after.
         let kept = self.settings.runs.clone();
         let found = self.found_card_times();
         let now = fmt::now();
-        if super::glass::on() {
-            let shows = Shows {
-                test: self.test_active(),
-                best: self.best_shows(),
-                stutter: crate::freezes::cached_all(&self.paths.logs()).map.is_some(),
-                costs: !crate::costs::shown(&self.settings.costs).is_empty(),
-                times: found.is_some(),
-            };
-            for section in glass_order(!kept.is_empty(), shows) {
-                match section {
-                    Section::Share => self.share_section(ui),
-                    Section::Test => self.test_card(ui),
-                    Section::Best => self.best_card(ui),
-                    Section::Stutter => self.stutter_map(ui, &kept),
-                    Section::Advice => self.advice_card(ui, &kept, found.as_ref()),
-                    Section::Compare => self.compare_card(ui, &kept, found.as_ref(), now),
-                    Section::Costs => self.costs_card(ui),
-                    Section::Times => self.card_times_card(ui, found.as_ref(), now),
-                    Section::Bench => self.bench_card(ui),
-                    Section::Kept => self.kept_card(ui, &kept, now),
-                }
+        self.read_benches(ui.input(|i| i.time));
+        let shows = Shows {
+            runs: !kept.is_empty(),
+            test: self.test_to_show(),
+            all: self.settings.prefs.all_options,
+            timing: self.settings.card_times,
+            best_try: self.best_trying(),
+        };
+        for section in order(shows) {
+            match section {
+                Section::Empty => self.runs_empty(ui),
+                Section::Test => self.test_card(ui),
+                Section::LastRun => self.advice_card(ui, &kept, found.as_ref(), now),
+                Section::Compare => self.compare_card(ui, &kept, found.as_ref(), now),
+                Section::Kept => self.kept_card(ui, &kept, now),
+                Section::Stutter if super::glass::on() => self.stutter_map(ui, &kept),
+                Section::Stutter => super::freezes::freezes_card(ui, &self.paths.logs()),
+                Section::Times => self.card_times_card(ui, found.as_ref(), now),
+                Section::Bench => self.bench_card(ui),
+                Section::Best => self.best_card(ui),
             }
-            return;
         }
-        self.test_card(ui);
-        self.share_section(ui);
-        self.best_card(ui);
-        if super::glass::on() {
-            self.stutter_map(ui, &kept);
-        } else {
-            super::freezes::freezes_card(ui, &self.paths.logs());
-        }
-        self.advice_card(ui, &kept, found.as_ref());
-        self.compare_card(ui, &kept, found.as_ref(), now);
-        if super::glass::on() {
-            self.costs_card(ui);
-        }
-        self.card_times_card(ui, found.as_ref(), now);
-        self.bench_card(ui);
-        self.kept_card(ui, &kept, now);
+        super::less::foot(ui, &mut self.settings.prefs.all_options);
     }
 
-    /// What to try next, from the latest run's own figures (and the run it
-    /// is compared with, and the card's time a timing run logged): in Glass
-    /// first on the page once runs are kept (after a test under way), so it
-    /// opens on what to do. A line's button sets its one setting as the
-    /// Graphics page does.
-    fn advice_card(&mut self, ui: &mut egui::Ui, kept: &[Run], found: Option<&Found>) {
+    /// The last run: its figures, then what to try next from them (and the
+    /// run it is compared with, and the card's time a timing run logged).
+    /// A line's button sets its one setting as the Graphics page does.
+    fn advice_card(&mut self, ui: &mut egui::Ui, kept: &[Run], found: Option<&Found>, now: u64) {
         let (latest, other) = runs::pair(kept, self.compare_with);
         let Some(latest) = latest else {
             return;
@@ -307,19 +289,13 @@ impl App {
         card_with(
             ui,
             Icon::Spark,
-            "What to try next",
+            "Last run",
+            |_| {},
             |ui| {
-                ui.label(
-                    RichText::new(format!("From {}", short_name(latest)))
-                        .size(12.5)
-                        .color(WEAK),
-                )
-                .on_hover_text(
-                    "From the latest run's own figures, the smallest cost to the picture first, \
-                     one step at a time",
-                );
-            },
-            |ui| {
+                super::widgets::setting(ui, &run_name(latest, now), &figures_line(latest), |_| {});
+                if !items.is_empty() {
+                    divider(ui);
+                }
                 if super::glass::on() {
                     picked = glassview::advice_rows(ui, &items, settings);
                     return;
@@ -340,21 +316,6 @@ impl App {
             let ctx = ui.ctx().clone();
             self.toast(&ctx, Icon::Check, GOOD, apply.done());
         }
-    }
-
-    /// Glass: what each setting did to the frame rate on this PC, from the
-    /// pairs of runs that differ in it alone (`crate::costs`).
-    fn costs_card(&mut self, ui: &mut egui::Ui) {
-        let rows = crate::costs::shown(&self.settings.costs);
-        let next = crate::costs::not_learned(&self.settings.costs);
-        card_with(
-            ui,
-            Icon::Bars,
-            "What each setting costs here",
-            // Which pairs count sits at the card's foot, under its chevron.
-            |_| {},
-            |ui| glassview::cost_rows(ui, &rows, &next),
-        );
     }
 
     fn compare_card(&mut self, ui: &mut egui::Ui, kept: &[Run], found: Option<&Found>, now: u64) {
@@ -517,7 +478,6 @@ impl App {
             .fold(0.0, f64::max)
             .max(1.0);
         let mut pick = None;
-        let mut share = None;
         card_with(
             ui,
             Icon::Clock,
@@ -531,7 +491,7 @@ impl App {
             },
             |ui| {
                 if super::glass::on() {
-                    glassview::kept_rows(ui, kept, now, compared, &mut pick, &mut share);
+                    glassview::kept_rows(ui, kept, now, compared, &mut pick);
                     return;
                 }
                 for (row, (i, run)) in kept.iter().enumerate().rev().enumerate() {
@@ -560,12 +520,6 @@ impl App {
                             run_bar(ui, &run.report, most, row, i == last);
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if button(ui, None, "Share", false, true)
-                                .on_hover_text("A picture of this run's figures to post")
-                                .clicked()
-                            {
-                                share = Some(i);
-                            }
                             if i == last {
                                 chip(ui, "Latest", ACCENT);
                             } else if Some(i) == compared {
@@ -583,9 +537,6 @@ impl App {
         );
         if let Some(i) = pick {
             self.compare_with = Some(i);
-        }
-        if let Some(run) = share.and_then(|i| kept.get(i)) {
-            self.share_run(run);
         }
     }
 }
@@ -1063,35 +1014,46 @@ fn bar(ui: &mut egui::Ui, e: &Entry, most: f64, index: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{glass_order, judged, judged_words, number, verdict_words, Section, Shows};
+    use super::{judged, judged_words, number, order, verdict_words, Section, Shows};
     use crate::runs::{Comparison, Verdict};
 
     #[test]
-    fn the_runs_page_leads_with_what_runs_say_and_waits_below() {
+    fn the_runs_page_is_the_last_run_compare_and_kept_runs() {
         use Section::*;
-        // Before a run: the way to a first one leads, as it always did.
-        assert_eq!(
-            glass_order(false, Shows::default()),
-            [Test, Share, Best, Stutter, Advice, Compare, Costs, Times, Bench, Kept]
-        );
-        // Runs kept, nothing else yet: what to try next and the comparison
-        // first, the cards still waiting for a run under the kept runs.
-        assert_eq!(
-            glass_order(true, Shows::default()),
-            [Share, Advice, Compare, Bench, Kept, Test, Best, Stutter, Costs, Times]
-        );
-        // A test under way stays on top; a stutter map and learned costs
-        // join the lead, in the page's own order.
-        let some = Shows { test: true, stutter: true, costs: true, ..Shows::default() };
-        assert_eq!(glass_order(true, some), [Test, Share, Advice, Compare, Stutter, Costs, Bench, Kept, Best, Times]);
-        // Every section once, whatever shows.
-        let all = Shows { test: true, best: true, stutter: true, costs: true, times: true };
-        for (has, shows) in [(false, all), (true, all), (true, Shows::default())] {
-            let mut order = glass_order(has, shows);
-            assert_eq!(order.len(), 10);
-            order.sort_by_key(|s| *s as u8);
-            order.dedup();
-            assert_eq!(order.len(), 10);
+        let at = |runs: bool, test: bool| Shows { runs, test, ..Shows::default() };
+        // Before any run: one empty state, with Test my PC.
+        assert_eq!(order(at(false, false)), [Empty]);
+        // A test under way or stopped: its card instead.
+        assert_eq!(order(at(false, true)), [Test]);
+        // After a run: the last run with its advice, compare, the kept runs.
+        assert_eq!(order(at(true, false)), [LastRun, Compare, Kept]);
+        assert_eq!(order(at(true, true)), [Test, LastRun, Compare, Kept]);
+        // "Show advanced options": stutter, times and benchmarks, and Find
+        // my best settings, under them.
+        let all = Shows { runs: true, all: true, ..Shows::default() };
+        assert_eq!(order(all), [LastRun, Compare, Kept, Stutter, Times, Bench, Best]);
+        // Each shows by itself while it has something you set: the next run
+        // timed, or a try to put back.
+        let timing = Shows { runs: true, timing: true, ..Shows::default() };
+        assert_eq!(order(timing), [LastRun, Compare, Kept, Times]);
+        let trying = Shows { runs: false, best_try: true, ..Shows::default() };
+        assert_eq!(order(trying), [Empty, Best]);
+    }
+
+    /// The share picture, the costs card and the "How it works" folds are
+    /// gone from the Runs page and the cards it shows.
+    #[test]
+    fn no_share_picture_costs_or_how_it_works_on_runs() {
+        for (name, src) in [
+            ("runspage.rs", include_str!("runspage.rs")),
+            ("glassview.rs", include_str!("runspage/glassview.rs")),
+            ("testcard.rs", include_str!("testcard.rs")),
+            ("benchcard.rs", include_str!("benchcard.rs")),
+        ] {
+            let code = src.split("#[cfg(test)]").next().unwrap_or(src);
+            for gone in ["\"Share\"", "share_run", "costs_card", "cost_rows", "\"How it works\""] {
+                assert!(!code.contains(gone), "{name}: {gone}");
+            }
         }
     }
 

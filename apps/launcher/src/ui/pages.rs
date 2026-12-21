@@ -10,7 +10,7 @@ use super::widgets::{
     self, Icon, NoticeTone, bad_line, button, callout, card, card_with, chip, combo, divider,
     keycap, ok_line, segmented, setting, toggle,
 };
-use super::{App, anim, elevated, less, pick_folder};
+use super::{App, anim, askfirst, elevated, less, pick_folder};
 use crate::config;
 use crate::fmt;
 use crate::gpu;
@@ -314,14 +314,14 @@ impl App {
             match kerosene {
                 Some(k) if k.enabled => ok_line(
                     ui,
-                    "Installed — F3 opens it in game (its keys are moved off LarpCity's F5–F11).",
+                    "Installed — F3 opens it in game (its keys are moved off ViceLarp's F5–F11).",
                 ),
                 Some(_) => widgets::warn_line(ui, "Installed, but switched off in the list below."),
                 None => {
                     ui.label(
                         RichText::new(
                             "God mode, vehicle and ped spawner, 1,400+ teleports, weather, wardrobe and more. \
-                             One click installs the release LarpCity checked, verified by SHA-256.",
+                             One click installs the release ViceLarp checked, verified by SHA-256.",
                         )
                         .size(12.0)
                         .color(WEAK),
@@ -347,7 +347,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("GG Extras — LarpCity's addon for Kerosene")
+                    RichText::new("GG Extras — ViceLarp's addon for Kerosene")
                         .font(semibold(14.0))
                         .color(TEXT),
                 );
@@ -1416,12 +1416,7 @@ impl App {
             "What you play with, and what each key and stick does.",
         );
         // Glass draws the keyboard or the pad, and changes them there.
-        let glass = super::glass::on();
-        if glass {
-            self.glass_controls(ui);
-            self.glass_play_switches(ui);
-        }
-        if !glass {
+        if !super::glass::on() {
             card(ui, Icon::Pad, "Play with", |ui| {
             segmented(
                 ui,
@@ -1458,7 +1453,7 @@ impl App {
                     setting(
                         ui,
                         "Vehicle camera re-centers",
-                        "The camera swings back behind the car by itself (F8 cycles in game).",
+                        "The camera swings back behind the car (F8 in game).",
                         |ui| {
                             toggle(ui, &mut self.settings.vehicle_auto_center);
                         },
@@ -1468,7 +1463,7 @@ impl App {
                     setting(
                         ui,
                         "Adaptive triggers and light bar",
-                        "DualSense and DualShock 4 over USB or Bluetooth; no DS4Windows needed.",
+                        "DualSense and DualShock 4, USB or Bluetooth.",
                         |ui| {
                             toggle(ui, &mut self.settings.adaptive_triggers);
                         },
@@ -1486,12 +1481,13 @@ impl App {
                     widgets::icon_line(
                         ui,
                         Icon::Info,
-                        "The F10 menu's Controls tab decides (keyboard and mouse until a controller is used).",
+                        "F10 > Controls decides (keyboard and mouse until a controller is used).",
                         SOFT,
                     );
                 }
             }
             ui.add_space(10.0);
+            // Classic has no key sheet: the file is where keys are bound.
             let ini = self.paths.root.join("controls.ini");
             if button(ui, Some(Icon::Log), "Edit key bindings", false, true)
                 .on_hover_text(ini.display().to_string())
@@ -1500,100 +1496,48 @@ impl App {
                 run::edit(&ini);
             }
             });
+            self.keys_card(ui);
+            return;
         }
-        let (controls_ini, kerosene_ini) = self.key_files(ui.ctx());
-        let launcher_driving = (self.settings.controls == "kbm").then_some(self.settings.keyboard_driving);
-        let reference = keyref::reference(controls_ini.as_deref(), launcher_driving);
-        if !glass {
-            card(ui, Icon::Keyboard, "Playing", |ui| {
-            let source = if reference.from_file {
-                format!("{} keys from controls.ini, as the game reads it at start.", reference.layout.name())
-            } else {
-                "Classic PC keys, the defaults: there is no controls.ini yet.".to_owned()
-            };
-            ui.label(
-                RichText::new(format!("{source} F10 → Controls changes them."))
-                    .size(12.5)
-                    .color(WEAK),
-            );
-            ui.add_space(4.0);
-            let width = ui.available_width();
-            let gap = 32.0;
-            let col = ((width - gap) / 2.0).max(240.0);
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for (i, (title, lines)) in [("On foot", &reference.on_foot), ("At the wheel", &reference.driving)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    if i > 0 {
-                        ui.add_space(gap);
-                    }
-                    ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.set_width(col);
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(widgets::caps_job(title, display_strong(11.0), SOFT));
-                        ui.add_space(4.0);
-                        for line in lines.iter() {
-                            key_row(ui, &line.keys, line.sep, line.action, 128.0);
-                        }
-                    });
-                }
-            });
-            });
-        }
-        // Kerosene's menu, when it loads.
+        self.glass_controls(ui);
+        self.glass_play_switches(ui);
+        card(ui, Icon::Keyboard, "Menus and hotkeys", |ui| {
+            let (_, kerosene_ini) = self.key_files(ui.ctx());
+            let kerosene = self.kerosene_menu(kerosene_ini.as_deref());
+            menu_keys(ui, kerosene.as_ref());
+        });
+        // Glass keeps the raw file back.
+        less::foot(ui, &mut self.settings.prefs.all_options);
+    }
+
+    /// Classic: every key the game answers, in one card, folded: the keys
+    /// you play with (on foot, at the wheel, from controls.ini) and the
+    /// menus' hotkeys. The files are read only while it is open.
+    fn keys_card(&mut self, ui: &mut egui::Ui) {
+        card(ui, Icon::Keyboard, "Keys", |ui| {
+            if !widgets::disclosure(ui, egui::Id::unique("controls-all-keys"), "Show all keys") {
+                return;
+            }
+            ui.add_space(6.0);
+            let (controls_ini, kerosene_ini) = self.key_files(ui.ctx());
+            let launcher_driving = (self.settings.controls == "kbm").then_some(self.settings.keyboard_driving);
+            let reference = keyref::reference(controls_ini.as_deref(), launcher_driving);
+            classic_playing_keys(ui, &reference);
+            ui.add_space(12.0);
+            let kerosene = self.kerosene_menu(kerosene_ini.as_deref());
+            menu_keys(ui, kerosene.as_ref());
+        });
+    }
+
+    /// Kerosene's menu key and its other keys, when it loads.
+    fn kerosene_menu(&mut self, ini: Option<&str>) -> Option<(String, Vec<(&'static str, String)>)> {
         if self.settings.mod_menu && !self.mods_scanned {
             self.refresh_mods();
         }
-        let kerosene_on = crate::vetted::VETTED.iter().find(|v| v.name == "Kerosene").is_some_and(|v| {
+        let on = crate::vetted::VETTED.iter().find(|v| v.name == "Kerosene").is_some_and(|v| {
             crate::modlib::installed(&crate::modlib::files_of(v, &self.mods)) == crate::modlib::Installed::On
         });
-        let kerosene = (self.settings.mod_menu && kerosene_on).then(|| keyref::kerosene_keys(kerosene_ini.as_deref()));
-        card(ui, Icon::Keyboard, "Menus and hotkeys", |ui| {
-            let mut rows: Vec<(Vec<String>, String, Option<String>)> = Vec::new();
-            let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
-            row(&["F10"], "Settings menu: graphics, controls, console, frame rate");
-            row(&["F11"], "GG Engine: performance and settings menu");
-            row(&["F9"], "GG Mod: player, vehicle, weapons, teleport, world, fun");
-            if let Some((menu, others)) = &kerosene {
-                let more = others.iter().map(|(what, key)| format!("{key}: {what}")).collect::<Vec<_>>().join("\n");
-                rows.push((vec![menu.clone()], "Kerosene menu".to_owned(), (!more.is_empty()).then(|| format!("Kerosene's other keys, from mods\\Kerosene\\settings.ini:\n{more}"))));
-            }
-            let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
-            row(&["F2"], "Overlay: frame rate, frame times, memory");
-            if super::glass::on() {
-                row(&[larp_core::freezeclip::KEY_NAME], "Freeze clip: the last 10 s of frame times, for Send problems");
-            }
-            row(&["F7"], "First-person camera");
-            row(&["F5"], "On-foot keys at the wheel, on and off");
-            row(&["F6"], "Free the mouse cursor, or take it back");
-            row(&["F8"], "Vehicle camera centring: auto, off, on");
-            row(&["[", "]"], "Mouse sensitivity down and up");
-            row(&["Alt", "Enter"], "Fullscreen on and off");
-            row(&["View", "Menu"], "Settings menu on a controller");
-            let glass = super::glass::on();
-            if glass {
-                ui.spacing_mut().item_spacing.y = 0.0;
-            }
-            for (i, (keys, what, tip)) in rows.iter().enumerate() {
-                // "[" and "]" are one each way; the rest are pressed together.
-                let sep = if keys.first().is_some_and(|k| k == "[") { keyref::Sep::Pair } else { keyref::Sep::Chord };
-                let r = if glass {
-                    if i > 0 {
-                        super::glass::rows::hairline(ui, 0.0);
-                    }
-                    // With the row's gap, the words start in line with
-                    // the Playing group's above them.
-                    glass_key_row(ui, keys, sep, what, 120.0, None)
-                } else {
-                    key_row(ui, keys, sep, what, 150.0)
-                };
-                if let Some(tip) = tip {
-                    r.on_hover_text(tip.as_str());
-                }
-            }
-        });
+        (self.settings.mod_menu && on).then(|| keyref::kerosene_keys(ini))
     }
 
     /// Glass: the picked device's own switches, and the file for a hand edit.
@@ -1640,29 +1584,35 @@ impl App {
         });
     }
 
-    /// `controls.ini` and Kerosene's `settings.ini` as they are now, read
-    /// at most every 2 s while the Controls page is drawn (it is drawn only
-    /// when something changes).
+    /// `controls.ini` and Kerosene's `settings.ini` as they are now: read
+    /// as the page is entered and as the window comes back to the front
+    /// ([`key_files_due`]); never on a timer.
     fn key_files(&self, ctx: &egui::Context) -> (Option<String>, Option<String>) {
-        type Read = (f64, Option<String>, Option<String>);
+        type Read = (KeyStamp, Option<String>, Option<String>);
         let id = egui::Id::unique("controls-key-files");
-        let now = anim::now(ctx);
-        if let Some((at, a, b)) = ctx.data(|d| d.get_temp::<Read>(id))
-            && now - at < 2.0
-            && now >= at
+        let stamp = KeyStamp {
+            entered: self.page_since,
+            focused: ctx.input(|i| i.focused),
+        };
+        let last = ctx.data(|d| d.get_temp::<Read>(id));
+        if let Some((was, a, b)) = &last
+            && !key_files_due(Some(*was), stamp)
         {
-            return (a, b);
+            if *was != stamp {
+                ctx.data_mut(|d| d.insert_temp(id, (stamp, a.clone(), b.clone())));
+            }
+            return (a.clone(), b.clone());
         }
         let read = |p: std::path::PathBuf| std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
         let controls = read(self.paths.root.join("controls.ini"));
         let kerosene = read(self.mods_folder().join("Kerosene").join("settings.ini"));
-        ctx.data_mut(|d| d.insert_temp(id, (now, controls.clone(), kerosene.clone())));
+        ctx.data_mut(|d| d.insert_temp(id, (stamp, controls.clone(), kerosene.clone())));
         (controls, kerosene)
     }
 
     /// Glass: a second folder each save backup is copied to, best on
     /// another drive (`crate::saves::set_mirror`).
-    fn backup_mirror_row(&mut self, ui: &mut egui::Ui, data: &std::path::Path) {
+    fn tools_backup_mirror(&mut self, ui: &mut egui::Ui, data: &std::path::Path) {
         let mirror = config::clean_path(&self.settings.backup_mirror);
         let about = match &mirror {
             Some(m) => format!(
@@ -1757,20 +1707,291 @@ impl App {
         });
     }
 
+    /// Tools: what you use (updates, saves, help, the look, playing,
+    /// automatic help), then what is rarely needed, shown with "Show
+    /// advanced options" at the foot (or as the palette leads to it).
     pub(super) fn tools_page(&mut self, ui: &mut egui::Ui) {
-        header(ui, "Tools", "Updates, checks, fixes and logs for a report.");
-        self.cjk.request(ui.ctx());
+        header(ui, "Tools", "Updates, saves, help and how the launcher looks.");
         self.updates_card(ui);
-        self.windows_check_card(ui);
-        self.this_pc_card(ui);
+        self.tools_saves(ui);
+        self.tools_help(ui);
+        self.tools_appearance(ui);
+        self.tools_playing(ui);
+        self.autopilot_card(ui);
+        self.tools_advanced(ui);
+        self.tools_output(ui);
+        less::foot(ui, &mut self.settings.prefs.all_options);
+    }
+
+    /// Saves: backing them up, Back up now, Restore (a sheet with every
+    /// backup) and Find my saves.
+    fn tools_saves(&mut self, ui: &mut egui::Ui) {
+        let env = self.settings.environment(&self.paths);
+        let data = crate::saves::data_dir(&env, &self.paths);
+        let busy = self.tool.is_busy();
+        let wake = self.wake.clone();
+        let sheet = egui::Id::unique("tools-restore-sheet");
+        card(ui, Icon::Disk, "Saves", |ui| {
+            setting(
+                ui,
+                "Back up saves before every start and after every new save",
+                &format!("The newest {} kept, beside the saves.", crate::saves::KEEP),
+                |ui| {
+                    toggle(ui, &mut self.settings.backup_saves);
+                },
+            );
+            ui.add_space(6.0);
+            widgets::under_setting(ui, |ui| {
+                if button(ui, None, "Back up now", false, !busy)
+                    .on_hover_text("Best with the game closed, so the copy is a finished save")
+                    .clicked()
+                {
+                    let data = data.clone();
+                    self.tool.spawn("Back up saves", wake.clone(), move || {
+                        match crate::saves::backup(&data, &run::now_stamp(), crate::saves::KEEP) {
+                            Ok(done) => done.describe(),
+                            Err(e) => format!("The backup stopped: {e}"),
+                        }
+                    });
+                }
+                if button(ui, None, "Restore…", false, true)
+                    .on_hover_text("Every backup, newest first, each with Put back")
+                    .clicked()
+                {
+                    ui.ctx().data_mut(|d| d.insert_temp(sheet, true));
+                }
+            });
+            let mirror = !self.settings.backup_mirror.trim().is_empty();
+            if super::glass::on() && less::shown(ui.ctx(), &["Second copy on another drive"], mirror, self.settings.prefs.all_options) {
+                divider(ui);
+                self.tools_backup_mirror(ui, &data);
+            }
+            divider(ui);
+            self.find_saves_row(ui);
+        });
+        if ui.ctx().data(|d| d.get_temp::<bool>(sheet)).unwrap_or(false) {
+            let open = self.restore_sheet(ui.ctx(), &data);
+            ui.ctx().data_mut(|d| d.insert_temp(sheet, open));
+        }
+    }
+
+    /// The saves' backups in a sheet, each with Put back; the folder they
+    /// are in. Gives whether it stays open.
+    fn restore_sheet(&mut self, ctx: &egui::Context, data: &std::path::Path) -> bool {
+        let g = super::glass::on();
+        let w = 640.0f32.min(ctx.content_rect().width() - 64.0);
+        let mut open = !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let folder = self.timeline.backups_dir(data);
+        let modal = egui::Modal::new(egui::Id::unique("tools-restore"))
+            .frame(super::cmdpal::sheet_frame(g))
+            .backdrop_color(super::cmdpal::backdrop(g))
+            .show(ctx, |ui| {
+                ui.set_width(w);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Restore saves").font(semibold(18.0)).color(super::cmdpal::ink(g, 1)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if button(ui, None, "Close", false, true).clicked() {
+                            open = false;
+                        }
+                        if button(ui, Some(Icon::Folder), "Open backups", false, true)
+                            .on_hover_text(folder.display().to_string())
+                            .clicked()
+                        {
+                            let _ = std::fs::create_dir_all(&folder);
+                            run::open(&folder);
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.6).show(ui, |ui| {
+                    self.timeline_rows(ui, data);
+                });
+            });
+        open && !modal.should_close()
+    }
+
+    /// Help: a start with everything plain, a report to send, the logs, and
+    /// Test my PC.
+    fn tools_help(&mut self, ui: &mut egui::Ui) {
+        let can_play = self.ready() && !self.game.phase().busy();
+        let mut start_safe = false;
+        let mut report = false;
+        let mut test = false;
+        let logs = self.paths.logs();
+        let can_zip = self.problems.can_zip();
+        let report_words = self.report_words();
+        card(ui, Icon::Log, "Help", |ui| {
+            setting(ui, "Start in safe mode", "Once, with every mod off and plain graphics.", |ui| {
+                start_safe = button(ui, Some(Icon::Shield), "Start in safe mode", false, can_play)
+                    .on_hover_text(
+                        "No frame generation, no upscaler, 60 fps, no HDR. Nothing is saved: the next Play is a normal one.",
+                    )
+                    .clicked();
+            });
+            divider(ui);
+            setting(ui, "Make a report", "Logs and problems in a zip, your details taken out.", |ui| {
+                if button(ui, Some(Icon::Folder), "Open logs folder", false, true)
+                    .on_hover_text(logs.display().to_string())
+                    .clicked()
+                {
+                    let _ = std::fs::create_dir_all(&logs);
+                    run::open(&logs);
+                }
+                report = button(ui, Some(Icon::Log), "Make a report", false, can_zip)
+                    .on_hover_text(report_words.as_str())
+                    .clicked();
+            });
+            self.problems_zip_line(ui);
+            divider(ui);
+            setting(ui, "Test my PC", "One benchmark run and a report to send.", |ui| {
+                test = button(ui, Some(Icon::Gauge), "Test my PC", false, can_play && !self.test_active())
+                    .on_hover_text("Prepares the shaders if they need it, then starts the game; Runs shows how it goes")
+                    .clicked();
+            });
+        });
+        if start_safe {
+            self.launch_safe(ui.ctx());
+        }
+        if report {
+            self.problems_zip();
+        }
+        if test {
+            let ctx = ui.ctx().clone();
+            self.start_test(&ctx);
+            // Started: Runs shows how it goes.
+            if self.test_active() {
+                self.go(super::Page::Runs, &ctx);
+            }
+        }
+    }
+
+    /// Appearance: the look and its accent, text size and density, the
+    /// moving background and motion.
+    fn tools_appearance(&mut self, ui: &mut egui::Ui) {
+        card(ui, Icon::Display, "Appearance", |ui| {
+            self.look_row(ui);
+            if super::glass::on() {
+                divider(ui);
+                setting(ui, "Moving background", "It drifts while you use the window, then rests.", |ui| {
+                    toggle(ui, &mut self.settings.moving_background);
+                });
+            }
+            divider(ui);
+            setting(ui, "Reduce motion", "No launcher animations; the game is not affected.", |ui| {
+                toggle(ui, &mut self.settings.reduce_motion);
+            });
+            let start_on_play = self.settings.prefs.start_on_play;
+            if less::shown(ui.ctx(), &["Open on Play every start"], start_on_play, self.settings.prefs.all_options) {
+                divider(ui);
+                setting(ui, "Open on Play every start", "Off: it opens on the page you left it on.", |ui| {
+                    toggle(ui, &mut self.settings.prefs.start_on_play);
+                });
+            }
+        });
+    }
+
+    /// Playing: the launcher out of the way and the power plan while the
+    /// game runs.
+    fn tools_playing(&mut self, ui: &mut egui::Ui) {
+        card(ui, Icon::Play, "Playing", |ui| {
+            setting(ui, "Minimize while playing", "The launcher steps aside until the game closes.", |ui| {
+                toggle(ui, &mut self.settings.minimize_while_playing);
+            });
+            divider(ui);
+            setting(ui, "Power plan", "Keeps the processor's clocks up while the game runs.", |ui| {
+                combo(ui, "session_power", &mut self.settings.power_plan, crate::pccheck::POWER_PLANS, COMBO_W);
+            });
+            if let Some(words) = power_warning(&self.settings.power_plan) {
+                widgets::warn_line(ui, words);
+            }
+        });
+    }
+
+    /// What is rarely needed: each part shown with "Show advanced options",
+    /// when it is set, or as the palette leads to one of its rows.
+    fn tools_advanced(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let all = self.settings.prefs.all_options;
+        let any = all || super::cmdpal::filtering(&ctx);
+        if any {
+            self.windows_check_card(ui);
+            self.this_pc_card(ui);
+            self.tools_checks(ui);
+        }
+        if less::shown(&ctx, &["Shader cache"], self.confirm_clear, all) {
+            self.tools_folders(ui);
+        }
+        if less::shown(&ctx, &["Your last good run", "Back up my settings"], false, all) {
+            self.settings_backups_card(ui);
+        }
+        if less::shown(&ctx, &["NVIDIA shader heap", "Windows Defender exclusion"], self.fix_asks.any(), all) {
+            self.tools_fixes(ui);
+        }
+        if less::shown(&ctx, &["Problems log", "Send to GitHub"], self.problems.token_saved(), all) {
+            self.problems_card(ui);
+        }
+        let extra = !self.settings.extra_env.trim().is_empty();
+        if less::shown(&ctx, &["More variables for larp.exe"], extra, all) {
+            self.tools_variables(ui);
+        }
+        if less::shown(&ctx, &["Show what I play", "Application ID"], self.settings.discord_status, all) {
+            self.tools_discord(ui);
+        }
+    }
+
+    /// Discord status: on or off, your own Discord application's ID, and
+    /// how it stands, in one line.
+    fn tools_discord(&mut self, ui: &mut egui::Ui) {
+        use crate::discord::Status;
+        let report = self.presence.as_ref().map(crate::presence::Presence::report).unwrap_or_default();
+        let running = matches!(self.game.phase(), run::Phase::Running { .. });
+        card(ui, Icon::Globe, "Discord status", |ui| {
+            setting(ui, "Show what I play", "Discord friends see ViceLarp, your card and fps.", |ui| {
+                toggle(ui, &mut self.settings.discord_status);
+            });
+            divider(ui);
+            setting(ui, "Application ID", "Your own Discord application's: 17 to 20 digits.", |ui| {
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.discord_app_id)
+                        .desired_width(ui.available_width().min(230.0))
+                        .font(mono(13.0))
+                        .margin(vec2(10.0, 7.0))
+                        .hint_text("18 or 19 digits"),
+                );
+                if edit.lost_focus() {
+                    self.settings.discord_app_id = self.settings.discord_app_id.trim().to_owned();
+                }
+            });
+            ui.add_space(4.0);
+            let id = self.settings.discord_app_id.trim();
+            let on = self.settings.discord_status;
+            if !on {
+                widgets::icon_line(ui, Icon::Info, "Off: nothing is sent to Discord.", WEAK);
+            } else if id.is_empty() {
+                let words = RichText::new("Needs an Application ID: make one at discord.com/developers").size(12.5);
+                widgets::link(ui, words, "https://discord.com/developers/applications");
+            } else if !crate::discord::valid_id(id) {
+                widgets::warn_line(ui, "An Application ID is 17 to 20 digits, from its General Information page.");
+            } else {
+                match &report.status {
+                    Status::Showing => ok_line(ui, "Showing on Discord now."),
+                    Status::Connecting => widgets::icon_line(ui, Icon::Clock, "Connecting to Discord…", SOFT),
+                    Status::NotFound => widgets::icon_line(ui, Icon::Info, "Discord is not running on this PC.", SOFT),
+                    Status::Refused(why) => bad_line(ui, &format!("Discord turned it down: {why}. Check the Application ID.")),
+                    Status::Idle if running => widgets::icon_line(ui, Icon::Info, "Shows when Discord is open.", SOFT),
+                    Status::Idle => widgets::icon_line(ui, Icon::Info, "Shows while the game runs.", SOFT),
+                }
+            }
+        });
+    }
+
+    /// Checks whose answers go in the output card below: the folders larp
+    /// uses, a zip of the logs, and your setup as text.
+    fn tools_checks(&mut self, ui: &mut egui::Ui) {
         let wake = self.wake.clone();
         let paths = self.paths.clone();
         let env = self.settings.environment(&self.paths);
-        let exe = self.settings.game_exe();
         let busy = self.tool.is_busy();
-        let can_play = self.ready() && !self.game.phase().busy();
-        let mut start_safe = false;
-
         card(ui, Icon::Check, "Check", |ui| {
             ui.horizontal_wrapped(|ui| {
                 if button(ui, None, "Check folders", false, !busy)
@@ -1780,37 +2001,6 @@ impl App {
                     let (p, e) = (paths.clone(), env.clone());
                     self.tool.spawn("Check folders", wake.clone(), move || {
                         run::capture(&p.larp_exe, &["config".into()], &e, &p.root).1
-                    });
-                }
-                if button(
-                    ui,
-                    None,
-                    "Which console fits my card",
-                    false,
-                    !busy && exe.is_some(),
-                )
-                .on_hover_text("larp.exe setup --dry-run")
-                .clicked()
-                    && let Some(exe) = exe.clone()
-                {
-                    let (p, e) = (paths.clone(), env.clone());
-                    self.tool.spawn("Console check", wake.clone(), move || {
-                        run::capture(
-                            &p.larp_exe,
-                            &["setup".into(), exe.into_os_string(), "--dry-run".into()],
-                            &e,
-                            &p.root,
-                        )
-                        .1
-                    });
-                }
-                if button(ui, None, "Start-up times", false, !busy)
-                    .on_hover_text("larp.exe startup-report: where the last start spent its time")
-                    .clicked()
-                {
-                    let (p, e) = (paths.clone(), env.clone());
-                    self.tool.spawn("Start-up times", wake.clone(), move || {
-                        run::capture(&p.larp_exe, &["startup-report".into()], &e, &p.root).1
                     });
                 }
                 if button(ui, Some(Icon::Log), "Zip logs for a report", false, !busy).clicked() {
@@ -1824,30 +2014,31 @@ impl App {
                     });
                 }
                 self.copy_setup_button(ui);
-                start_safe = button(ui, Some(Icon::Shield), "Start in safe mode", false, can_play)
-                    .on_hover_text(
-                        "Start once with every mod off and plain graphics (no frame generation, no upscaler, 60 fps, no HDR). Nothing is saved: the next Play is a normal one.",
-                    )
-                    .clicked();
             });
         });
-        if start_safe {
-            self.launch_safe(ui.ctx());
-        }
+    }
 
+    /// The folders, the photos' among them, and the shader cache with its
+    /// Clear (asked first).
+    fn tools_folders(&mut self, ui: &mut egui::Ui) {
+        let wake = self.wake.clone();
+        let paths = self.paths.clone();
+        let busy = self.tool.is_busy();
         let cache = self.cache_stats();
-        card(ui, Icon::Disk, "Folders and cache", |ui| {
+        card(ui, Icon::Folder, "Folders and cache", |ui| {
             ui.horizontal_wrapped(|ui| {
+                let photos = crate::share::export::where_kept().ok();
                 for (name, dir) in [
-                    ("Logs", paths.logs()),
-                    ("Cache", paths.cache()),
-                    ("Saves and settings", paths.data()),
-                    ("Mods", paths.root.join("mods")),
-                    ("Larp folder", paths.root.clone()),
+                    ("Logs", Some(paths.logs())),
+                    ("Cache", Some(paths.cache())),
+                    ("Saves and settings", Some(paths.data())),
+                    ("Mods", Some(paths.root.join("mods"))),
+                    ("Larp folder", Some(paths.root.clone())),
+                    ("Photos", photos),
                 ] {
-                    if button(ui, Some(Icon::Folder), name, false, true)
-                        .on_hover_text(dir.display().to_string())
-                        .clicked()
+                    let hover = dir.as_ref().map_or_else(|| "Not known on this PC".to_owned(), |d| d.display().to_string());
+                    if button(ui, Some(Icon::Folder), name, false, dir.is_some()).on_hover_text(hover).clicked()
+                        && let Some(dir) = dir
                     {
                         let _ = std::fs::create_dir_all(&dir);
                         run::open(&dir);
@@ -1865,9 +2056,7 @@ impl App {
             setting(
                 ui,
                 "Shader cache",
-                &format!(
-                    "{size}. Clearing it is the documented fix after a driver or larp update that keeps crashing."
-                ),
+                &format!("{size}. Clearing it is the fix after an update that keeps crashing."),
                 |ui| {
                     if !self.confirm_clear
                         && button(
@@ -1897,15 +2086,10 @@ impl App {
                         // Its stamp goes with it: the Shaders card checks again.
                         self.prepcard.cache_changed();
                         let cache = paths.cache();
-                        self.tool
-                            .spawn("Clear cache", wake.clone(), move || {
-                                match run::empty_dir(&cache) {
-                                    (n, None) => {
-                                        format!("Deleted {n} entries from {}.", cache.display())
-                                    }
-                                    (n, Some(e)) => format!("Deleted {n} entries; stopped at {e}"),
-                                }
-                            });
+                        self.tool.spawn("Clear cache", wake.clone(), move || match run::empty_dir(&cache) {
+                            (n, None) => format!("Deleted {n} entries from {}.", cache.display()),
+                            (n, Some(e)) => format!("Deleted {n} entries; stopped at {e}"),
+                        });
                     }
                     if button(ui, None, "Keep it", false, true).clicked() {
                         self.confirm_clear = false;
@@ -1913,164 +2097,72 @@ impl App {
                 });
             }
         });
+    }
 
-        let data = crate::saves::data_dir(&env, &paths);
-        card(ui, Icon::Disk, "Save backups", |ui| {
-            setting(
-                ui,
-                "Back up saves before every start and after every new save",
-                &format!(
-                    "Copies the game's saves into save-backups\\ beside them, newest {} kept, before each \
-                     start and after each new save. This protects your progress from a mod or a crash.",
-                    crate::saves::KEEP
-                ),
-                |ui| {
-                    toggle(ui, &mut self.settings.backup_saves);
-                },
-            );
-            ui.add_space(6.0);
-            widgets::under_setting(ui, |ui| {
-                if button(ui, None, "Back up now", false, !busy)
-                    .on_hover_text("Best with the game closed, so the copy is a finished save")
-                    .clicked()
-                {
-                    let data = data.clone();
-                    self.tool.spawn("Back up saves", wake.clone(), move || {
-                        match crate::saves::backup(&data, &run::now_stamp(), crate::saves::KEEP) {
-                            Ok(done) => done.describe(),
-                            Err(e) => format!("The backup stopped: {e}"),
-                        }
-                    });
-                }
-                // As the timeline's last read (on a thread) found it.
-                let folder = self.timeline.backups_dir(&data);
-                if button(ui, Some(Icon::Folder), "Open backups", false, true)
-                    .on_hover_text(folder.display().to_string())
-                    .clicked()
-                {
-                    let _ = std::fs::create_dir_all(&folder);
-                    run::open(&folder);
-                }
-            });
-            if super::glass::on() {
-                divider(ui);
-                self.backup_mirror_row(ui, &data);
-            }
-            divider(ui);
-            self.timeline_rows(ui, &data);
-            divider(ui);
-            self.find_saves_row(ui);
-        });
-        self.settings_backups_card(ui);
-
+    /// The fixes that need Administrator, each asked first: what it changes
+    /// and how to undo it, then Windows' own prompt.
+    fn tools_fixes(&mut self, ui: &mut egui::Ui) {
+        let wake = self.wake.clone();
+        let paths = self.paths.clone();
+        let env = self.settings.environment(&self.paths);
+        let busy = self.tool.is_busy();
         let nvidia = self.card.as_ref().is_some_and(|c| c.vendor == gpu::NVIDIA);
+        let mb = if self.card.as_ref().is_some_and(|c| c.vram_mb >= 11 * 1024) { 2048 } else { 1024 };
+        let mut run_fix = None;
+        let asks = &mut self.fix_asks;
         card(ui, Icon::Shield, "Fixes (need Administrator)", |ui| {
+            // Under a fix's row while it asks: what it changes, how to undo it.
+            let mut asked = |ui: &mut egui::Ui, fix: Fix, asks: &mut FixAsks| {
+                let mut go = false;
+                if askfirst::asked(ui, &mut go, asks.confirm(fix), &fix.warning(), "Go on") {
+                    run_fix = Some(fix);
+                }
+            };
             if nvidia {
-                let mb = if self.card.as_ref().is_some_and(|c| c.vram_mb >= 11 * 1024) {
-                    2048
-                } else {
-                    1024
-                };
-                setting(
-                    ui,
-                    "NVIDIA shader heap",
-                    "Prevents 0x887A0005 device-lost crashes.",
-                    |ui| {
-                        if button(ui, None, &format!("Set {mb} MiB"), false, !busy).clicked() {
-                            let p = paths.clone();
-                            let e = env.clone();
-                            self.tool
-                                .spawn("NVIDIA shader heap", wake.clone(), move || {
-                                    let larp = p.larp_exe.to_string_lossy().into_owned();
-                                    let ran =
-                                        elevated(&larp, &format!("nv-profile --mb {mb}"), &p.root);
-                                    let check = run::capture(
-                                        &p.larp_exe,
-                                        &["nv-profile".into()],
-                                        &e,
-                                        &p.root,
-                                    )
-                                    .1;
-                                    format!("{ran}\n\n{check}")
-                                });
-                        }
-                    },
-                );
-                divider(ui);
-            }
-            let pipelines = paths.cache().join("pipelines");
-            setting(
-                ui,
-                "Windows Defender exclusion",
-                "The first start writes about 75,000 small files to cache\\pipelines; scanning each slows it down.",
-                |ui| {
-                    if button(ui, None, "Exclude", false, !busy).clicked() {
-                        let p = paths.clone();
-                        self.tool.spawn("Defender exclusion", wake.clone(), move || {
-                            let _ = std::fs::create_dir_all(&pipelines);
-                            let path = pipelines.to_string_lossy().replace('\'', "''");
-                            let ps = format!(
-                                "-NoProfile -ExecutionPolicy Bypass -Command \"Add-MpPreference -ExclusionPath '{path}'\""
-                            );
-                            elevated("powershell.exe", &ps, &p.root)
-                        });
+                let fix = Fix::NvidiaHeap(mb);
+                setting(ui, "NVIDIA shader heap", "Prevents 0x887A0005 device-lost crashes.", |ui| {
+                    if button(ui, None, &format!("Set {mb} MiB…"), false, !busy || asks.asking(fix)).clicked() {
+                        asks.click(fix);
                     }
-                },
-            );
-        });
-
-        self.autopilot_card(ui);
-
-        card(ui, Icon::Tools, "Launcher", |ui| {
-            setting(
-                ui,
-                "Reduce motion",
-                "No launcher animations; the game is not affected.",
-                |ui| {
-                    toggle(ui, &mut self.settings.reduce_motion);
-                },
-            );
-            if super::glass::on() {
+                });
+                asked(ui, fix, asks);
                 divider(ui);
-                setting(
-                    ui,
-                    "Moving background",
-                    "It drifts while you use the window, then rests.",
-                    |ui| {
-                        toggle(ui, &mut self.settings.moving_background);
-                    },
-                );
             }
-            divider(ui);
-            self.look_row(ui);
-        });
-
-        self.discord_card(ui);
-        self.problems_card(ui);
-
-        card(ui, Icon::Globe, "Advanced", |ui| {
-            setting(ui, "Language", "ViceLarp's menus and panels; the game's own text keeps its languages. Fonts: the Language page.", |ui| {
-                combo(
-                    ui,
-                    "language",
-                    &mut self.settings.language,
-                    config::LANGUAGES,
-                    COMBO_W,
-                );
+            setting(ui, "Windows Defender exclusion", "Faster first start: the shader files are not scanned.", |ui| {
+                if button(ui, None, "Exclude…", false, !busy || asks.asking(Fix::Defender)).clicked() {
+                    asks.click(Fix::Defender);
+                }
             });
-            divider(ui);
-            ui.label(
-                RichText::new("More variables for larp.exe")
-                    .font(semibold(14.0))
-                    .color(TEXT),
-            );
-            ui.label(
-                RichText::new(
-                    "One NAME=value a line; they win over the pages above. # starts a comment.",
-                )
-                .size(12.5)
-                .color(WEAK),
-            );
+            asked(ui, Fix::Defender, asks);
+        });
+        match run_fix {
+            Some(Fix::NvidiaHeap(mb)) => {
+                self.tool.spawn("NVIDIA shader heap", wake, move || {
+                    let larp = paths.larp_exe.to_string_lossy().into_owned();
+                    let ran = elevated(&larp, &format!("nv-profile --mb {mb}"), &paths.root);
+                    let check = run::capture(&paths.larp_exe, &["nv-profile".into()], &env, &paths.root).1;
+                    format!("{ran}\n\n{check}")
+                });
+            }
+            Some(Fix::Defender) => {
+                let pipelines = paths.cache().join("pipelines");
+                self.tool.spawn("Defender exclusion", wake, move || {
+                    let _ = std::fs::create_dir_all(&pipelines);
+                    let path = pipelines.to_string_lossy().replace('\'', "''");
+                    let ps = format!(
+                        "-NoProfile -ExecutionPolicy Bypass -Command \"Add-MpPreference -ExclusionPath '{path}'\""
+                    );
+                    elevated("powershell.exe", &ps, &paths.root)
+                });
+            }
+            None => {}
+        }
+    }
+
+    /// Variables for larp.exe beyond the pages', a NAME=value a line.
+    fn tools_variables(&mut self, ui: &mut egui::Ui) {
+        card(ui, Icon::Globe, "Game variables", |ui| {
+            setting(ui, "More variables for larp.exe", "One NAME=value a line; they win over the pages.", |_| {});
             ui.add_space(4.0);
             ui.add(
                 egui::TextEdit::multiline(&mut self.settings.extra_env)
@@ -2086,244 +2178,55 @@ impl App {
                 .lines()
                 .map(str::trim)
                 .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                .filter(|l| {
-                    !l.split_once('=')
-                        .is_some_and(|(k, _)| is_var_name(k.trim()))
-                })
+                .filter(|l| !l.split_once('=').is_some_and(|(k, _)| is_var_name(k.trim())))
                 .map(str::to_owned)
                 .collect();
             for line in bad {
                 widgets::warn_line(ui, &format!("Skipped (not NAME=value): {line}"));
             }
         });
-
-        let (title, output) = self.tool.snapshot();
-        if !title.is_empty() {
-            let running = self.tool.is_busy();
-            card_with(
-                ui,
-                Icon::Log,
-                &title,
-                |ui| {
-                    if running {
-                        let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                        widgets::spinner(
-                            ui.painter(),
-                            r.center(),
-                            7.0,
-                            ui.input(|i| i.time),
-                            ACCENT,
-                        );
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_millis(250));
-                    } else if button(ui, None, "Copy", false, true).clicked() {
-                        ui.ctx().copy_text(output.to_string());
-                    }
-                },
-                |ui| {
-                    egui::Frame::new()
-                        .fill(WELL)
-                        .stroke(Stroke::new(1.0, HAIRLINE))
-                        .corner_radius(2)
-                        .inner_margin(egui::Margin::same(10))
-                        .show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .max_height(260.0)
-                                .min_scrolled_height(260.0)
-                                .auto_shrink([false, true])
-                                .show(ui, |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&*output).font(mono(12.0)).color(SOFT),
-                                        )
-                                        .selectable(true),
-                                    );
-                                });
-                        });
-                },
-            );
-        }
     }
 
-    pub(super) fn about_page(&mut self, ui: &mut egui::Ui) {
-        header(
-            ui,
-            "About",
-            "ViceLarp: LarpCity, tuned for AMD Radeon, with this launcher and the GG Engine menu.",
-        );
-        card(ui, Icon::Spark, "What ViceLarp adds", |ui| {
-            for (i, (title, line)) in [
-                (
-                    "RX 9000 (RDNA 4) support",
-                    "The larp-amd fixes: amdxc64 shader crashes, page faults after tile copies, the 4K frame-rate collapse after respawn.",
-                ),
-                (
-                    "Rendering fixes",
-                    "No black re-placed textures, no NaN blotches in water, whole wave32 ballots on AMD's 64-lane waves, and more.",
-                ),
-                (
-                    "Over 60 fps",
-                    "Caps of 70 to 240 and Uncapped drive larp's frame clock and offer high-refresh display modes.",
-                ),
-                (
-                    "Faster starts",
-                    "Only the first frames' pipelines hold input, world-load pipelines kept, merged DirectStorage reads, no shader compiled twice.",
-                ),
-                (
-                    "GG Engine",
-                    "An in-game menu (F11) with live graphics, camera, overlay and mod controls, and a mod API for native DLLs.",
-                ),
-                (
-                    "This launcher",
-                    "Console, upscaler, frame generation, controls and fixes in one window; logs zipped when a run ends badly.",
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if super::glass::on() {
-                    use super::glass::{rows, tokens};
-                    if i > 0 {
-                        rows::hairline(ui, rows::LEAD);
-                    }
-                    let icon = [Icon::Chip, Icon::Display, Icon::Gauge, Icon::Bolt, Icon::Tools, Icon::Play][i.min(5)];
-                    rows::wrap_row(
-                        ui,
-                        ("adds", i),
-                        icon,
-                        tokens::TIDE,
-                        |ui| {
-                            ui.label(RichText::new(title).font(tokens::body(tokens::BODY)).color(tokens::TEXT));
-                        },
-                        line,
-                    );
-                    continue;
-                }
-                if i > 0 {
-                    divider(ui);
-                }
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.allocate_ui_with_layout(vec2(36.0, 20.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                        ui.set_min_width(36.0);
-                        ui.add_space(0.0);
-                        ui.label(widgets::caps_job(&format!("{:02}", i + 1), display(11.0), WEAK));
-                    });
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        ui.label(RichText::new(title).font(semibold(14.5)).color(TEXT));
-                        ui.add(egui::Label::new(RichText::new(line).size(13.0).color(SOFT)).wrap());
-                    });
-                });
-            }
-        });
-        self.all_updates_card(ui);
-        card(ui, Icon::Info, "Credits and license", |ui| {
-            for (i, (who, what, url)) in [
-                (
-                    "LarpCity",
-                    "the compatibility layer ViceLarp is built on, and its contributors",
-                    "https://github.com/larpcity/larp",
-                ),
-                (
-                    "larp-amd",
-                    "the RDNA 4 fixes",
-                    "https://github.com/iceboerg00/larp-amd",
-                ),
-                (
-                    "MiniXS",
-                    "rendering and AMD fixes, and the Ready check and its downloads (MiniXS-Launcher)",
-                    "https://github.com/Androtim/MiniXS",
-                ),
-                (
-                    "Kerosene",
-                    "the mod menu Get Kerosene installs (ACDevkit and contributors, MIT); GG Extras uses its addon API (by NaVAWU) and follows its teleport landing",
-                    "https://github.com/ACDevkit/Kerosene",
-                ),
-                (
-                    "ViceHook and NativeDB",
-                    "the plugin host GG Extras runs in (MIT), and the native ids from ScriptHook VI's NativeDB (CC BY 4.0)",
-                    "https://github.com/modpapi/scripthook-vi",
-                ),
-                (
-                    "Mod-manager ideas",
-                    "enable/disable, rescan, open-folder and trust notes adapted from VI-Launcher (MPL-2.0), AmericasLauncher (GPL-3.0), Ignition, VISE and Kerosene (MIT)",
-                    "https://github.com/letilav0/VISE",
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if super::glass::on() {
-                    use super::glass::{rows, tokens};
-                    if i > 0 {
-                        rows::hairline(ui, rows::LEAD);
-                    }
-                    // A line of its own here, so it starts with a capital.
-                    let mut letters = what.chars();
-                    let what = letters.next().map(|c| c.to_uppercase().chain(letters).collect::<String>()).unwrap_or_default();
-                    let what = what.as_str();
-                    rows::wrap_row(
-                        ui,
-                        ("credit", i),
-                        Icon::Globe,
-                        tokens::TIDE,
-                        |ui| {
-                            widgets::link(ui, RichText::new(who).font(tokens::body(tokens::BODY)), url);
-                        },
-                        what,
-                    );
-                    continue;
-                }
-                ui.horizontal_wrapped(|ui| {
-                    widgets::link(ui, RichText::new(who).font(semibold(14.0)), url);
-                    ui.label(RichText::new(format!("— {what}")).color(SOFT));
-                });
-            }
-            if super::glass::on() {
-                use super::glass::{rows, tokens};
-                rows::hairline(ui, rows::LEAD);
-                rows::list_row(
-                    ui,
-                    "license",
-                    Icon::Info,
-                    tokens::TEXT_2,
-                    "GPL-3.0-or-later",
-                    "Not affiliated with or endorsed by the game's publisher, AMD or NVIDIA. You need your own copy of the game.",
-                    false,
-                    |ui| {
-                        ui.label(
-                            RichText::new(format!("Launcher {}", crate::VERSION))
-                                .font(mono(12.0))
-                                .color(tokens::TEXT_2),
-                        );
-                    },
-                );
-                return;
-            }
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(format!("Launcher {}", crate::VERSION))
-                    .font(mono(12.0))
-                    .color(WEAK),
-            );
-            ui.add(
-                egui::Label::new(
-                    RichText::new(
-                        "GPL-3.0-or-later. Not affiliated with or endorsed by the game's publisher, AMD or NVIDIA. You need your own copy of the game.",
-                    )
-                    .size(12.5)
-                    .color(WEAK),
-                )
-                .wrap(),
-            );
-        });
-        card(ui, Icon::Display, "Look", |ui| {
-            self.look_row(ui);
-        });
-        if let Some(e) = &self.save_error {
-            bad_line(ui, e);
+    /// What the last check or fix said, with Copy.
+    fn tools_output(&mut self, ui: &mut egui::Ui) {
+        let (title, output) = self.tool.snapshot();
+        if title.is_empty() {
+            return;
         }
+        let running = self.tool.is_busy();
+        card_with(
+            ui,
+            Icon::Log,
+            &title,
+            |ui| {
+                if running {
+                    let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                    widgets::spinner(ui.painter(), r.center(), 7.0, ui.input(|i| i.time), ACCENT);
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                } else if button(ui, None, "Copy", false, true).clicked() {
+                    ui.ctx().copy_text(output.to_string());
+                }
+            },
+            |ui| {
+                egui::Frame::new()
+                    .fill(WELL)
+                    .stroke(Stroke::new(1.0, HAIRLINE))
+                    .corner_radius(2)
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(260.0)
+                            .min_scrolled_height(260.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(RichText::new(&*output).font(mono(12.0)).color(SOFT))
+                                        .selectable(true),
+                                );
+                            });
+                    });
+            },
+        );
     }
 
     /// The look's switch (About, Tools, and Glass's sidebar): instant, on
@@ -2332,7 +2235,7 @@ impl App {
         setting(
             ui,
             "Look",
-            "Glass: a sidebar, depth and gentle motion. Classic: the orange-on-black look as it was.",
+            "Glass: depth and gentle motion. Classic: orange on black.",
             |ui| {
                 let mut look = self.settings.look.key().to_owned();
                 const OPTIONS: [(&str, &str, Option<Icon>); 2] = [
@@ -2345,6 +2248,321 @@ impl App {
             },
         );
         self.look_extras(ui);
+    }
+
+    /// About: one card (the mark, this build, the credits, the license
+    /// and the links), then every build's changes (Glass).
+    pub(super) fn about_page(&mut self, ui: &mut egui::Ui) {
+        header(
+            ui,
+            "About",
+            "ViceLarp: LarpCity, tuned for AMD Radeon, with this launcher and the GG Engine menu.",
+        );
+        let glass = super::glass::on();
+        let (name_font, ink, soft) = if glass {
+            use super::glass::tokens;
+            (tokens::strong(tokens::TITLE), tokens::TEXT, tokens::TEXT_2)
+        } else {
+            (semibold(20.0), TEXT, SOFT)
+        };
+        let line = |ui: &mut egui::Ui, text: &str| {
+            ui.add(egui::Label::new(RichText::new(text).size(13.0).color(soft)).wrap());
+        };
+        card(ui, Icon::Info, "ViceLarp", |ui| {
+            ui.horizontal_top(|ui| {
+                let (mark, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+                super::markpaint::paint(ui.painter(), mark, &super::markpaint::Parts::WHOLE, 1.0);
+                ui.add_space(14.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.label(RichText::new("ViceLarp").font(name_font).color(ink));
+                    let running = crate::update::running();
+                    ui.label(RichText::new(super::updates::this_build(running.as_ref())).font(mono(12.0)).color(soft));
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.label(RichText::new("Built on ").size(13.0).color(soft));
+                        for (i, (who, what, url)) in CREDITS.iter().enumerate() {
+                            let sep = match i {
+                                0 => "",
+                                _ if i + 1 == CREDITS.len() => ", and ideas from ",
+                                1 => ", with ",
+                                _ => ", ",
+                            };
+                            ui.label(RichText::new(sep).size(13.0).color(soft));
+                            widgets::link(ui, RichText::new(*who).size(13.0), url).on_hover_text(*what);
+                        }
+                        ui.label(RichText::new(".").size(13.0).color(soft));
+                    });
+                    line(
+                        ui,
+                        "Not affiliated with or endorsed by the game's publisher, AMD or NVIDIA. You need your own copy of the game.",
+                    );
+                    ui.add_space(2.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 16.0;
+                        let releases = format!("https://github.com/{}", crate::update::github::REPO);
+                        widgets::link(ui, RichText::new("Builds on GitHub").size(13.0), &releases);
+                        widgets::link(ui, RichText::new("License: GPL-3.0-or-later").size(13.0), "https://www.gnu.org/licenses/gpl-3.0.html");
+                    });
+                });
+            });
+        });
+        self.all_updates_card(ui);
+        if let Some(e) = &self.save_error {
+            bad_line(ui, e);
+        }
+    }
+}
+
+/// Who About thanks: the name, what they made (on hover; the licenses'
+/// attributions) and where. The first is what ViceLarp is built on; the
+/// last the mod managers whose ideas the Mods page adapts.
+const CREDITS: [(&str, &str, &str); 6] = [
+    (
+        "LarpCity",
+        "The compatibility layer ViceLarp is built on, and its contributors",
+        "https://github.com/larpcity/larp",
+    ),
+    ("larp-amd", "The RDNA 4 fixes", "https://github.com/iceboerg00/larp-amd"),
+    (
+        "MiniXS",
+        "Rendering and AMD fixes, and the Ready check and its downloads (MiniXS-Launcher)",
+        "https://github.com/Androtim/MiniXS",
+    ),
+    (
+        "Kerosene",
+        "The mod menu Get Kerosene installs (ACDevkit and contributors, MIT); GG Extras uses its addon API (by NaVAWU) and follows its teleport landing",
+        "https://github.com/ACDevkit/Kerosene",
+    ),
+    (
+        "ViceHook and NativeDB",
+        "The plugin host GG Extras runs in (MIT), and the native ids from ScriptHook VI's NativeDB (CC BY 4.0)",
+        "https://github.com/modpapi/scripthook-vi",
+    ),
+    (
+        "other mod managers",
+        "Enable/disable, rescan, open-folder and trust notes adapted from VI-Launcher (MPL-2.0), AmericasLauncher (GPL-3.0), Ignition, VISE and Kerosene (MIT)",
+        "https://github.com/letilav0/VISE",
+    ),
+];
+
+#[cfg(test)]
+mod op_tests {
+    use super::super::{Page, cmdpal};
+    use super::*;
+
+    /// A method's body in `src`: from `name` to the end of the method.
+    fn body(src: &'static str, name: &str) -> &'static str {
+        src.split(name).nth(1).and_then(|b| b.split("\n    }\n").next()).unwrap_or_default()
+    }
+
+    /// About is one card (the mark, this build, credits, license, links)
+    /// and the updates; the look's rows are on Tools, where the palette
+    /// finds them.
+    #[test]
+    fn about_is_one_card_and_the_updates() {
+        let about = body(include_str!("pages.rs"), "fn about_page(");
+        assert_eq!(about.matches("card(ui,").count(), 1, "{about}");
+        assert!(about.contains("self.all_updates_card(ui)"));
+        assert!(!about.contains("What ViceLarp adds") && !about.contains("look_row"), "{about}");
+        let rows = cmdpal::rows();
+        for title in ["Look", "Accent", "Launcher text size", "Density"] {
+            assert!(rows.iter().any(|r| r.page == Page::Tools && r.title == title), "{title} on Tools");
+        }
+        assert!(!rows.iter().any(|r| r.page == Page::About), "About has no option rows");
+    }
+
+    /// Tools holds what you use (updates, saves, help, the look, playing,
+    /// automatic help), the rest behind "Show advanced options". The
+    /// Discord card, the Language box and the start rows are gone.
+    #[test]
+    fn tools_is_the_everyday_groups_then_advanced() {
+        let tools = body(include_str!("pages.rs"), "fn tools_page(");
+        let mut at = 0;
+        for call in [
+            "self.updates_card(ui)",
+            "self.tools_saves(ui)",
+            "self.tools_help(ui)",
+            "self.tools_appearance(ui)",
+            "self.tools_playing(ui)",
+            "self.autopilot_card(ui)",
+            "self.tools_advanced(ui)",
+            "less::foot(",
+        ] {
+            at += tools[at..].find(call).unwrap_or_else(|| panic!("{call} in order: {tools}"));
+        }
+        let rows = cmdpal::rows();
+        let on_tools = |t: &str| rows.iter().any(|r| r.page == Page::Tools && r.title == t);
+        for title in [
+            "Minimize while playing",
+            "Power plan",
+            "Autopilot",
+            "Make changes without asking",
+            "Look",
+            "Accent",
+            "Reduce motion",
+            "Moving background",
+            "Start in safe mode",
+            "Make a report",
+            "Test my PC",
+            "Build channel",
+            "Shader cache",
+            "NVIDIA shader heap",
+            "Windows Defender exclusion",
+            "More variables for larp.exe",
+            "Problems log",
+            "Send to GitHub",
+        ] {
+            assert!(on_tools(title), "{title}");
+        }
+        for gone in ["Language", "Welcome at start"] {
+            assert!(!on_tools(gone), "{gone}");
+        }
+        assert!(!include_str!("cmdpal.rs").contains("discordcard.rs"));
+        assert!(!tools.contains("cjk"), "the language names' fonts are the Language page's");
+    }
+
+    /// The `less::shown(` call in `src` that hides `title`: the rest of its
+    /// line after the titles (whether the row is set, then the foot switch).
+    fn gate<'a>(src: &'a str, title: &str) -> &'a str {
+        src.match_indices("less::shown(")
+            .map(|(at, _)| &src[at..])
+            .find(|call| call.split_once(']').is_some_and(|(titles, _)| titles.contains(&format!("\"{title}\""))))
+            .and_then(|call| call.split_once(']'))
+            .and_then(|(_, rest)| rest.split_once('\n'))
+            .map_or("", |(args, _)| args)
+    }
+
+    /// A setting that keeps acting has a switch to turn it off: Discord
+    /// status, Open on Play every start and the problems' token each show
+    /// with "Show advanced options", and by themselves while on.
+    #[test]
+    fn every_setting_that_acts_keeps_its_switch() {
+        let rows = cmdpal::rows();
+        let on_tools = |t: &str| rows.iter().any(|r| r.page == Page::Tools && r.title == t);
+        for title in ["Show what I play", "Application ID", "Open on Play every start", "Send to GitHub"] {
+            assert!(on_tools(title), "{title}");
+        }
+        let advanced = body(include_str!("pages.rs"), "fn tools_advanced(");
+        let discord = gate(advanced, "Show what I play");
+        assert!(discord.contains("discord_status") && discord.contains("all"), "{discord:?}");
+        let appearance = body(include_str!("pages.rs"), "fn tools_appearance(");
+        let start = gate(appearance, "Open on Play every start");
+        assert!(start.contains("start_on_play") && start.contains("all_options"), "{start:?}");
+        let token = gate(include_str!("problems.rs"), "Send to GitHub");
+        assert!(token.contains("tail.is_some()") && token.contains("all_options"), "{token:?}");
+        let discord_card = body(include_str!("pages.rs"), "fn tools_discord(");
+        assert!(discord_card.contains("discord_status") && discord_card.contains("discord_app_id"), "{discord_card}");
+    }
+
+    /// Updates: this build, the zip found with Install and Look again, On
+    /// GitHub with Check GitHub, and the build channel are always there
+    /// (Check GitHub, then Install, is how you update). Choose a zip…, Go
+    /// back, New builds on GitHub and Repair install come with "Show
+    /// advanced options", or by themselves when set or under way.
+    #[test]
+    fn updates_keep_check_and_install_in_sight() {
+        let src = include_str!("updates.rs");
+        for look in ["fn updates_card(", "fn glass_updates_card("] {
+            let card = body(src, look);
+            for always in ["\"Check GitHub\"", "\"Install update…\"", "\"Look again\"", "self.build_channel_row(ui"] {
+                assert!(card.contains(always), "{look} {always}");
+            }
+            assert_eq!(gate(card, "Go back"), ", false, all);", "{look}");
+            let flat = card.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(flat.contains("if zips && button(ui, None, \"Choose a zip…\""), "{look}");
+            assert_eq!(gate(card, "New builds on GitHub"), ", self.settings.github_updates != \"check\", all);", "{look}");
+            let (if_builds, row) = (card.find("if builds {"), card.find("\"New builds on GitHub\","));
+            assert!(if_builds.is_some() && if_builds < row, "{look}");
+            assert_eq!(gate(card, "Repair install"), ", self.repair_started(), all);", "{look}");
+            let (if_repair, rows) = (card.find("if repair {"), card.find("self.repair_rows("));
+            assert!(if_repair.is_some() && if_repair < rows, "{look}");
+        }
+        assert!(body(src, "fn glass_updates_card(").contains("if zips && let Some(back) = self.previous_build("));
+        let rows = cmdpal::rows();
+        for title in ["This build", "On GitHub", "Build channel", "Go back", "New builds on GitHub", "Repair install"] {
+            assert!(rows.iter().any(|r| r.page == Page::Tools && r.title == title), "{title}");
+        }
+    }
+
+    /// Glass cuts a row's helper text that runs past its line: on Tools
+    /// and Controls each fits in 60 characters.
+    #[test]
+    fn the_helper_text_of_every_row_here_fits_its_line() {
+        let long: Vec<String> = cmdpal::rows()
+            .iter()
+            .filter(|r| matches!(r.page, Page::Tools | Page::Controls) && r.about.chars().count() > 60)
+            .map(|r| format!("{}: {} ({})", r.title, r.about, r.about.chars().count()))
+            .collect();
+        assert!(long.is_empty(), "{long:#?}");
+    }
+
+    /// Where the words mean this launcher or its zip, they say ViceLarp;
+    /// the credits to the LarpCity project stay as they are.
+    #[test]
+    fn the_launcher_calls_itself_vicelarp() {
+        assert!(kerosene_words(Some(true)).contains("ViceLarp's F5–F11"));
+        assert!(kerosene_words(None).contains("release ViceLarp checked"));
+        let saves = include_str!("savebanner.rs");
+        assert!(saves.contains("unzipping ViceLarp?") && saves.contains("New to ViceLarp?"));
+        for old in ["unzipping LarpCity", "New to LarpCity", "LarpCity saves", "off LarpCity's", "release LarpCity"] {
+            for (name, src) in [("savebanner.rs", saves), ("pages.rs", include_str!("pages.rs").split("mod op_tests").next().unwrap_or_default())] {
+                assert!(!src.contains(old), "{name}: {old}");
+            }
+        }
+        assert!(include_str!("pages.rs").contains("\"LarpCity\","), "the credits keep the project's name");
+    }
+
+    /// High performance says what it costs, and only then.
+    #[test]
+    fn the_power_plan_warns_only_when_high() {
+        assert_eq!(power_warning("keep"), None);
+        assert_eq!(power_warning(""), None);
+        let high = power_warning("high").expect("a warning");
+        assert!(high.len() <= 120 && high.contains("back"), "{high}");
+        assert!(crate::pccheck::POWER_PLANS.iter().any(|(k, _)| *k == "high"));
+    }
+
+    /// Each fix that needs Administrator asks first, saying what it
+    /// changes and how to undo it, in a callout's length.
+    #[test]
+    fn each_admin_fix_says_what_it_changes_and_how_to_undo_it() {
+        for fix in [Fix::NvidiaHeap(1024), Fix::NvidiaHeap(2048), Fix::Defender] {
+            let words = fix.warning();
+            assert!(words.len() <= 120, "{} {words}", words.len());
+            assert!(words.contains("Undo:"), "{words}");
+        }
+        assert!(Fix::NvidiaHeap(2048).warning().contains("2048 MiB"));
+        assert!(Fix::NvidiaHeap(1024).warning().contains("nv-profile --remove"));
+        assert!(Fix::Defender.warning().contains("Exclusions"));
+        // One is asked at a time: asking for one takes the other's back.
+        let mut asks = FixAsks::default();
+        asks.click(Fix::Defender);
+        assert!(asks.asking(Fix::Defender) && !asks.asking(Fix::NvidiaHeap(1024)));
+        asks.click(Fix::NvidiaHeap(1024));
+        assert!(asks.asking(Fix::NvidiaHeap(2048)) && !asks.asking(Fix::Defender));
+        asks.cancel();
+        assert!(!asks.asking(Fix::Defender) && !asks.asking(Fix::NvidiaHeap(1024)));
+    }
+
+    /// The Controls page reads controls.ini and Kerosene's settings.ini as
+    /// it is entered, as the window comes back to the front and as the key
+    /// sheet closes (it may have written the file); never on a timer while
+    /// the page sits there.
+    #[test]
+    fn the_key_files_are_read_on_entering_and_on_coming_back_not_every_two_seconds() {
+        let at = |entered: f64, focused: bool| KeyStamp { entered, focused };
+        assert!(key_files_due(None, at(5.0, true)), "the first look");
+        assert!(!key_files_due(Some(at(5.0, true)), at(5.0, true)), "sitting on the page");
+        assert!(key_files_due(Some(at(5.0, true)), at(30.0, true)), "entered again");
+        assert!(!key_files_due(Some(at(5.0, true)), at(5.0, false)), "the window went behind");
+        assert!(key_files_due(Some(at(5.0, false)), at(5.0, true)), "and came back");
+        // Neither reader of controls.ini on the page keeps a clock.
+        let files = body(include_str!("pages.rs"), "fn key_files(");
+        assert!(files.contains("key_files_due(") && !files.contains("2.0"), "{files}");
+        let page = body(include_str!("glass/controls.rs"), "fn controls_follow(");
+        assert!(page.contains("key_files_due(") && !page.contains("2.0"), "{page}");
     }
 }
 
@@ -2524,6 +2742,171 @@ fn glass_key_row(
     ui.interact(rect, id.with("hover"), Sense::hover())
 }
 
+/// What Tools says under Power plan when it is set to High: what it
+/// costs, and that your plan comes back.
+pub(super) fn power_warning(plan: &str) -> Option<&'static str> {
+    (plan == "high").then_some("More heat, fan noise and power while you play. Your own plan comes back when the game closes.")
+}
+
+/// A fix on Tools that needs Administrator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fix {
+    /// The NVIDIA profile with this shader heap, in MiB.
+    NvidiaHeap(u32),
+    /// Windows Defender leaves the shader files alone.
+    Defender,
+}
+
+impl Fix {
+    /// What it changes and how to undo it, asked before it runs.
+    pub(super) fn warning(self) -> String {
+        match self {
+            Self::NvidiaHeap(mb) => format!(
+                "Adds an NVIDIA profile for the game with a {mb} MiB shader heap. Undo: larp.exe nv-profile --remove."
+            ),
+            Self::Defender => {
+                "Defender stops scanning Larp\\cache\\pipelines. Undo: Windows Security, Exclusions, remove it.".to_owned()
+            }
+        }
+    }
+}
+
+/// Which fix asks before it runs (one at a time).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct FixAsks {
+    nvidia: crate::potato::Confirm,
+    defender: crate::potato::Confirm,
+}
+
+impl FixAsks {
+    pub(super) fn confirm(&mut self, fix: Fix) -> &mut crate::potato::Confirm {
+        match fix {
+            Fix::NvidiaHeap(_) => &mut self.nvidia,
+            Fix::Defender => &mut self.defender,
+        }
+    }
+
+    pub(super) fn asking(mut self, fix: Fix) -> bool {
+        self.confirm(fix).asked()
+    }
+
+    pub(super) fn any(self) -> bool {
+        self.nvidia.asked() || self.defender.asked()
+    }
+
+    /// A click on a fix's button: it asks, or a second click takes that
+    /// back; any other fix asking is taken back.
+    pub(super) fn click(&mut self, fix: Fix) {
+        let asking = self.asking(fix);
+        self.cancel();
+        if !asking {
+            let mut on = false;
+            askfirst::ask_click(&mut on, self.confirm(fix));
+        }
+    }
+
+    pub(super) fn cancel(&mut self) {
+        self.nvidia.cancel();
+        self.defender.cancel();
+    }
+}
+
+/// When the Controls page's key files were read: the page's entry, and
+/// whether the window was in front.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct KeyStamp {
+    pub(super) entered: f64,
+    pub(super) focused: bool,
+}
+
+/// Whether the key files are read again, last read at `last`: on the
+/// page's first look, as it is entered again and as the window comes back
+/// to the front. Nothing else: sitting on the page reads nothing.
+pub(super) fn key_files_due(last: Option<KeyStamp>, now: KeyStamp) -> bool {
+    last.is_none_or(|was| was.entered != now.entered || (now.focused && !was.focused))
+}
+
+/// Classic's keys you play with: on foot and at the wheel, side by side.
+fn classic_playing_keys(ui: &mut egui::Ui, reference: &keyref::Reference) {
+    let source = if reference.from_file {
+        format!("{} keys from controls.ini, as the game reads it at start.", reference.layout.name())
+    } else {
+        "Classic PC keys, the defaults: there is no controls.ini yet.".to_owned()
+    };
+    ui.label(RichText::new(format!("{source} F10 → Controls changes them.")).size(12.5).color(WEAK));
+    ui.add_space(4.0);
+    let width = ui.available_width();
+    let gap = 32.0;
+    let col = ((width - gap) / 2.0).max(240.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (i, (title, lines)) in [("On foot", &reference.on_foot), ("At the wheel", &reference.driving)]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 {
+                ui.add_space(gap);
+            }
+            ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(col);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(widgets::caps_job(title, display_strong(11.0), SOFT));
+                ui.add_space(4.0);
+                for line in lines.iter() {
+                    key_row(ui, &line.keys, line.sep, line.action, 128.0);
+                }
+            });
+        }
+    });
+}
+
+/// The menus' hotkeys, with Kerosene's menu key (and its other keys on
+/// hover) when it loads.
+fn menu_keys(ui: &mut egui::Ui, kerosene: Option<&(String, Vec<(&'static str, String)>)>) {
+    let mut rows: Vec<(Vec<String>, String, Option<String>)> = Vec::new();
+    let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
+    row(&["F10"], "Settings menu: graphics, controls, console, frame rate");
+    row(&["F11"], "GG Engine: performance and settings menu");
+    row(&["F9"], "GG Mod: player, vehicle, weapons, teleport, world, fun");
+    if let Some((menu, others)) = kerosene {
+        let more = others.iter().map(|(what, key)| format!("{key}: {what}")).collect::<Vec<_>>().join("\n");
+        rows.push((vec![menu.clone()], "Kerosene menu".to_owned(), (!more.is_empty()).then(|| format!("Kerosene's other keys, from mods\\Kerosene\\settings.ini:\n{more}"))));
+    }
+    let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
+    row(&["F2"], "Overlay: frame rate, frame times, memory");
+    if super::glass::on() {
+        row(&[larp_core::freezeclip::KEY_NAME], "Freeze clip: the last 10 s of frame times, for a report");
+    }
+    row(&["F7"], "First-person camera");
+    row(&["F5"], "On-foot keys at the wheel, on and off");
+    row(&["F6"], "Free the mouse cursor, or take it back");
+    row(&["F8"], "Vehicle camera centring: auto, off, on");
+    row(&["[", "]"], "Mouse sensitivity down and up");
+    row(&["Alt", "Enter"], "Fullscreen on and off");
+    row(&["View", "Menu"], "Settings menu on a controller");
+    let glass = super::glass::on();
+    if glass {
+        ui.spacing_mut().item_spacing.y = 0.0;
+    }
+    for (i, (keys, what, tip)) in rows.iter().enumerate() {
+        // "[" and "]" are one each way; the rest are pressed together.
+        let sep = if keys.first().is_some_and(|k| k == "[") { keyref::Sep::Pair } else { keyref::Sep::Chord };
+        let r = if glass {
+            if i > 0 {
+                super::glass::rows::hairline(ui, 0.0);
+            }
+            // With the row's gap, the words start in line with the keys
+            // you play with above them.
+            glass_key_row(ui, keys, sep, what, 120.0, None)
+        } else {
+            key_row(ui, keys, sep, what, 150.0)
+        };
+        if let Some(tip) = tip {
+            r.on_hover_text(tip.as_str());
+        }
+    }
+}
+
 /// What a Get it button downloads, for its hover.
 pub(super) fn fetch_tip(f: ready::Fetch) -> &'static str {
     match f {
@@ -2682,10 +3065,10 @@ pub(super) fn newer_for<'a>(m: &modman::ModEntry, newer: &'a [super::modtrial::N
 /// The Kerosene row's words, by whether it is in (and on).
 pub(super) fn kerosene_words(on: Option<bool>) -> &'static str {
     match on {
-        Some(true) => "Installed. F3 opens it in game; its keys are moved off LarpCity's F5–F11.",
+        Some(true) => "Installed. F3 opens it in game; its keys are moved off ViceLarp's F5–F11.",
         Some(false) => "Installed, but switched off in the list below.",
         None => "God mode, vehicle and ped spawner, 1,400+ teleports, weather, wardrobe and more. \
-                 One click installs the release LarpCity checked.",
+                 One click installs the release ViceLarp checked.",
     }
 }
 

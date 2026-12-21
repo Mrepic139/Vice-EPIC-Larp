@@ -45,10 +45,8 @@ pub struct WelcomeView {
     pub(super) slot: Option<Rect>,
     /// The Play page's skyline: the welcome opens on it and settles into it.
     pub(super) skyline: super::skyline::SkylineState,
-    /// Glass's reel: what it says this start, and where its tip is drawn
-    /// (a press there goes where the tip shows).
+    /// Glass's reel: what it says this start.
     words: Option<Words>,
-    tip_rect: Option<Rect>,
     /// The newest "What's new" entry not seen yet, as this start found it.
     news: Option<String>,
 }
@@ -71,7 +69,6 @@ impl Default for WelcomeView {
             slot: None,
             skyline: super::skyline::SkylineState::default(),
             words: None,
-            tip_rect: None,
             news: None,
         }
     }
@@ -428,7 +425,6 @@ const GLINT_HALF: f32 = 0.85;
 #[derive(Clone, Debug)]
 pub(super) struct Words {
     said: welcome::greetings::Said,
-    tip: &'static welcome::tips::Tip,
     /// The status chip: its words and its dot.
     status: (String, egui::Color32),
     /// Up to two chips beside it.
@@ -549,7 +545,7 @@ fn reel_chip(p: &egui::Painter, left: egui::Pos2, text: &str, dot: egui::Color32
 }
 
 impl App {
-    /// The words of this start's reel: a greeting, a tip and the chips,
+    /// The words of this start's reel: a greeting and the chips,
     /// picked from what the launcher knows and kept as shown
     /// (`welcome_recent`).
     fn reel_words(&mut self, late: Option<Late>) -> Words {
@@ -564,15 +560,7 @@ impl App {
             seed = welcome::seed(s, 0);
         }
         let said = welcome::greetings::pick(&facts, &recent.lines, seed);
-        let tip_facts = welcome::tips::TipFacts {
-            mod_menu: self.settings.mod_menu,
-            radeon: facts.card.as_deref().is_some_and(|c| c.contains("Radeon")),
-            rdna4: self.card.as_ref().and_then(crate::gpu::Card::amd_generation) == Some("RDNA 4"),
-            runs: self.settings.runs.len(),
-            backups: self.settings.backup_saves,
-        };
-        let tip = welcome::tips::pick(&tip_facts, &recent.tips, seed.rotate_left(17));
-        recent.note(Some(said.id), Some(tip.id));
+        recent.note(Some(said.id), None);
         self.settings.welcome_recent = recent.value();
         // The card once: not in the chip when the greeting names it.
         let card = facts.card.clone().filter(|_| !said.id.starts_with("card-")).map(|c| match facts.refresh_hz {
@@ -595,24 +583,13 @@ impl App {
             let to = if p.streak_today { "" } else { " up to yesterday" };
             chips.push((format!("{} days in a row{to}", p.streak), SODIUM));
         }
-        Words { said, tip, status, chips }
-    }
-
-    /// Where a tip's "Show me" goes: the page, and the row lit on it.
-    fn reel_show(&mut self, ctx: &egui::Context, show: welcome::tips::Show) {
-        use super::cmdpal::Target;
-        use welcome::tips::Show;
-        match show {
-            Show::Page(key) => self.palette_run(ctx, Target::Page(super::qol::page_of_key(key))),
-            Show::Row(key, title) => self.palette_run(ctx, Target::Row(super::qol::page_of_key(key), title.to_owned())),
-            Show::Shortcuts => self.qol.pal.shortcuts = true,
-        }
+        Words { said, status, chips }
     }
 
     /// The Glass look's welcome (`welcome::Reel`): a launch reel over the
     /// night that settles into the Play page's hero, the mark and the name
     /// going to their place in the sidebar. A click or a key jumps to its
-    /// end (a click on the tip goes where the tip shows).
+    /// end.
     fn reel_frame(&mut self, ctx: &egui::Context) {
         use super::glass::tokens::{self as tk, BAY_NIGHT, NEON, TEXT, TEXT_2, TIDE, fade};
         let Some(t) = self.welcome_clock(ctx) else {
@@ -633,9 +610,6 @@ impl App {
         let name_layer = egui::LayerId::new(egui::Order::Foreground, Id::unique("welcome-name"));
         let touched = welcome_touched(ctx) && self.welcome.frozen.is_none();
         let skipped = touched || !reel.playing(t);
-        // A press on the tip: where it shows, as the reel ends.
-        let on_tip = ctx.input(|i| i.pointer.press_origin()).zip(self.welcome.tip_rect).is_some_and(|(at, r)| r.contains(at));
-        let go = (touched && on_tip).then(|| self.welcome.words.as_ref().and_then(|w| w.tip.show)).flatten();
         // The page under it comes in as the scene starts to settle.
         if (t >= reel.resolve_at() || skipped) && (!self.welcome.resolved || self.welcome.frozen.is_some()) {
             self.welcome.resolved = true;
@@ -650,9 +624,6 @@ impl App {
             }
             self.welcome.skyline.arrived();
             ctx.set_transform_layer(name_layer, TSTransform::IDENTITY);
-            if let Some(show) = go {
-                self.reel_show(ctx, show);
-            }
             ctx.request_repaint();
             return;
         }
@@ -875,7 +846,7 @@ impl App {
             }
         }
 
-        // Under it: the greeting, the status and the tip.
+        // Under it: the greeting and the status.
         let text = b.text * o;
         if text > 0.0
             && let Some(w) = self.welcome.words.clone()
@@ -906,45 +877,6 @@ impl App {
                     x += cw + 8.0;
                 }
             }
-            // The tip, at the foot: "Tip", its words, and "Show me".
-            if b.tip > 0.0 {
-                let a = b.tip.min(1.0) * text;
-                let max_w = (area.width() - 96.0).min(760.0);
-                let show = if w.tip.show.is_some() { "Show me" } else { "" };
-                let show_g = p.layout_no_wrap(show.to_owned(), tk::strong(14.0), fade(TIDE, a));
-                let chip_g = p.layout_no_wrap("Tip".to_owned(), tk::strong(12.0), fade(NEON, a));
-                let fixed = 16.0 + chip_g.size().x + 16.0 + 14.0 + if show.is_empty() { 0.0 } else { show_g.size().x + 26.0 } + 18.0;
-                let words = p.layout(w.tip.text.to_owned(), tk::body(15.0), fade(TEXT, a), (max_w - fixed).max(160.0));
-                let card_h = (words.size().y + 22.0).max(48.0);
-                let card_w = fixed + words.size().x;
-                let top = area.bottom() - area.height() * 0.06 - card_h + rise(b.tip);
-                let card = Rect::from_min_size(pos2((cx - card_w / 2.0).round(), top.round()), vec2(card_w.round(), card_h));
-                super::glass::depth::surface(&p, card, tk::R_GROUP, 2.0, fade(egui::Color32::from_rgb(0x1B, 0x16, 0x30), a * 0.92), super::glass::depth::Tilt::NONE);
-                // Lit as Glass's controls are (`fx`): the light from above,
-                // the lip, and one sheen across it as it arrives.
-                let live = fx::Live { sheen: (b.tip < 1.0).then_some(b.tip), ..fx::Live::NONE };
-                let mut lit = fx::over(card, tk::R_GROUP, 0.0, &live, NEON, 1.0);
-                lit.vertices.iter_mut().for_each(|v| v.color = v.color.gamma_multiply(a));
-                p.add(egui::Shape::mesh(lit));
-                let chip = Rect::from_min_size(pos2(card.left() + 14.0, card.center().y - 11.0), vec2(chip_g.size().x + 16.0, 22.0));
-                p.rect_filled(chip, tk::corner(11.0), fade(NEON, 0.16 * a));
-                p.galley(pos2(chip.left() + 8.0, chip.center().y - chip_g.size().y / 2.0), chip_g, fade(NEON, a));
-                let wx = chip.right() + 14.0;
-                p.galley(pos2(wx, card.center().y - words.size().y / 2.0), words.clone(), fade(TEXT, a));
-                if !show.is_empty() {
-                    let sx = wx + words.size().x + 18.0;
-                    p.galley(pos2(sx, card.center().y - show_g.size().y / 2.0), show_g.clone(), fade(TIDE, a));
-                    // The chevron after it.
-                    let c = pos2(sx + show_g.size().x + 9.0, card.center().y);
-                    let s = egui::Stroke::new(1.6, fade(TIDE, a));
-                    p.line_segment([c + vec2(-2.5, -4.5), c + vec2(2.0, 0.0)], s);
-                    p.line_segment([c + vec2(2.0, 0.0), c + vec2(-2.5, 4.5)], s);
-                }
-                self.welcome.tip_rect = (w.tip.show.is_some() && a > 0.5).then_some(card);
-                if self.welcome.tip_rect.is_some() && ctx.input(|i| i.pointer.hover_pos()).is_some_and(|h| card.contains(h)) {
-                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-            }
         }
         if self.welcome.frozen.is_none() {
             ctx.request_repaint();
@@ -954,8 +886,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{cmdpal, qol};
-    use crate::welcome::tips::{Show, TIPS};
+    use super::super::cmdpal;
 
     #[test]
     fn the_welcome_never_covers_the_window_at_start() {
@@ -970,23 +901,5 @@ mod tests {
         }
         // So no switch offers it: one that changes nothing is clutter.
         assert!(!cmdpal::rows().iter().any(|r| r.title == "Welcome at start"));
-    }
-
-    #[test]
-    fn every_tip_shows_a_page_or_a_row_that_is_there() {
-        let mut rows = 0;
-        for tip in TIPS {
-            match tip.show {
-                Some(Show::Page(key)) => assert!(crate::prefs::PAGES.contains(&key), "{}: {key}", tip.id),
-                Some(Show::Row(key, title)) => {
-                    assert!(crate::prefs::PAGES.contains(&key), "{}: {key}", tip.id);
-                    let page = qol::page_of_key(key);
-                    assert!(cmdpal::rows().iter().any(|r| r.page == page && r.title == title), "{}: no row {title:?} on {key}", tip.id);
-                    rows += 1;
-                }
-                Some(Show::Shortcuts) | None => {}
-            }
-        }
-        assert!(rows > 0);
     }
 }

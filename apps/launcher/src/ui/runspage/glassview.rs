@@ -392,15 +392,8 @@ pub(super) fn times_empty(ui: &mut egui::Ui, timing_next: bool) -> bool {
 
 /// The runs kept, newest first: a row each with its figures, a bar of its
 /// average on the scale of the fastest kept (its 1% low a mark on it), and
-/// Latest, Compared or Compare, and Share. Sets `pick` and `share`.
-pub(super) fn kept_rows(
-    ui: &mut egui::Ui,
-    kept: &[Run],
-    now: u64,
-    compared: Option<usize>,
-    pick: &mut Option<usize>,
-    share: &mut Option<usize>,
-) {
+/// Latest, Compared or Compare. Sets `pick`.
+pub(super) fn kept_rows(ui: &mut egui::Ui, kept: &[Run], now: u64, compared: Option<usize>, pick: &mut Option<usize>) {
     let last = kept.len().saturating_sub(1);
     let most = kept.iter().map(|r| r.report.average_fps).fold(0.0, f64::max).max(1.0);
     for (row, (i, run)) in kept.iter().enumerate().rev().enumerate() {
@@ -414,9 +407,6 @@ pub(super) fn kept_rows(
             run.report.average_fps, run.report.p99_ms, run.report.low1_fps
         );
         rows::list_row(ui, ("kept", i), Icon::Gauge, tint, &run_name(run, now), &detail, false, |ui| {
-            if button(ui, None, "Share", false, true).on_hover_text("A picture of this run's figures to post").clicked() {
-                *share = Some(i);
-            }
             if latest {
                 rows::icon_chip(ui, None, "Latest", Tone::Tide);
             } else if Some(i) == compared {
@@ -456,109 +446,6 @@ fn mini_bar(ui: &mut egui::Ui, report: &FrameReport, most: f64, row: usize, late
     let lx = rect.left() + rect.width() * share(report.low1_fps);
     p.rect_filled(egui::Rect::from_center_size(pos2(lx, y), vec2(1.5, 8.0)), 0.0, g::fade(g::TEXT, t));
     response.on_hover_text("Average on the scale of the fastest run kept; the mark is its 1% low");
-}
-
-/// What each setting costs: a row each, largest change first, the faster
-/// value's gain as its chip; an empty state until a pair of runs teaches one.
-pub(super) fn cost_rows(ui: &mut egui::Ui, rows: &[crate::costs::Shown], next: &[&str]) {
-    if rows.is_empty() {
-        rows::empty_state(
-            ui,
-            Icon::Bars,
-            "Nothing learned yet",
-            "Change one setting between two runs of a few minutes each: what it did to your frame rate shows here, \
-             and gets surer as more runs come in.",
-            None,
-        );
-        learn_next(ui, next);
-        how_it_learns(ui);
-        return;
-    }
-    let pct = |share: f64| format!("{:+.0} %", share * 100.0);
-    for (i, row) in rows.iter().take(8).enumerate() {
-        if i > 0 {
-            gw::divider(ui);
-        }
-        let pairs = if row.pairs == 1 { "1 pair of your runs: a hint".to_owned() } else { format!("{} pairs of your runs", row.pairs) };
-        let frames = if row.on_screen { "frames on screen" } else { "frames" };
-        let (detail, chip, tone) = if row.same {
-            (format!("{} and {} run about the same here. {pairs}.", row.faster, row.slower), "About the same".to_owned(), Tone::Plain)
-        } else {
-            (
-                format!(
-                    "{} over {}: {} {frames}, 1% low {}. {pairs}.",
-                    row.faster,
-                    row.slower,
-                    pct(row.fps),
-                    pct(row.low)
-                ),
-                pct(row.fps),
-                Tone::Good,
-            )
-        };
-        let mut chars = detail.chars();
-        let detail: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
-        rows::list_row(ui, ("cost", i), Icon::Gauge, tint(tone), row.label, &detail, false, |ui| {
-            rows::icon_chip(ui, None, &chip, tone);
-        });
-    }
-    learn_next(ui, next);
-    how_it_learns(ui);
-}
-
-/// Which pairs of runs count, under a chevron at the card's foot like the
-/// other Runs cards' "How it works": a hover note alone was out of reach
-/// from a controller and easy to miss.
-fn how_it_learns(ui: &mut egui::Ui) {
-    rows::hairline(ui, rows::LEAD);
-    ui.horizontal(|ui| {
-        ui.add_space(rows::LEAD - 6.0);
-        ui.vertical(|ui| {
-            if gw::disclosure(ui, egui::Id::unique("costs-how"), "How it learns") {
-                // In line with the rows' text above, not the chevron.
-                ui.horizontal(|ui| {
-                    ui.add_space(6.0);
-                    ui.vertical(|ui| {
-                        for line in how_lines() {
-                            ui.add(egui::Label::new(egui::RichText::new(line).font(g::body(g::FOOTNOTE)).color(g::TEXT_2)).wrap());
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-            }
-        });
-    });
-}
-
-/// The rules `crate::costs` keeps to, in the words the card uses.
-fn how_lines() -> [String; 3] {
-    [
-        "Each run is set beside every earlier run that differs from it in one setting only.".to_owned(),
-        format!(
-            "A pair counts when both runs lasted {} minutes or more, had the same frame-rate cap and stayed under \
-             it, and neither was mostly compiling shaders or timing the card's work.",
-            crate::costs::MIN_SECONDS / 60
-        ),
-        "Each run is played somewhere else in the city, so one pair is a hint and more pairs make it surer. What is learned \
-         stays after the runs themselves drop off this page."
-            .to_owned(),
-    ]
-}
-
-/// What to change between the next runs: the settings that move the frame
-/// rate most and are not learned yet.
-fn learn_next(ui: &mut egui::Ui, next: &[&str]) {
-    let names = match next {
-        [] => return,
-        [one] => (*one).to_owned(),
-        [init @ .., last] => format!("{} and {last}", init.join(", ")),
-    };
-    gw::divider(ui);
-    let detail = format!(
-        "Not learned yet: {names}. Change one of them, and nothing else, before your next run of a few minutes."
-    );
-    // A setting row, not a list row: its line wraps, so none of it is cut.
-    gw::setting(ui, "Learn next", &detail, |_| {});
 }
 
 #[cfg(test)]

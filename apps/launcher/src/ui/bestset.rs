@@ -52,10 +52,9 @@ impl App {
         self.best.target.parse::<u32>().unwrap_or(60)
     }
 
-    /// The card has a ladder to show, or a try to put back.
-    pub(super) fn best_shows(&mut self) -> bool {
-        let target = self.best_target();
-        self.best.before.is_some() || bestset::sweep(&self.share_benches(), target, super::fmt::now()).is_some()
+    /// A try made this session to put back: the card shows by itself.
+    pub(super) fn best_trying(&self) -> bool {
+        self.best.before.is_some()
     }
 
     /// The card, under Test my PC in Glass.
@@ -64,7 +63,7 @@ impl App {
             return;
         }
         let target = self.best_target();
-        let benches = self.share_benches();
+        let benches = self.benches_found();
         let sweep = bestset::sweep(&benches, target, super::fmt::now());
         let busy = self.game.phase().busy();
         let can_play = self.ready() && !busy;

@@ -340,7 +340,7 @@ impl App {
             Some(Ok(r)) => r.clone(),
             Some(Err(e)) => {
                 if asked {
-                    self.toast(ctx, Icon::Cross, BAD, format!("GitHub not checked: {e}"));
+                    self.toast(ctx, Icon::Cross, BAD, github_trouble(e).to_owned());
                 }
                 return;
             }
@@ -755,6 +755,12 @@ impl App {
         let blocked = self.update_blocked();
         let installed_now = self.updates.installed_now.clone();
         let repairing = self.repairing();
+        // Check GitHub, then Install, is always here; the other ways in come
+        // with "Show advanced options", or by themselves when set.
+        let all = self.settings.prefs.all_options;
+        let zips = super::less::shown(&ctx, &["Go back"], false, all);
+        let builds = super::less::shown(&ctx, &["New builds on GitHub"], self.settings.github_updates != "check", all);
+        let repair = super::less::shown(&ctx, &["Repair install"], self.repair_started(), all);
         card_with(
             ui,
             Icon::Disk,
@@ -874,9 +880,10 @@ impl App {
                             });
                         }
                     }
-                    if button(ui, None, "Choose a zip…", false, idle && self.updates.choosing.is_none())
-                        .on_hover_text("Pick a ViceLarp zip anywhere on this PC")
-                        .clicked()
+                    if zips
+                        && button(ui, None, "Choose a zip…", false, idle && self.updates.choosing.is_none())
+                            .on_hover_text("Pick a ViceLarp zip anywhere on this PC")
+                            .clicked()
                     {
                         self.choose_zip();
                     }
@@ -897,21 +904,45 @@ impl App {
                         self.check_github_click();
                     }
                 });
-                setting(
-                    ui,
-                    "New builds on GitHub",
-                    "Checked at start. Nothing is installed without a click.",
-                    |ui| {
-                        combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, COMBO_W);
-                    },
-                );
-                if self.settings.github_updates == "download" {
-                    warn_line(ui, DOWNLOADS_ALONE);
+                self.build_channel_row(ui, COMBO_W);
+                if builds {
+                    setting(
+                        ui,
+                        "New builds on GitHub",
+                        "Checked at start. Nothing is installed without a click.",
+                        |ui| {
+                            combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, COMBO_W);
+                        },
+                    );
+                    if self.settings.github_updates == "download" {
+                        warn_line(ui, DOWNLOADS_ALONE);
+                    }
                 }
-                divider(ui);
-                self.repair_rows(ui, !ready && !github_accent);
+                if repair {
+                    divider(ui);
+                    self.repair_rows(ui, !ready && !github_accent);
+                }
             },
         );
+    }
+
+    /// The Build channel row; a change looks again on that channel.
+    fn build_channel_row(&mut self, ui: &mut egui::Ui, width: f32) {
+        let more = channel_more(&self.settings.update_channel);
+        let mut changed = false;
+        setting(ui, "Build channel", channel_words(&self.settings.update_channel), |ui| {
+            changed = combo(ui, "update_channel", &mut self.settings.update_channel, github::CHANNELS, width)
+                .on_hover_text(more)
+                .changed();
+        });
+        if changed {
+            // The last answer was for the other channel: look again.
+            self.updates.github = None;
+            self.settings.github_checked = 0;
+            if self.settings.github_updates != "off" {
+                self.check_github(true);
+            }
+        }
     }
 
     /// The card's second row: the zip chosen, or the newest found.
@@ -940,11 +971,8 @@ impl App {
                 );
                 (title, zip_line(c, c.relation(running)))
             }
-            None if running.is_some() => (
-                "Newest zip",
-                "No newer ViceLarp zip in Downloads, on the Desktop or in the Larp folder".to_owned(),
-            ),
-            None => ("Newest zip", "No ViceLarp zip in Downloads, on the Desktop or in the Larp folder".to_owned()),
+            None if running.is_some() => ("Newest zip", "No newer zip in Downloads, the Desktop or the Larp folder".to_owned()),
+            None => ("Newest zip", "No zip in Downloads, the Desktop or the Larp folder".to_owned()),
         }
     }
 
@@ -982,6 +1010,10 @@ impl App {
                     get = Some(r.clone());
                 }
             }
+            // What GitHub's check said, word for word, on the chip's hover.
+            if let Some(Err(raw)) = &self.updates.github {
+                chip(ui, "Not reachable", BAD).on_hover_text(raw);
+            }
         });
         if let Some(r) = get {
             self.fetch_release(r);
@@ -1003,7 +1035,7 @@ impl App {
                     fmt::ago(self.settings.github_checked, fmt::now())
                 ),
                 None => "Not checked yet".to_owned(),
-                Some(Err(e)) => format!("Not reachable: {e}"),
+                Some(Err(e)) => github_trouble(e).to_owned(),
                 Some(Ok(r)) => {
                     let relation = update::relation(running, &r.build.commit, r.build.time);
                     let short = format!("{}{}", update::short(&r.build.commit), if r.beta { " beta" } else { "" });
@@ -1083,6 +1115,12 @@ impl App {
         let installed_now = self.updates.installed_now.clone();
         let repairing = self.repairing();
         let idle = job.is_none() && installed_now.is_none();
+        // As in Classic: Check GitHub, then Install, always; the rest with
+        // "Show advanced options", or by itself when set.
+        let all = self.settings.prefs.all_options;
+        let zips = super::less::shown(&ctx, &["Go back"], false, all);
+        let builds = super::less::shown(&ctx, &["New builds on GitHub"], self.settings.github_updates != "check", all);
+        let repair = super::less::shown(&ctx, &["Repair install"], self.repair_started(), all);
         let mut act: Option<UpdateAct> = None;
         super::glass::play::land(ui, "Updates");
         super::anim::entering(ui, |ui, _| {
@@ -1136,9 +1174,10 @@ impl App {
                             act = Some(UpdateAct::Arm(c.path.clone()));
                         }
                     }
-                    if button(ui, None, "Choose a zip…", false, idle && !choosing)
-                        .on_hover_text("Pick a ViceLarp zip anywhere on this PC")
-                        .clicked()
+                    if zips
+                        && button(ui, None, "Choose a zip…", false, idle && !choosing)
+                            .on_hover_text("Pick a ViceLarp zip anywhere on this PC")
+                            .clicked()
                     {
                         act = Some(UpdateAct::Choose);
                     }
@@ -1153,13 +1192,8 @@ impl App {
 
                 // Going back: the build before this one, when its zip is on
                 // this PC (updates\ keeps one), installed the same way.
-                if let Some(back) = self.previous_build(running.as_ref()) {
-                    let line = format!(
-                        "{}  ·  {}  ·  the build before this one, {}",
-                        back.short(),
-                        fmt::date(back.time),
-                        self.waiting_place(&back)
-                    );
+                if zips && let Some(back) = self.previous_build(running.as_ref()) {
+                    let line = format!("{}  ·  {}  ·  {}", back.short(), fmt::date(back.time), self.waiting_place(&back));
                     let armed = armed_path.as_ref().is_some_and(|(path, at)| *path == back.path && now - at < ARM_SECS);
                     setting(ui, "Go back", &line, |ui| {
                         let label = if armed {
@@ -1207,6 +1241,8 @@ impl App {
                             Err(_) => Err(()),
                         });
                         let accent = !ready && offer.is_some();
+                        // What GitHub's check said, word for word, on the chip's hover.
+                        let raw = self.updates.github.as_ref().and_then(|r| r.as_ref().err()).cloned();
                         setting(ui, "On GitHub", &line, |ui| {
                             if let Some(r) = &offer {
                                 let label = format!("Download {}", update::short(&r.build.commit));
@@ -1226,7 +1262,10 @@ impl App {
                                 act = Some(UpdateAct::Check);
                             }
                             if let Some((words, tone)) = github_chip(checking, read) {
-                                rows::icon_chip(ui, None, words, tone);
+                                let chip = rows::icon_chip(ui, None, words, tone);
+                                if let Some(raw) = &raw {
+                                    chip.on_hover_text(raw);
+                                }
                             }
                         });
                         accent
@@ -1263,34 +1302,25 @@ impl App {
                     warn_line(ui, why);
                 }
                 divider(ui);
-                setting(
-                    ui,
-                    "New builds on GitHub",
-                    "Checked at start. Nothing is installed without a click.",
-                    |ui| {
-                        combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, GLASS_COMBO_W);
-                    },
-                );
-                if self.settings.github_updates == "download" {
-                    warn_line(ui, DOWNLOADS_ALONE);
-                }
-                divider(ui);
-                let mut channel_changed = false;
-                setting(ui, "Build channel", channel_words(&self.settings.update_channel), |ui| {
-                    channel_changed =
-                        combo(ui, "update_channel", &mut self.settings.update_channel, github::CHANNELS, GLASS_COMBO_W)
-                            .changed();
-                });
-                if channel_changed {
-                    // The last answer was for the other channel: look again.
-                    self.updates.github = None;
-                    self.settings.github_checked = 0;
-                    if self.settings.github_updates != "off" {
-                        self.check_github(true);
+                self.build_channel_row(ui, GLASS_COMBO_W);
+                if builds {
+                    divider(ui);
+                    setting(
+                        ui,
+                        "New builds on GitHub",
+                        "Checked at start. Nothing is installed without a click.",
+                        |ui| {
+                            combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, GLASS_COMBO_W);
+                        },
+                    );
+                    if self.settings.github_updates == "download" {
+                        warn_line(ui, DOWNLOADS_ALONE);
                     }
                 }
-                divider(ui);
-                self.repair_rows(ui, !ready && !github_accent);
+                if repair {
+                    divider(ui);
+                    self.repair_rows(ui, !ready && !github_accent);
+                }
             });
             // What updating does, under the list.
             ui.add_space(2.0);
@@ -1335,10 +1365,17 @@ impl App {
     }
 }
 
-/// Why Install update… can't be pressed for the zip found, if it can't:
-/// an install going, one waiting for a restart, or what holds updates.
-/// What the Build channel row says for `channel`.
+/// What the Build channel row says for `channel`, in its line.
 fn channel_words(channel: &str) -> &'static str {
+    if channel == "beta" {
+        "Beta: newer builds first, once they pass every check."
+    } else {
+        "Stable: the builds everyone gets. Beta gets them sooner."
+    }
+}
+
+/// The rest of it, on the choice's hover.
+fn channel_more(channel: &str) -> &'static str {
     if channel == "beta" {
         "Beta: newer builds first, as soon as they pass every check, before they go to Stable. \
          When Stable is newer, you get Stable."
@@ -1348,6 +1385,35 @@ fn channel_words(channel: &str) -> &'static str {
     }
 }
 
+/// Why GitHub was not read (`update::github::check`'s answer), in plain
+/// words with what to do. The raw answer goes on the row's hover.
+fn github_trouble(raw: &str) -> &'static str {
+    let low = raw.to_ascii_lowercase();
+    let offline = [
+        "did not answer:",
+        "http ",
+        "host",
+        "resolve",
+        "connect",
+        "timed out",
+        "timeout",
+        "stopped after",
+        "ssl",
+        "tls",
+    ];
+    if offline.iter().any(|w| low.contains(w)) {
+        "Could not reach GitHub. Check your internet, then try again."
+    } else if low.starts_with("powershell") {
+        "Windows could not run the check. Get the zip from GitHub."
+    } else if low.starts_with("github has no") {
+        "GitHub has no ViceLarp build yet."
+    } else {
+        "GitHub's newest build could not be read. Try again later."
+    }
+}
+
+/// Why Install update… can't be pressed for the zip found, if it can't:
+/// an install going, one waiting for a restart, or what holds updates.
 fn install_why_not(installing: bool, installed: bool, blocked: Option<&'static str>) -> Option<&'static str> {
     if installing {
         Some("An update is being installed")
@@ -1416,12 +1482,50 @@ mod why_tests {
 
     #[test]
     fn the_build_channel_row_says_what_each_channel_gets() {
-        use super::channel_words;
+        use super::{channel_more, channel_words};
         assert!(channel_words("stable").starts_with("Stable:"));
-        assert!(channel_words("stable").contains("keeps this build until Stable passes it"));
         assert!(channel_words("beta").starts_with("Beta:"));
-        assert!(channel_words("beta").contains("When Stable is newer, you get Stable"));
+        for channel in ["stable", "beta"] {
+            // The row's line fits; the rest is on the choice's hover.
+            assert!(channel_words(channel).chars().count() <= 60, "{}", channel_words(channel));
+        }
+        assert!(channel_more("stable").contains("keeps this build until Stable passes it"));
+        assert!(channel_more("beta").contains("When Stable is newer, you get Stable"));
         assert_eq!(channel_words("other"), channel_words("stable"));
+        assert_eq!(channel_more("other"), channel_more("stable"));
+    }
+
+    /// Why GitHub was not read, in plain words with what to do; the raw
+    /// answer stays on the chip's hover.
+    #[test]
+    fn github_trouble_is_said_in_plain_words() {
+        use super::github_trouble;
+        let no_powershell = "PowerShell said: could not start powershell.exe: No such file or directory (os error 2)";
+        let cases = [
+            no_powershell,
+            "PowerShell did not answer",
+            "GitHub did not answer: No such host is known. (raw.githubusercontent.com:443)",
+            "GitHub did not answer: HTTP 403",
+            "GitHub did not answer: The operation has timed out.",
+            "PowerShell said: Stopped after 20 minutes without an end: try again later.",
+            "GitHub has no ViceLarp build yet",
+            "the build vicelarp-0a1b2c3d is not usable: no commit",
+            "GitHub's answer was cut short",
+        ];
+        for raw in cases {
+            let plain = github_trouble(raw);
+            assert!(plain.chars().count() <= 60, "{plain}");
+            assert!(!plain.contains("PowerShell") && !plain.contains("os error") && !plain.contains("HTTP"), "{plain}");
+        }
+        assert!(github_trouble(no_powershell).starts_with("Windows could not run the check"));
+        assert_eq!(github_trouble("PowerShell did not answer"), github_trouble(no_powershell));
+        let offline = github_trouble("GitHub did not answer: No such host is known.");
+        assert!(offline.contains("Check your internet"), "{offline}");
+        for raw in &cases[3..6] {
+            assert_eq!(github_trouble(raw), offline, "{raw}");
+        }
+        assert_eq!(github_trouble("GitHub has no ViceLarp build yet"), "GitHub has no ViceLarp build yet.");
+        assert_eq!(github_trouble("GitHub's answer was cut short"), github_trouble(cases[7]));
     }
 
     #[test]

@@ -79,6 +79,8 @@ impl App {
         let more = self.follow_menu_file(&ctx);
         let before = self.settings.text;
         header(ui, "Language", "The game's text, and the language and font of ViceLarp's menus.");
+        // The face the language list's Chinese names need, read once.
+        self.cjk.request(&ctx);
         card(ui, Icon::Display, "Game text", |ui| self.game_text_card(ui));
         card(ui, Icon::Globe, "ViceLarp's menus", |ui| self.language_choice(ui, more));
         if self.settings.text != before {
