@@ -432,6 +432,8 @@ pub enum Refused {
     TooDeep(String),
     /// Nothing in it is a `.asi` or `.dll`.
     NoMod,
+    /// Its only DLL is a stand-in for a Windows one (a loader): named.
+    OnlyStandIn(String),
 }
 
 impl Refused {
@@ -447,6 +449,10 @@ impl Refused {
             Refused::Nested(n) => format!("It holds another archive ({}), which cannot be looked into: not unpacked.", crate::modlib::plain(n)),
             Refused::TooDeep(n) => format!("A file in it sits too many folders deep ({}): not unpacked.", crate::modlib::plain(n)),
             Refused::NoMod => "It holds no .asi or .dll file: there is nothing in it the game could load.".into(),
+            Refused::OnlyStandIn(n) => format!(
+                "Its only DLL, {}, stands in for a Windows DLL to load other mods. ViceLarp loads mods itself, so there is nothing to install.",
+                crate::modlib::plain(leaf(n))
+            ),
         }
     }
 }
@@ -502,6 +508,12 @@ pub fn screen(entries: &[(String, u64, bool)]) -> Result<Screen, Refused> {
         return Err(Refused::TooLarge(total));
     }
     let folder_of = |name: &str| name.rsplit_once('/').map_or(String::new(), |(d, _)| format!("{d}/"));
+    // With no mod file but stand-ins, the reason names the stand-in.
+    let no_mod = if files.iter().any(|(n, _)| is_mod_file(n) && !is_proxy(n)) {
+        Refused::NoMod
+    } else {
+        files.iter().find(|(n, _)| is_mod_file(n)).map_or(Refused::NoMod, |(n, _)| Refused::OnlyStandIn(n.clone()))
+    };
     // The mod's folder: `mods/` or `<one folder>/mods/`, else the folder
     // of the shallowest mod file.
     let mods_folder = files.iter().find_map(|(n, _)| {
@@ -519,7 +531,7 @@ pub fn screen(entries: &[(String, u64, bool)]) -> Result<Screen, Refused> {
             .filter(|(n, _)| is_mod_file(n) && !is_proxy(n))
             .min_by_key(|(n, _)| n.split('/').count())
             .map(|(n, _)| folder_of(n))
-            .ok_or(Refused::NoMod)?,
+            .ok_or(no_mod.clone())?,
     };
     let mut out = Screen::default();
     for (name, size) in files {
@@ -544,7 +556,7 @@ pub fn screen(entries: &[(String, u64, bool)]) -> Result<Screen, Refused> {
         out.install.push((name.clone(), rel.to_owned(), size));
     }
     if !out.install.iter().any(|(_, rel, _)| is_mod_file(rel)) {
-        return Err(Refused::NoMod);
+        return Err(no_mod);
     }
     Ok(out)
 }
@@ -835,8 +847,12 @@ pub fn run_script(tag: &str, script: &str, args: &[std::ffi::OsString], limit: D
     ran
 }
 
-/// Asks GitHub for `full_name`'s releases. One request, no account.
+/// Asks GitHub for `full_name`'s releases. One request, no account. A mod
+/// file you added yourself is never asked about.
 pub fn ask(full_name: &str, cancel: &AtomicBool) -> Answer {
+    if crate::modlib::is_local(full_name) {
+        return Answer::Failed("a mod file you added has no GitHub releases".into());
+    }
     let ran = run_script("mod-releases", &releases_script(), &["-Repo".into(), full_name.into()], ASK_LIMIT, cancel, |_| {});
     if let Some(why) = ran.failed {
         return Answer::Failed(why);
@@ -1168,8 +1184,22 @@ pub(crate) mod tests {
         let s = screen(&listing(&["dinput8.dll", "Menu.asi", "Old.asi.off", "Menu.asi.before-install", "half.part"])).unwrap();
         assert_eq!(installed(&s), ["Menu.asi"]);
         assert_eq!(s.left_out.len(), 4);
-        // Only a stand-in: nothing to install.
-        assert_eq!(screen(&listing(&["winmm.dll", "readme.txt"])), Err(Refused::NoMod));
+        // Only a stand-in: nothing to install, and the reason names it.
+        assert_eq!(screen(&listing(&["winmm.dll", "readme.txt"])), Err(Refused::OnlyStandIn("winmm.dll".into())));
+        let r = screen(&listing(&["Loader/version.dll", "Loader/readme.txt"])).unwrap_err();
+        assert_eq!(r, Refused::OnlyStandIn("Loader/version.dll".into()));
+        assert!(r.words().starts_with("Its only DLL, version.dll, stands in for a Windows DLL"), "{}", r.words());
+        // No DLL at all is another reason.
+        assert_eq!(screen(&listing(&["readme.txt", "setup.exe"])), Err(Refused::NoMod));
+    }
+
+    #[test]
+    fn github_is_never_asked_about_a_file_you_added() {
+        // Answered here, before any script runs: no request is made.
+        let Answer::Failed(why) = ask(&format!("{}/police-mod", crate::modlib::LOCAL_OWNER), &AtomicBool::new(false)) else {
+            panic!("a file you added was asked about")
+        };
+        assert!(why.contains("you added"), "{why}");
     }
 
     #[test]

@@ -110,6 +110,15 @@ pub fn repo_url(full_name: &str) -> String {
     format!("https://github.com/{full_name}")
 }
 
+/// The owner part of the key a mod file you added yourself is kept under
+/// (`crate::modfile`).
+pub(crate) const LOCAL_OWNER: &str = "local_file";
+
+/// Whether `full_name` is the key of a mod file you added yourself.
+pub(crate) fn is_local(full_name: &str) -> bool {
+    full_name.split_once('/').is_some_and(|(owner, _)| owner.eq_ignore_ascii_case(LOCAL_OWNER))
+}
+
 /// `owner/name` with GitHub's characters only.
 pub(crate) fn valid_full_name(s: &str) -> bool {
     let ok = |part: &str| {
@@ -158,7 +167,10 @@ pub fn parse_line(line: &str) -> Option<Repo> {
     };
     let id: u64 = id.trim().parse().ok().filter(|&i| i > 0)?;
     let full_name = full_name.trim();
-    if !valid_full_name(full_name) || !url.trim().eq_ignore_ascii_case(&repo_url(full_name)) {
+    if !valid_full_name(full_name)
+        || is_local(full_name)
+        || !url.trim().eq_ignore_ascii_case(&repo_url(full_name))
+    {
         return None;
     }
     let fork = match fork.trim() {
@@ -1810,6 +1822,19 @@ mod tests {
         assert_eq!(repos[1].pushed, 0);
         assert!(repos[1].fork);
         assert_eq!(repos[1].license_words(), "No licence");
+    }
+
+    #[test]
+    fn the_list_never_holds_the_key_of_a_file_you_added() {
+        let key = format!("{LOCAL_OWNER}/police-mod");
+        assert!(valid_full_name(&key), "the key is an owner/name");
+        assert!(is_local(&key) && is_local("Local_File/x"));
+        assert!(!is_local("maker/police-mod") && !is_local("local_files/x") && !is_local(LOCAL_OWNER));
+        // GitHub gives no owner with `_`; a cache line that says so anyway
+        // is dropped, so no row (and no GitHub link) carries the key.
+        let row = |owner: &str| format!("5\t{owner}/police-mod\thttps://github.com/{owner}/police-mod\tx\t1\tMIT\t\t0\t");
+        assert!(parse_line(&row("maker")).is_some(), "the same line with a GitHub owner is read");
+        assert!(parse_line(&row(LOCAL_OWNER)).is_none());
     }
 
     #[test]
