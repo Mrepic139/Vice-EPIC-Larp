@@ -30,6 +30,7 @@ mod fontpreview;
 mod fsrprobe;
 mod freezes;
 mod modfacts;
+mod modfile;
 mod modkeys;
 mod modget;
 mod modlib;
