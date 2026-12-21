@@ -305,6 +305,21 @@ const FONTS: &[(&str, &str)] = &[
     ("El Messiri", "El Messiri"),
     ("Lalezar", "Lalezar"),
     ("Baloo Bhaijaan 2", "Baloo Bhaijaan 2"),
+    ("Vazirmatn", "Vazirmatn"),
+    ("Mada", "Mada"),
+    ("Zain", "Zain"),
+    ("Beiruti", "Beiruti"),
+    ("Kufam", "Kufam"),
+    ("Harmattan", "Harmattan"),
+    ("Markazi Text", "Markazi Text"),
+    ("Scheherazade New", "Scheherazade New"),
+    ("Mirza", "Mirza"),
+    ("Aref Ruqaa", "Aref Ruqaa"),
+    ("Lemonada", "Lemonada"),
+    ("Handjet", "Handjet"),
+    ("Rakkas", "Rakkas"),
+    ("Jomhuria", "Jomhuria"),
+    ("Badeen Display", "Badeen Display"),
 ];
 
 /// Start options whose switch acts on an AMD card only: hidden on another, where the row
