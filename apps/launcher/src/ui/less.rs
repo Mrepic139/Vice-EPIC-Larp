@@ -35,7 +35,8 @@ pub fn foot(ui: &mut egui::Ui, all: &mut bool) -> bool {
     ui.horizontal(|ui| {
         let ink = if glass::on() { glass::tokens::TEXT_2 } else { theme::WEAK };
         let words = egui::RichText::new(FOOT).size(13.0).color(ink);
-        let words = ui.add(egui::Label::new(words).selectable(false).sense(egui::Sense::click()));
+        // Clicked, but not stopped at by the keys: the switch beside it is.
+        let words = ui.add(egui::Label::new(words).selectable(false).sense(egui::Sense::CLICK));
         if words.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             *all = !*all;
         }

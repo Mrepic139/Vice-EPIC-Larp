@@ -468,16 +468,46 @@ struct Dock {
     mark: Option<(Rect, f32, Arc<Mesh>, Arc<Mesh>)>,
     /// The slab's right edge, for the shade on the page.
     edge: f32,
+    /// The row with the focus last frame, and when Up or Down was last
+    /// pressed (the window's passes).
+    focus: Option<usize>,
+    walked: u64,
 }
 
 impl Default for Dock {
     fn default() -> Self {
-        Self { slide: None, picked: None, ripple: None, clicked: None, runs_seen: None, slab: None, mark: None, edge: 0.0 }
+        Self { slide: None, picked: None, ripple: None, clicked: None, runs_seen: None, slab: None, mark: None, edge: 0.0, focus: None, walked: 0 }
     }
 }
 
 fn key() -> Id {
     Id::unique("g-dock")
+}
+
+/// What the focus on the rows asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Walk {
+    Stay,
+    /// The page of this row.
+    Go(usize),
+    /// The focus belongs on the row of the page on show.
+    Home,
+}
+
+/// The focus went from the row `was` to the row `now` (none: elsewhere),
+/// with the row `picked` of the page on show; `walked`: by Up or Down.
+fn walk(was: Option<usize>, now: Option<usize>, picked: usize, walked: bool) -> Walk {
+    match (was, now) {
+        (Some(a), Some(b)) if a != b && b != picked && walked => Walk::Go(b),
+        (None, Some(b)) if b != picked => Walk::Home,
+        _ => Walk::Stay,
+    }
+}
+
+/// The row of `page`, to give it the focus.
+pub fn row_id(page: Page) -> Id {
+    let i = shell::nav_layout().0.iter().position(|r| r.0 == page).unwrap_or(0);
+    Id::unique(("g-nav", i))
 }
 
 fn glide(ctx: &egui::Context, id: Id, target: f32, secs: f32) -> f32 {
@@ -679,22 +709,28 @@ impl App {
                 go = Some(*page);
                 d.clicked = Some((i, now));
             }
-            if response.has_focus() {
-                let step = ui.input(|inp| {
-                    (inp.key_pressed(Key::ArrowDown) || inp.key_pressed(Key::ArrowRight)) as i32
-                        - (inp.key_pressed(Key::ArrowUp) || inp.key_pressed(Key::ArrowLeft)) as i32
-                });
-                if step != 0 {
-                    let next = (i as i32 + step).rem_euclid(rows.len() as i32) as usize;
-                    go = Some(rows[next].0);
-                    ui.memory_mut(|m| m.request_focus(Id::unique(("g-nav", next))));
-                }
-            }
         }
+
+        // The arrows (and a pad's) walk the rows by the window's own focus,
+        // and the page goes with it; sideways goes on into the page. Coming
+        // back from the page lands on its own row, and changes nothing.
+        let pass = ctx.cumulative_pass_nr();
+        if self.padnav.moves(pass) || ctx.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp)) {
+            d.walked = pass;
+        }
+        let focus = responses.iter().position(Response::has_focus);
+        match walk(d.focus, focus, picked, pass.saturating_sub(d.walked) <= 2) {
+            Walk::Stay => {}
+            Walk::Go(row) => go = go.or(Some(rows[row].0)),
+            Walk::Home => ctx.memory_mut(|m| m.request_focus(responses[picked].id)),
+        }
+        d.focus = focus;
 
         if let Some(page) = go {
             self.go(page, &ctx);
         }
+        let foot = base(rows.len() - 1).bottom() + 24.0;
+        self.padnav.hints(&ctx, &p, slab, foot, self.pad_drawn());
         if busy {
             ctx.request_repaint();
         }
@@ -940,5 +976,19 @@ mod tests {
         assert!(glass_at(BAY_NIGHT, 30.0).r() >= glass_at(BAY_NIGHT, slab.height() / 2.0).r());
         // Small and kept: a few hundred points.
         assert!(m.vertices.len() < 900, "{}", m.vertices.len());
+    }
+
+    #[test]
+    fn up_and_down_turn_the_page_once_and_coming_back_from_it_turns_none() {
+        // One row at a time, the page with it.
+        assert_eq!(walk(Some(3), Some(4), 3, true), Walk::Go(4));
+        assert_eq!(walk(Some(4), Some(4), 4, true), Walk::Stay);
+        // Tab only walks; the page waits for Enter.
+        assert_eq!(walk(Some(3), Some(4), 3, false), Walk::Stay);
+        // Off the page to its left: its own row, whichever was nearest.
+        assert_eq!(walk(None, Some(2), 3, false), Walk::Home);
+        assert_eq!(walk(None, Some(2), 3, true), Walk::Home);
+        assert_eq!(walk(None, Some(3), 3, true), Walk::Stay);
+        assert_eq!(walk(Some(3), None, 3, true), Walk::Stay);
     }
 }

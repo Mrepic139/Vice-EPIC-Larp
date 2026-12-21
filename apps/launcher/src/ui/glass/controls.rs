@@ -53,7 +53,6 @@ pub(in crate::ui) struct ControlsView {
     landed: Option<(u8, f64)>,
     refused: Option<(u8, f64)>,
     flights: Vec<Flight>,
-    reader: Option<pad::Reader>,
     /// The dial or the curve being dragged (0, 1: the dials; 2, 3: the
     /// curves), and the sticks as they were when it began.
     pulling: Option<(usize, Sticks)>,
@@ -69,13 +68,16 @@ const DRIFT_SECS: f64 = 2.0;
 const FLIGHT_SECS: f32 = 0.45;
 
 impl ControlsView {
-    /// The page is not on show (or the game has the pad): nothing is read,
-    /// nothing waits for a key.
+    /// The page is not on show (or the game runs): nothing waits for a key.
     pub(in crate::ui) fn rest(&mut self) {
-        self.reader = None;
         self.waiting = None;
         self.drag = None;
         self.drift = None;
+    }
+
+    /// A key is being picked: the next one pressed is it.
+    pub(in crate::ui) fn waits(&self) -> bool {
+        self.waiting.is_some()
     }
 
     fn group(&self) -> Group {
@@ -296,7 +298,7 @@ impl App {
     }
 
     /// Whether the pad is what the page draws.
-    fn controls_pad(&self) -> bool {
+    pub(in crate::ui) fn controls_pad(&self) -> bool {
         match self.settings.controls.as_str() {
             "kbm" => false,
             "" => self.controls.show_pad,
@@ -311,20 +313,12 @@ impl App {
         self.device_tiles(ui);
         ui.add_space(20.0);
         if self.controls_pad() {
-            // Read while the window is in front and the game has not the pad.
-            if ctx.input(|i| i.focused) && !self.game.phase().busy() {
-                let wake = ctx.clone();
-                self.controls.reader.get_or_insert_with(|| pad::Reader::start(move || wake.request_repaint()));
-            } else {
-                self.controls.reader = None;
-            }
             self.pad_section(ui);
             // On a wide window the sticks stand beside the pad, in the panel.
             if !bench::panel_on(&ctx) {
                 self.stick_section(ui);
             }
         } else {
-            self.controls.reader = None;
             self.keyboard_section(ui);
             if !bench::panel_on(&ctx) {
                 glass::card_with(ui, "What each key does", |_| {}, |ui| self.action_list(ui));
@@ -490,7 +484,7 @@ impl App {
         let mut top: Vec<usize> = Vec::new();
         for (i, k) in keys.iter().enumerate() {
             let r = k.rect(origin, u);
-            let response = ui.interact(r, Id::unique(("g-key", i)), Sense::click_and_drag());
+            let response = ui.interact(r, Id::unique(("g-key", i)), if fixed(k) { Sense::hover() } else { Sense::click_and_drag() });
             let words = does[i].iter().map(|n| keybind::short(n, group)).collect::<Vec<_>>();
             let mut said: Vec<&str> = Vec::new();
             for w in &words {
@@ -660,7 +654,7 @@ impl App {
     fn pad_section(&mut self, ui: &mut Ui) {
         super::play::land(ui, "Your controller");
         let ps = self.settings.controls == "playstation";
-        let now = self.controls.reader.as_ref().and_then(pad::Reader::pad);
+        let now = self.padnav.pad();
         glass::section_head(ui, "Your controller", "", |ui| {
             if self.settings.controls.is_empty() && glass::button(ui, None, "Show the keyboard", false, true, false, 0.0).clicked() {
                 self.controls.show_pad = false;
@@ -672,9 +666,9 @@ impl App {
             padview::draw(ui.painter(), r.shrink2(vec2(8.0, 4.0)), ps, now, keybind::pad_does);
         }
         let words = match (now.is_some(), ps) {
-            (true, _) => "Live: press a button or tilt a stick. Buttons are changed in the game's own Controller settings; this is its Default scheme.",
-            (false, true) => "What each button does under the game's Default scheme. Buttons are changed in the game's own Controller settings.",
-            (false, false) => "Connect a controller to see it here live. Buttons are changed in the game's own Controller settings; this is its Default scheme.",
+            (true, _) => "Live: press a button, or hold B to go back. This is the game's Default scheme; its own Controller settings change it.",
+            (false, true) => "What each button does under the game's Default scheme; its own Controller settings change it.",
+            (false, false) => "Connect a controller to see it live. This is the game's Default scheme; its own Controller settings change it.",
         };
         ui.add(Label::new(RichText::new(words).font(body(BODY)).color(TEXT_2)).wrap());
         ui.add_space(26.0);
@@ -692,7 +686,7 @@ impl App {
     /// The sticks' title, with what can be done to both.
     fn sticks_head(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let live = self.controls.reader.as_ref().and_then(pad::Reader::pad);
+        let live = self.padnav.pad();
         self.drift_watch(&ctx, live);
         let measuring = self.controls.drift.is_some();
         glass::section_head(ui, "Your sticks", "", |ui| {
@@ -716,7 +710,7 @@ impl App {
     /// Both sticks, side by side where there is room.
     fn stick_pair(&mut self, ui: &mut Ui) {
         const H: f32 = 226.0;
-        let live = self.controls.reader.as_ref().and_then(pad::Reader::pad);
+        let live = self.padnav.pad();
         let wide = ui.available_width() >= 760.0;
         let w = if wide { (ui.available_width() - 40.0) / 2.0 } else { ui.available_width() };
         let (room, _) = ui.allocate_exact_size(vec2(ui.available_width(), if wide { H } else { 2.0 * H + 18.0 }), Sense::hover());

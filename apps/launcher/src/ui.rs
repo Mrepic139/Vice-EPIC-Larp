@@ -27,6 +27,7 @@ mod hunt;
 mod playnotices;
 mod modwatch;
 mod pages;
+mod padnav;
 mod perfprofile;
 mod phonemap;
 mod potato;
@@ -178,6 +179,8 @@ pub struct App {
     parts_at: Option<(f32, f32)>,
     /// Glass's Controls page (`glass::controls`).
     controls: glass::controls::ControlsView,
+    /// The launcher moved about with a controller (`padnav`).
+    padnav: padnav::PadNav,
     /// Potato mode's two-click switch (`crate::potato::Confirm`).
     potato_confirm: crate::potato::Confirm,
     /// Tools' fixes that need Administrator: which one asks first.
@@ -453,6 +456,7 @@ impl App {
             fix_asks: pages::FixAsks::default(),
             parts_at: None,
             controls: glass::controls::ControlsView::default(),
+            padnav: padnav::PadNav::default(),
             potato_confirm: {
                 #[allow(unused_mut)]
                 let mut c = crate::potato::Confirm::default();
@@ -1575,6 +1579,10 @@ impl eframe::App for App {
         }
     }
 
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.pad_input(ctx, raw);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         #[cfg(feature = "preview")]
@@ -1609,6 +1617,7 @@ impl eframe::App for App {
             self.controls.rest();
         }
         self.shortcuts(&ctx);
+        self.pad_acts(&ctx);
         self.track_window(&ctx);
         self.qol_track(&ctx);
         self.sync_presence();

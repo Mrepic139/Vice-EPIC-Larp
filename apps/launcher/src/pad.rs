@@ -1,11 +1,12 @@
-//! The controller as it is held now, for the Controls page's drawing: its
-//! buttons, triggers and sticks through Windows' own XInput (an Xbox pad, or
-//! one that stands in for it). Read only, on a thread that lives while the
-//! page is on show and the window is in front, and that wakes the window
-//! only when something on the pad moved. Nothing is sent to the pad, nothing
+//! The controller as it is held now, for moving about the launcher with it
+//! (`ui/padnav.rs`) and for the Controls page's drawing: its buttons,
+//! triggers and sticks through Windows' own XInput (an Xbox pad, or one that
+//! stands in for it). Read only, on a thread that lives while the window is
+//! in front and no game runs, and that wakes the window only for a press, or
+//! for any move while the pad is drawn. Nothing is sent to the pad, nothing
 //! is kept, and the game's own reading of it is not touched.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,6 +41,22 @@ impl Pad {
     #[cfg(test)]
     fn down(&self, button: u16) -> bool {
         self.buttons & button != 0
+    }
+
+    /// The buttons held, with the left stick standing for the D-pad while it
+    /// is pushed well out. `was`: the same a moment ago, so a stick held at
+    /// the edge does not press again and again.
+    fn held(&self, was: u16) -> u16 {
+        const WAYS: u16 = UP | DOWN | LEFT | RIGHT;
+        let (x, y) = self.left;
+        let way = match (x.abs() > y.abs(), x > 0.0, y > 0.0) {
+            (true, true, _) => RIGHT,
+            (true, false, _) => LEFT,
+            (false, _, true) => UP,
+            (false, _, false) => DOWN,
+        };
+        let out = if was & WAYS == way { 0.45 } else { 0.62 };
+        self.buttons | if push(self.left) > out { way } else { 0 }
     }
 
     /// XInput's own state in these units.
@@ -101,52 +118,88 @@ pub fn hides(most: f32) -> u32 {
 
 /// The reading thread, while it is wanted: dropped, it ends.
 pub struct Reader {
-    now: Arc<Mutex<Option<Pad>>>,
-    stop: Arc<AtomicBool>,
+    out: Arc<Out>,
+}
+
+#[derive(Default)]
+struct Out {
+    now: Mutex<Option<Pad>>,
+    /// What is held ([`Pad::held`]), and what was pressed since it was last
+    /// asked: a press shorter than a frame is not missed.
+    held: AtomicU16,
+    pressed: AtomicU16,
+    /// Every move wakes the window: the pad is drawn.
+    drawn: AtomicBool,
+    stop: AtomicBool,
 }
 
 impl Reader {
-    /// Starts reading; `wake` is called when the pad moved, came or went.
+    /// Starts reading; `wake` is called when a button goes down or up, the
+    /// pad comes or goes, and for any move while it is drawn. What is held
+    /// as it starts is not a press.
     pub fn start(wake: impl Fn() + Send + 'static) -> Self {
         Self::reading(source(), wake)
     }
 
     fn reading(mut read: impl FnMut() -> Option<Pad> + Send + 'static, wake: impl Fn() + Send + 'static) -> Self {
-        let now = Arc::new(Mutex::new(None));
-        let stop = Arc::new(AtomicBool::new(false));
-        let (out, ended) = (Arc::clone(&now), Arc::clone(&stop));
+        let out = Arc::new(Out::default());
+        let o = Arc::clone(&out);
         let _ = std::thread::Builder::new().name("pad".into()).spawn(move || {
             let mut shown: Option<Pad> = None;
-            while !ended.load(Ordering::Relaxed) {
+            let mut was: Option<u16> = None;
+            while !o.stop.load(Ordering::Relaxed) {
                 let pad = read();
-                let changed = match (&shown, &pad) {
-                    (Some(a), Some(b)) => a.moved(b),
+                let drawn = o.drawn.load(Ordering::Relaxed);
+                let mut news = match (&shown, &pad) {
+                    (Some(a), Some(b)) => drawn && a.moved(b),
                     (None, None) => false,
                     _ => true,
                 };
-                if changed {
+                let held = pad.map(|p| p.held(was.unwrap_or(0)));
+                if held != was {
+                    let new = was.map_or(0, |w| held.unwrap_or(0) & !w);
+                    o.held.store(held.unwrap_or(0), Ordering::Relaxed);
+                    o.pressed.fetch_or(new, Ordering::Relaxed);
+                    was = held;
+                    news = true;
+                }
+                if news {
                     shown = pad;
-                    if let Ok(mut o) = out.lock() {
-                        *o = pad;
+                    if let Ok(mut now) = o.now.lock() {
+                        *now = pad;
                     }
                     wake();
                 }
                 // With no pad, Windows takes a while over each look.
-                std::thread::sleep(Duration::from_millis(if pad.is_some() { 8 } else { 1500 }));
+                std::thread::sleep(Duration::from_millis(match (pad.is_some(), drawn) {
+                    (true, true) => 8,
+                    (true, false) => 16,
+                    (false, _) => 1500,
+                }));
             }
         });
-        Reader { now, stop }
+        Reader { out }
     }
 
     /// The pad as last read; none without one.
     pub fn pad(&self) -> Option<Pad> {
-        self.now.lock().ok().and_then(|p| *p)
+        self.out.now.lock().ok().and_then(|p| *p)
+    }
+
+    /// Whether the pad is drawn, so that every move matters.
+    pub fn drawn(&self, on: bool) {
+        self.out.drawn.store(on, Ordering::Relaxed);
+    }
+
+    /// What is held now, and what was pressed since this was last asked.
+    pub fn take(&self) -> (u16, u16) {
+        (self.out.held.load(Ordering::Relaxed), self.out.pressed.swap(0, Ordering::Relaxed))
     }
 }
 
 impl Drop for Reader {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.out.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -192,12 +245,34 @@ fn source() -> impl FnMut() -> Option<Pad> + Send + 'static {
     }
 }
 
-/// Elsewhere there is no pad; the preview draws a made-up one
-/// (`LARPCITY_PREVIEW_PAD`).
+/// Elsewhere there is no pad; the preview has a made-up one: held as it is
+/// for a picture (`LARPCITY_PREVIEW_PAD=1`), or pressing the buttons named
+/// there one after another ("down right a").
 #[cfg(not(windows))]
 fn source() -> impl FnMut() -> Option<Pad> + Send + 'static {
-    let shown = std::env::var_os("LARPCITY_PREVIEW_PAD").is_some();
-    move || shown.then_some(Pad { buttons: A, lt: 0.0, rt: 0.55, left: (0.05, -0.03), right: (0.52, 0.38) })
+    let script = std::env::var("LARPCITY_PREVIEW_PAD").ok();
+    let since = std::time::Instant::now();
+    move || {
+        let words = script.as_deref()?;
+        if words == "1" {
+            return Some(Pad { buttons: A, lt: 0.0, rt: 0.55, left: (0.05, -0.03), right: (0.52, 0.38) });
+        }
+        let at = since.elapsed().as_secs_f32() - 3.0;
+        let word = if at >= 0.0 && at % 0.6 < 0.15 { words.split(' ').nth((at / 0.6) as usize) } else { None };
+        let buttons = match word {
+            Some("up") => UP,
+            Some("down") => DOWN,
+            Some("left") => LEFT,
+            Some("right") => RIGHT,
+            Some("a") => A,
+            Some("b") => B,
+            Some("lb") => LB,
+            Some("rb") => RB,
+            Some("menu") => MENU,
+            _ => 0,
+        };
+        Some(Pad { buttons, ..Pad::default() })
+    }
 }
 
 #[cfg(test)]
@@ -254,8 +329,8 @@ mod tests {
         let reader = Reader::reading(
             move || {
                 let n = r.fetch_add(1, Ordering::Relaxed);
-                // At rest, trembling a little, but for one press.
-                Some(Pad { buttons: if n >= 5 { A } else { 0 }, left: (0.002 * (n % 3) as f32, 0.0), ..Pad::default() })
+                // At rest, wandering a little, but for one press.
+                Some(Pad { buttons: if n >= 5 { A } else { 0 }, left: (0.05 * (n % 3) as f32, 0.0), ..Pad::default() })
             },
             move || {
                 w.fetch_add(1, Ordering::Relaxed);
@@ -267,12 +342,49 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(woke.load(Ordering::Relaxed), 2, "found, then the press: not for the tremble");
+        assert_eq!(woke.load(Ordering::Relaxed), 2, "found, then the press: not for the wander");
         assert!(reader.pad().is_some_and(|p| p.down(A)));
+        assert_eq!(reader.take(), (A, A));
+        assert_eq!(reader.take(), (A, 0), "a press is told once");
+        // Drawn, every move counts.
+        reader.drawn(true);
+        for _ in 0..400 {
+            if woke.load(Ordering::Relaxed) > 5 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(woke.load(Ordering::Relaxed) > 5);
         drop(reader);
         std::thread::sleep(Duration::from_millis(60));
         let after = reads.load(Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(60));
         assert_eq!(reads.load(Ordering::Relaxed), after, "ended");
+    }
+
+    #[test]
+    fn what_is_held_as_reading_starts_is_no_press() {
+        let reader = Reader::reading(|| Some(Pad { buttons: MENU, ..Pad::default() }), || {});
+        for _ in 0..400 {
+            if reader.pad().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The button that ended the game's menu does not start it again.
+        assert_eq!(reader.take(), (MENU, 0));
+    }
+
+    #[test]
+    fn the_left_stick_stands_for_the_d_pad_and_does_not_flutter() {
+        let at = |x: f32, y: f32| Pad { left: (x, y), ..Pad::default() };
+        assert_eq!(at(0.3, 0.1).held(0), 0, "a drifting stick moves nothing");
+        assert_eq!((at(0.9, 0.2).held(0), at(-0.9, 0.2).held(0)), (RIGHT, LEFT));
+        assert_eq!((at(0.1, 0.8).held(0), at(0.1, -0.8).held(0)), (UP, DOWN));
+        // Held at the edge: down stays down until the stick is well back.
+        assert_eq!(at(0.0, -0.55).held(0), 0);
+        assert_eq!(at(0.0, -0.55).held(DOWN), DOWN);
+        assert_eq!(at(0.0, -0.4).held(DOWN), 0);
+        assert_eq!(Pad { buttons: A, ..at(0.0, 0.9) }.held(0), A | UP);
     }
 }
