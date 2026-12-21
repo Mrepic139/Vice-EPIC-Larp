@@ -1069,20 +1069,16 @@ mod view_tests {
 
 /// What an Escape closes, the nearest first: nothing of the page's while a
 /// sheet is up (the palette, the key bindings, the close question and the
-/// rest close on it themselves), else a row's sign panel, else Glass's
-/// Undo note.
+/// rest close on it themselves), else Glass's Undo note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EscCloses {
-    SignPanel,
     UndoNote,
     Nothing,
 }
 
-pub fn esc_closes(sheet_up: bool, sign_panel_open: bool, undo_note: bool) -> EscCloses {
+pub fn esc_closes(sheet_up: bool, undo_note: bool) -> EscCloses {
     if sheet_up {
         EscCloses::Nothing
-    } else if sign_panel_open {
-        EscCloses::SignPanel
     } else if undo_note {
         EscCloses::UndoNote
     } else {
@@ -1110,9 +1106,7 @@ impl App {
         if !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             return;
         }
-        let sheet = sheet_up(ctx);
-        let panel = !sheet && super::guideui::close(ctx);
-        if esc_closes(sheet, panel, self.qol.undo.is_some()) == EscCloses::UndoNote {
+        if esc_closes(sheet_up(ctx), self.qol.undo.is_some()) == EscCloses::UndoNote {
             self.qol.undo = None;
         }
         ctx.request_repaint();
@@ -1125,11 +1119,13 @@ mod esc_tests {
 
     #[test]
     fn escape_closes_the_nearest_thing_first() {
-        assert_eq!(esc_closes(false, true, true), EscCloses::SignPanel);
-        assert_eq!(esc_closes(false, false, true), EscCloses::UndoNote);
-        assert_eq!(esc_closes(false, false, false), EscCloses::Nothing);
+        assert_eq!(esc_closes(false, true), EscCloses::UndoNote);
+        assert_eq!(esc_closes(false, false), EscCloses::Nothing);
         // A sheet up has the Escape to itself.
-        assert_eq!(esc_closes(true, true, true), EscCloses::Nothing);
+        assert_eq!(esc_closes(true, true), EscCloses::Nothing);
+        // Signs open no panel, so Escape asks no one about one.
+        let src = include_str!("qol.rs").split("mod esc_tests").next().unwrap_or_default();
+        assert!(!src.contains("guideui::close") && !src.contains("SignPanel"));
     }
 
     #[test]

@@ -98,12 +98,6 @@ pub fn find(ctx: &egui::Context, title: &str) -> Option<Entry> {
 /// page's call.
 pub fn filter(_ui: &mut egui::Ui) {}
 
-/// Escape's: once closed the panel a sign opened. Signs open no panel now,
-/// so there is never one to close.
-pub fn close(_ctx: &egui::Context) -> bool {
-    false
-}
-
 /// What shows while the pointer rests on an option's name: its sign for
 /// this PC, why, what it does and costs, the player's own runs when they
 /// show it, and the drawn example.
