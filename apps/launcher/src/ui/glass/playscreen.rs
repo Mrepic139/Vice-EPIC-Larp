@@ -434,6 +434,10 @@ impl App {
         ctx.data_mut(|d| d.insert_temp(kept_id().with("scene"), (scene, pass)));
 
         super::super::skyline::hero(ui, scene, &mut self.welcome.skyline, self.settings.reduce_motion);
+        // The mods folders, read once, for the strip and "Mods on".
+        if self.settings.mod_menu && !self.mods_scanned {
+            self.refresh_mods();
+        }
         let rows = self.ready_rows_now(ctx.input(|i| i.time));
         let p = ui.painter().with_clip_rect(scene.intersect(ui.clip_rect()));
         top_shade(&p, scene);
@@ -1075,6 +1079,18 @@ mod tests {
         assert_eq!(top_shade_at(0.0), TOP_SHADE);
         assert_eq!(top_shade_at(TOP_BAR_H), TOP_SHADE);
         assert_eq!(top_shade_at(TOP_BAR_H + TOP_FADE), 0.0);
+    }
+
+    #[test]
+    fn the_mods_on_are_counted_before_they_are_shown() {
+        // Classic's Mods card reads the folders; Glass's Play has no such
+        // card, so its first screen reads them before the strip and "Mods on".
+        let src = include_str!("playscreen.rs");
+        let screen = &src[src.find("fn play_screen(").unwrap()..];
+        let screen = &screen[..screen.find("\n    }\n").unwrap()];
+        let read = screen.find("self.refresh_mods()").expect("the folders read");
+        assert!(screen[..read].contains("!self.mods_scanned"), "once");
+        assert!(read < screen.find("self.ready_rows_now(").unwrap(), "before the strip and the panel");
     }
 
     #[test]
