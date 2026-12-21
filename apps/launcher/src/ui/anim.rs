@@ -164,21 +164,6 @@ pub fn sweep(ctx: &Context, delay: f32, secs: f32) -> f32 {
     }
 }
 
-/// [`sweep`] the first time `id` is drawn this session, and whole from
-/// then on: a bar that grows in as its page first shows, not on every
-/// visit.
-pub fn sweep_once(ctx: &Context, id: Id, delay: f32, secs: f32) -> f32 {
-    let id = id.with("swept");
-    if ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
-        return 1.0;
-    }
-    let t = sweep(ctx, delay, secs);
-    if t >= 1.0 {
-        ctx.data_mut(|d| d.insert_temp(id, true));
-    }
-    t
-}
-
 /// 0 to 1 toward `on` over `secs`, eased out; egui keeps the window drawing
 /// while it moves.
 pub fn toward(ctx: &Context, id: Id, on: bool, secs: f32) -> f32 {

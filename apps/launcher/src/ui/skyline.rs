@@ -1584,31 +1584,6 @@ pub fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
     Rect::from_min_max(a.min.lerp(b.min, t), a.max.lerp(b.max, t))
 }
 
-/// The light the scene casts on what floats in front of it: where its sun
-/// stands (the neon disc by night), its colour and how strong.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SunLight {
-    pub at: Pos2,
-    pub tint: Color32,
-    /// 0 to 1: a dim, cool light from the cloud when it rains.
-    pub strength: f32,
-}
-
-/// The sun's light in a hero at `rect` under `sky`, its sky layer pulled
-/// by `pull` as the scene draws it: high and white-gold by day, low and
-/// warm at sunrise and sunset, the neon disc's pink-orange by night.
-pub fn sun_light(sky: Sky, rect: Rect, pull: [f32; 2]) -> SunLight {
-    let pal = palette(sky);
-    let [dx, dy] = scene::layer_shift(pull, SKY);
-    let y = scene::HORIZON - 0.13 - pal.sun_lift;
-    let at = pos2(rect.left() + rect.width() * scene::SUN_AT + dx, rect.top() + rect.height() * y + dy);
-    let tint = lerp_colour(rgb(pal.sun_top), rgb(pal.sun_glow[0].0), 0.45);
-    if pal.sun_alpha <= 0.0 {
-        return SunLight { at, tint: lerp_colour(tint, Color32::from_rgb(0xB4, 0xC0, 0xD6), 0.7), strength: 0.35 };
-    }
-    SunLight { at, tint, strength: pal.sun_alpha.clamp(0.0, 1.0) }
-}
-
 impl super::App {
     /// What the hero says: the game's state, and one line under it, from
     /// what the launcher knows (as the Play page's top says it).

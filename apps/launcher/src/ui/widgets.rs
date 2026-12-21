@@ -1576,98 +1576,6 @@ pub fn scan_line(ui: &mut Ui, width: f32) -> Response {
     response
 }
 
-/// A run's frame rate on a scale up to its cap: the 1% low and the average
-/// as marks on one line with the stretch between them lit, the cap a tick,
-/// and the scale's steps under it. Sweeps to its values as the page opens.
-pub fn range_meter(ui: &mut Ui, low: f32, average: f32, cap: Option<f32>) -> Response {
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
-    // Grows in from the left the first time it shows, not on every visit.
-    let t = anim::sweep_once(ui.ctx(), response.id, 0.12, motion::SLOW);
-    let p = ui.painter();
-    let top = rect.top() + 12.0;
-    // A little past the cap (or the average, uncapped), so neither sits on
-    // the edge.
-    let scale = (cap.unwrap_or(0.0).max(average) * 1.06).max(1.0);
-    let x = |v: f32| rect.left() + rect.width() * (v / scale).clamp(0.0, 1.0);
-    theme::rule(p, rect.left(), rect.right(), top, t.max(0.0), HAIRLINE);
-    // Steps of 30 fps (60 on a long scale), labelled.
-    let step = if scale > 200.0 { 60.0 } else { 30.0 };
-    let mut v = 0.0;
-    while v <= scale + 0.5 {
-        let sx = x(v);
-        p.rect_filled(
-            Rect::from_min_size(pos2(sx, top + 3.0), vec2(1.0, 4.0)),
-            0.0,
-            FAINT,
-        );
-        let align = if v == 0.0 {
-            Align2::LEFT_TOP
-        } else {
-            Align2::CENTER_TOP
-        };
-        if rect.right() - sx > 10.0 || v == 0.0 {
-            paint_figure(
-                p,
-                pos2(sx, top + 9.0),
-                align,
-                &format!("{v:.0}"),
-                display(10.5),
-                WEAK,
-            );
-        }
-        v += step;
-    }
-    let (lx, ax) = (x(low * t), x(average * t));
-    p.rect_filled(
-        Rect::from_min_max(pos2(lx, top - 1.0), pos2(ax, top + 2.0)),
-        0.0,
-        ACCENT.gamma_multiply(0.55),
-    );
-    p.rect_filled(
-        Rect::from_center_size(pos2(lx, top), vec2(1.5, 12.0)),
-        0.0,
-        SOFT,
-    );
-    p.rect_filled(
-        Rect::from_center_size(pos2(ax, top), vec2(2.0, 16.0)),
-        0.0,
-        ACCENT,
-    );
-    if let Some(c) = cap.filter(|c| *c > 0.0 && *c <= scale) {
-        let cx = x(c);
-        for i in 0..4 {
-            let y0 = top - 10.0 + i as f32 * 5.0;
-            p.rect_filled(
-                Rect::from_min_size(pos2(cx - 0.5, y0), vec2(1.0, 3.0)),
-                0.0,
-                TEXT,
-            );
-        }
-        // Glass: right of the tick when the run's own bar sits under the
-        // label's place at the left (a run that ended at its cap).
-        let label_w = p.layout_job(caps_job("cap", display_strong(9.5), WEAK)).size().x;
-        let right = glass::on() && cap_label_right(cx, x(low), x(average), rect.right(), label_w);
-        let (at, align) = if right {
-            (pos2(cx + 5.0, top - 12.0), Align2::LEFT_TOP)
-        } else {
-            (pos2(cx - 5.0, top - 12.0), Align2::RIGHT_TOP)
-        };
-        paint_caps(p, at, align, "cap", 9.5, WEAK);
-    }
-    response
-}
-
-/// Whether the cap's label goes right of its tick: where its place at the
-/// left (`label_w` wide, 5 from the tick) would sit over the run's bar
-/// from `low_x` to `average_x`, and the right has the room. The finished
-/// bar decides, so the label does not hop sides as the bar grows in.
-fn cap_label_right(cap_x: f32, low_x: f32, average_x: f32, right_edge: f32, label_w: f32) -> bool {
-    let (from, to) = (cap_x - 5.0 - label_w, cap_x - 5.0);
-    let over_bar = from <= average_x + 2.0 && low_x - 2.0 <= to;
-    over_bar && right_edge - cap_x - 5.0 >= label_w
-}
-
 // --------------------------------------------------------------- notice ---
 
 /// What a notice is about, by the colour of its bar and lamp.
@@ -2055,22 +1963,9 @@ pub fn play_button(ui: &mut Ui, grads: &Gradients, state: PlayState, animate: bo
     )
 }
 
-
 #[cfg(test)]
 mod tests {
-    use super::{cap_label_right, run_clock, split_unit};
-
-    #[test]
-    fn the_cap_label_moves_right_only_off_a_run_that_ends_at_its_cap() {
-        // A 900 px meter, cap 80 on a scale of 84.8: the cap at x 849.
-        let (cap, right, w) = (849.0, 900.0, 22.0);
-        // 72 to 79.6 fps: the bar ends under the label's left place.
-        assert!(cap_label_right(cap, 764.0, 845.0, right, w));
-        // 30 to 45 fps: the bar is far left of the label; it stays left.
-        assert!(!cap_label_right(cap, 318.0, 477.0, right, w));
-        // No room at the right edge: it stays left even over the bar.
-        assert!(!cap_label_right(cap, 764.0, 845.0, cap + 20.0, w));
-    }
+    use super::{run_clock, split_unit};
 
     #[test]
     fn the_running_button_shows_the_time_short() {

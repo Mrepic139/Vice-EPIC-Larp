@@ -1024,11 +1024,6 @@ impl Status {
     }
 }
 
-/// A status chip: a dot and its word.
-pub fn status_chip(ui: &mut Ui, status: Status) -> Response {
-    chip(ui, status.words(), status.colour(), true)
-}
-
 /// A row of an icon list: an icon in its squircle, a title and a detail,
 /// and what `trailing` puts at the right, then a chevron when `more`.
 /// The row lights under the pointer and its chevron nudges; the detail is
@@ -1114,45 +1109,6 @@ pub fn icon_divider(ui: &mut Ui) {
         0.0,
         SEPARATOR,
     );
-}
-
-/// A line of `values` (oldest first) in Tide, with a light under it and a
-/// dot on the newest. Nothing for fewer than two.
-pub fn sparkline(ui: &mut Ui, values: &[f32], size: egui::Vec2) -> Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    if values.len() < 2 || !ui.is_rect_visible(rect) {
-        return response;
-    }
-    let (lo, hi) = values.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
-    let span = (hi - lo).max(1.0);
-    let at = |i: usize, v: f32| {
-        pos2(
-            rect.left() + rect.width() * i as f32 / (values.len() - 1) as f32,
-            rect.bottom() - 3.0 - (rect.height() - 6.0) * (v - lo) / span,
-        )
-    };
-    let t = anim::sweep_once(ui.ctx(), response.id, 0.1, motion::SLOW);
-    let mut line = Vec::with_capacity(values.len());
-    let mut mesh = egui::Mesh::default();
-    for (i, v) in values.iter().enumerate() {
-        let q = at(i, *v);
-        let q = pos2(q.x, motion::lerp(rect.bottom() - 3.0, q.y, t));
-        line.push(q);
-        mesh.colored_vertex(q, fade(TIDE, 0.22));
-        mesh.colored_vertex(pos2(q.x, rect.bottom()), Color32::TRANSPARENT);
-        if i > 0 {
-            let k = 2 * i as u32;
-            mesh.add_triangle(k - 2, k - 1, k);
-            mesh.add_triangle(k - 1, k + 1, k);
-        }
-    }
-    let p = ui.painter();
-    p.add(Shape::mesh(mesh));
-    let last = *line.last().unwrap_or(&rect.center());
-    p.add(Shape::line(line, Stroke::new(1.8, TIDE)));
-    p.circle_filled(last, 3.5, TIDE);
-    p.circle_stroke(last, 6.0, Stroke::new(1.0, fade(TIDE, 0.35)));
-    response
 }
 
 /// Where a small graph's points fall in `rect`: `values` oldest first,
