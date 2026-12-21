@@ -85,35 +85,43 @@ impl App {
     /// Under the Mods page's head: the button, and why the last file did
     /// not go in.
     pub(super) fn modfile_row(&mut self, ui: &mut egui::Ui) {
-        #[cfg(feature = "preview")]
-        self.modfile_preview();
-        let looking = matches!(self.modfile.flow, Flow::Looking(_));
         let mut pick = false;
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            let words = if looking {
-                "Looking at the file…"
-            } else {
-                "Add a mod file you downloaded…"
-            };
-            if button(ui, None, words, false, !looking)
-                .on_hover_text(ROW_TIP)
-                .clicked()
-            {
-                pick = true;
-            }
+            pick = self.modfile_button(ui);
             ui.label(
                 RichText::new("Copied, checked, installed on trial. Nothing is run.")
                     .size(12.5)
                     .color(WEAK),
             );
         });
-        if let Some(why) = self.modfile.failed.clone() {
-            bad_line(ui, &why);
-        }
+        self.modfile_failed(ui);
         ui.add_space(6.0);
         if pick {
             self.modfile_pick(ui.ctx());
+        }
+    }
+
+    /// "Add a mod file you downloaded…" alone (Glass puts it beside the
+    /// Mods page's filters). Whether it was pressed: `modfile_pick` then.
+    pub(super) fn modfile_button(&mut self, ui: &mut egui::Ui) -> bool {
+        #[cfg(feature = "preview")]
+        self.modfile_preview();
+        let looking = matches!(self.modfile.flow, Flow::Looking(_));
+        let words = if looking {
+            "Looking at the file…"
+        } else {
+            "Add a mod file you downloaded…"
+        };
+        button(ui, None, words, false, !looking)
+            .on_hover_text(ROW_TIP)
+            .clicked()
+    }
+
+    /// Why the last file did not go in, if it did not.
+    pub(super) fn modfile_failed(&mut self, ui: &mut egui::Ui) {
+        if let Some(why) = self.modfile.failed.clone() {
+            bad_line(ui, &why);
         }
     }
 
@@ -171,7 +179,7 @@ impl App {
             })
     }
 
-    fn modfile_pick(&mut self, ctx: &egui::Context) {
+    pub(super) fn modfile_pick(&mut self, ctx: &egui::Context) {
         if !matches!(self.modfile.flow, Flow::Idle) || self.modfile_held(ctx) {
             return;
         }

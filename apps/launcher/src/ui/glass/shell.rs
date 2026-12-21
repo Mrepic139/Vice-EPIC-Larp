@@ -96,9 +96,10 @@ impl App {
                 ui.multiply_opacity(anim::page_fade(ui.ctx()));
                 let page = self.page;
                 let parts = bench::arrange(page, panel.width() - 2.0 * GUTTER);
-                bench::begin(ui.ctx(), page, parts.panel.is_some());
+                // Mods' panel is its picked mod's, not an option's.
+                bench::begin(ui.ctx(), page, parts.panel.is_some() && bench::has(page));
                 let from = panel.left() + GUTTER;
-                self.parts_at = parts.panel.map(|x| (from + parts.nav.unwrap_or(parts.column.0), from + x + bench::PANEL_W));
+                self.parts_at = parts.panel.map(|x| (from + parts.nav.unwrap_or(parts.column.0), from + x + parts.panel_w));
                 let path = (page == Page::Graphics).then(|| self.frame_path());
                 let out = egui::ScrollArea::vertical()
                     .id_salt(("g-page", page as u8))
@@ -145,7 +146,11 @@ impl App {
                     bench::nav(ui, at(x, bench::NAV_W), top + 90.0, at_end);
                 }
                 if let Some(x) = parts.panel {
-                    bench::panel(ui, at(x, bench::PANEL_W), path.as_ref());
+                    if bench::has_detail(page) {
+                        self.mods_detail_panel(ui, at(x, parts.panel_w));
+                    } else {
+                        bench::panel(ui, at(x, parts.panel_w), path.as_ref());
+                    }
                 }
                 self.top_bar_glass(ui, panel, offset, title(page));
             });
