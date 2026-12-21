@@ -10,11 +10,10 @@
 //! the name's tooltip.
 //!
 //! The Glass look plays the longer [`Reel`] instead, with a line picked
-//! from a large pool ([`greetings`]) and a tip ([`tips`]), both rotated so a
-//! start rarely says what a recent one said ([`Recent`]).
+//! from a large pool ([`greetings`]), rotated so a start rarely says what a
+//! recent one said ([`Recent`]).
 
 pub mod greetings;
-pub mod tips;
 
 use crate::fmt;
 use crate::motion;
@@ -395,7 +394,7 @@ impl Timeline {
 // tilted back in depth and lands flat with a ring going out from it and a
 // glow, it slides aside as the name's letters rise one after another from
 // behind a line (each a little past its place and back), a light passes
-// over the mark and the name, the greeting, a line of status and a tip come
+// over the mark and the name, the greeting and a line of status come
 // up under them while the camera comes down onto the city, then the words
 // go and the scene settles into the Play page's hero as the mark goes to
 // its place in the sidebar.
@@ -442,7 +441,6 @@ const GLINT: (f32, f32) = (1.6, 2.1);
 const TITLE: (f32, f32) = (1.36, 1.8);
 const LINE: (f32, f32) = (1.46, 1.9);
 const CHIPS: (f32, f32) = (1.56, 2.0);
-const TIP: (f32, f32) = (1.64, 2.08);
 /// The camera coming down onto the city under the reel, and its lights.
 const FLY: (f32, f32) = (0.0, 1.9);
 const DOLLY: (f32, f32) = (0.3, 2.1);
@@ -509,11 +507,10 @@ pub struct Beat {
     /// The light passing over the mark and the name: where it is across
     /// (none outside 0 to 1).
     pub glint: f32,
-    /// The greeting's title and line, the status chips and the tip.
+    /// The greeting's title and line, and the status chips.
     pub title: f32,
     pub line: f32,
     pub chips: f32,
-    pub tip: f32,
     /// The words' opacity (they go first as the scene settles).
     pub text: f32,
     /// The night over the city, 1 whole to 0 gone.
@@ -583,7 +580,6 @@ impl Reel {
             title: 1.0,
             line: 1.0,
             chips: 1.0,
-            tip: 1.0,
             text: 1.0,
             veil: VEIL_REST,
             fly: 1.0,
@@ -647,7 +643,6 @@ impl Reel {
             title: within(TITLE, motion::spring),
             line: within(LINE, motion::spring),
             chips: within(CHIPS, motion::spring),
-            tip: within(TIP, motion::spring),
             text: 1.0 - within(LEAVE, motion::ease_out),
             veil: motion::lerp(1.0, VEIL_REST, within(VEIL_THIN, motion::ease_in_out)) * (1.0 - within(VEIL_GOES, motion::ease_out)),
             fly: within(FLY, motion::ease_in_out),
@@ -673,7 +668,8 @@ impl Reel {
 
 /// What the last starts' welcomes said, newest last, kept in `launcher.ini`
 /// (`welcome_recent`) so the next start picks something else: the lines'
-/// ids and the tips' ids, each list at most its bound long.
+/// ids and the tips' ids (tips are no longer shown; a list kept from
+/// before stays as it was), each list at most its bound long.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Recent {
     pub lines: Vec<String>,
@@ -1065,7 +1061,7 @@ mod tests {
         let reel = Reel { pace: Pace::Full };
         let first = reel.at(0.0);
         assert_eq!((first.tile, first.grow, first.slide, first.settle, first.travel), (0.0, 0.0, 0.0, 0.0, 0.0));
-        assert_eq!((first.title, first.line, first.chips, first.tip), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!((first.title, first.line, first.chips), (0.0, 0.0, 0.0));
         assert_eq!((first.veil, first.tilt, first.text), (1.0, 1.0, 1.0));
         assert_eq!(first.letters, [0.0; LETTERS]);
         let mut last = first;
@@ -1087,7 +1083,6 @@ mod tests {
                 (b.title, last.title),
                 (b.line, last.line),
                 (b.chips, last.chips),
-                (b.tip, last.tip),
                 (b.fly, last.fly),
                 (b.dolly, last.dolly),
                 (b.lights, last.lights),
@@ -1118,7 +1113,7 @@ mod tests {
         // Everything is in place before it settles.
         let rest = reel.at(reel.resolve_at());
         assert_eq!((rest.tile, rest.grow, rest.slide, rest.white, rest.neon, rest.tilt), (1.0, 1.0, 1.0, 1.0, 1.0, 0.0));
-        assert_eq!((rest.title, rest.line, rest.chips, rest.tip, rest.text), (1.0, 1.0, 1.0, 1.0, 1.0));
+        assert_eq!((rest.title, rest.line, rest.chips, rest.text), (1.0, 1.0, 1.0, 1.0));
         assert_eq!(rest.letters, [1.0; LETTERS]);
         assert_eq!((rest.settle, rest.travel, rest.shrink), (0.0, 0.0, 0.0));
         // On its way the mark comes down in size before it is half way.

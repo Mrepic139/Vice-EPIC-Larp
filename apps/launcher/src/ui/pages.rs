@@ -2232,192 +2232,128 @@ impl App {
         self.look_extras(ui);
     }
 
+    /// About: one card (the mark, this build, the credits, the license
+    /// and the links), then every build's changes (Glass).
     pub(super) fn about_page(&mut self, ui: &mut egui::Ui) {
         header(
             ui,
             "About",
             "ViceLarp: LarpCity, tuned for AMD Radeon, with this launcher and the GG Engine menu.",
         );
-        card(ui, Icon::Spark, "What ViceLarp adds", |ui| {
-            for (i, (title, line)) in [
-                (
-                    "RX 9000 (RDNA 4) support",
-                    "The larp-amd fixes: amdxc64 shader crashes, page faults after tile copies, the 4K frame-rate collapse after respawn.",
-                ),
-                (
-                    "Rendering fixes",
-                    "No black re-placed textures, no NaN blotches in water, whole wave32 ballots on AMD's 64-lane waves, and more.",
-                ),
-                (
-                    "Over 60 fps",
-                    "Caps of 70 to 240 and Uncapped drive larp's frame clock and offer high-refresh display modes.",
-                ),
-                (
-                    "Faster starts",
-                    "Only the first frames' pipelines hold input, world-load pipelines kept, merged DirectStorage reads, no shader compiled twice.",
-                ),
-                (
-                    "GG Engine",
-                    "An in-game menu (F11) with live graphics, camera, overlay and mod controls, and a mod API for native DLLs.",
-                ),
-                (
-                    "This launcher",
-                    "Console, upscaler, frame generation, controls and fixes in one window; logs zipped when a run ends badly.",
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if super::glass::on() {
-                    use super::glass::{rows, tokens};
-                    if i > 0 {
-                        rows::hairline(ui, rows::LEAD);
-                    }
-                    let icon = [Icon::Chip, Icon::Display, Icon::Gauge, Icon::Bolt, Icon::Tools, Icon::Play][i.min(5)];
-                    rows::wrap_row(
-                        ui,
-                        ("adds", i),
-                        icon,
-                        tokens::TIDE,
-                        |ui| {
-                            ui.label(RichText::new(title).font(tokens::body(tokens::BODY)).color(tokens::TEXT));
-                        },
-                        line,
-                    );
-                    continue;
-                }
-                if i > 0 {
-                    divider(ui);
-                }
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.allocate_ui_with_layout(vec2(36.0, 20.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                        ui.set_min_width(36.0);
-                        ui.add_space(0.0);
-                        ui.label(widgets::caps_job(&format!("{:02}", i + 1), display(11.0), WEAK));
+        let glass = super::glass::on();
+        let (name_font, ink, soft) = if glass {
+            use super::glass::tokens;
+            (tokens::strong(tokens::TITLE), tokens::TEXT, tokens::TEXT_2)
+        } else {
+            (semibold(20.0), TEXT, SOFT)
+        };
+        let line = |ui: &mut egui::Ui, text: &str| {
+            ui.add(egui::Label::new(RichText::new(text).size(13.0).color(soft)).wrap());
+        };
+        card(ui, Icon::Info, "ViceLarp", |ui| {
+            ui.horizontal_top(|ui| {
+                let (mark, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+                super::markpaint::paint(ui.painter(), mark, &super::markpaint::Parts::WHOLE, 1.0);
+                ui.add_space(14.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.label(RichText::new("ViceLarp").font(name_font).color(ink));
+                    let running = crate::update::running();
+                    ui.label(RichText::new(super::updates::this_build(running.as_ref())).font(mono(12.0)).color(soft));
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.label(RichText::new("Built on ").size(13.0).color(soft));
+                        for (i, (who, what, url)) in CREDITS.iter().enumerate() {
+                            let sep = match i {
+                                0 => "",
+                                _ if i + 1 == CREDITS.len() => ", and ideas from ",
+                                1 => ", with ",
+                                _ => ", ",
+                            };
+                            ui.label(RichText::new(sep).size(13.0).color(soft));
+                            widgets::link(ui, RichText::new(*who).size(13.0), url).on_hover_text(*what);
+                        }
+                        ui.label(RichText::new(".").size(13.0).color(soft));
                     });
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        ui.label(RichText::new(title).font(semibold(14.5)).color(TEXT));
-                        ui.add(egui::Label::new(RichText::new(line).size(13.0).color(SOFT)).wrap());
+                    line(
+                        ui,
+                        "Not affiliated with or endorsed by the game's publisher, AMD or NVIDIA. You need your own copy of the game.",
+                    );
+                    ui.add_space(2.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 16.0;
+                        let releases = format!("https://github.com/{}", crate::update::github::REPO);
+                        widgets::link(ui, RichText::new("Builds on GitHub").size(13.0), &releases);
+                        widgets::link(ui, RichText::new("License: GPL-3.0-or-later").size(13.0), "https://www.gnu.org/licenses/gpl-3.0.html");
                     });
                 });
-            }
+            });
         });
         self.all_updates_card(ui);
-        card(ui, Icon::Info, "Credits and license", |ui| {
-            for (i, (who, what, url)) in [
-                (
-                    "LarpCity",
-                    "the compatibility layer ViceLarp is built on, and its contributors",
-                    "https://github.com/larpcity/larp",
-                ),
-                (
-                    "larp-amd",
-                    "the RDNA 4 fixes",
-                    "https://github.com/iceboerg00/larp-amd",
-                ),
-                (
-                    "MiniXS",
-                    "rendering and AMD fixes, and the Ready check and its downloads (MiniXS-Launcher)",
-                    "https://github.com/Androtim/MiniXS",
-                ),
-                (
-                    "Kerosene",
-                    "the mod menu Get Kerosene installs (ACDevkit and contributors, MIT); GG Extras uses its addon API (by NaVAWU) and follows its teleport landing",
-                    "https://github.com/ACDevkit/Kerosene",
-                ),
-                (
-                    "ViceHook and NativeDB",
-                    "the plugin host GG Extras runs in (MIT), and the native ids from ScriptHook VI's NativeDB (CC BY 4.0)",
-                    "https://github.com/modpapi/scripthook-vi",
-                ),
-                (
-                    "Mod-manager ideas",
-                    "enable/disable, rescan, open-folder and trust notes adapted from VI-Launcher (MPL-2.0), AmericasLauncher (GPL-3.0), Ignition, VISE and Kerosene (MIT)",
-                    "https://github.com/letilav0/VISE",
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if super::glass::on() {
-                    use super::glass::{rows, tokens};
-                    if i > 0 {
-                        rows::hairline(ui, rows::LEAD);
-                    }
-                    // A line of its own here, so it starts with a capital.
-                    let mut letters = what.chars();
-                    let what = letters.next().map(|c| c.to_uppercase().chain(letters).collect::<String>()).unwrap_or_default();
-                    let what = what.as_str();
-                    rows::wrap_row(
-                        ui,
-                        ("credit", i),
-                        Icon::Globe,
-                        tokens::TIDE,
-                        |ui| {
-                            widgets::link(ui, RichText::new(who).font(tokens::body(tokens::BODY)), url);
-                        },
-                        what,
-                    );
-                    continue;
-                }
-                ui.horizontal_wrapped(|ui| {
-                    widgets::link(ui, RichText::new(who).font(semibold(14.0)), url);
-                    ui.label(RichText::new(format!("— {what}")).color(SOFT));
-                });
-            }
-            if super::glass::on() {
-                use super::glass::{rows, tokens};
-                rows::hairline(ui, rows::LEAD);
-                rows::list_row(
-                    ui,
-                    "license",
-                    Icon::Info,
-                    tokens::TEXT_2,
-                    "GPL-3.0-or-later",
-                    "Not affiliated with or endorsed by the game's publisher, AMD or NVIDIA. You need your own copy of the game.",
-                    false,
-                    |ui| {
-                        ui.label(
-                            RichText::new(format!("Launcher {}", crate::VERSION))
-                                .font(mono(12.0))
-                                .color(tokens::TEXT_2),
-                        );
-                    },
-                );
-                return;
-            }
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(format!("Launcher {}", crate::VERSION))
-                    .font(mono(12.0))
-                    .color(WEAK),
-            );
-            ui.add(
-                egui::Label::new(
-                    RichText::new(
-                        "GPL-3.0-or-later. Not affiliated with or endorsed by the game's publisher, AMD or NVIDIA. You need your own copy of the game.",
-                    )
-                    .size(12.5)
-                    .color(WEAK),
-                )
-                .wrap(),
-            );
-        });
-        card(ui, Icon::Display, "Look", |ui| {
-            self.look_row(ui);
-        });
         if let Some(e) = &self.save_error {
             bad_line(ui, e);
         }
     }
-
 }
+
+/// Who About thanks: the name, what they made (on hover; the licenses'
+/// attributions) and where. The first is what ViceLarp is built on; the
+/// last the mod managers whose ideas the Mods page adapts.
+const CREDITS: [(&str, &str, &str); 6] = [
+    (
+        "LarpCity",
+        "The compatibility layer ViceLarp is built on, and its contributors",
+        "https://github.com/larpcity/larp",
+    ),
+    ("larp-amd", "The RDNA 4 fixes", "https://github.com/iceboerg00/larp-amd"),
+    (
+        "MiniXS",
+        "Rendering and AMD fixes, and the Ready check and its downloads (MiniXS-Launcher)",
+        "https://github.com/Androtim/MiniXS",
+    ),
+    (
+        "Kerosene",
+        "The mod menu Get Kerosene installs (ACDevkit and contributors, MIT); GG Extras uses its addon API (by NaVAWU) and follows its teleport landing",
+        "https://github.com/ACDevkit/Kerosene",
+    ),
+    (
+        "ViceHook and NativeDB",
+        "The plugin host GG Extras runs in (MIT), and the native ids from ScriptHook VI's NativeDB (CC BY 4.0)",
+        "https://github.com/modpapi/scripthook-vi",
+    ),
+    (
+        "other mod managers",
+        "Enable/disable, rescan, open-folder and trust notes adapted from VI-Launcher (MPL-2.0), AmericasLauncher (GPL-3.0), Ignition, VISE and Kerosene (MIT)",
+        "https://github.com/letilav0/VISE",
+    ),
+];
 
 #[cfg(test)]
 mod op_tests {
+    use super::super::{Page, cmdpal};
     use super::*;
+
+    /// A method's body in `src`: from `name` to the end of the method.
+    fn body(src: &'static str, name: &str) -> &'static str {
+        src.split(name).nth(1).and_then(|b| b.split("\n    }\n").next()).unwrap_or_default()
+    }
+
+    /// About is one card (the mark, this build, credits, license, links)
+    /// and the updates; the look's rows are on Tools, where the palette
+    /// finds them.
+    #[test]
+    fn about_is_one_card_and_the_updates() {
+        let about = body(include_str!("pages.rs"), "fn about_page(");
+        assert_eq!(about.matches("card(ui,").count(), 1, "{about}");
+        assert!(about.contains("self.all_updates_card(ui)"));
+        assert!(!about.contains("What ViceLarp adds") && !about.contains("look_row"), "{about}");
+        let rows = cmdpal::rows();
+        for title in ["Look", "Accent", "Launcher text size", "Density"] {
+            assert!(rows.iter().any(|r| r.page == Page::Tools && r.title == title), "{title} on Tools");
+        }
+        assert!(!rows.iter().any(|r| r.page == Page::About), "About has no option rows");
+    }
 
     /// The Controls page reads controls.ini and Kerosene's settings.ini as
     /// it is entered, as the window comes back to the front and as the key
@@ -2434,7 +2370,6 @@ mod op_tests {
         assert!(!key_files_due(Some(at(5.0, true, false)), at(5.0, true, true)), "the key sheet opened");
         assert!(key_files_due(Some(at(5.0, true, true)), at(5.0, true, false)), "and closed");
         // Neither reader of controls.ini on the page keeps a clock.
-        let body = |src: &'static str, name: &str| src.split(name).nth(1).and_then(|b| b.split("\n    }\n").next()).unwrap_or_default();
         let files = body(include_str!("pages.rs"), "fn key_files(");
         assert!(files.contains("key_files_due(") && !files.contains("2.0"), "{files}");
         let sticks = body(include_str!("sticks.rs"), "fn sticks_rows(");
