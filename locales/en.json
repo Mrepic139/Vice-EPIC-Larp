@@ -151,6 +151,8 @@
         "controls.saved.invert_wheel": "Invert wheel scroll -> {0} ({1})",
         "controls.saved.invert_y": "Invert mouse Y -> {0} ({1})",
         "controls.saved.keyboard_driving": "Keyboard driving -> {0} (saved to {1}).",
+        "look.all.about": "Off: the options most players need, and any other one you have changed. On: also the untested ones and those for one problem or comparison. Nothing is lost either way.",
+        "look.all.label": "Show every option",
         "look.clock.about": "Your PC's time after the session and total play time at the bottom of this menu.",
         "look.clock.label": "Clock beside the play time",
         "controls.saved.profile.kept": "Controls profile -> {0} (saved to {1}; bindings kept).",

@@ -493,8 +493,13 @@ pub fn found_row(ui: &mut egui::Ui, title: &str, top: f32) {
     ctx.request_repaint();
 }
 
+/// Whether the palette or a tip is leading to the row `title` now.
+pub fn going_to(ctx: &egui::Context, title: &str) -> bool {
+    ctx.data(|d| d.get_temp::<Goto>(goto_id())).is_some_and(|g| g.title == title)
+}
+
 /// Asks for the row `title` to be reached on the page about to be drawn.
-fn ask_goto(ctx: &egui::Context, title: &str) {
+pub(super) fn ask_goto(ctx: &egui::Context, title: &str) {
     let now = anim::now(ctx);
     ctx.data_mut(|d| d.insert_temp(goto_id(), Goto { title: title.to_owned(), asked: now, reached: None }));
     ctx.request_repaint();

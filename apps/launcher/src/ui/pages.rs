@@ -10,7 +10,7 @@ use super::widgets::{
     self, Icon, NoticeTone, bad_line, button, callout, card, card_with, chip, combo, divider,
     keycap, ok_line, segmented, setting, stat, toggle,
 };
-use super::{App, anim, elevated, pick_folder, vendor_name};
+use super::{App, anim, elevated, less, pick_folder, vendor_name};
 use crate::config;
 use crate::fmt;
 use crate::gpu;
@@ -1182,6 +1182,7 @@ impl App {
         if super::cmdpal::row_shown(ui.ctx(), "Performance profile") {
             self.profile_bar(ui);
         }
+        let every = self.settings.prefs.all_options;
         let potato_top = self.potato_on_top();
         if potato_top && super::cmdpal::row_shown(ui.ctx(), "Potato mode") {
             self.potato_card(ui);
@@ -1292,24 +1293,28 @@ impl App {
             );
             divider(ui);
             self.hold_row(ui);
-            divider(ui);
-            setting(
-                ui,
-                "Frame-time log",
-                "Every frame's time in logs\\frametimes.csv, for graphs. The run's average, 99th percentile and 1% low show on the Play page either way.",
-                |ui| {
-                    toggle(ui, &mut self.settings.frametimes_csv);
-                },
-            );
-            divider(ui);
-            setting(
-                ui,
-                "Where frame time goes (one run)",
-                "For finding stutter, not for measuring fps: the next run logs the card's time by kind of work (shown on the Runs page), costing a few fps, and this turns itself off when the game closes.",
-                |ui| {
-                    toggle(ui, &mut self.settings.card_times);
-                },
-            );
+            if less::shown(ui.ctx(), &["Frame-time log"], self.settings.frametimes_csv, every) {
+                divider(ui);
+                setting(
+                    ui,
+                    "Frame-time log",
+                    "Every frame's time in logs\\frametimes.csv, for graphs. The run's average, 99th percentile and 1% low show on the Play page either way.",
+                    |ui| {
+                        toggle(ui, &mut self.settings.frametimes_csv);
+                    },
+                );
+            }
+            if less::shown(ui.ctx(), &["Where frame time goes (one run)"], self.settings.card_times, every) {
+                divider(ui);
+                setting(
+                    ui,
+                    "Where frame time goes (one run)",
+                    "For finding stutter, not for measuring fps: the next run logs the card's time by kind of work (shown on the Runs page), costing a few fps, and this turns itself off when the game closes.",
+                    |ui| {
+                        toggle(ui, &mut self.settings.card_times);
+                    },
+                );
+            }
         });
 
         let ran = self.upscaler_ran.lock().ok().and_then(|r| r.clone());
@@ -1380,21 +1385,23 @@ impl App {
             // What really runs of the multiplier asked for, by the card and
             // the generator, with F10's values where a row is left to it.
             self.fg_truth_rows(ui);
-            divider(ui);
-            const ULTRA: &str = "Past what the console draws: farther detail, sharper textures, reflections \
-                                 and shadows. In game: F10, Upscaling, Ultra+ preset. It takes effect at once, \
-                                 so flip it to compare; it costs frames, so run a benchmark on your card. \
-                                 Restore previous puts your own values back.";
-            if super::glass::on() {
-                // Glass: a row like the rest; its switch is in F10.
-                setting(ui, "Ultra+ preset", ULTRA, |ui| {
-                    ui.label(RichText::new("In F10").font(semibold(13.0)).color(WEAK));
-                });
-            } else {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Ultra+").font(semibold(14.0)).color(TEXT));
-                    ui.label(RichText::new(ULTRA).size(12.5).color(SOFT));
-                });
+            // (Its switch is in F10; the row only says so.)
+            if less::shown(ui.ctx(), &["Ultra+ preset"], false, every) {
+                const ULTRA: &str = "Past what the console draws: farther detail, sharper textures, reflections \
+                                     and shadows. In game: F10, Upscaling, Ultra+ preset. It takes effect at once, \
+                                     so flip it to compare; it costs frames, so run a benchmark on your card. \
+                                     Restore previous puts your own values back.";
+                divider(ui);
+                if super::glass::on() {
+                    setting(ui, "Ultra+ preset", ULTRA, |ui| {
+                        ui.label(RichText::new("In F10").font(semibold(13.0)).color(WEAK));
+                    });
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Ultra+").font(semibold(14.0)).color(TEXT));
+                        ui.label(RichText::new(ULTRA).size(12.5).color(SOFT));
+                    });
+                }
             }
             if let Some(c) = &self.card
                 && c.vendor == gpu::AMD
@@ -1421,26 +1428,37 @@ impl App {
             }
         });
 
-        if amd || self.settings.amd_fsr_set() {
+        let fsr_set = self.settings.amd_fsr_set();
+        if (amd || fsr_set)
+            && less::shown(
+                ui.ctx(),
+                &["FSR version", "FSR frame generation version", "AMD frame pacing", "Frame generation on async compute"],
+                fsr_set,
+                every,
+            )
+        {
             self.amd_fsr_card(ui, rdna4, amd);
         }
 
+        let threads_set = self.settings.compile_threads != config::Settings::default().compile_threads;
         card(ui, Icon::Bolt, "Start-up", |ui| {
-            setting(
-                ui,
-                "Shader compile threads",
-                "More threads finish the first start sooner, with the PC busier meanwhile.",
-                |ui| {
-                    combo(
-                        ui,
-                        "threads",
-                        &mut self.settings.compile_threads,
-                        config::COMPILE_THREADS,
-                        COMBO_W,
-                    );
-                },
-            );
-            divider(ui);
+            if less::shown(ui.ctx(), &["Shader compile threads"], threads_set, every) {
+                setting(
+                    ui,
+                    "Shader compile threads",
+                    "More threads finish the first start sooner, with the PC busier meanwhile.",
+                    |ui| {
+                        combo(
+                            ui,
+                            "threads",
+                            &mut self.settings.compile_threads,
+                            config::COMPILE_THREADS,
+                            COMBO_W,
+                        );
+                    },
+                );
+                divider(ui);
+            }
             setting(
                 ui,
                 "Skip the intro movie",
@@ -1450,9 +1468,22 @@ impl App {
                 },
             );
         });
-        if !potato_top && super::cmdpal::row_shown(ui.ctx(), "Potato mode") {
+        if !potato_top
+            && super::cmdpal::row_shown(ui.ctx(), "Potato mode")
+            && less::shown(ui.ctx(), &["Potato mode"], self.settings.potato, every)
+        {
             self.potato_card(ui);
         }
+        card(ui, Icon::Tools, "More options", |ui| {
+            setting(
+                ui,
+                "Show every option",
+                "Also the rows for one problem, a comparison or a log. A row you have set is always shown.",
+                |ui| {
+                    toggle(ui, &mut self.settings.prefs.all_options);
+                },
+            );
+        });
         self.undo_end(ui);
         super::cmdpal::clear_filter(ui.ctx());
     }

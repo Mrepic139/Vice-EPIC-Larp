@@ -71,6 +71,7 @@ mod ready;
 mod readysum;
 mod run;
 mod runs;
+mod saferun;
 mod savefind;
 mod timeline;
 mod trial;

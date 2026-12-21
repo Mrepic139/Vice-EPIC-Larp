@@ -8,7 +8,7 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
-== 2026-12-17.28 | A tidier launcher at 2K
+== 2026-12-21.1 | A tidier launcher at 2K
 [Fixed]
 - This card's title ran past its right edge when it was long. It now
   shrinks to fit, and ends with "…" if it still does not.
@@ -32,6 +32,28 @@
   GitHub, Go back, Key bindings), and the two update fields are the
   same width whichever choice is picked.
 - All but the first are the Glass look; Classic looks as it did.
+
+== 2026-12-20.1 | F10 and the launcher agree, the map key, fewer driver hangs
+[Fixed]
+- The launcher's options no longer lock their rows in F10. Both now keep
+  the same values: what you pick in the launcher shows in F10, and what
+  you change in F10 is what the launcher shows after the game closes.
+- After a crash the next start turned frame generation and the mods off by
+  itself, and nothing said so. That now happens only after a crash in the
+  first five minutes, and the launcher says it while the game runs.
+- The map key opens the map where the game's Controller setting gives View
+  another action: it goes through the pause menu's Map.
+- Changing the render size with the card nearly full could hang the
+  graphics driver and end the game. The new render targets now share
+  memory when the card has no room for them.
+- F10's Performance, Ultra+ and Potato rows said On after other values had
+  replaced all of theirs.
+- Arabic messages longer than one line showed their lines in the wrong
+  order.
+[Better]
+- F10 and the launcher's Graphics page show the options most players need,
+  and any other one you have changed. "Show every option" (F10: Display,
+  Menu; the launcher: the end of the Graphics page) brings the rest back.
 
 == 2026-12-17.27 | Even frame pacing, steadier frame generation, options that work
 [Fixed]

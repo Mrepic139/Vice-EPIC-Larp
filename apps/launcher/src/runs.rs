@@ -512,13 +512,13 @@ pub fn switches_at_start(
 ) -> Vec<(String, String)> {
     let env = settings.environment(layout);
     let folder = title_folder_at_start(settings, layout);
-    let file = |name: &str| {
-        folder
-            .as_ref()
-            .map(|f| ini_values(&read_text(&f.join(name))))
-            .unwrap_or_default()
+    // As the start leaves them, with the launcher's picks written in.
+    let file = |name: &str, kept: crate::f10rows::Kept| {
+        let text = folder.as_ref().map(|f| read_text(&f.join(name))).unwrap_or_default();
+        ini_values(&crate::f10rows::merged(&text, settings, kept).unwrap_or(text))
     };
-    let (f10, menu) = (file("settings.ini"), file("menu_style.ini"));
+    let f10 = file("settings.ini", crate::f10rows::Kept::Settings);
+    let menu = file("menu_style.ini", crate::f10rows::Kept::Menu);
     // A variable the launcher sets, even blank, is what larp.exe gets: blank
     // is unset to its readers.
     // Then a variable from outside; then a graphics row picked in the

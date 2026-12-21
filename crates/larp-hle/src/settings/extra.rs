@@ -822,16 +822,24 @@ pub(super) fn performance_backup_available(s: &State) -> bool {
     menu::value(s, PERFORMANCE_BACKUP_MARKER).as_deref() == Some("1")
 }
 
-/// The preset applied now, if any.
+/// The preset applied now, if any: the last one applied, while an option of
+/// it still has its value. Options are also changed outside this menu (the
+/// launcher writes the same file), so the marker alone is not enough.
 pub(super) fn applied_preset(s: &State) -> Option<Preset> {
     if !performance_backup_available(s) {
         return None;
     }
-    Some(match menu::value(s, PRESET_APPLIED).as_deref() {
+    let last = match menu::value(s, PRESET_APPLIED).as_deref() {
         Some("ultra") => Preset::Ultra,
         Some("potato") => Preset::Potato,
         _ => Preset::Performance,
-    })
+    };
+    last.settings()
+        .iter()
+        .any(|&(key, value)| {
+            s.opts.iter().any(|o| o.def.key == key && super::parse(o.def, value).is_some_and(|v| o.wanted == v))
+        })
+        .then_some(last)
 }
 
 /// Puts back the values kept before the first preset, for the options the
@@ -881,7 +889,9 @@ pub(super) fn apply_preset(s: &mut State, preset: Preset) {
         return;
     }
 
-    let backed_up = performance_backup_available(s);
+    // A backup whose preset no longer holds is out of date: the values now
+    // are the player's own, and are kept instead.
+    let backed_up = applied_preset(s).is_some();
     // Every option a preset changes is kept once, before any preset; a
     // backup from before a preset had an option keeps that option's value
     // now, which no preset has touched yet.
@@ -1576,6 +1586,44 @@ mod tests {
         assert_eq!(s.opts[texture].wanted, None, "the preset's own value goes back");
         assert_eq!(s.opts[shadows].wanted, low, "an option the preset did not set stays the player's");
         assert_eq!(s.opts[upscaler].wanted, mine, "a change made after the preset stays");
+    }
+
+    /// Once the launcher has written other values over all of a preset's, the
+    /// row is off; on again, it keeps those values and gives them back.
+    #[test]
+    fn a_preset_written_over_is_off_and_keeps_the_new_values() {
+        let _globals = super::super::test_globals();
+        let dir = std::env::temp_dir().join(format!("larp-extra-preset-over-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let mut s = State {
+            path: dir.join("settings.ini"),
+            file: super::super::file::File::parse(""),
+            opts: super::super::SETTINGS
+                .iter()
+                .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
+                .collect(),
+            menu: super::super::menu::Menu::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        let at = |s: &State, key: &str| s.opts.iter().position(|o| o.def.key == key).expect(key);
+        let (upscaler, texture) = (at(&s, "upscaler_mode"), at(&s, "texture_detail"));
+        apply_preset(&mut s, Preset::Performance);
+
+        let balanced = super::super::parse(s.opts[upscaler].def, "balanced").unwrap();
+        let one_down = super::super::parse(s.opts[texture].def, "1 level down").unwrap();
+        s.opts[upscaler].wanted = balanced;
+        s.opts[texture].wanted = one_down;
+        assert_eq!(applied_preset(&s), None);
+
+        super::toggle_preset(&mut s, Preset::Performance);
+        assert_eq!(applied_preset(&s), Some(Preset::Performance));
+        assert_ne!((s.opts[upscaler].wanted, s.opts[texture].wanted), (balanced, one_down));
+        super::toggle_preset(&mut s, Preset::Performance);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(applied_preset(&s), None);
+        assert_eq!((s.opts[upscaler].wanted, s.opts[texture].wanted), (balanced, one_down));
     }
 
     #[test]

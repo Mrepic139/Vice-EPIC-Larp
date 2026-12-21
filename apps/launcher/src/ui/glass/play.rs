@@ -207,6 +207,11 @@ pub fn jump_to(ctx: &egui::Context, title: &'static str) {
     ctx.request_repaint();
 }
 
+/// Whether the section titled `title` is being jumped to.
+pub fn jumping_to(ctx: &egui::Context, title: &str) -> bool {
+    ctx.data(|d| d.get_temp::<&'static str>(jump_id())) == Some(title)
+}
+
 fn jump_id() -> egui::Id {
     egui::Id::unique("g-jump")
 }

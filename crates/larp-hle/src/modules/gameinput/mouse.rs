@@ -21,7 +21,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::sync::atomic::{
     AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering,
 };
@@ -29,7 +29,7 @@ use std::time::Instant;
 
 use super::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER, RIGHT_STICK,
-    UP, VIEW, X, Y, KeyState,
+    UP, VIEW, X, Y, KeyState, mapkey::Shows,
 };
 use crate::vehicle::Seat;
 
@@ -897,6 +897,10 @@ struct Bindings {
     right_drag_vks: Vec<u8>,
     /// Pilot-seat keys. None by default.
     flight: FlightBinds,
+    /// Keys the file gives `map`, and how they open it (`super::mapkey`).
+    /// Their View press is in `buttons` too.
+    map_vks: Vec<u8>,
+    map_way: super::mapkey::Way,
 }
 
 fn parse_vk(name: &str) -> Option<u8> {
@@ -1462,6 +1466,8 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
             fire: optional_keys("flight_fire"),
             gear: optional_keys("flight_gear"),
         },
+        map_vks: optional_keys("map"),
+        map_way: super::mapkey::Way::parse(custom.get("map_open").map(String::as_str)),
     }
 }
 
@@ -5353,7 +5359,10 @@ fn is_armed_aiming(on_foot: bool, wheel_open: bool, unarmed: Option<bool>, left_
 
 /// Builds a `PadState` from PC Mouse & Keyboard when `LARP_CONTROLS=mnk` or mouse is captured.
 pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
-    let cfg = load_config();
+    pad_of_keys(&load_config(), keys)
+}
+
+fn pad_of_keys(cfg: &Bindings, keys: &[KeyState]) -> PadState {
 
     // Snapshot the clear generation before reading `CAPTURED` / `wheel_open`:
     // `clear_radial_wheel()` bumps `RADIAL_WHEEL_GEN` after `CAPTURED` drops on
@@ -5624,7 +5633,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         (left_x, left_y) = l;
     }
 
-    PadState {
+    let pad = PadState {
         buttons,
         left_trigger,
         right_trigger,
@@ -5632,8 +5641,24 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         left_y,
         right_x: rx,
         right_y: ry,
+    };
+    let map_key = super::mapkey::Seen {
+        key: cfg.map_vks.iter().any(|&vk| !(flying && cfg.flight.claims(vk)) && bound_vk_held(keys, mb, vk)),
+        buttons,
+        menu: hud_menu,
+        map_open,
+        way: cfg.map_way,
+    };
+    let shows = MAP_KEY.lock().unwrap_or_else(|e| e.into_inner()).poll(map_key, super::now());
+    match shows {
+        Shows::Keys => pad,
+        Shows::NoView => PadState { buttons: pad.buttons & !VIEW, ..pad },
+        Shows::Only(buttons) => PadState { buttons, ..PadState::default() },
     }
 }
+
+/// Where the `map` key is in opening the map.
+static MAP_KEY: LazyLock<Mutex<super::mapkey::MapKey>> = LazyLock::new(Mutex::default);
 
 #[cfg(test)]
 pub(crate) static INPUT_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -5695,6 +5720,30 @@ mod tests {
             0,
             "default M should not press view: {pressed_m:#x}"
         );
+    }
+
+    /// The player's file, through the pad the title reads: M takes the pause
+    /// menu where View opens nothing, with the walking key's stick at rest.
+    #[test]
+    fn the_map_key_reaches_the_pad_through_the_pause_menu() {
+        use crate::mousehook::{HUD_FOR_TEST, HudMenuState};
+        let _lock = test_lock();
+        *MAP_KEY.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+        let custom = HashMap::from([
+            ("map".to_owned(), "M".to_owned()),
+            ("map_open".to_owned(), "menu".to_owned()),
+        ]);
+        let cfg = build_bindings(&custom);
+        HUD_FOR_TEST.set(Some(HudMenuState::Closed));
+        let walking = pad_of_keys(&cfg, &[ks(b'W')]);
+        assert_eq!((walking.buttons, walking.left_y), (0, 1.0));
+        let pad = pad_of_keys(&cfg, &[ks(b'W'), ks(b'M')]);
+        HUD_FOR_TEST.set(None);
+        *MAP_KEY.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+        assert_eq!((pad.buttons, pad.left_y), (MENU, 0.0));
+
+        // With no line for it, the built-in M is the pause menu's own key.
+        assert!(build_bindings(&HashMap::new()).map_vks.is_empty());
     }
 
     #[test]
@@ -7361,6 +7410,8 @@ mod tests {
             left_drag_vks: Vec::new(),
             right_drag_vks: Vec::new(),
             flight: FlightBinds::default(),
+            map_vks: Vec::new(),
+            map_way: Default::default(),
         }
     }
 

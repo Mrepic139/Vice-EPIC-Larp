@@ -49,6 +49,8 @@ pub(super) enum Item {
     See,
     /// The PC's time after the play time at the bottom of the menu.
     Clock,
+    /// Every option shown, or the ones a player needs (`super::less`).
+    All,
     /// The size of the new look's text.
     Text,
     /// NVIDIA's shader heap.
@@ -92,7 +94,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.language", &["language", "game_text", "game_text_names", "+font", "+font_size", "+numerals", "+text_shadow"]),
             ("look.section.weather", &["weather_fix"]),
             ("look.section.output", &["+stretch"]),
-            ("look.section.menu", &["*style", "*see", "*text", "*clock", "*export", "*import", "*recommend", "*restart"]),
+            ("look.section.menu", &["*all", "*style", "*see", "*text", "*clock", "*export", "*import", "*recommend", "*restart"]),
         ],
     ),
     (
@@ -187,6 +189,9 @@ fn tabs(s: &State) -> Vec<Tab> {
                             if k == "*style" {
                                 return Some(Item::Style);
                             }
+                            if k == "*all" {
+                                return Some(Item::All);
+                            }
                             if k == "*see" {
                                 return Some(Item::See);
                             }
@@ -197,7 +202,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                                 return Some(Item::Clock);
                             }
                             if k == "*heap" {
-                                return Some(Item::Heap);
+                                return super::less::heap(s).then_some(Item::Heap);
                             }
                             if k == "*recommend" {
                                 return Some(Item::Recommend);
@@ -215,14 +220,16 @@ fn tabs(s: &State) -> Vec<Tab> {
                                 return Some(Item::KeyboardDriving);
                             }
                             if let Some(key) = k.strip_prefix('+') {
-                                return super::extra::start(key).filter(|&i| super::extra::shown(i)).map(Item::Start);
+                                return super::extra::start(key)
+                                    .filter(|&i| super::extra::shown(i) && super::less::start(s, i))
+                                    .map(Item::Start);
                             }
                             if k == "*console" {
                                 return Some(Item::Console);
                             }
                             let o = find(k).filter(|&o| s.opts[o].def.page == Page::Picture)?;
                             placed[o] = true;
-                            Some(Item::Opt(o))
+                            super::less::opt(s, o).then_some(Item::Opt(o))
                         })
                         .collect(),
                 })
@@ -231,13 +238,13 @@ fn tabs(s: &State) -> Vec<Tab> {
         .collect();
     // Tested options this layout does not name: under "Other" in the first tab.
     let other: Vec<Item> = (0..s.opts.len())
-        .filter(|&o| !placed[o] && s.opts[o].def.page == Page::Picture)
+        .filter(|&o| !placed[o] && s.opts[o].def.page == Page::Picture && super::less::opt(s, o))
         .map(Item::Opt)
         .collect();
     tabs[0].sections.push(Section { title: "look.section.other", items: other });
     let mut untested: Vec<Vec<Item>> = vec![Vec::new(); UNTESTED_TABS.len()];
     for (o, opt) in s.opts.iter().enumerate() {
-        if opt.def.page == Page::Untested {
+        if opt.def.page == Page::Untested && super::less::opt(s, o) {
             untested[untested_tab(opt.def.key)].push(Item::Opt(o));
         }
     }
@@ -276,7 +283,20 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
         Item::Console if !menu::console_fixed() => Some((2, usize::from(menu::series_s(s)))),
         Item::KeyboardDriving => Some((2, usize::from(mouse::keyboard_driving_wanted()))),
         Item::Clock => Some((2, usize::from(menu::clock(s)))),
+        Item::All => Some((2, usize::from(super::less::all(s)))),
         _ => None,
+    }
+}
+
+/// Every option shown or not, the cursor staying on the switch: rows come and
+/// go before it.
+fn show_all(s: &mut State, on: bool) {
+    super::less::set_all(s, on);
+    let tabs = tabs(s);
+    if let Some((tab, row)) = tabs.iter().enumerate().find_map(|(i, tab)| Some((i, rows(tab).iter().position(|r| *r == Item::All)?))) {
+        s.menu.look.row.resize(tabs.len().max(s.menu.look.row.len()), 0);
+        s.menu.look.tab = tab;
+        s.menu.look.row[tab] = row;
     }
 }
 
@@ -316,6 +336,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         }
         Item::KeyboardDriving => menu::set_keyboard_driving(s, to != 0),
         Item::Clock => menu::set_clock(s, to != 0),
+        Item::All => show_all(s, to != 0),
         Item::Restart | Item::Export | Item::Import | Item::Recommend => {}
     }
 }
@@ -483,6 +504,7 @@ fn act_item(s: &mut State, item: Option<&Item>, act: u32, armed: bool) {
             }
         }
         Some(Item::Clock) => menu::set_clock(s, act & RESET != 0 || !menu::clock(s)),
+        Some(Item::All) => show_all(s, act & RESET == 0 && !super::less::all(s)),
         Some(Item::KeyboardDriving) => {
             // Reset is the default (on, except in Modern PC), never plain "off":
             // one press of Space on this row used to switch W / S driving off for good.
@@ -824,6 +846,17 @@ fn item_line(s: &State, item: Item, pending_any: &mut bool) -> Line {
                 pending: false,
             }
         }
+        Item::All => {
+            let on = super::less::all(s);
+            Line::Row {
+                label: t("look.all.label").to_owned(),
+                value: t(if on { "menu.choice.on" } else { "menu.choice.off" }).to_owned(),
+                values: vec![t("menu.choice.off").to_owned(), t("menu.choice.on").to_owned()],
+                control: Control::Switch(on),
+                dim: false,
+                pending: false,
+            }
+        }
         Item::Text => Line::Row {
             label: t("look.text.label").to_owned(),
             value: t(text_size(s).1).to_owned(),
@@ -949,6 +982,15 @@ fn item_help(s: &State, item: Option<&Item>) -> (String, String, Vec<(String, bo
             t("look.restart.label").to_owned(),
             t("look.restart.about").to_owned(),
             Vec::new(),
+            Vec::new(),
+        ),
+        Some(Item::All) => (
+            t("look.all.label").to_owned(),
+            t("look.all.about").to_owned(),
+            vec![
+                (t("menu.choice.off").to_owned(), !super::less::all(s)),
+                (t("menu.choice.on").to_owned(), super::less::all(s)),
+            ],
             Vec::new(),
         ),
         Some(Item::Clock) => (
@@ -2314,6 +2356,42 @@ pub(super) mod tests {
         assert!(!set_off);
     }
 
+    /// The tabs go by `super::less`, and the switch keeps the cursor on itself as rows come and go.
+    #[test]
+    fn the_tabs_hold_the_rare_rows_only_with_every_option_on() {
+        let _globals = super::super::test_globals();
+        let dir = std::env::temp_dir().join(format!("larp-look-less-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let mut s = State {
+            path: dir.join("settings.ini"),
+            file: super::super::file::File::parse(""),
+            opts: super::super::SETTINGS
+                .iter()
+                .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
+                .collect(),
+            menu: menu::Menu::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        let count = |s: &State| (tabs(s).len(), tabs(s).iter().map(|t| rows(t).len()).sum::<usize>());
+        let has = |s: &State, key: &str| tabs(s).iter().flat_map(rows).any(|r| matches!(r, Item::Opt(o) if s.opts[o].def.key == key));
+        let start = |s: &State, key: &str| tabs(s).iter().flat_map(rows).any(|r| matches!(r, Item::Start(i) if super::super::extra::STARTS[i].key == key));
+        let few = (count(&s), has(&s, "frame_generation"), has(&s, "taa"), has(&s, "grass_lod"), start(&s, "swap_buffers"));
+        act_item(&mut s, Some(&Item::All), CONFIRM, false);
+        let every = (count(&s), has(&s, "frame_generation"), has(&s, "taa"), has(&s, "grass_lod"), start(&s, "swap_buffers"));
+        let place = &s.menu.look;
+        let under_cursor = rows(&tabs(&s)[place.tab])[place.row[place.tab]];
+        act_item(&mut s, Some(&Item::All), CONFIRM, false);
+        let again = count(&s);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((few.1, few.2, few.3, few.4), (true, false, false, false));
+        assert_eq!((every.1, every.2, every.3, every.4), (true, true, true, true));
+        assert!(every.0.0 > few.0.0 && every.0.1 > few.0.1 + 80, "{few:?} {every:?}");
+        assert_eq!(under_cursor, Item::All);
+        assert_eq!(again, few.0);
+    }
+
     /// A `+key` the layout names that is no start option would leave its row out silently.
     #[test]
     fn every_start_key_of_the_layout_is_a_start_option() {
@@ -2775,6 +2853,7 @@ pub(super) fn gg_item(s: &State, key: &str) -> Option<Item> {
         "*see" => Item::See,
         "*text" => Item::Text,
         "*clock" => Item::Clock,
+        "*all" => Item::All,
         "*heap" => Item::Heap,
         "*recommend" => Item::Recommend,
         "*restart" => Item::Restart,
@@ -2820,7 +2899,7 @@ pub(super) fn gg_row(s: &State, item: Item) -> Option<GgRow> {
     let live = match item {
         Item::Opt(o) => s.opts[o].env.is_none() && matches!(s.opts[o].when(s.live), When::Now | When::Reset),
         Item::Start(i) => start_live(super::extra::STARTS[i].key),
-        Item::Style | Item::See | Item::Text | Item::Clock | Item::KeyboardDriving => true,
+        Item::Style | Item::See | Item::Text | Item::Clock | Item::All | Item::KeyboardDriving => true,
         _ => false,
     };
     let index = values_of(s, &item).map(|(_, at)| at);

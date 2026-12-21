@@ -216,7 +216,7 @@ impl App {
 
     /// What the check depends on: the game and the variables of a run.
     fn check_key(&self) -> String {
-        format!("{:?}{:?}", self.settings.game_exe(), self.settings.environment(&self.paths))
+        format!("{:?}{:?}", self.settings.game_exe(), self.settings.prep_environment(&self.paths))
     }
 
     /// Every frame: the check when it is wanted and after a change of what

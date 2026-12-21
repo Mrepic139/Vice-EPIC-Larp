@@ -15,6 +15,9 @@
 //!   speaker's name goes after the first line instead of before it, so it
 //!   stands on the right as Arabic reads (the pack's lines are shaped and
 //!   laid out right to left already);
+//! - the layout of a text box (`crate::textlines`): text wider than its box
+//!   breaks, and is cut, from the right. The pack's own line breaks, made
+//!   for no box in particular, then go where the English has none;
 //! - `data.rpf`'s chunks of the font library, as DirectStorage writes them
 //!   (`modules::dstorage`), become the pack font's chunks.
 //!
@@ -47,6 +50,7 @@
 //! title (pause menu, then the pack, then the title), so the menu's row
 //! gets the pack's word for settings and every other string the pack's.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -161,6 +165,14 @@ const PLACED_OTHER_BUILD: u8 = 2;
 const PLACED_DIFFERS: u8 = 3;
 const PLACED_NO_PACK: u8 = 4;
 
+/// Whether the boxes break Arabic themselves (`crate::textlines`), so that
+/// the pack's line breaks can go.
+static JOINS: AtomicBool = AtomicBool::new(false);
+/// The pack's strings without its line breaks, by hash; `None` for one that
+/// keeps them. Made as they are first asked for, kept for good: the title
+/// holds their addresses.
+static JOINED: Mutex<Option<HashMap<u32, Option<&'static [u8]>>>> = Mutex::new(None);
+
 struct Active {
     strings: Strings,
     font: Font,
@@ -194,8 +206,9 @@ pub fn status() -> String {
         PLACED_YES => {
             let chunks = ACTIVE.get().map_or(0, |a| a.font.chunks.len());
             format!(
-                "active: {} lines in Arabic so far, font {}/{} chunks{}",
+                "active: {} lines in Arabic so far, {} boxes right to left, font {}/{} chunks{}",
                 SWAPPED.load(Relaxed),
+                crate::textlines::boxes(),
                 FONT_CHUNKS.load(Relaxed).min(chunks as u64),
                 chunks,
                 if choice == 0 { " (English from the next start)" } else { "" },
@@ -307,6 +320,11 @@ unsafe fn place(font: usize, blake3_hex: &str, base: usize, size: usize) -> u8 {
     } else {
         tracing::warn!("game text: the subtitle formatter is not as expected; speakers' names stay on the left");
     }
+    // SAFETY: the caller's promise; the site is checked there.
+    match unsafe { crate::textlines::place(base, size) } {
+        Ok(()) => JOINS.store(shaped, Relaxed),
+        Err(error) => tracing::warn!(%error, "game text: the layout hook was not placed; long Arabic breaks from the left"),
+    }
     FONTS_ON.store(true, Relaxed);
     tracing::info!(lines = count, shaped, font = font_name, pack = %folder.display(), "game text: Arabic");
     println!("game text      Arabic ({count} lines, {font_name})");
@@ -333,13 +351,107 @@ fn swap(hash: u32, text: *const u8) -> *const u8 {
     match ACTIVE.get().and_then(|a| a.strings.find(hash)) {
         Some(ours) => {
             SWAPPED.fetch_add(1, Relaxed);
-            ours.as_ptr()
+            if !JOINS.load(Relaxed) || !ours.windows(3).any(|w| w == BREAK) {
+                return ours.as_ptr();
+            }
+            let mut made = JOINED.lock().unwrap_or_else(|e| e.into_inner());
+            let one = made.get_or_insert_default().entry(hash).or_insert_with(|| {
+                // SAFETY: the title's own NUL-terminated string.
+                let english = unsafe { std::ffi::CStr::from_ptr(text.cast()) }.to_bytes();
+                joined(english, &ours[..ours.len() - 1]).map(|text| &*text.leak())
+            });
+            one.unwrap_or(ours).as_ptr()
         }
         None => {
             MISSED.fetch_add(1, Relaxed);
             text
         }
     }
+}
+
+/// The line break of the title's strings.
+const BREAK: &[u8] = b"~n~";
+
+/// `arabic` (shaped, as it looks) as one line with its NUL, when it is
+/// broken where `english` is not. `None` when its breaks stay: the English
+/// has some too, or they are more than that (an empty line), or its markup
+/// goes on from one line to the next.
+fn joined(english: &[u8], arabic: &[u8]) -> Option<Vec<u8>> {
+    let breaks = |text: &[u8]| text.contains(&b'\n') || text.windows(3).any(|w| w == BREAK);
+    if breaks(english) || arabic.contains(&b'\n') {
+        return None;
+    }
+    let arabic = std::str::from_utf8(arabic).ok()?;
+    let mut reading: Vec<Vec<u16>> = Vec::new();
+    // Each piece of markup is one character (of the private area) here, so
+    // that it stays whole.
+    let mut markup: Vec<&str> = Vec::new();
+    for line in arabic.split("~n~") {
+        let line = line.trim_matches(' ');
+        if line.is_empty() || line.contains('<') {
+            return None;
+        }
+        let (mut units, mut bold, mut coloured) = (Vec::new(), false, false);
+        for (i, part) in line.split('~').enumerate() {
+            if i % 2 == 0 {
+                if part.chars().any(|c| matches!(c, '\u{E000}'..='\u{F8FF}')) {
+                    return None;
+                }
+                units.extend(part.encode_utf16());
+                continue;
+            }
+            match part {
+                "b" => bold = !bold,
+                "s" => coloured = false,
+                "r" | "g" | "y" | "o" | "p" | "w" | "c" | "m" | "t" | "u" | "d" | "l" | "q" => coloured = true,
+                _ if part.starts_with("BLIP_") || part.starts_with("INPUT") => {}
+                _ => return None,
+            }
+            units.push(0xE000 + u16::try_from(markup.len()).ok().filter(|&n| n < 0x1900)?);
+            markup.push(part);
+        }
+        // An odd `~`, or a style the next line would go on with.
+        if line.matches('~').count() % 2 != 0 || bold || coloured {
+            return None;
+        }
+        reading.push(crate::textlines::turned(&units).into_iter().map(|i| units[i]).collect());
+    }
+    // Latin words on both sides of a break change places when it goes; the
+    // styles around them would not go with them.
+    let latin = |c: Option<&u16>| c.is_some_and(|&c| crate::textlines::left_to_right(c));
+    let strong = |c: &&u16| crate::textlines::left_to_right(**c) || crate::textlines::shaped(**c);
+    if !markup.is_empty()
+        && reading.windows(2).any(|w| latin(w[0].iter().rev().find(strong)) && latin(w[1].iter().find(strong)))
+    {
+        return None;
+    }
+    let reading = reading.join(&u16::from(b' '));
+    let mut out = String::with_capacity(arabic.len() + 1);
+    let looks = crate::textlines::turned(&reading).into_iter().map(|i| reading[i]);
+    for c in char::decode_utf16(looks) {
+        let c = c.ok()?;
+        match u32::from(c).checked_sub(0xE000).and_then(|n| markup.get(n as usize)) {
+            Some(piece) if c < '\u{F900}' => {
+                out.push('~');
+                out.push_str(piece);
+                out.push('~');
+            }
+            _ => out.push(c),
+        }
+    }
+    out.push('\0');
+    Some(out.into_bytes())
+}
+
+/// The pack's own string for one of [`joined`]'s: a subtitle keeps the
+/// pack's lines, as the speaker's name goes after the first.
+fn with_breaks(text: *const u8) -> *const u8 {
+    if !JOINS.load(Relaxed) {
+        return text;
+    }
+    let made = JOINED.lock().unwrap_or_else(|e| e.into_inner());
+    let hash = made.iter().flatten().find(|(_, one)| one.is_some_and(|one| one.as_ptr() == text)).map(|(&hash, _)| hash);
+    hash.and_then(|hash| ACTIVE.get()?.strings.find(hash)).map_or(text, <[u8]>::as_ptr)
 }
 
 /// The third argument is passed on whole, as the pause menu's resolver
@@ -420,7 +532,8 @@ unsafe extern "system" fn subtitle(out: *mut u8, arg: u64, colour: u32, speaker:
         // SAFETY: the title's own call, passed on unchanged.
         return unsafe { original(out, arg, colour, speaker, dialogue) };
     }
-    // SAFETY: the title passes NUL-terminated strings.
+    let dialogue = with_breaks(dialogue);
+    // SAFETY: the title passes NUL-terminated strings; so are the pack's.
     let (name, line) = unsafe {
         (std::ffi::CStr::from_ptr(speaker.cast()).to_bytes(), std::ffi::CStr::from_ptr(dialogue.cast()).to_bytes())
     };
@@ -714,6 +827,64 @@ mod tests {
         assert_eq!(arranged(1, b"Jason", b"Hello", SUBTITLE_CAP), None);
         // No speaker: the line alone.
         assert_eq!(arranged(1, b"", ar.as_bytes(), SUBTITLE_CAP).unwrap(), format!("{ar}\0").into_bytes());
+    }
+
+    /// A line as the pack stores it: the words of `s` from right to left,
+    /// each letter a presentation form.
+    fn look(s: &str) -> String {
+        crate::textlines::tests::look(s)
+    }
+
+    #[test]
+    fn the_packs_line_breaks_go_where_the_english_has_none() {
+        let join = |english: &str, arabic: &str| {
+            joined(english.as_bytes(), arabic.as_bytes()).map(|t| String::from_utf8(t).unwrap())
+        };
+        let two = format!("{}~n~{}", look("ab cd"), look("ef gh"));
+        assert_eq!(join("one line", &two).unwrap(), format!("{}\0", look("ab cd ef gh")));
+        // The English breaks too, an empty line, markup this does not know.
+        assert_eq!(join("two~n~lines", &two), None);
+        assert_eq!(join("two\nlines", &two), None);
+        assert_eq!(join("one", &format!("{}~n~~n~{}", look("ab"), look("cd"))), None);
+        assert_eq!(join("one", &format!("{}~n~~sl:0~{}", look("ab"), look("cd"))), None);
+        assert_eq!(join("one", &format!("{}~n~<b>{}", look("ab"), look("cd"))), None);
+        assert_eq!(join("one", &format!("{}~n~{}~", look("ab"), look("cd"))), None);
+        // Latin words the break parted are side by side in their order.
+        let parted = format!("GTA {}~n~{} Online", look("ab"), look("cd"));
+        assert_eq!(join("one", &parted).unwrap(), format!("{} GTA Online {}\0", look("cd"), look("ab")));
+    }
+
+    #[test]
+    fn markup_stays_around_its_words_when_the_lines_join() {
+        let join = |arabic: &str| joined(b"one", arabic.as_bytes()).map(|t| String::from_utf8(t).unwrap());
+        let (a, b, c) = (look("ab"), look("cd"), look("ef"));
+        assert_eq!(join(&format!("~b~{b}~b~ {a}~n~{c}")).unwrap(), format!("{c} ~b~{b}~b~ {a}\0"));
+        assert_eq!(join(&format!("~o~{b}~s~ {a}~n~{c} ~BLIP_APP_X~")).unwrap(), format!("{c} ~BLIP_APP_X~ ~o~{b}~s~ {a}\0"));
+        // A style that goes on in the next line, or Latin words that would
+        // change places around one.
+        assert_eq!(join(&format!("~b~{b} {a}~n~{c}~b~")), None);
+        assert_eq!(join(&format!("~o~{b} {a}~n~{c}")), None);
+        assert_eq!(join(&format!("~o~GTA~s~ {a}~n~{c} Online")), None);
+    }
+
+    #[test]
+    fn a_subtitle_gets_the_packs_lines_and_the_rest_the_joined_text() {
+        let own = format!("{}~n~{}", look("ab"), look("cd"));
+        let font = Font { chunks: Vec::new(), library: Box::default() };
+        let strings = Strings::parse(pack(&[(7, &own), (8, "plain")], 1)).unwrap();
+        assert!(ACTIVE.set(Active { strings, font }).is_ok());
+        let read = |p: *const u8| unsafe { std::ffi::CStr::from_ptr(p.cast()) }.to_str().unwrap().to_owned();
+        let english = c"one line".as_ptr().cast();
+        // Without the layout hook the pack's breaks stay.
+        assert_eq!(read(swap(7, english)), own);
+        JOINS.store(true, Relaxed);
+        let one = swap(7, english);
+        assert_eq!(read(one), look("ab cd"));
+        assert_eq!(swap(7, english), one);
+        assert_eq!(read(with_breaks(one)), own);
+        assert_eq!(read(swap(8, english)), "plain");
+        assert_eq!(with_breaks(english), english);
+        JOINS.store(false, Relaxed);
     }
 
     #[test]

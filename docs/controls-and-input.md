@@ -52,6 +52,8 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 
 Use `profile = classic`, `profile = modern` or `profile = custom` in `controls.ini`. A file with an older or unknown profile name is recognised by its layout: the Classic PC layout loads as Classic PC, anything else as Custom. Existing Classic PC preset files pick up the inventory and puzzle shortcuts automatically. Edited layouts retain their bindings. Some INI names predate the game's Default layout. For example, `sprint` sends Xbox A, `crouch` sends L3, and `reload` sends Xbox B. The table above lists what those buttons do in the game.
 
+The game's own Controller settings choose what **View** (the touchpad on PlayStation) does, so View opens the map only while that says Map. A key bound to `map` opens it either way: it presses View, and where no map comes it opens the pause menu and presses **A** on its Map row. After that it takes the pause menu at once for the rest of the run. `map_open = menu` in `controls.ini` skips the View press, `map_open = view` keeps it to View.
+
 In **F10 → Controls**, mouse sensitivity, invert Y, wheel direction and vehicle auto-center remain editable even when their environment variables are set. On startup, each row uses the value in `controls.ini` if present. Otherwise it starts from `LARP_MOUSE_SENS`, `LARP_MOUSE_INVERT_Y`, `LARP_WHEEL_SCROLL_INVERT` or `LARP_VEHICLE_AUTO_CENTER`, respectively. Selecting a value saves it in `controls.ini` for the next launch. Mouse and wheel changes take effect immediately. Vehicle auto-center takes effect immediately when its camera hook is active.
 
 ### Sharing `F10` settings (export / import)

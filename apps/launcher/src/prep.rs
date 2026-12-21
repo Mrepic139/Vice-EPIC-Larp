@@ -513,10 +513,10 @@ impl Prep {
             return true;
         };
         *lock(&self.check) = Some(Check::Checking);
-        let env = settings.environment(layout);
+        let env = settings.prep_environment(layout);
         let root = cache_root(&env, layout);
         let mut cmd = quiet(&layout.larp_exe, false);
-        cmd.arg("prep").arg(exe).arg("--identity").envs(env.iter().map(|(k, v)| (k, v))).current_dir(&layout.root);
+        cmd.arg("prep").arg(exe).arg("--identity").args(settings.lang_args()).envs(env.iter().map(|(k, v)| (k, v))).current_dir(&layout.root);
         let (me, wake) = (Arc::clone(self), wake.clone());
         let spawned = std::thread::Builder::new().name("prep-check".into()).spawn(move || {
             let ran = capture_within(cmd, CHECK_LIMIT, &me.check_child);
@@ -569,9 +569,9 @@ impl Prep {
             return Ok(());
         }
         let _ = std::fs::create_dir_all(layout.logs());
-        let env = settings.environment(layout);
+        let env = settings.prep_environment(layout);
         let mut cmd = quiet(&layout.larp_exe, low_priority);
-        cmd.arg("prep").arg(&exe).arg("--control-stdin");
+        cmd.arg("prep").arg(&exe).arg("--control-stdin").args(settings.lang_args());
         if low_priority {
             cmd.arg("--low-priority");
         }
