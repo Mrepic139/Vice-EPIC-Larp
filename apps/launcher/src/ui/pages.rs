@@ -596,20 +596,7 @@ impl App {
             self.mods_card(ui);
         }
         self.phone_map_card(ui);
-        // Rare: with every option shown (or set).
-        let s = &self.settings;
-        let set = !s.minimize_while_playing || s.power_plan != "keep";
-        if less::shown(&ctx, &["Minimize while playing", "Power plan"], set, s.prefs.all_options) {
-            card(ui, Icon::Bolt, "While you play", |ui| {
-                setting(ui, "Minimize while playing", "The launcher steps aside until the game closes.", |ui| {
-                    toggle(ui, &mut self.settings.minimize_while_playing);
-                });
-                divider(ui);
-                setting(ui, "Power plan", "Keeps the processor's clocks up while the game runs.", |ui| {
-                    combo(ui, "session_power", &mut self.settings.power_plan, crate::pccheck::POWER_PLANS, COMBO_W);
-                });
-            });
-        }
+        // (Minimize while playing and the power plan are on Tools.)
         // The game's own lines: after a run that ended badly, or with every
         // option shown.
         let ended_badly = matches!(self.game.phase(), run::Phase::Ended { code, .. } if code != Some(0))
@@ -1404,6 +1391,16 @@ mod pg_tests {
         let play = body(PAGES_RS, "play_page");
         for gone in ["\"This session\"", "\"Your system\"", "\"Your setup\"", "live_strip", "stats_row", "photos_card"] {
             assert!(!play.contains(gone), "{gone} left Play");
+        }
+    }
+
+    #[test]
+    fn minimize_and_power_plan_live_on_tools_not_play() {
+        use super::super::{Page, cmdpal};
+        let rows = cmdpal::rows();
+        for t in ["Minimize while playing", "Power plan"] {
+            assert!(rows.iter().any(|r| r.page == Page::Tools && r.title == t), "{t} on Tools");
+            assert!(!rows.iter().any(|r| r.page == Page::Play && r.title == t), "{t} not on Play");
         }
     }
 
