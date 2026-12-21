@@ -79,7 +79,8 @@ pub struct Record {
     pub stage: Stage,
     /// Runs that ended well with it on, since it went in or came back on.
     pub clean: u32,
-    /// A crash turned it off and the player has not answered yet.
+    /// The player turned it off after a crash ("Turn off") and has not
+    /// answered the notice that follows yet.
     pub crashed_off: bool,
     /// Its files, as places under the mods folder (`/` between parts).
     pub files: Vec<String>,
@@ -122,8 +123,10 @@ pub enum RunEnd {
 /// What a run's end means for the mods on record.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct After {
-    /// The mod to turn off: its place in [`State::mods`].
-    pub turn_off: Option<usize>,
+    /// The newest mod on trial that was on for a crash: its place in
+    /// [`State::mods`]. Offered to be turned off; nothing is turned off
+    /// here ([`State::turn_off_suspect`] is the player's "Turn off").
+    pub suspect: Option<usize>,
     /// The mods whose trial ended, by name.
     pub ended: Vec<String>,
     /// The notes changed and are to be written.
@@ -136,20 +139,18 @@ impl State {
     }
 
     /// Follows the end of a normal run. `on[i]`: whether `mods[i]` was on
-    /// for it. A crash turns off the newest mod on trial that was on, and
-    /// only that one; a clean run of [`MIN_SECONDS`] or more counts for
-    /// every mod on trial that was on, and ends the trial of one that has
-    /// [`CLEAN_RUNS`].
+    /// for it. A crash names the newest mod on trial that was on, and only
+    /// that one, to offer to turn it off (its count starts over); a clean
+    /// run of [`MIN_SECONDS`] or more counts for every mod on trial that
+    /// was on, and ends the trial of one that has [`CLEAN_RUNS`].
     pub fn after_run(&mut self, on: &[bool], end: RunEnd) -> After {
         let mut after = After::default();
         let watched = |r: &Record, i: usize| r.stage == Stage::Trial && !r.crashed_off && on.get(i).copied().unwrap_or(false);
         match end {
             RunEnd::Crashed => {
                 if let Some(i) = (0..self.mods.len()).rev().find(|&i| watched(&self.mods[i], i)) {
-                    let r = &mut self.mods[i];
-                    r.crashed_off = true;
-                    r.clean = 0;
-                    after.turn_off = Some(i);
+                    self.mods[i].clean = 0;
+                    after.suspect = Some(i);
                     after.changed = true;
                 }
             }
@@ -170,6 +171,16 @@ impl State {
             RunEnd::Clean(_) | RunEnd::Other => {}
         }
         after
+    }
+
+    /// "Turn off" to the mod a crash named: it waits for the answer to the
+    /// notice that follows. The notes are written before its files are
+    /// renamed, so a launcher closed in between finishes it at its start.
+    pub fn turn_off_suspect(&mut self, i: usize) {
+        if let Some(r) = self.mods.get_mut(i) {
+            r.crashed_off = true;
+            r.clean = 0;
+        }
     }
 
     /// "Turn it on again": the trial starts over.
@@ -225,7 +236,7 @@ impl State {
     pub fn to_text(&self) -> String {
         let mut text = String::from(
             "# Mods installed from the launcher's mod library, and the ones on trial. The\n\
-             # launcher turns a mod on trial off when the game crashes with it on. Not to be edited.\n",
+             # launcher offers to turn a mod on trial off when the game crashes with it on. Not to be edited.\n",
         );
         text.push_str(&format!("version={VERSION}\n"));
         for r in &self.mods {
@@ -893,19 +904,25 @@ mod tests {
     // ------------------------------------------------- the state machine ---
 
     #[test]
-    fn a_crash_turns_off_the_newest_mod_on_trial_that_was_on_and_only_it() {
+    fn a_crash_names_the_newest_mod_on_trial_that_was_on_and_turns_nothing_off_by_itself() {
         let mut s = State { mods: vec![record("A", &["A.asi"]), record("B", &["B.asi"]), record("C", &["C.asi"])] };
         s.mods[0].clean = 1;
         // C was off for this run: B is the newest that was on.
         let after = s.after_run(&[true, true, false], RunEnd::Crashed);
-        assert_eq!(after, After { turn_off: Some(1), ended: vec![], changed: true });
-        assert!(s.mods[1].crashed_off && !s.mods[0].crashed_off && !s.mods[2].crashed_off);
+        assert_eq!(after, After { suspect: Some(1), ended: vec![], changed: true });
+        assert!(!s.mods.iter().any(|r| r.crashed_off), "nothing is turned off by itself");
         // The others' clean runs stay as they were.
         assert_eq!(s.mods[0].clean, 1);
+        assert_eq!(s.waiting(), None);
+        // "Keep it": B stays on and is named again at its next crash.
+        assert_eq!(s.after_run(&[true, true, false], RunEnd::Crashed).suspect, Some(1));
+        // "Turn off": as before, B is off and waits for its answer.
+        s.turn_off_suspect(1);
+        assert!(s.mods[1].crashed_off);
         assert_eq!(s.waiting(), Some(1));
         // The next crash, B still unanswered and off: A is next.
         let after = s.after_run(&[true, false, false], RunEnd::Crashed);
-        assert_eq!(after.turn_off, Some(0));
+        assert_eq!(after.suspect, Some(0));
         // No mod on trial was on: nothing to do.
         let after = s.after_run(&[false, false, false], RunEnd::Crashed);
         assert_eq!(after, After::default());
@@ -917,13 +934,13 @@ mod tests {
         assert_eq!(s.after_run(&[true, true], RunEnd::Clean(MIN_SECONDS - 1)), After::default());
         assert_eq!(s.after_run(&[true, true], RunEnd::Other), After::default());
         let after = s.after_run(&[true, false], RunEnd::Clean(MIN_SECONDS));
-        assert_eq!(after, After { turn_off: None, ended: vec![], changed: true });
+        assert_eq!(after, After { suspect: None, ended: vec![], changed: true });
         assert_eq!((s.mods[0].clean, s.mods[1].clean), (1, 0));
         let after = s.after_run(&[true, true], RunEnd::Clean(4000));
         assert_eq!(after.ended, ["A"]);
         assert_eq!((s.mods[0].stage, s.mods[1].stage), (Stage::Kept, Stage::Trial));
         // A kept mod is no longer watched: a crash turns off B, then nothing.
-        assert_eq!(s.after_run(&[true, true], RunEnd::Crashed).turn_off, Some(1));
+        assert_eq!(s.after_run(&[true, true], RunEnd::Crashed).suspect, Some(1));
         assert_eq!(s.after_run(&[true, false], RunEnd::Crashed), After::default());
         assert_eq!(s.mods[0].stage, Stage::Kept);
     }
@@ -933,8 +950,10 @@ mod tests {
         let mut s = State { mods: vec![record("A", &["A.asi"])] };
         s.after_run(&[true], RunEnd::Clean(MIN_SECONDS));
         assert_eq!(s.mods[0].clean, 1);
-        assert_eq!(s.after_run(&[true], RunEnd::Crashed).turn_off, Some(0));
-        assert_eq!((s.mods[0].clean, s.mods[0].crashed_off), (0, true));
+        assert_eq!(s.after_run(&[true], RunEnd::Crashed).suspect, Some(0));
+        assert_eq!((s.mods[0].clean, s.mods[0].crashed_off), (0, false));
+        s.turn_off_suspect(0);
+        assert!(s.mods[0].crashed_off);
         // Unanswered, it is not counted even if the player turned it on by hand.
         assert_eq!(s.after_run(&[true], RunEnd::Clean(MIN_SECONDS)), After::default());
         s.turned_on_again(0);
@@ -1176,8 +1195,9 @@ mod tests {
         let mut s = w.state();
         let on: Vec<bool> = s.mods.iter().map(|r| presence(&w.mods, r) == Presence::On).collect();
         let after = s.after_run(&on, RunEnd::Crashed);
-        assert_eq!(after.turn_off, Some(0));
-        // The notes first, then the rename.
+        assert_eq!(after.suspect, Some(0));
+        // "Turn off": the notes first, then the rename.
+        s.turn_off_suspect(0);
         save(&w.file, &s).unwrap();
         set_on(&w.mods, &s.mods[0], false).unwrap();
         assert_eq!(presence(&w.mods, &s.mods[0]), Presence::Off);
@@ -1206,7 +1226,8 @@ mod tests {
 
         // It crashes again; this time "Remove it", from off.
         let after = s.after_run(&[true], RunEnd::Crashed);
-        assert_eq!(after.turn_off, Some(0));
+        assert_eq!(after.suspect, Some(0));
+        s.turn_off_suspect(0);
         save(&w.file, &s).unwrap();
         set_on(&w.mods, &s.mods[0], false).unwrap();
         let to = remove(&w.file, &w.mods, &w.root, &mut s, 0, "20261203-090000").unwrap().unwrap();
@@ -1353,7 +1374,8 @@ mod tests {
         let p = w.prepared("maker/Palm-Menu", "v1", &[("Palm.asi", &dll())]);
         install(&w.req("Palm Menu", "20261201-100000"), &p).unwrap();
         let mut s = w.state();
-        assert_eq!(s.after_run(&[true], RunEnd::Crashed).turn_off, Some(0));
+        assert_eq!(s.after_run(&[true], RunEnd::Crashed).suspect, Some(0));
+        s.turn_off_suspect(0);
         // Killed after the notes were written, before the rename.
         save(&w.file, &s).unwrap();
         let start = at_start(&w.file, &w.mods, &w.root, "20261201-110000", false);
@@ -1379,7 +1401,9 @@ mod tests {
         let p = w.prepared("maker/Palm-Menu", "v1", &[("Palm.asi", &dll())]);
         install(&w.req("Palm Menu", "20261201-100000"), &p).unwrap();
         let mut s = w.state();
-        s.after_run(&[true], RunEnd::Crashed);
+        let after = s.after_run(&[true], RunEnd::Crashed);
+        // The player answered the offer: Turn off (the file waits for the start).
+        s.turn_off_suspect(after.suspect.unwrap());
         save(&w.file, &s).unwrap();
         // The hunt's notes are there and its round has the mod on: the start leaves it.
         let start = at_start(&w.file, &w.mods, &w.root, "20261201-110000", true);

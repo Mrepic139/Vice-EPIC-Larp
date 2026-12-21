@@ -91,6 +91,8 @@ pub(super) struct TrialView {
     pub(super) closing: Option<u64>,
     /// The notice asks "Put your saves back?".
     confirm_saves: bool,
+    /// The mod a crash named (its id and repo): offered to be turned off.
+    suspect: Option<(u64, String)>,
     /// A preview's stand-in (`LARPCITY_PREVIEW_MODTRIAL`): nothing on the
     /// disk is read or touched, and its mods count as on.
     preview: bool,
@@ -448,10 +450,11 @@ impl App {
         self.trial.notes.extend(did.notes);
     }
 
-    /// A normal run ended: a crash with a mod on trial on turns the newest
-    /// such mod off; a clean run counts for each. True when a mod was
-    /// turned off. Nothing for safe mode, a round of the hunt, a hunt going
-    /// (the mods folder is its own) or a start with mods off.
+    /// A normal run ended: a crash with a mod on trial on offers to turn
+    /// the newest such mod off (nothing is renamed until "Turn off"); a
+    /// clean run counts for each. True when a mod was named. Nothing for
+    /// safe mode, a round of the hunt, a hunt going (the mods folder is its
+    /// own) or a start with mods off.
     pub(super) fn trial_after_run(&mut self, ctx: &egui::Context, phase: &Phase, played: u64) -> bool {
         let Phase::Ended { code, .. } = phase else {
             return false;
@@ -476,15 +479,11 @@ impl App {
         for name in &after.ended {
             self.toast(ctx, Icon::Check, GOOD, format!("{name} ran fine twice: its trial is over"));
         }
-        let Some(i) = after.turn_off else {
+        let Some(i) = after.suspect else {
             return false;
         };
-        let r = self.trial.state.mods[i].clone();
-        if let Err(e) = trial::set_on(&self.trial_mods_dir(), &r, false) {
-            self.trial.notes.push(e);
-        }
-        self.trial.confirm_saves = false;
-        self.refresh_mods();
+        let r = &self.trial.state.mods[i];
+        self.trial.suspect = Some((r.id, r.repo.clone()));
         true
     }
 
@@ -831,7 +830,8 @@ impl App {
         out
     }
 
-    /// The Play page: what the start did, and the mod a crash turned off.
+    /// The Play page: what the start did, the mod a crash named (offered to
+    /// be turned off), and the mod turned off after a crash.
     pub(super) fn trial_notice(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if let Some(note) = self.trial.notes.first().cloned()
@@ -839,6 +839,7 @@ impl App {
         {
             self.trial.notes.remove(0);
         }
+        self.trial_suspect_offer(ui);
         let Some(i) = self.trial.state.waiting() else {
             return;
         };
@@ -855,7 +856,7 @@ impl App {
             plain(
                 ui,
                 &format!(
-                    "The game crashed with {} on. It is the newest mod on trial ({}, installed {}), so the launcher turned it off: \
+                    "The game crashed with {} on. It is the newest mod on trial ({}, installed {}), and you turned it off: \
                      its files are still in mods\\, renamed to .off. Nothing else was changed. ViceLarp has not read this mod; \
                      the crash may still have another cause.",
                     r.name,
@@ -956,6 +957,54 @@ impl App {
                 });
                 self.toast(&ctx, Icon::Clock, ACCENT, "Putting your saves back: the result is under Tools");
             }
+        }
+    }
+
+    /// After a crash: the newest mod on trial that was on, offered to be
+    /// turned off for the next start. "Turn off" writes the notes first,
+    /// then renames its files (as `.off`, nothing deleted); "Keep it"
+    /// leaves it on.
+    fn trial_suspect_offer(&mut self, ui: &mut egui::Ui) {
+        let Some((id, repo)) = &self.trial.suspect else {
+            return;
+        };
+        let Some(i) = self.trial.state.find(*id, repo) else {
+            self.trial.suspect = None;
+            return;
+        };
+        let r = self.trial.state.mods[i].clone();
+        let busy = self.game.phase().busy() || self.tool.is_busy();
+        let body = format!(
+            "{} was the newest mod on trial when the game crashed. Turn it off for the next start?",
+            r.name
+        );
+        let buttons = ["Turn off", "Keep it"];
+        let title = "A mod on trial was on for the crash";
+        let clicked = notice(ui, "mod-trial-suspect", NoticeTone::Warn, title, &body, &buttons);
+        let ctx = ui.ctx().clone();
+        match clicked {
+            Some(0) if busy => self.toast(&ctx, Icon::Warn, WARN, "Close the game first."),
+            Some(0) => {
+                self.trial.suspect = None;
+                self.trial.state.turn_off_suspect(i);
+                if self.trial.preview {
+                    return;
+                }
+                // The notes first: a launcher that dies before the rename
+                // finishes it at its next start (as does a hunt's end: the
+                // mods folder is the hunt's while it goes).
+                self.trial_save(&ctx);
+                if self.hunt_going() {
+                    return;
+                }
+                if let Err(e) = trial::set_on(&self.trial_mods_dir(), &r, false) {
+                    self.trial.notes.push(e);
+                }
+                self.trial.confirm_saves = false;
+                self.refresh_mods();
+            }
+            Some(_) => self.trial.suspect = None,
+            None => {}
         }
     }
 
