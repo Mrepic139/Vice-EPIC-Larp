@@ -226,7 +226,7 @@ impl App {
                 } else if steps_done {
                     "All found, but bin\\larp.exe is missing: keep ViceLarp.exe in the Larp folder next to bin\\."
                 } else {
-                    "First start: ViceLarp checks this PC. Nothing changes or downloads until you click."
+                    "First start: ViceLarp finds the game and your saves. Settings and downloads wait for your click."
                 };
                 ui.label(RichText::new(intro).size(13.0).color(SOFT));
                 ui.add_space(10.0);
