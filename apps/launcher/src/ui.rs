@@ -24,8 +24,6 @@ mod guideui;
 mod hidden;
 mod holdrow;
 mod hunt;
-mod keysheet;
-mod sticks;
 mod playnotices;
 mod modwatch;
 mod pages;
@@ -176,8 +174,10 @@ pub struct App {
     wake: Wake,
     last_phase: Phase,
     confirm_clear: bool,
-    /// From where to where Glass's page in parts reached (`glass::bench`).
+    /// From where to where Glass's page of options reached (`glass::bench`).
     parts_at: Option<(f32, f32)>,
+    /// Glass's Controls page (`glass::controls`).
+    controls: glass::controls::ControlsView,
     /// Potato mode's two-click switch (`crate::potato::Confirm`).
     potato_confirm: crate::potato::Confirm,
     /// Tools' fixes that need Administrator: which one asks first.
@@ -301,10 +301,6 @@ pub struct App {
     tune: perfprofile::TuneView,
     /// The Tools page's "This PC" readings (`thispc`).
     this_pc: thispc::ThisPcView,
-    /// Glass's key binding editor (`keysheet`).
-    keysheet: keysheet::KeySheet,
-    /// Glass's stick dead zone and curve rows (`sticks`).
-    sticks: sticks::SticksEdit,
     /// Autopilot for mods: the mods of each run, and its card (`modwatch`).
     modwatch: modwatch::ModWatchView,
     /// The Mods page's Mod keys card (`ui/modkeys.rs`).
@@ -456,6 +452,7 @@ impl App {
             confirm_clear: false,
             fix_asks: pages::FixAsks::default(),
             parts_at: None,
+            controls: glass::controls::ControlsView::default(),
             potato_confirm: {
                 #[allow(unused_mut)]
                 let mut c = crate::potato::Confirm::default();
@@ -533,8 +530,6 @@ impl App {
             welcome: welcome::WelcomeView::default(),
             tune: perfprofile::TuneView::default(),
             this_pc: thispc::ThisPcView::default(),
-            keysheet: keysheet::KeySheet::default(),
-            sticks: sticks::SticksEdit::default(),
             modwatch: modwatch::ModWatchView::default(),
             modkeys: modkeys::ModKeysView::default(),
             best: bestset::BestView::default(),
@@ -1609,7 +1604,10 @@ impl eframe::App for App {
         // No tool starts while an update replaces the files it uses.
         self.tool.hold(self.updating());
         // A key being bound takes the frame's keys before any shortcut.
-        self.keys_capture(&ctx);
+        self.controls_capture(&ctx);
+        if self.page != Page::Controls || self.game.phase().busy() {
+            self.controls.rest();
+        }
         self.shortcuts(&ctx);
         self.track_window(&ctx);
         self.qol_track(&ctx);
@@ -1709,7 +1707,6 @@ impl eframe::App for App {
         }
         self.trial_sheet(&ctx);
         self.modfile_frame(&ctx);
-        self.keys_sheet(&ctx);
         self.welcome_frame(&ctx, self.look_shown == config::Look::Glass);
         // The "What's new" card waits for the welcome to end.
         if !self.welcome.covering()

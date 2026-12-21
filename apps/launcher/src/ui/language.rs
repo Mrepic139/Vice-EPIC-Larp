@@ -196,13 +196,12 @@ impl App {
         };
         let pointed_id = Id::unique("language-font-pointed");
         let pointed = ui.ctx().data(|d| d.get_temp::<Option<usize>>(pointed_id)).flatten();
-        let shown = pointed
-            .and_then(|i| uifont::LIBRARY.get(i))
-            .or(picked)
-            .or_else(|| uifont::family(uifont::DEFAULT_ARABIC))
-            .unwrap_or(&uifont::LIBRARY[0]);
-        anim::entering(ui, |ui, _| preview(ui, shown, &self.settings.text, more));
-        ui.add_space(10.0);
+        // With the workbench's panel on show, the example is there.
+        if !super::glass::bench::panel_on(ui.ctx()) {
+            let shown = self.font_shown(ui.ctx());
+            anim::entering(ui, |ui, _| preview(ui, shown, &self.settings.text, more));
+            ui.add_space(10.0);
+        }
         let mut pick = None;
         let mut over = None;
         anim::entering(ui, |ui, _| {
@@ -233,6 +232,25 @@ impl App {
         if let Some(f) = pick {
             self.settings.text.family = Some(f);
         }
+    }
+
+    /// The family the example is drawn in: the one under the pointer, else
+    /// the one picked, else the default.
+    fn font_shown(&self, ctx: &egui::Context) -> &'static Family {
+        ctx.data(|d| d.get_temp::<Option<usize>>(Id::unique("language-font-pointed")))
+            .flatten()
+            .and_then(|i| uifont::LIBRARY.get(i))
+            .or(self.settings.text.family)
+            .or_else(|| uifont::family(uifont::DEFAULT_ARABIC))
+            .unwrap_or(&uifont::LIBRARY[0])
+    }
+
+    /// The page's panel in Glass: the menus' text as it is set, always in
+    /// view beside the options that change it.
+    pub(super) fn language_panel(&mut self, ui: &mut egui::Ui, rect: Rect) -> f32 {
+        let more = self.follow_menu_file(&ui.ctx().clone()).unwrap_or_default();
+        let shown = self.font_shown(ui.ctx());
+        super::glass::bench::boxed(ui, rect, "language", |ui| preview(ui, shown, &self.settings.text, more))
     }
 
     /// The game's own text: English, or Arabic from Tetn_5's pack in one of
@@ -676,7 +694,14 @@ fn preview(ui: &mut egui::Ui, f: &'static Family, text: &uifont::Choice, more: M
     }
     // A daylight picture's tone: where a light letter needs its edge.
     let picture = Rect::from_min_max(pos2(rect.left(), rect.top() + head), rect.max);
-    p.rect_filled(picture, 3.0, Color32::from_rgb(0xA8, 0xA2, 0x96));
+    let (sky, low) = (Color32::from_rgb(0x8F, 0xA9, 0xC4), Color32::from_rgb(0xE2, 0xB4, 0x96));
+    let mut m = egui::Mesh::default();
+    for (at, c) in [(picture.left_top(), sky), (picture.right_top(), sky), (picture.right_bottom(), low), (picture.left_bottom(), low)] {
+        m.colored_vertex(at, c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(m);
     let inner = picture.shrink(pad + 4.0);
     let shadow = Shadow::from_parts(text.shadow, more.shadow);
     let weight = more.weight.apply(400);

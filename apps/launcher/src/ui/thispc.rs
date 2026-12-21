@@ -106,6 +106,11 @@ impl App {
     /// readings come (one frame each), with no motion of their own.
     fn this_pc_glass(&mut self, ui: &mut egui::Ui) {
         use super::glass::{rows, tokens as g, widgets as gw};
+        // With the workbench's panel on show, the readings are there, always
+        // in view.
+        if super::glass::bench::panel_on(ui.ctx()) {
+            return;
+        }
         let open = self.this_pc.open;
         let mut toggle = false;
         let playing = self.game.phase().busy();
@@ -220,6 +225,46 @@ impl App {
     }
 }
 
+impl App {
+    /// The Tools page's panel: the card and the PC, live while it is on
+    /// show, as [`Self::this_pc_glass`] reads them.
+    pub(super) fn this_pc_panel(&mut self, ui: &mut egui::Ui, rect: egui::Rect) -> f32 {
+        use super::glass::{bench, rows, tokens as g};
+        let playing = self.game.phase().busy();
+        let reading = self.this_pc.sampler.latest();
+        let card = self.card.as_ref().map(|c| (c.name.as_str(), c.vram_mb, c.driver_text()));
+        self.this_pc.sampler.shown(&self.wake, playing);
+        bench::boxed(ui, rect, "this-pc", |ui| {
+            let line = |ui: &mut egui::Ui, text: String| {
+                ui.add(egui::Label::new(RichText::new(text).font(g::body(g::FOOTNOTE + 1.0)).color(g::TEXT_2)).truncate());
+            };
+            let name = card.as_ref().map_or("No graphics card found", |c| c.0);
+            ui.add(egui::Label::new(RichText::new(name).font(g::strong(g::HEADLINE)).color(g::TEXT)).truncate());
+            if let Some((_, _, driver)) = &card {
+                line(ui, driver.as_deref().map_or_else(|| "Driver not reported".to_owned(), |d| format!("Driver {d}")));
+            }
+            ui.add_space(8.0);
+            let Some(r) = &reading else {
+                line(ui, if playing { "Paused while the game runs.".into() } else { "Reading…".into() });
+                return;
+            };
+            for (i, gauge) in telemetry::gauges(card.clone(), r).iter().enumerate() {
+                if i > 0 {
+                    rows::hairline(ui, 0.0);
+                }
+                gauge_strip(ui, gauge);
+            }
+            ui.add_space(8.0);
+            let f = &r.facts;
+            if let Some(cpu) = &f.cpu {
+                line(ui, cpu.clone());
+            }
+            line(ui, telemetry::system_words(f));
+            line(ui, if playing { "Paused while the game runs.".into() } else { "Read only, every 2 seconds while this page is open.".into() });
+        })
+    }
+}
+
 /// A group's caption above it, in secondary text.
 fn caption(ui: &mut egui::Ui, text: &str) {
     use super::glass::tokens as g;
@@ -255,4 +300,26 @@ fn gauge_row(ui: &mut egui::Ui, gauge: &telemetry::Gauge) {
         ui.painter().text(at.right_center(), egui::Align2::RIGHT_CENTER, words, font, colour);
         gw::spark(ui, &gauge.graph, gauge.span, egui::vec2(112.0, 26.0), g::TIDE);
     });
+}
+
+/// A live value on the panel, which is too narrow for a row: its name and
+/// its figure on one line, its graph across the whole width below. One
+/// Windows does not report says so, with no graph.
+fn gauge_strip(ui: &mut egui::Ui, gauge: &telemetry::Gauge) {
+    use super::glass::{tokens as g, widgets as gw};
+    let wide = ui.available_width();
+    ui.add_space(6.0);
+    let (at, name) = ui.allocate_exact_size(egui::vec2(wide, 20.0), egui::Sense::hover());
+    let (words, font, colour) = match &gauge.now {
+        Some(v) => (v.as_str(), g::strong(g::BODY), g::TEXT),
+        None => (telemetry::NOT_REPORTED, g::body(g::FOOTNOTE), g::TEXT_3),
+    };
+    let ink = if gauge.now.is_some() { g::TEXT_2 } else { g::TEXT_3 };
+    ui.painter().text(at.left_center(), egui::Align2::LEFT_CENTER, gauge.title, g::body(g::FOOTNOTE + 1.0), ink);
+    ui.painter().text(at.right_center(), egui::Align2::RIGHT_CENTER, words, font, colour);
+    name.on_hover_text(&gauge.detail);
+    if gauge.now.is_some() {
+        gw::spark(ui, &gauge.graph, gauge.span, egui::vec2(wide, 24.0), g::TIDE);
+    }
+    ui.add_space(4.0);
 }

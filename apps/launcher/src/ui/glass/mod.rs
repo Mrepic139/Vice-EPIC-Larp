@@ -24,9 +24,12 @@ use eframe::egui::{
 
 pub mod backdrop;
 pub mod bench;
+pub mod controls;
 pub mod depth;
 pub mod dock;
 pub mod framepath;
+pub mod keyboard;
+pub mod padview;
 pub mod fx;
 pub mod hero;
 pub mod play;

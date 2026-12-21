@@ -1413,13 +1413,11 @@ impl App {
         header(
             ui,
             "Controls",
-            "Keyboard and mouse, or a controller with matching button prompts.",
+            "What you play with, and what each key and stick does.",
         );
-        card(ui, Icon::Pad, "Play with", |ui| {
-            if super::glass::on() {
-                self.glass_play_with(ui);
-                return;
-            }
+        // Glass draws the keyboard or the pad, and changes them there.
+        if !super::glass::on() {
+            card(ui, Icon::Pad, "Play with", |ui| {
             segmented(
                 ui,
                 "controls",
@@ -1497,17 +1495,24 @@ impl App {
             {
                 run::edit(&ini);
             }
-        });
-        self.keys_card(ui);
-        // Glass hides the stick tuning and the raw file; Classic hides nothing here.
-        if super::glass::on() {
-            less::foot(ui, &mut self.settings.prefs.all_options);
+            });
+            self.keys_card(ui);
+            return;
         }
+        self.glass_controls(ui);
+        self.glass_play_switches(ui);
+        card(ui, Icon::Keyboard, "Menus and hotkeys", |ui| {
+            let (_, kerosene_ini) = self.key_files(ui.ctx());
+            let kerosene = self.kerosene_menu(kerosene_ini.as_deref());
+            menu_keys(ui, kerosene.as_ref());
+        });
+        // Glass keeps the raw file back.
+        less::foot(ui, &mut self.settings.prefs.all_options);
     }
 
-    /// Every key the game answers, in one card, folded: the keys you play
-    /// with (on foot, at the wheel, from controls.ini) and the menus'
-    /// hotkeys. The files are read only while it is open.
+    /// Classic: every key the game answers, in one card, folded: the keys
+    /// you play with (on foot, at the wheel, from controls.ini) and the
+    /// menus' hotkeys. The files are read only while it is open.
     fn keys_card(&mut self, ui: &mut egui::Ui) {
         card(ui, Icon::Keyboard, "Keys", |ui| {
             if !widgets::disclosure(ui, egui::Id::unique("controls-all-keys"), "Show all keys") {
@@ -1517,125 +1522,77 @@ impl App {
             let (controls_ini, kerosene_ini) = self.key_files(ui.ctx());
             let launcher_driving = (self.settings.controls == "kbm").then_some(self.settings.keyboard_driving);
             let reference = keyref::reference(controls_ini.as_deref(), launcher_driving);
-            if super::glass::on() {
-                glass_playing_keys(ui, &reference);
-            } else {
-                classic_playing_keys(ui, &reference);
-            }
+            classic_playing_keys(ui, &reference);
             ui.add_space(12.0);
-            // Kerosene's menu, when it loads.
-            if self.settings.mod_menu && !self.mods_scanned {
-                self.refresh_mods();
-            }
-            let kerosene_on = crate::vetted::VETTED.iter().find(|v| v.name == "Kerosene").is_some_and(|v| {
-                crate::modlib::installed(&crate::modlib::files_of(v, &self.mods)) == crate::modlib::Installed::On
-            });
-            let kerosene = (self.settings.mod_menu && kerosene_on).then(|| keyref::kerosene_keys(kerosene_ini.as_deref()));
+            let kerosene = self.kerosene_menu(kerosene_ini.as_deref());
             menu_keys(ui, kerosene.as_ref());
         });
     }
 
-    /// Glass's Play with group: the choice as a row with what it means, the
-    /// choice's own switches, and the key bindings' sheet. The stick tuning
-    /// and the raw file are advanced.
-    fn glass_play_with(&mut self, ui: &mut egui::Ui) {
-        let mode = match self.settings.controls.as_str() {
-            "kbm" => "Mouse look and driving keys, set below.",
-            "playstation" => "DualSense or DualShock 4, its triggers below.",
-            "xbox" => "Pure controller mode: the mouse cursor stays free.",
-            _ => "F10 > Controls decides, keyboard and mouse at first.",
-        };
-        let controls = &mut self.settings.controls;
-        setting(ui, "Device", mode, |ui| {
-            segmented(
-                ui,
-                "controls",
-                controls,
-                &[
-                    ("", "F10 decides", None),
-                    ("kbm", "Keyboard + mouse", Some(Icon::Keyboard)),
-                    ("xbox", "Xbox", Some(Icon::Pad)),
-                    ("playstation", "PlayStation", Some(Icon::Pad)),
-                ],
-            );
+    /// Kerosene's menu key and its other keys, when it loads.
+    fn kerosene_menu(&mut self, ini: Option<&str>) -> Option<(String, Vec<(&'static str, String)>)> {
+        if self.settings.mod_menu && !self.mods_scanned {
+            self.refresh_mods();
+        }
+        let on = crate::vetted::VETTED.iter().find(|v| v.name == "Kerosene").is_some_and(|v| {
+            crate::modlib::installed(&crate::modlib::files_of(v, &self.mods)) == crate::modlib::Installed::On
         });
-        match self.settings.controls.as_str() {
-            "kbm" => {
-                divider(ui);
-                setting(ui, "Direct mouse camera", "1:1 mouse look, no stick emulation.", |ui| {
-                    toggle(ui, &mut self.settings.direct_mouse);
-                });
-                divider(ui);
-                setting(ui, "Keyboard driving", "W/S gas and brake, A/D steer.", |ui| {
-                    toggle(ui, &mut self.settings.keyboard_driving);
-                });
-                divider(ui);
-                setting(
-                    ui,
-                    "Vehicle camera re-centers",
-                    "The camera swings back behind the car (F8 in game).",
-                    |ui| {
-                        toggle(ui, &mut self.settings.vehicle_auto_center);
-                    },
-                );
-            }
-            "playstation" => {
-                divider(ui);
-                setting(
-                    ui,
-                    "Adaptive triggers and light bar",
-                    "DualSense and DualShock 4, USB or Bluetooth.",
-                    |ui| {
-                        toggle(ui, &mut self.settings.adaptive_triggers);
-                    },
-                );
-            }
-            _ => {}
-        }
-        divider(ui);
-        let ini = self.paths.root.join("controls.ini");
+        (self.settings.mod_menu && on).then(|| keyref::kerosene_keys(ini))
+    }
+
+    /// Glass: the picked device's own switches, and the file for a hand edit.
+    fn glass_play_switches(&mut self, ui: &mut egui::Ui) {
+        let mode = self.settings.controls.clone();
         let all = self.settings.prefs.all_options;
-        let mut edit = false;
-        // An option row like the switches above it, so the rows are even.
-        setting(
-            ui,
-            "Key bindings",
-            "controls.ini, as the game reads it at start.",
-            |ui| {
-                if button(ui, None, "Edit", false, true)
-                    .on_hover_text("Press a key to bind it, here in the launcher")
-                    .clicked()
-                {
-                    edit = true;
-                }
-                if all
-                    && button(ui, Some(Icon::Log), "Open file", false, true)
-                        .on_hover_text(ini.display().to_string())
-                        .clicked()
-                {
-                    run::edit(&ini);
-                }
-            },
-        );
-        if edit {
-            self.keys_sheet_open();
+        let file = less::shown(ui.ctx(), &["controls.ini"], false, all);
+        if mode != "kbm" && mode != "playstation" && !file {
+            return;
         }
-        // A controller's stick tuning, advanced (shown when set).
-        if self.settings.controls != "kbm" {
-            self.sticks_rows(ui);
-        }
+        card(ui, Icon::Pad, "While you play", |ui| {
+            match mode.as_str() {
+                "kbm" => {
+                    setting(ui, "Direct mouse camera", "1:1 mouse look, no stick emulation.", |ui| {
+                        toggle(ui, &mut self.settings.direct_mouse);
+                    });
+                    divider(ui);
+                    setting(ui, "Keyboard driving", "W/S gas and brake, A/D steer.", |ui| {
+                        toggle(ui, &mut self.settings.keyboard_driving);
+                    });
+                    divider(ui);
+                    setting(ui, "Vehicle camera re-centers", "The camera swings back behind the car (F8 in game).", |ui| {
+                        toggle(ui, &mut self.settings.vehicle_auto_center);
+                    });
+                }
+                "playstation" => {
+                    setting(ui, "Adaptive triggers and light bar", "DualSense and DualShock 4, USB or Bluetooth.", |ui| {
+                        toggle(ui, &mut self.settings.adaptive_triggers);
+                    });
+                }
+                _ => {}
+            }
+            if file {
+                if mode == "kbm" || mode == "playstation" {
+                    divider(ui);
+                }
+                let ini = self.paths.root.join("controls.ini");
+                setting(ui, "controls.ini", "Where the keys and sticks are kept.", |ui| {
+                    if button(ui, Some(Icon::Log), "Open file", false, true).on_hover_text(ini.display().to_string()).clicked() {
+                        run::edit(&ini);
+                    }
+                });
+            }
+        });
     }
 
     /// `controls.ini` and Kerosene's `settings.ini` as they are now: read
-    /// as the page is entered, as the window comes back to the front and as
-    /// the key sheet closes ([`key_files_due`]); never on a timer.
+    /// as the page is entered and as the window comes back to the front
+    /// ([`key_files_due`]); never on a timer.
     fn key_files(&self, ctx: &egui::Context) -> (Option<String>, Option<String>) {
         type Read = (KeyStamp, Option<String>, Option<String>);
         let id = egui::Id::unique("controls-key-files");
         let stamp = KeyStamp {
             entered: self.page_since,
             focused: ctx.input(|i| i.focused),
-            sheet: self.keysheet.is_open(),
         };
         let last = ctx.data(|d| d.get_temp::<Read>(id));
         if let Some((was, a, b)) = &last
@@ -2595,19 +2552,17 @@ mod op_tests {
     /// the page sits there.
     #[test]
     fn the_key_files_are_read_on_entering_and_on_coming_back_not_every_two_seconds() {
-        let at = |entered: f64, focused: bool, sheet: bool| KeyStamp { entered, focused, sheet };
-        assert!(key_files_due(None, at(5.0, true, false)), "the first look");
-        assert!(!key_files_due(Some(at(5.0, true, false)), at(5.0, true, false)), "sitting on the page");
-        assert!(key_files_due(Some(at(5.0, true, false)), at(30.0, true, false)), "entered again");
-        assert!(!key_files_due(Some(at(5.0, true, false)), at(5.0, false, false)), "the window went behind");
-        assert!(key_files_due(Some(at(5.0, false, false)), at(5.0, true, false)), "and came back");
-        assert!(!key_files_due(Some(at(5.0, true, false)), at(5.0, true, true)), "the key sheet opened");
-        assert!(key_files_due(Some(at(5.0, true, true)), at(5.0, true, false)), "and closed");
+        let at = |entered: f64, focused: bool| KeyStamp { entered, focused };
+        assert!(key_files_due(None, at(5.0, true)), "the first look");
+        assert!(!key_files_due(Some(at(5.0, true)), at(5.0, true)), "sitting on the page");
+        assert!(key_files_due(Some(at(5.0, true)), at(30.0, true)), "entered again");
+        assert!(!key_files_due(Some(at(5.0, true)), at(5.0, false)), "the window went behind");
+        assert!(key_files_due(Some(at(5.0, false)), at(5.0, true)), "and came back");
         // Neither reader of controls.ini on the page keeps a clock.
         let files = body(include_str!("pages.rs"), "fn key_files(");
         assert!(files.contains("key_files_due(") && !files.contains("2.0"), "{files}");
-        let sticks = body(include_str!("sticks.rs"), "fn sticks_rows(");
-        assert!(sticks.contains("key_files_due(") && !sticks.contains("2.0"), "{sticks}");
+        let page = body(include_str!("glass/controls.rs"), "fn controls_follow(");
+        assert!(page.contains("key_files_due(") && !page.contains("2.0"), "{page}");
     }
 }
 
@@ -2856,21 +2811,19 @@ impl FixAsks {
     }
 }
 
-/// When the Controls page's key files were read: the page's entry, whether
-/// the window was in front and whether the key sheet was open.
+/// When the Controls page's key files were read: the page's entry, and
+/// whether the window was in front.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct KeyStamp {
     pub(super) entered: f64,
     pub(super) focused: bool,
-    pub(super) sheet: bool,
 }
 
 /// Whether the key files are read again, last read at `last`: on the
-/// page's first look, as it is entered again, as the window comes back to
-/// the front, and as the key sheet closes (it may have written the file).
-/// Nothing else: sitting on the page reads nothing.
+/// page's first look, as it is entered again and as the window comes back
+/// to the front. Nothing else: sitting on the page reads nothing.
 pub(super) fn key_files_due(last: Option<KeyStamp>, now: KeyStamp) -> bool {
-    last.is_none_or(|was| was.entered != now.entered || (now.focused && !was.focused) || (was.sheet && !now.sheet))
+    last.is_none_or(|was| was.entered != now.entered || (now.focused && !was.focused))
 }
 
 /// Classic's keys you play with: on foot and at the wheel, side by side.
@@ -2952,54 +2905,6 @@ fn menu_keys(ui: &mut egui::Ui, kerosene: Option<&(String, Vec<(&'static str, St
             r.on_hover_text(tip.as_str());
         }
     }
-}
-
-/// Glass's Playing group: where the keys come from as a row, then on foot
-/// and at the wheel side by side, each row lit under the pointer and
-/// parted by hairlines.
-fn glass_playing_keys(ui: &mut egui::Ui, reference: &keyref::Reference) {
-    use super::glass::{rows, tokens};
-    let (title, detail) = if reference.from_file {
-        (
-            format!("{} keys", reference.layout.name()),
-            "From controls.ini, as the game reads it at start. F10 → Controls changes them.",
-        )
-    } else {
-        (
-            "Classic PC keys".to_owned(),
-            "The defaults: there is no controls.ini yet. F10 → Controls changes them.",
-        )
-    };
-    rows::list_row(ui, "keys-source", Icon::Keyboard, tokens::TIDE, &title, detail, false, |_| {});
-    rows::hairline(ui, 0.0);
-    ui.add_space(10.0);
-    let width = ui.available_width();
-    let gap = 32.0;
-    let col = ((width - gap) / 2.0).max(240.0);
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for (i, (title, lines)) in [("On foot", &reference.on_foot), ("At the wheel", &reference.driving)]
-            .into_iter()
-            .enumerate()
-        {
-            if i > 0 {
-                ui.add_space(gap);
-            }
-            ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(col);
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new(title).font(tokens::strong(tokens::FOOTNOTE)).color(tokens::TEXT_2));
-                ui.add_space(6.0);
-                for (n, line) in lines.iter().enumerate() {
-                    if n > 0 {
-                        let (r, _) = ui.allocate_exact_size(vec2(col, 1.0), Sense::hover());
-                        ui.painter().rect_filled(r, 0.0, tokens::SEPARATOR);
-                    }
-                    glass_key_row(ui, &line.keys, line.sep, line.action, 128.0, Some(i));
-                }
-            });
-        }
-    });
 }
 
 /// What a Get it button downloads, for its hover.
