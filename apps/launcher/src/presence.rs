@@ -127,6 +127,12 @@ impl Presence {
             .spawn(move || {
                 follow(&worker, &game, &logs, &wake);
                 worker.running.store(false, Ordering::SeqCst);
+                // Asked for again as it ended (the window saw it running):
+                // the window's next frame starts it again.
+                let asked = lock(&worker.wanted).clone();
+                if wanted(asked.on, &asked.id, asked.live) {
+                    wake();
+                }
             });
         if spawned.is_err() {
             self.shared.running.store(false, Ordering::SeqCst);
@@ -278,6 +284,30 @@ mod tests {
         p.configure(false, "", true);
         assert!(within(|| !p.running()));
         assert_eq!(p.report(), Report::default());
+    }
+
+    #[test]
+    fn a_thread_that_ends_while_it_is_asked_for_again_wakes_the_window_to_start_it() {
+        use std::sync::atomic::AtomicUsize;
+        let woken = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&woken);
+        let logs = std::env::temp_dir().join(format!("vicelarp-presence-w-{}", std::process::id()));
+        let wake: Wake = Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        let p = Presence::new(Arc::new(Game::default()), logs, wake);
+        // The window still asks for a frame rate (as it would just before a
+        // game starts), the thread sees none and ends: the window is woken,
+        // and its next frame starts the thread again.
+        p.configure(false, "", true);
+        assert!(within(|| !p.running()));
+        assert!(woken.load(Ordering::SeqCst) >= 1);
+        // Not asked for: it ends quietly.
+        woken.store(0, Ordering::SeqCst);
+        p.configure(true, ID, false);
+        p.configure(false, "", false);
+        assert!(within(|| !p.running()));
+        assert_eq!(woken.load(Ordering::SeqCst), 0);
     }
 
     #[test]
