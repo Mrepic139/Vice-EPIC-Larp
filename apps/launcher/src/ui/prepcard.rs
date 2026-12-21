@@ -47,6 +47,12 @@ enum Waiting {
     Prep,
 }
 
+/// What "Prepare after a driver update while I'm away" says before it
+/// turns on (off by default; `askfirst`).
+const AWAY_WARNING: &str =
+    "This runs a full shader build when the PC is idle after a driver or ViceLarp update. \
+     Play stops it.";
+
 /// The card's state in the window, beside the shared `Prep`.
 #[derive(Default)]
 pub struct PrepCard {
@@ -83,6 +89,8 @@ pub struct PrepCard {
     away_looking: Option<(u64, Pending<String>)>,
     /// What the check started for a time away was asked for.
     away_checked: Option<String>,
+    /// Preparing while away asks before it turns on.
+    ask_away: crate::potato::Confirm,
     /// The preview's stand-in for the last input: the window's own.
     #[cfg(not(windows))]
     last_input: Option<f64>,
@@ -996,15 +1004,27 @@ impl App {
                 if super::glass::on() {
                     widgets::divider(ui);
                 }
+                let mut shown =
+                    super::askfirst::shown_on(self.settings.prep_when_away, self.prepcard.ask_away);
                 setting(
                     ui,
                     "Prepare after a driver update while I'm away",
-                    "When the driver or ViceLarp is new, preparing starts by itself at low priority once this PC \
-                     has had no keyboard or mouse input for 2 minutes, once for each update. Play stops it, or \
-                     waits for it with Prepare automatically before Play on; it never runs with the game.",
+                    "Builds shaders when the PC is idle after an update.",
                     |ui| {
-                        toggle(ui, &mut self.settings.prep_when_away);
+                        if toggle(ui, &mut shown).clicked() {
+                            super::askfirst::ask_click(
+                                &mut self.settings.prep_when_away,
+                                &mut self.prepcard.ask_away,
+                            );
+                        }
                     },
+                );
+                super::askfirst::asked(
+                    ui,
+                    &mut self.settings.prep_when_away,
+                    &mut self.prepcard.ask_away,
+                    AWAY_WARNING,
+                    "Turn on",
                 );
 
                 self.older_caches(ui, &prep, running || game_busy || moving);
@@ -1437,6 +1457,19 @@ mod tests {
 
     fn known(need: Need) -> Check {
         Check::Known { identity: identity(), need, stamp: None }
+    }
+
+    #[test]
+    fn preparing_while_away_says_what_it_runs_before_it_turns_on() {
+        let row = super::super::cmdpal::rows()
+            .iter()
+            .find(|r| r.title == "Prepare after a driver update while I'm away")
+            .expect("the row is there");
+        assert!(!row.about.is_empty() && row.about.len() <= 60, "{}", row.about);
+        assert!(AWAY_WARNING.len() <= 120, "{AWAY_WARNING}");
+        assert!(AWAY_WARNING.contains("full shader build"), "{AWAY_WARNING}");
+        assert!(AWAY_WARNING.contains("idle"), "{AWAY_WARNING}");
+        assert!(!crate::config::Settings::default().prep_when_away, "off by default");
     }
 
     /// With "Prepare automatically" off (the default), Play never waits for
