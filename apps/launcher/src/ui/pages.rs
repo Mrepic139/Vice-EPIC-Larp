@@ -1996,6 +1996,13 @@ impl App {
             setting(ui, "Reduce motion", "No launcher animations; the game is not affected.", |ui| {
                 toggle(ui, &mut self.settings.reduce_motion);
             });
+            let start_on_play = self.settings.prefs.start_on_play;
+            if less::shown(ui.ctx(), &["Open on Play every start"], start_on_play, self.settings.prefs.all_options) {
+                divider(ui);
+                setting(ui, "Open on Play every start", "Off: it opens on the page you left it on.", |ui| {
+                    toggle(ui, &mut self.settings.prefs.start_on_play);
+                });
+            }
         });
     }
 
@@ -2043,6 +2050,55 @@ impl App {
         if less::shown(&ctx, &["More variables for larp.exe"], extra, all) {
             self.tools_variables(ui);
         }
+        if less::shown(&ctx, &["Show what I play", "Application ID"], self.settings.discord_status, all) {
+            self.tools_discord(ui);
+        }
+    }
+
+    /// Discord status: on or off, your own Discord application's ID, and
+    /// how it stands, in one line.
+    fn tools_discord(&mut self, ui: &mut egui::Ui) {
+        use crate::discord::Status;
+        let report = self.presence.as_ref().map(crate::presence::Presence::report).unwrap_or_default();
+        let running = matches!(self.game.phase(), run::Phase::Running { .. });
+        card(ui, Icon::Globe, "Discord status", |ui| {
+            setting(ui, "Show what I play", "Discord friends see ViceLarp, your card and fps.", |ui| {
+                toggle(ui, &mut self.settings.discord_status);
+            });
+            divider(ui);
+            setting(ui, "Application ID", "Your own Discord application's: 17 to 20 digits.", |ui| {
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.discord_app_id)
+                        .desired_width(ui.available_width().min(230.0))
+                        .font(mono(13.0))
+                        .margin(vec2(10.0, 7.0))
+                        .hint_text("18 or 19 digits"),
+                );
+                if edit.lost_focus() {
+                    self.settings.discord_app_id = self.settings.discord_app_id.trim().to_owned();
+                }
+            });
+            ui.add_space(4.0);
+            let id = self.settings.discord_app_id.trim();
+            let on = self.settings.discord_status;
+            if !on {
+                widgets::icon_line(ui, Icon::Info, "Off: nothing is sent to Discord.", WEAK);
+            } else if id.is_empty() {
+                let words = RichText::new("Needs an Application ID: make one at discord.com/developers").size(12.5);
+                widgets::link(ui, words, "https://discord.com/developers/applications");
+            } else if !crate::discord::valid_id(id) {
+                widgets::warn_line(ui, "An Application ID is 17 to 20 digits, from its General Information page.");
+            } else {
+                match &report.status {
+                    Status::Showing => ok_line(ui, "Showing on Discord now."),
+                    Status::Connecting => widgets::icon_line(ui, Icon::Clock, "Connecting to Discord…", SOFT),
+                    Status::NotFound => widgets::icon_line(ui, Icon::Info, "Discord is not running on this PC.", SOFT),
+                    Status::Refused(why) => bad_line(ui, &format!("Discord turned it down: {why}. Check the Application ID.")),
+                    Status::Idle if running => widgets::icon_line(ui, Icon::Info, "Shows when Discord is open.", SOFT),
+                    Status::Idle => widgets::icon_line(ui, Icon::Info, "Shows while the game runs.", SOFT),
+                }
+            }
+        });
     }
 
     /// Checks whose answers go in the output card below: the folders larp
@@ -2476,11 +2532,44 @@ mod op_tests {
         ] {
             assert!(on_tools(title), "{title}");
         }
-        for gone in ["Show what I play", "Application ID", "Language", "Open on Play every start", "Welcome at start"] {
+        for gone in ["Language", "Welcome at start"] {
             assert!(!on_tools(gone), "{gone}");
         }
         assert!(!include_str!("cmdpal.rs").contains("discordcard.rs"));
         assert!(!tools.contains("cjk"), "the language names' fonts are the Language page's");
+    }
+
+    /// The `less::shown(` call in `src` that hides `title`: the rest of its
+    /// line after the titles (whether the row is set, then the foot switch).
+    fn gate<'a>(src: &'a str, title: &str) -> &'a str {
+        src.match_indices("less::shown(")
+            .map(|(at, _)| &src[at..])
+            .find(|call| call.split_once(']').is_some_and(|(titles, _)| titles.contains(&format!("\"{title}\""))))
+            .and_then(|call| call.split_once(']'))
+            .and_then(|(_, rest)| rest.split_once('\n'))
+            .map_or("", |(args, _)| args)
+    }
+
+    /// A setting that keeps acting has a switch to turn it off: Discord
+    /// status, Open on Play every start and the problems' token each show
+    /// with "Show advanced options", and by themselves while on.
+    #[test]
+    fn every_setting_that_acts_keeps_its_switch() {
+        let rows = cmdpal::rows();
+        let on_tools = |t: &str| rows.iter().any(|r| r.page == Page::Tools && r.title == t);
+        for title in ["Show what I play", "Application ID", "Open on Play every start", "Send to GitHub"] {
+            assert!(on_tools(title), "{title}");
+        }
+        let advanced = body(include_str!("pages.rs"), "fn tools_advanced(");
+        let discord = gate(advanced, "Show what I play");
+        assert!(discord.contains("discord_status") && discord.contains("all"), "{discord:?}");
+        let appearance = body(include_str!("pages.rs"), "fn tools_appearance(");
+        let start = gate(appearance, "Open on Play every start");
+        assert!(start.contains("start_on_play") && start.contains("all_options"), "{start:?}");
+        let token = gate(include_str!("problems.rs"), "Send to GitHub");
+        assert!(token.contains("tail.is_some()") && token.contains("all_options"), "{token:?}");
+        let discord_card = body(include_str!("pages.rs"), "fn tools_discord(");
+        assert!(discord_card.contains("discord_status") && discord_card.contains("discord_app_id"), "{discord_card}");
     }
 
     /// High performance says what it costs, and only then.

@@ -161,7 +161,7 @@ impl App {
 
     /// Under the look's switch, in Glass only (Classic stays as it was):
     /// the accent, the text size and the density. (The start page's switch
-    /// is gone; a saved "Open on Play every start" is still kept.)
+    /// is on Tools, behind "Show advanced options".)
     pub(super) fn look_extras(&mut self, ui: &mut egui::Ui) {
         if !glass::on() {
             return;

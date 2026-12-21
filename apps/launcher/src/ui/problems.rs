@@ -435,10 +435,10 @@ impl App {
                         }
                     },
                 );
-                // The token's row only once one is kept (and for the rest
-                // of the session after Clear, so it can be saved again), or
-                // as the palette leads to it.
-                if !less::shown(ui.ctx(), &["Send to GitHub"], tail.is_some(), false) {
+                // The token's row once one is kept (and for the rest of the
+                // session after Clear, so it can be saved again), with
+                // "Show advanced options", or as the palette leads to it.
+                if !less::shown(ui.ctx(), &["Send to GitHub"], tail.is_some(), self.settings.prefs.all_options) {
                     return;
                 }
                 divider(ui);
