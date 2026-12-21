@@ -8,7 +8,7 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
-== 2026-12-21.1 | A new launcher: live pages, your controller, sharp motion
+== 2026-12-21.1 | A new launcher, and sharp motion
 [New]
 - Controls: your keyboard and mouse, drawn. Drag a word to another key,
   or click a key and press the new one; a taken key swaps. With a
