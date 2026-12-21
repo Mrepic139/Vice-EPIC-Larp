@@ -265,7 +265,7 @@ Also new:
   it has none left it says so. Tools -> Autopilot lists the last changes
   and has a switch to make them without asking (off by default).
 - Arabic for V2's own menus and panels, read right to left, and a library
-  of fifteen fonts to draw V2's text in (see "Language and fonts" below).
+  of thirty fonts to draw V2's text in (see "Language and fonts" below).
 - Your phone becomes the map (Play -> Phone map and resume, off by
   default): while the game runs, the Play page shows a link and a QR code.
   Open it on a phone on the same Wi-Fi for a live map with where you are,
@@ -531,14 +531,18 @@ panels), not the game's text. GG Engine (F11) and GG Mod (F9) keep their
 English words.
 
 In Arabic, letters are joined and lines run right to left, and F10's new
-look is mirrored. The text is drawn in a font from Larp\fonts\: fifteen
-families with Arabic and Latin letters, under the SIL Open Font License
-(fonts\README.txt lists them). Cairo is the default. The Language page
-shows an example in each and has, as F10 does: text size (90 to 150%),
-digits (Western or Arabic-Indic; names such as F10 or DX12 keep theirs)
-and a dark edge around the letters. A font picked is used in English
-too; with none picked, English keeps V2's own look. The small FPS
-readout in the corner keeps its own look in every language.
+look is mirrored. The text is drawn in a font from Larp\fonts\: thirty
+families with Arabic and Latin letters in four groups (Sans, Kufi, Naskh,
+Display), under the SIL Open Font License (fonts\README.txt lists them).
+Cairo is the default; the game loads only the family you pick. The
+Language page shows one large example in the family you point at (or the
+one picked), the names under it, and has, as F10 does: text size (90 to
+150%), digits (Western or Arabic-Indic, shown for Arabic; names such as
+F10 or DX12 keep theirs) and a dark edge around the letters. Under "More
+text options": the edge's strength (Soft or Strong) and the letters'
+weight (Regular or Bold; in F10 with "Show every option"). A font picked
+is used in English too; with none picked, English keeps V2's own look.
+The small FPS readout in the corner keeps its own look in every language.
 
 GG Engine (F11)
 ---------------
