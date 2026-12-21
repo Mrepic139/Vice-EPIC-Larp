@@ -1,5 +1,6 @@
 //! The Mods page: the mod library ([`crate::modlib`]). Its head counts the
-//! mods checked, installed and on; then the shelf of mods ViceLarp checked
+//! mods checked, installed and on, with "Add a mod file you downloaded…"
+//! under it (`ui/modfile.rs`); then the shelf of mods ViceLarp checked
 //! itself, which install, switch and reinstall from here; then, in a
 //! section of its own with Refresh, every other mod GitHub's search found,
 //! by search, category, order and "Tested only", each with its sign and a
@@ -326,6 +327,7 @@ impl App {
             self.refresh_mods();
         }
         self.library_head(ui);
+        self.modfile_row(ui);
         // Autopilot for mods (Glass): a mod that came on before a crash or
         // a slower run, with its Turn off and Undo.
         self.modwatch_card(ui);
