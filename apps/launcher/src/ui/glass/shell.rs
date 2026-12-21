@@ -351,8 +351,13 @@ impl App {
             ),
         };
         let mut start_safe = false;
-        // The bar's words and buttons line up with the page's column.
-        let (left, column) = bench::arrange(self.page, bar.width()).column;
+        // The bar's words and buttons line up with the page's column, or with
+        // its list and the detail beside it.
+        let parts = bench::arrange(self.page, bar.width());
+        let (left, column) = match parts.panel {
+            Some(x) if bench::has_detail(self.page) => (parts.column.0, x + parts.panel_w - parts.column.0),
+            _ => parts.column,
+        };
         let side = (bar.width() - left - column).max(0.0);
         ui.horizontal_centered(|ui| {
             ui.add_space(left);

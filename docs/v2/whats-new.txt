@@ -49,6 +49,10 @@
 - A mod on trial that crashes the game: the launcher offers to turn it
   off and give your saves back, instead of doing it.
 - The launcher moves only while you use it, then rests and draws nothing.
+- Graphics is four short sections, with one row for the profile that
+  suits your PC. Hold my frame rate asks before it turns on.
+- Leaving a mod profile gives you back your own frame cap, render size and
+  intro, and the note says which settings changed.
 - Crash report zips: the newest three are kept in logs.
 [Faster]
 - After Stop, or a crash after the first five minutes, the next start kept
@@ -68,6 +72,8 @@
   and edges broke up. They now get the whole move. (Found by SASKOMANDO;
   from skuza-oss/vodka 0.5.3.)
 - An update of a mod that fails puts the old mod back.
+- Putting back a settings backup, or the settings of your last good run,
+  was undone at the next Play when F10's file held other values.
 - With the launcher minimized while the game ran, closing it from the
   taskbar was not refused, and it did not come back when the game ended.
 - Up and Down in the sidebar moved two pages at once.
