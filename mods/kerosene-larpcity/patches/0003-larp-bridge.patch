@@ -196,3 +196,81 @@ index 8593343..45b1b97 100644
  void testImpact(int mode) {
      int keep = g_impact;
      g_impact = mode;
+diff --git a/tests/sim/addons_test.cpp b/tests/sim/addons_test.cpp
+index bfa3b45..e41e119 100644
+--- a/tests/sim/addons_test.cpp
++++ b/tests/sim/addons_test.cpp
+@@ -145,6 +145,26 @@ void simType(const char* s);
+ static char gTyped[200] = "";
+ static void KEROSENE_CALL onTyped(void*, const char* v) { snprintf(gTyped, sizeof gTyped, "%s", v); }
+ 
++// LarpCity bridge (patch 0003): an addon that calls kerosene_larp_bridge_v1's functions from its tick (the UI fiber).
++extern "C" int32_t KEROSENE_CALL kerosene_larp_bridge_v1(struct KeroLarpBridgeV1* out);
++struct BridgeT { uint32_t size, version; int32_t(KEROSENE_CALL* spawn)(uint64_t, const char*, const char*);
++                 int32_t(KEROSENE_CALL* loadout)(const uint32_t*, uint32_t, const char*);
++                 int32_t(KEROSENE_CALL* carried)(uint32_t*, uint32_t, uint32_t*); };
++static BridgeT gBr{};
++static int gBrWant = 0, gBrR[8], gBrN = 0; static uint32_t gBrCarried[8], gBrCount = 99;
++static void KEROSENE_CALL brTick(void*, double) {
++    if (!gBrWant) return;
++    const int w = gBrWant; gBrWant = 0; gBrN = 0;
++    if (w == 1) { gBrR[gBrN++] = gBr.spawn(0xBF0A70C52349C98Full, "name=Police Stanier;presets=0x8BDE041C,0x2CA274DE", "Police Stanier"); }
++    if (w == 2) { gBrR[gBrN++] = gBr.spawn(0, "", "x"); gBrR[gBrN++] = gBr.spawn(1, "", ""); gBrR[gBrN++] = gBr.spawn(1, "", nullptr);
++                  const uint32_t nine[9] = {1,2,3,4,5,6,7,8,9}; gBrR[gBrN++] = gBr.loadout(nine, 0, "x"); gBrR[gBrN++] = gBr.loadout(nine, 9, "x");
++                  gBrR[gBrN++] = gBr.loadout(nullptr, 1, "x"); gBrR[gBrN++] = gBr.loadout(nine, 1, ""); gBrR[gBrN++] = gBr.carried(nullptr, 8, &gBrCount); }
++    if (w == 3) { const uint32_t lo[2] = {0xC79AFBE5u, 0x304358EDu}; gBrR[gBrN++] = gBr.loadout(lo, 2, "Police"); gBrR[gBrN++] = gBr.loadout(lo, 2, "Police"); }
++    if (w == 4) { gBrR[gBrN++] = gBr.carried(gBrCarried, 8, &gBrCount); }
++}
++static int32_t KEROSENE_CALL brInfo(KeroseneAddonInfoV1* o) { fakeInfo(o); strcpy(o->id, "test.bridge"); strcpy(o->name, "Bridge Addon"); return KEROSENE_OK; }
++static int32_t KEROSENE_CALL brInit(const KeroseneApiV1* a) { a->register_tick(a->context, brTick, nullptr); return KEROSENE_OK; }
++
+ void addonsTest(int& pass, int& fail, void (*frames)(int), const std::vector<std::string>& logs, const std::vector<std::string>& notes) {
+ #define CHECK(cond, ...) do { if (cond) { ++pass; printf("  PASS  "); } else { ++fail; printf("  FAIL  "); } printf(__VA_ARGS__); printf("\n"); } while (0)
+     {
+@@ -638,5 +658,35 @@ void addonsTest(int& pass, int& fail, void (*frames)(int), const std::vector<std
+         ui::pop();
+     }
+ 
++    {   // LarpCity bridge (patch 0003)
++        CHECK(kerosene_larp_bridge_v1(nullptr) == KEROSENE_BAD_ARG, "bridge: no struct is refused");
++        { BridgeT small{}; small.size = 16; CHECK(kerosene_larp_bridge_v1((KeroLarpBridgeV1*)&small) == KEROSENE_BAD_ARG && !small.spawn, "bridge: a struct too small is refused and left alone"); }
++        gBr.size = sizeof gBr;
++        CHECK(kerosene_larp_bridge_v1((KeroLarpBridgeV1*)&gBr) == KEROSENE_OK && gBr.version == 1 && gBr.spawn && gBr.loadout && gBr.carried, "bridge: version 1, three functions");
++        const size_t n0 = notes.size();
++        CHECK(gBr.spawn(0xBF0A70C52349C98Full, "", "Police Stanier") == KEROSENE_NOT_ACTIVE, "bridge: called outside Kerosene's frame it does nothing");
++        { uint32_t c = 7, o[8]; CHECK(gBr.carried(o, 8, &c) == KEROSENE_NOT_ACTIVE && c == 0, "bridge: carried outside the frame does nothing"); }
++        frames(20);
++        bool early = false; for (size_t i = n0; i < notes.size(); ++i) early |= notes[i].find("Police Stanier") != std::string::npos;
++        CHECK(!early, "bridge: and nothing was spawned");
++        addons::Module br{brInfo, brInit, nullptr, 0x7700, "bridge.asi"};
++        CHECK(addons::load(br), "bridge: the test addon loads");
++        frames(2);
++        gBrWant = 2; frames(2);
++        CHECK(gBrN == 8 && gBrR[0] == KEROSENE_BAD_ARG && gBrR[1] == KEROSENE_BAD_ARG && gBrR[2] == KEROSENE_BAD_ARG && gBrR[3] == KEROSENE_BAD_ARG &&
++              gBrR[4] == KEROSENE_BAD_ARG && gBrR[5] == KEROSENE_BAD_ARG && gBrR[6] == KEROSENE_BAD_ARG && gBrR[7] == KEROSENE_BAD_ARG,
++              "bridge: bad arguments are refused (%d %d %d %d %d %d %d %d)", gBrR[0], gBrR[1], gBrR[2], gBrR[3], gBrR[4], gBrR[5], gBrR[6], gBrR[7]);
++        const size_t n1 = notes.size();
++        gBrWant = 1; frames(60);
++        bool said = false; for (size_t i = n1; i < notes.size(); ++i) said |= notes[i] == "Spawned Police Stanier";
++        CHECK(gBrN == 1 && gBrR[0] == KEROSENE_OK && said, "bridge: spawn from the addon's tick goes through the spawner (r %d, said %d)", gBrR[0], int(said));
++        const size_t n2 = notes.size();
++        gBrWant = 3; frames(120);
++        bool ready = false; for (size_t i = n2; i < notes.size(); ++i) ready |= notes[i] == "Loadout ready: Police" || notes[i] == "You already carry Police";  // the sim keeps no weapons on the body
++        CHECK(gBrN == 2 && gBrR[0] == KEROSENE_OK && gBrR[1] == KEROSENE_QUEUE_FULL, "bridge: a loadout is queued, a second one at once says busy (%d %d)", gBrR[0], gBrR[1]);
++        CHECK(ready, "bridge: the loadout job ran and said so");
++        gBrWant = 4; frames(2);
++        CHECK(gBrN == 1 && gBrR[0] == KEROSENE_OK && gBrCount <= 8, "bridge: carried weapons read (%d, %u)", gBrR[0], gBrCount);
++    }
+ #undef CHECK
+ }
+diff --git a/tests/sim/shim/windows.h b/tests/sim/shim/windows.h
+index cec6aed..9395d44 100644
+--- a/tests/sim/shim/windows.h
++++ b/tests/sim/shim/windows.h
+@@ -142,3 +142,6 @@ struct WIN32_FIND_DATAW { DWORD dwFileAttributes; wchar_t cFileName[260]; };
+ inline HANDLE FindFirstFileW(const wchar_t*, WIN32_FIND_DATAW*) { return INVALID_HANDLE_VALUE; }
+ inline BOOL FindNextFileW(HANDLE, WIN32_FIND_DATAW*) { return 0; }
+ inline BOOL FindClose(HANDLE) { return 1; }
++// util.cpp's gameSessionId reads the process's start time: the simulated process has none (an empty id).
++inline HANDLE GetCurrentProcess(){ return (HANDLE)-1; }
++inline BOOL GetProcessTimes(HANDLE, FILETIME*, FILETIME*, FILETIME*, FILETIME*){ return FALSE; }

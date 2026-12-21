@@ -26,8 +26,9 @@ tick, menu row or event); called from anywhere else it does nothing and says so.
 is unchanged. Without this patch (stock Kerosene), the addons grey those rows out and never call them.
 
 Checked in Kerosene's simulator: 12 checks for the bridge (bad arguments refused, nothing done outside the frame,
-a Police Stanier spawned with its police preset, a loadout queued and a second one at once refused as busy). Not
-checked in game yet.
+a Police Stanier spawned with its police preset, a loadout queued and a second one at once refused as busy), in
+`tests/sim/addons_test.cpp`, which the patch extends. The patch also gives the simulator's Windows shim the two
+process calls `src/util.cpp` needs at this commit, so the simulator builds again. Not checked in game yet.
 
 ## New in LarpCity.2
 
