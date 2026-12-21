@@ -1474,16 +1474,9 @@ impl App {
         {
             self.potato_card(ui);
         }
-        card(ui, Icon::Tools, "More options", |ui| {
-            setting(
-                ui,
-                "Show every option",
-                "Also the rows for one problem, a comparison or a log. A row you have set is always shown.",
-                |ui| {
-                    toggle(ui, &mut self.settings.prefs.all_options);
-                },
-            );
-        });
+        // The rare rows, for one problem, a comparison or a log (a row set
+        // is always shown): one switch at the page's foot.
+        less::foot(ui, &mut self.settings.prefs.all_options);
         self.undo_end(ui);
         super::cmdpal::clear_filter(ui.ctx());
     }
