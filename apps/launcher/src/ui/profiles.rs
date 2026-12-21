@@ -9,6 +9,9 @@ use crate::profiles::{self, Profile};
 
 /// What the picker shows when no profile matches the setup now.
 const OWN_SETUP: &str = "Your own setup";
+/// The picker's last line: start keeping the setup now as a profile (no
+/// profile's name: a name holds no control character).
+const KEEP: &str = "\u{1}keep";
 
 /// The profiles row's state: the name being typed for "Save as".
 #[derive(Default)]
@@ -109,33 +112,24 @@ impl App {
         let busy = self.game.phase().busy() || self.tool.is_busy();
         let all = self.profiles.all();
         let now = all.iter().find(|p| profiles::matches(p, &self.mods, &self.settings)).map(|p| p.name.clone());
-        let mut pick: Option<Profile> = None;
-        let mut keep = false;
-        ui.add_enabled_ui(!busy, |ui| {
-            egui::ComboBox::from_id_salt("mod-profile")
-                .width(170.0)
-                .selected_text(now.clone().unwrap_or_else(|| OWN_SETUP.to_owned()))
-                .show_ui(ui, |ui| {
-                    for p in &all {
-                        let current = now.as_deref() == Some(p.name.as_str());
-                        let about = if p.about.is_empty() { "Your profile: the mods and settings it was saved with." } else { &p.about };
-                        if ui.selectable_label(current, &p.name).on_hover_text(about).clicked() && !current {
-                            pick = Some(p.clone());
-                        }
-                    }
-                    ui.separator();
-                    if ui.selectable_label(false, "Keep this setup as a profile…").clicked() {
-                        keep = true;
-                    }
-                })
-        })
-        .response
-        .on_disabled_hover_text("Close the game first");
-        if keep {
-            self.profiles_view.naming = Some(String::new());
+        let before = now.clone().unwrap_or_default();
+        let mut value = before.clone();
+        let mut choices: Vec<(&str, &str)> = Vec::with_capacity(all.len() + 2);
+        if now.is_none() {
+            choices.push(("", OWN_SETUP));
         }
-        if let Some(p) = pick {
-            self.apply_profile(ui.ctx(), &p);
+        choices.extend(all.iter().map(|p| (p.name.as_str(), p.name.as_str())));
+        choices.push((KEEP, "Keep this setup as a profile…"));
+        ui.add_enabled_ui(!busy, |ui| super::widgets::combo(ui, "mod-profile", &mut value, &choices, 190.0))
+            .response
+            .on_disabled_hover_text("Close the game first");
+        if value == before {
+            return;
+        }
+        if value == KEEP {
+            self.profiles_view.naming = Some(String::new());
+        } else if let Some(p) = all.iter().find(|p| p.name == value) {
+            self.apply_profile(ui.ctx(), p);
         }
     }
 

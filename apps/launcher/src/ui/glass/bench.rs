@@ -30,6 +30,10 @@ const DETAIL_MIN: f32 = 400.0;
 const LIST_MIN: f32 = 460.0;
 const LIST_MAX: f32 = 820.0;
 
+/// The Runs page's one column, wider than a page of reading: its dashboard
+/// stands its kept runs and the picked run side by side (`runspage::dash`).
+pub const DASHBOARD_W: f32 = 1400.0;
+
 /// Where a page's parts stand, from the left of the room it has.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Parts {
@@ -52,7 +56,8 @@ pub fn has_detail(page: Page) -> bool {
 
 /// The parts of `page` in `room` points: whole, centred together.
 pub fn arrange(page: Page, room: f32) -> Parts {
-    let alone = room.clamp(320.0, COLUMN);
+    let most = if page == Page::Runs { DASHBOARD_W } else { COLUMN };
+    let alone = room.clamp(320.0, most);
     let single = Parts { nav: None, column: (((room - alone) / 2.0).max(0.0), alone), panel: None, panel_w: PANEL_W };
     if has_detail(page) {
         if room < LIST_MIN + GAP + DETAIL_MIN {
@@ -402,6 +407,23 @@ mod tests {
         // The pages of options keep their panel, and Mods asks for no option.
         assert_eq!(arrange(Page::Tools, room(1920.0)).panel_w, PANEL_W);
         assert!(has_detail(Page::Mods) && !has(Page::Mods) && !has_detail(Page::Tools));
+    }
+
+    /// Runs: one wider column for its dashboard (its list and the picked
+    /// run side by side), centred; no sections, no panel.
+    #[test]
+    fn runs_get_one_wider_column_for_its_dashboard() {
+        let room = |w: f32| w - SIDEBAR_W - 2.0 * GUTTER;
+        for w in [960.0, 1280.0, 1440.0, 1920.0, 2560.0, 3840.0] {
+            let p = arrange(Page::Runs, room(w));
+            assert_eq!((p.nav, p.panel), (None, None), "{w}");
+            assert!(p.column.1 <= DASHBOARD_W && p.column.1 <= room(w), "{w}: {p:?}");
+            assert!((p.column.0 * 2.0 + p.column.1 - room(w)).abs() < 0.5, "centred: {w}: {p:?}");
+        }
+        assert_eq!(arrange(Page::Runs, room(2560.0)).column.1, DASHBOARD_W);
+        assert!(arrange(Page::Runs, room(1920.0)).column.1 > COLUMN);
+        // Every other page without a panel keeps the reading column.
+        assert_eq!(arrange(Page::About, room(2560.0)).column.1, COLUMN);
     }
 
     #[test]

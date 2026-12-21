@@ -29,7 +29,7 @@ const FILTERS: [(Filter, &str, &str); 3] = [
 
 /// The online library's orders: the sort, its words, its saved key.
 const ORDERS: [(lib::Sort, &str, &str); 3] =
-    [(lib::Sort::Stars, "Stars", "stars"), (lib::Sort::Updated, "Recently updated", "updated"), (lib::Sort::Name, "Name", "name")];
+    [(lib::Sort::Stars, "Most stars", "stars"), (lib::Sort::Updated, "Recently updated", "updated"), (lib::Sort::Name, "By name", "name")];
 
 /// The search field's hint, by filter.
 const SEARCH_HINT: [&str; 3] = ["Search your mods", "Search the mods ViceLarp checked", "Search the online library"];
@@ -298,26 +298,23 @@ impl App {
         let q = &mut self.modlib.query;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
-            let kind = q.category.map_or("Every kind", |c| c.label());
-            egui::ComboBox::from_id_salt("modlib-kind").width(170.0).selected_text(kind).show_ui(ui, |ui| {
-                if ui.selectable_label(q.category.is_none(), "Every kind").clicked() {
-                    q.category = None;
-                }
-                for (c, n) in counts.iter().filter(|(_, n)| *n > 0) {
-                    if ui.selectable_label(q.category == Some(*c), format!("{} ({n})", c.label())).clicked() {
-                        q.category = Some(*c);
-                    }
-                }
-            });
-            let order = ORDERS.iter().find(|o| o.0 == q.sort).map_or("Stars", |o| o.1);
-            egui::ComboBox::from_id_salt("modlib-order").width(150.0).selected_text(format!("By {}", order.to_lowercase())).show_ui(ui, |ui| {
-                for (sort, words, key) in ORDERS {
-                    if ui.selectable_label(q.sort == sort, words).clicked() {
-                        q.sort = sort;
-                        self.modlib.sort_key = key.to_owned();
-                    }
-                }
-            });
+            // The kinds the library has, with how many of each.
+            let kinds: Vec<(lib::Category, String)> =
+                counts.iter().filter(|(_, n)| *n > 0).map(|(c, n)| (*c, format!("{} ({n})", c.label()))).collect();
+            let mut choices: Vec<(&str, &str)> = vec![("", "Every kind")];
+            choices.extend(kinds.iter().map(|(c, words)| (c.label(), words.as_str())));
+            let mut kind = q.category.map_or(String::new(), |c| c.label().to_owned());
+            if widgets::combo(ui, "modlib-kind", &mut kind, &choices, 190.0).changed() {
+                q.category = kinds.iter().map(|(c, _)| *c).find(|c| c.label() == kind);
+            }
+            let orders: Vec<(&str, &str)> = ORDERS.iter().map(|(_, words, key)| (*key, *words)).collect();
+            let mut order = ORDERS.iter().find(|o| o.0 == q.sort).map_or("stars", |o| o.2).to_owned();
+            if widgets::combo(ui, "modlib-order", &mut order, &orders, 170.0).changed()
+                && let Some((sort, _, key)) = ORDERS.iter().find(|o| o.2 == order)
+            {
+                q.sort = *sort;
+                self.modlib.sort_key = (*key).to_owned();
+            }
             let words = if shown == total { format!("{total} mods") } else { format!("{shown} of {total}") };
             ui.label(RichText::new(words).font(g::body(g::FOOTNOTE)).color(g::TEXT_3));
         });

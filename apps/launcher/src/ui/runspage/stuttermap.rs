@@ -28,7 +28,7 @@ fn mark_colour(m: &Mark) -> Color32 {
 
 /// The kept run the file is of: the latest that ended within ten minutes
 /// of the file's writing.
-fn run_of(written: u64, kept: &[Run]) -> Option<&Run> {
+pub(super) fn run_of(written: u64, kept: &[Run]) -> Option<&Run> {
     kept.iter().rev().find(|r| written > 0 && r.ended > 0 && r.ended.abs_diff(written) <= 600)
 }
 
@@ -106,7 +106,7 @@ impl App {
 
 /// The map: its headline, the strip, the causes, the row to fix and its
 /// notes. The setting asked for, if one was.
-fn map_body(ui: &mut egui::Ui, map: &Map, summary: Option<&freezes::Summary>) -> Option<Fix> {
+pub(super) fn map_body(ui: &mut egui::Ui, map: &Map, summary: Option<&freezes::Summary>) -> Option<Fix> {
     let ctx = ui.ctx().clone();
     let pick_id = Id::unique("g-stutter-pick");
     let lit_id = Id::unique("g-stutter-lit");

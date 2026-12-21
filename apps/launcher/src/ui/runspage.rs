@@ -31,6 +31,7 @@ use crate::motion;
 use crate::run::{self, FrameReport};
 use crate::runs::{self, Run, Verdict};
 
+mod dash;
 mod glassview;
 mod stuttermap;
 
@@ -193,6 +194,9 @@ enum Section {
     LastRun,
     Compare,
     Kept,
+    /// Glass, wide: the kept runs, the picked run, its hitches and what
+    /// changed, side by side (`dash`).
+    Dash,
     Stutter,
     Times,
     Bench,
@@ -212,6 +216,8 @@ struct Shows {
     timing: bool,
     /// Find my best settings has a try to put back.
     best_try: bool,
+    /// Glass with room for the dashboard (`dash::columns`).
+    dash: bool,
 }
 
 /// The Runs page's sections, top to bottom: before any run one empty
@@ -225,10 +231,13 @@ fn order(s: Shows) -> Vec<Section> {
     } else if !s.runs {
         out.push(Empty);
     }
-    if s.runs {
+    if s.runs && s.dash {
+        out.push(Dash);
+    } else if s.runs {
         out.extend([LastRun, Compare, Kept]);
     }
-    if s.all {
+    // The dashboard has the hitches of the run picked.
+    if s.all && !(s.runs && s.dash) {
         out.push(Stutter);
     }
     if s.all || s.timing {
@@ -257,22 +266,34 @@ impl App {
             all: self.settings.prefs.all_options,
             timing: self.settings.card_times,
             best_try: self.best_trying(),
+            dash: super::glass::on() && dash::columns(ui.available_width()).is_some(),
         };
-        for section in order(shows) {
-            match section {
-                Section::Empty => self.runs_empty(ui),
-                Section::Test => self.test_card(ui),
-                Section::LastRun => self.advice_card(ui, &kept, found.as_ref(), now),
-                Section::Compare => self.compare_card(ui, &kept, found.as_ref(), now),
-                Section::Kept => self.kept_card(ui, &kept, now),
-                Section::Stutter if super::glass::on() => self.stutter_map(ui, &kept),
-                Section::Stutter => super::freezes::freezes_card(ui, &self.paths.logs()),
-                Section::Times => self.card_times_card(ui, found.as_ref(), now),
-                Section::Bench => self.bench_card(ui),
-                Section::Best => self.best_card(ui),
+        // Glass gives Runs a wider column for its dashboard; without one the
+        // sections keep a page's reading width.
+        let width = if super::glass::on() && !(shows.dash && shows.runs) {
+            ui.available_width().min(super::glass::tokens::COLUMN)
+        } else {
+            ui.available_width()
+        };
+        ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(width);
+            for section in order(shows) {
+                match section {
+                    Section::Empty => self.runs_empty(ui),
+                    Section::Test => self.test_card(ui),
+                    Section::LastRun => self.advice_card(ui, &kept, found.as_ref(), now),
+                    Section::Compare => self.compare_card(ui, &kept, found.as_ref(), now),
+                    Section::Kept => self.kept_card(ui, &kept, now),
+                    Section::Dash => self.runs_dash(ui, &kept, found.as_ref(), now),
+                    Section::Stutter if super::glass::on() => self.stutter_map(ui, &kept),
+                    Section::Stutter => super::freezes::freezes_card(ui, &self.paths.logs()),
+                    Section::Times => self.card_times_card(ui, found.as_ref(), now),
+                    Section::Bench => self.bench_card(ui),
+                    Section::Best => self.best_card(ui),
+                }
             }
-        }
-        super::less::foot(ui, &mut self.settings.prefs.all_options);
+            super::less::foot(ui, &mut self.settings.prefs.all_options);
+        });
     }
 
     /// The last run: its figures, then what to try next from them (and the
@@ -1038,6 +1059,19 @@ mod tests {
         assert_eq!(order(timing), [LastRun, Compare, Kept, Times]);
         let trying = Shows { runs: false, best_try: true, ..Shows::default() };
         assert_eq!(order(trying), [Empty, Best]);
+    }
+
+    /// Glass on a wide window: the kept runs, the picked run and what
+    /// changed stand as one dashboard, its hitches in it; the rest as before.
+    #[test]
+    fn the_runs_page_on_a_wide_window_is_one_dashboard() {
+        use Section::*;
+        let wide = Shows { runs: true, dash: true, ..Shows::default() };
+        assert_eq!(order(wide), [Dash]);
+        assert_eq!(order(Shows { test: true, ..wide }), [Test, Dash]);
+        assert_eq!(order(Shows { all: true, ..wide }), [Dash, Times, Bench, Best]);
+        // No run yet: the empty state, as on a narrow window.
+        assert_eq!(order(Shows { runs: false, ..wide }), [Empty]);
     }
 
     /// The share picture, the costs card and the "How it works" folds are
