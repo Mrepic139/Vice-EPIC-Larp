@@ -18,13 +18,6 @@ use crate::run::Phase;
 const PORTAL: &str = "https://discord.com/developers/applications";
 
 impl App {
-    /// Hands the page's choice to the status thread (cheap: every frame).
-    pub(super) fn sync_presence(&self) {
-        if let Some(p) = &self.presence {
-            p.configure(self.settings.discord_status, &self.settings.discord_app_id);
-        }
-    }
-
     fn presence_report(&self) -> crate::presence::Report {
         self.presence
             .as_ref()

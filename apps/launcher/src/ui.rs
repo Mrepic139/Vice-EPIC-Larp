@@ -520,7 +520,8 @@ impl App {
         };
         // The page the last start ended on.
         app.qol_at_start();
-        app.presence = Some(crate::presence::Presence::start(
+        // No thread until it is wanted (`sync_presence`).
+        app.presence = Some(crate::presence::Presence::new(
             Arc::clone(&app.game),
             app.paths.logs(),
             app.wake.clone(),
@@ -1088,6 +1089,16 @@ impl App {
             format!("One moment: still copying your compiled shaders ({pct}%)"),
         );
         true
+    }
+
+    /// Hands the Discord choice and whether a running game's frame rate is
+    /// shown (the Play page's live strip) to the status thread, which runs
+    /// only while one of them wants it (cheap: every frame).
+    fn sync_presence(&self) {
+        if let Some(p) = &self.presence {
+            let live = matches!(self.game.phase(), run::Phase::Running { .. });
+            p.configure(self.settings.discord_status, &self.settings.discord_app_id, live);
+        }
     }
 
     /// Starts the game, past the Shaders card's gate.
