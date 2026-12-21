@@ -2290,10 +2290,11 @@ impl App {
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        ui.label(RichText::new("Built on ").size(13.0).color(soft));
                         for (i, (who, what, url)) in CREDITS.iter().enumerate() {
+                            // (An empty label here started the line again,
+                            // over the words before it.)
                             let sep = match i {
-                                0 => "",
+                                0 => "Built on ",
                                 _ if i + 1 == CREDITS.len() => ", and ideas from ",
                                 1 => ", with ",
                                 _ => ", ",

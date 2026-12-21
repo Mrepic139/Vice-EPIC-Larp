@@ -100,7 +100,11 @@ impl App {
                 bench::begin(ui.ctx(), page, parts.panel.is_some() && bench::has(page));
                 let from = panel.left() + GUTTER;
                 let right = parts.panel.map_or(parts.column.0 + parts.column.1, |x| x + parts.panel_w);
-                self.parts_at = (bench::has(page) || parts.panel.is_some()).then(|| (from + parts.nav.unwrap_or(parts.column.0), from + right));
+                // Every page of cards is shaded from side to side; Play has
+                // its own scene, and with no run yet there is nothing to
+                // read below the first card.
+                let bare = page == Page::Play || (page == Page::Runs && self.settings.runs.is_empty());
+                self.parts_at = (!bare).then(|| (from + parts.nav.unwrap_or(parts.column.0), from + right));
                 let path = (page == Page::Graphics).then(|| self.frame_path());
                 let out = egui::ScrollArea::vertical()
                     .id_salt(("g-page", page as u8))
