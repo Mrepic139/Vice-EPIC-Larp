@@ -160,7 +160,8 @@ impl App {
     }
 
     /// Under the look's switch, in Glass only (Classic stays as it was):
-    /// the accent, the text size, the density and the start page.
+    /// the accent, the text size and the density. (The start page's switch
+    /// is gone; a saved "Open on Play every start" is still kept.)
     pub(super) fn look_extras(&mut self, ui: &mut egui::Ui) {
         if !glass::on() {
             return;
@@ -202,15 +203,6 @@ impl App {
                 self.settings.prefs.compact = density == "compact";
             }
         });
-        super::widgets::divider(ui);
-        super::widgets::setting(
-            ui,
-            "Open on Play every start",
-            "Off: the launcher opens on the page you left it on.",
-            |ui| {
-                super::widgets::toggle(ui, &mut self.settings.prefs.start_on_play);
-            },
-        );
     }
 }
 

@@ -16,6 +16,7 @@ use eframe::egui::{self, vec2};
 use super::App;
 use super::theme::*;
 use super::updates::Pending;
+use super::less;
 use super::widgets::{Icon, bad_line, button, card_with, chip, divider, icon_line, ok_line, setting};
 use crate::fmt;
 use crate::problems::detect::End;
@@ -85,6 +86,18 @@ pub(super) struct ProblemsView {
     zipping: Option<Pending<Result<PathBuf, String>>>,
     #[cfg(feature = "preview")]
     previewed: bool,
+}
+
+impl ProblemsView {
+    /// A token is kept for sending problems to GitHub.
+    pub(super) fn token_saved(&self) -> bool {
+        self.tail.is_some()
+    }
+
+    /// No report is being zipped now.
+    pub(super) fn can_zip(&self) -> bool {
+        self.zipping.is_none()
+    }
 }
 
 /// The send's result in words, for the card; none when nothing was tried.
@@ -361,9 +374,9 @@ impl App {
         });
     }
 
-    /// "Send problems": the zip in Downloads (on a thread: the log is
-    /// stripped once more), and the folder opened.
-    fn problems_zip(&mut self) {
+    /// Tools > Help's "Make a report": the zip in Downloads (on a thread:
+    /// the log is stripped once more), and the folder opened.
+    pub(super) fn problems_zip(&mut self) {
         if self.problems.zipping.is_some() {
             return;
         }
@@ -422,6 +435,12 @@ impl App {
                         }
                     },
                 );
+                // The token's row only once one is kept (and for the rest
+                // of the session after Clear, so it can be saved again), or
+                // as the palette leads to it.
+                if !less::shown(ui.ctx(), &["Send to GitHub"], tail.is_some(), false) {
+                    return;
+                }
                 divider(ui);
                 let about = match &tail {
                     Some(t) => format!(
@@ -486,39 +505,9 @@ impl App {
                 } else if let Some(Ok(w)) = &p.last {
                     ok_line(ui, &format!("{w} {waiting}"));
                 } else if tail.is_none() && p.queued > 0 {
-                    icon_line(ui, Icon::Info, &format!("{waiting} With no token, Send problems below makes a zip."), SOFT);
+                    icon_line(ui, Icon::Info, &format!("{waiting} With no token, Make a report (Help) makes a zip."), SOFT);
                 } else {
                     icon_line(ui, Icon::Info, &waiting, WEAK);
-                }
-                divider(ui);
-                let runs_kept = self.settings.runs.len();
-                let send_about = send_words(p.clips, runs_kept, p.tests);
-                setting(
-                    ui,
-                    "Send problems",
-                    &send_about,
-                    |ui| {
-                        let can = (has_log || p.queued > 0 || p.clips > 0 || runs_kept > 0 || p.tests > 0)
-                            && p.zipping.is_none();
-                        if button(ui, Some(Icon::Folder), "Send problems", false, can).clicked() {
-                            act = Some(Act::Zip);
-                        }
-                    },
-                );
-                match &self.problems.zip {
-                    Some(Ok(path)) => ok_line(
-                        ui,
-                        &format!(
-                            "Saved {} in {}.",
-                            path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-                            path.parent().map_or_else(String::new, |d| crate::testpc::strip::strip(
-                                &d.display().to_string(),
-                                &Private::of_this_pc("", &self.paths.root)
-                            ))
-                        ),
-                    ),
-                    Some(Err(e)) => bad_line(ui, e),
-                    None => {}
                 }
             },
         );
@@ -527,7 +516,34 @@ impl App {
             Some(Act::Save) => self.problems_save_token(),
             Some(Act::Clear) => self.problems_clear_token(),
             Some(Act::Check) => self.problems_check(),
-            Some(Act::Zip) => self.problems_zip(),
+            None => {}
+        }
+    }
+
+    /// What Make a report says on Tools > Help (what goes in the zip).
+    pub(super) fn report_words(&self) -> String {
+        send_words(self.problems.clips, self.settings.runs.len(), self.problems.tests)
+    }
+
+    /// Under Make a report: the zip being made, or where it was saved.
+    pub(super) fn problems_zip_line(&self, ui: &mut egui::Ui) {
+        if self.problems.zipping.is_some() {
+            icon_line(ui, Icon::Clock, "Making the zip…", SOFT);
+            return;
+        }
+        match &self.problems.zip {
+            Some(Ok(path)) => ok_line(
+                ui,
+                &format!(
+                    "Saved {} in {}.",
+                    path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                    path.parent().map_or_else(String::new, |d| crate::testpc::strip::strip(
+                        &d.display().to_string(),
+                        &Private::of_this_pc("", &self.paths.root)
+                    ))
+                ),
+            ),
+            Some(Err(e)) => bad_line(ui, e),
             None => {}
         }
     }
@@ -578,15 +594,14 @@ enum Act {
     Save,
     Clear,
     Check,
-    Zip,
 }
 
 /// What the Send problems row says, with the freeze clips kept in game
 /// (Scroll Lock), the runs kept and the Test my PC reports it takes, when
 /// there are some.
 fn send_words(clips: usize, runs: usize, tests: usize) -> String {
-    let mut text = "Saves the log and the problems waiting, taken out as above, in a zip in Downloads and opens \
-                    the folder: drop it into the chat."
+    let mut text = "Saves the log and the problems waiting, your details taken out, in a zip in Downloads \
+                    and opens the folder: drop it into the chat."
         .to_owned();
     match clips {
         0 => {}

@@ -19,7 +19,7 @@ mod modlib;
 mod diagram;
 mod modtrial;
 mod modfile;
-mod discordcard;
+mod livestrip;
 mod glass;
 mod guideui;
 mod hidden;
@@ -167,6 +167,8 @@ pub struct App {
     confirm_clear: bool,
     /// Potato mode's two-click switch (`crate::potato::Confirm`).
     potato_confirm: crate::potato::Confirm,
+    /// Tools' fixes that need Administrator: which one asks first.
+    fix_asks: pages::FixAsks,
     close_blocked: bool,
     show_output: bool,
     save_error: Option<String>,
@@ -438,6 +440,7 @@ impl App {
             wake,
             last_phase: Phase::Idle,
             confirm_clear: false,
+            fix_asks: pages::FixAsks::default(),
             potato_confirm: {
                 #[allow(unused_mut)]
                 let mut c = crate::potato::Confirm::default();
@@ -1271,6 +1274,7 @@ impl App {
             self.page_since = ctx.input(|i| i.time);
             self.confirm_clear = false;
             self.potato_confirm.cancel();
+            self.fix_asks.cancel();
             if page == Page::Runs {
                 // A play.log put in place by hand (or another launcher's run).
                 self.read_card_times();
@@ -1474,6 +1478,7 @@ impl App {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.confirm_clear = false;
             self.potato_confirm.cancel();
+            self.fix_asks.cancel();
         }
         // While a box takes typing, keys are the box's: no page change and
         // no start with half a path typed.

@@ -92,7 +92,7 @@ const SOURCES: [&str; 11] = [
     include_str!("prepcard.rs"),
     include_str!("updates.rs"),
     include_str!("phonemap.rs"),
-    include_str!("discordcard.rs"),
+    include_str!("problems.rs"),
     include_str!("autopilot.rs"),
     include_str!("language.rs"),
     include_str!("qol.rs"),
@@ -104,7 +104,8 @@ fn page_of_fn(name: &str) -> Option<Page> {
         "graphics_page" | "amd_fsr_card" | "hold_row" | "profile_bar" | "potato_card" => Page::Graphics,
         "controls_page" | "glass_play_with" => Page::Controls,
         "tools_page" | "updates_card" | "glass_updates_card" | "github_row" | "autopilot_card" | "look_row"
-        | "discord_card" | "settings_backups_card" | "look_extras" => Page::Tools,
+        | "problems_card" | "settings_backups_card" | "look_extras" => Page::Tools,
+        tools if tools.starts_with("tools_") => Page::Tools,
         "play_page" | "prep_card" | "mods_card" | "phone_map_card" => Page::Play,
         "language_page" | "language_choice" | "game_text_card" | "text_options" => Page::Language,
         _ => return None,
