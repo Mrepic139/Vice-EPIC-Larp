@@ -2,6 +2,8 @@
 # Keep cache keys stable across Git checkout settings.
 crates/larp-shader/src/**/*.rs text eol=lf
 crates/larp-gpu/src/shader_cache.rs text eol=lf
+# Its tests read its own source, and the palette is built from it.
+apps/launcher/src/**/*.rs text eol=lf
 # Kerosene's patches apply to its LF sources, and fetch.sh runs in bash on Windows CI.
 mods/kerosene-larpcity/patches/*.patch text eol=lf
 mods/kerosene-larpcity/*.sh text eol=lf
