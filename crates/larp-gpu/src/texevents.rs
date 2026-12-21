@@ -1926,7 +1926,8 @@ pub(crate) fn slot_written(handle: u64) {
 }
 
 /// A placed texture view the registry leaves at its 0x230 call, because a
-/// texture object lies at its address (counted).
+/// texture object lies at its address (counted, in diagnostics builds).
+#[cfg(feature = "diagnostics")]
 pub(crate) fn left(view: &View) {
     if let View::Placed(false, resource, desc) = view
         && resource[0] != BUFFER
@@ -5539,6 +5540,22 @@ mod tests {
     use std::sync::{Condvar, Mutex};
 
     use super::{BOUND, Bytes, Queue, drop_for_release, settle_reading};
+
+    /// The count of placed views left at a texture object is kept only in
+    /// diagnostics builds; a player's build must not take the two global
+    /// locks of `crate::resource::object_at` for each view to count nothing.
+    #[test]
+    fn placed_views_left_are_looked_up_only_where_counted() {
+        let descriptor = include_str!("descriptor.rs");
+        let call = descriptor.find("crate::texevents::left(&view);").expect("the call");
+        assert!(
+            descriptor[..call].trim_end().ends_with("#[cfg(feature = \"diagnostics\")]"),
+            "the call to texevents::left is diagnostics-only"
+        );
+        let own = include_str!("texevents.rs");
+        let def = own.find("pub(crate) fn left(view: &View)").expect("the function");
+        assert!(own[..def].trim_end().ends_with("#[cfg(feature = \"diagnostics\")]"));
+    }
 
     /// A read released after it reserved, across a drain and a new
     /// reservation (`release -> drain -> reserve -> settle_reading`): its
