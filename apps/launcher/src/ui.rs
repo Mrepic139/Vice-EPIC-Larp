@@ -27,6 +27,7 @@ mod holdrow;
 mod hunt;
 mod keysheet;
 mod sticks;
+mod playnotices;
 mod modwatch;
 mod pages;
 mod perfprofile;

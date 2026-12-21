@@ -497,7 +497,7 @@ impl App {
 
     /// After a run that ended badly or did not start: what happened, with
     /// the logs and the game's output a click away.
-    fn ended_notice(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn ended_notice(&mut self, ui: &mut egui::Ui) {
         // A round of the mod hunt: its own notice says what happened.
         if self.run_kind == super::RunKind::Hunt {
             return;
@@ -554,14 +554,7 @@ impl App {
     }
 
     pub(super) fn play_page(&mut self, ui: &mut egui::Ui) {
-        self.savefind_banner(ui);
-        self.hunt_notice(ui);
-        self.trial_notice(ui);
-        self.ended_notice(ui);
-        self.test_notice(ui);
-        self.askfirst_notices(ui);
-        self.autopilot_notice(ui);
-        self.away_notice(ui);
+        self.play_notices(ui);
         self.hero(ui);
         self.firstrun_card(ui);
         self.last_run_strip(ui);
