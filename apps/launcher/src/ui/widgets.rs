@@ -17,7 +17,7 @@ use eframe::egui::{
 use super::anim;
 use super::glass;
 use super::theme::{self, *};
-use crate::config::{self, Choice};
+use crate::config;
 use crate::motion;
 
 /// A value that glides to `target` over `secs` (eased out), kept in egui's
@@ -867,7 +867,7 @@ pub fn combo(
     ui: &mut Ui,
     id: &str,
     value: &mut String,
-    choices: &[Choice],
+    choices: &[(&str, &str)],
     width: f32,
 ) -> Response {
     if glass::on() {

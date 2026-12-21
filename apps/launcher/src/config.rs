@@ -151,7 +151,7 @@ pub const LANGUAGES: &[Choice] = &[
 ];
 
 /// The words for `value` among `choices` (the value itself when unknown).
-pub fn label(choices: &[Choice], value: &str) -> String {
+pub fn label(choices: &[(&str, &str)], value: &str) -> String {
     choices
         .iter()
         .find(|c| c.0 == value)
