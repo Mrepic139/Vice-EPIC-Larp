@@ -74,8 +74,8 @@ again: the cache is keyed on the translator itself, not on larp.exe.
 First start
 -----------
 - Play page: Browse to the folder that holds game_scarlett_master.exe.
-- Ready check (Play page): green chips are fine; anything else says what
-  to do. "Get it" fetches Microsoft's Direct3D 12 runtime (Agility SDK
+- Ready checks (the strip on Play): a green dot is fine; anything else
+  says what to do. "Get it" fetches Microsoft's Direct3D 12 runtime (Agility SDK
   1.620.2) into bin\D3D12\ and AMD's FSR runtime (FidelityFX SDK 2.4.0)
   into bin\fsr\, each file checked against a pinned SHA-256.
 - "Use recommended settings" picks the console by your card's memory
@@ -102,6 +102,12 @@ nothing.
 With an Xbox controller: the D-pad or the left stick moves, A picks, B
 goes back, LB and RB turn the page, Menu starts the game. It works while
 the launcher is in front and no game runs. Nothing to set up.
+
+Play: the state in large words, Play and Safe mode at the bottom left; a
+strip along the foot with the ready checks (a green dot is fine, anything
+else says what to do and has its button); "Next start" at the right with
+the picture's path, the profile, mods and controls. The game folder, the
+phone map and the rest follow below.
 
 Graphics: "Your picture's path" shows what the settings add up to: the
 size the game draws, the size it is scaled to, the frames a second with

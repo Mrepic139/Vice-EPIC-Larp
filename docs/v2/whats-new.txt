@@ -10,6 +10,8 @@
 
 == 2026-12-21.1 | A new launcher, and sharp motion
 [New]
+- Play fills the window: the city, one big Play button, your checks in a
+  strip along the foot, and what the next start will look like beside it.
 - Controls: your keyboard and mouse, drawn. Drag a word to another key,
   or click a key and press the new one; a taken key swaps. With a
   controller you see it live, set each stick's dead zone and curve by
