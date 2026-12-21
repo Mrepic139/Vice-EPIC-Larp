@@ -535,6 +535,8 @@ impl App {
         };
         // The page the last start ended on.
         app.look_for_larp();
+        // The FSR files' sums, kept so a start does not read them again.
+        ready::keep_fsr_sums_in(app.paths.root.join("fsr-sums.txt"));
         app.qol_at_start();
         // No thread until it is wanted (`sync_presence`).
         app.presence = Some(crate::presence::Presence::new(
