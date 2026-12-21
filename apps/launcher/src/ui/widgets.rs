@@ -1034,11 +1034,6 @@ pub fn card_with(
         return;
     }
     if glass::on() {
-        // Graphics: "Reset" by a section's name (`undo`).
-        let trailing = |ui: &mut Ui| {
-            trailing(ui);
-            super::undo::reset_button(ui, title);
-        };
         return glass::widgets::card_with(ui, title, trailing, add);
     }
     anim::entering(ui, |ui, t| {
