@@ -1,8 +1,11 @@
 //! Nothing changes by itself: the Play page's notices for what used to act
 //! without a click. Once after an older `launcher.ini` was read, the
 //! switches that acted by themselves and are off now, each with a way
-//! back ([`config::SwitchedOff`]). And the switch that asks before it
-//! turns on ([`ask_click`]), with its warning ([`asked`]).
+//! back ([`config::SwitchedOff`]). The screen fit and the frame-rate cap,
+//! offered at the start instead of made ([`fit_offer`], [`cap_offer`]),
+//! each with Apply, Not now and Never, and Undo once made. What the Series S
+//! guard changed by itself, said until OK. And the switch that asks before
+//! it turns on ([`ask_click`]), with its warning ([`asked`]).
 
 use eframe::egui::{self, RichText};
 
@@ -10,6 +13,7 @@ use super::App;
 use super::theme::*;
 use super::widgets::{self, Icon, NoticeTone, button, notice_with};
 use crate::config::{self, Settings, SwitchedOff};
+use crate::fitscreen::Fitted;
 use crate::potato::Confirm;
 
 /// What the Play page's "asks first" notices hold.
@@ -17,6 +21,108 @@ use crate::potato::Confirm;
 pub(super) struct AskFirstView {
     /// The rows of the notice after an older file was read (empty: none).
     said: Vec<Row>,
+    /// The screen fit offered at this start (`fitscreen::fit`).
+    pub(super) fit: Option<Fitted>,
+    /// The fit Apply made, and what it changed, for its Undo.
+    fit_made: Option<(Fitted, FitBefore)>,
+    /// The frame-rate cap offered at this start (`perfprofile::fill_unset_cap`).
+    pub(super) cap: Option<String>,
+    /// The cap Apply set, and the cap before it, for its Undo.
+    cap_made: Option<(String, String)>,
+    /// What the Series S guard changed by itself (`fitscreen::follow`),
+    /// said until OK.
+    pub(super) guard: Option<String>,
+}
+
+/// The screen fit as an offer: worked out on a copy of the settings by
+/// `fit` ([`crate::fitscreen::fit`]), never made here. A decision that
+/// changes nothing (the screen's record) is kept at once, as `fit` keeps it.
+pub(super) fn fit_offer(
+    s: &mut Settings,
+    fit: impl FnOnce(&mut Settings) -> Option<Fitted>,
+) -> Option<Fitted> {
+    let mut copy = s.clone();
+    let fitted = fit(&mut copy);
+    if fitted.is_none() {
+        s.screen_fit = copy.screen_fit;
+    }
+    fitted
+}
+
+/// The fit's question.
+pub(super) fn fit_words(f: &Fitted) -> String {
+    format!(
+        "Your screen is {}. Make the game output at that size, not 4K squeezed down? Same detail, \
+         less work.",
+        f.resolution.replace('x', " x ")
+    )
+}
+
+/// "Never" to the fit: the screen kept as decided, so it is not offered
+/// again (Graphics > Resolution still sets any size).
+pub(super) fn never_fit(s: &mut Settings, display: Option<(u32, u32)>) {
+    if let Some((w, h)) = display {
+        s.screen_fit = format!("{w}x{h}");
+    }
+}
+
+/// What a fit changes, to put back.
+#[derive(Clone, Debug)]
+pub(super) struct FitBefore {
+    resolution: String,
+    upscaler_scale: String,
+}
+
+impl FitBefore {
+    pub(super) fn of(s: &Settings) -> Self {
+        Self {
+            resolution: s.resolution.clone(),
+            upscaler_scale: s.upscaler_scale.clone(),
+        }
+    }
+
+    /// Undo: the output and the render size back, and the screen kept as
+    /// decided, so it is not offered again.
+    pub(super) fn undo(&self, s: &mut Settings, display: Option<(u32, u32)>) {
+        s.resolution = self.resolution.clone();
+        s.upscaler_scale = self.upscaler_scale.clone();
+        never_fit(s, display);
+    }
+}
+
+/// The frame-rate cap as an offer: the cap `cap`
+/// ([`crate::perfprofile::fill_unset_cap`]) would set, worked out on a copy.
+pub(super) fn cap_offer(
+    s: &Settings,
+    cap: impl FnOnce(&mut Settings) -> Option<String>,
+) -> Option<String> {
+    let mut copy = s.clone();
+    cap(&mut copy)?;
+    Some(copy.frame_rate)
+}
+
+/// The cap's question.
+pub(super) fn cap_words(hz: Option<u32>, cap: &str) -> String {
+    format!(
+        "Your screen runs at {} Hz. Raise the frame-rate cap to {cap}?",
+        hz.unwrap_or_default()
+    )
+}
+
+/// What `cap_fill` holds after "Never" or an Undo: no cap is offered again.
+const CAP_NEVER: &str = "never";
+
+/// "Never" to the cap.
+pub(super) fn never_cap(s: &mut Settings) {
+    if s.cap_fill.is_empty() {
+        s.cap_fill = CAP_NEVER.into();
+    }
+}
+
+/// Undo of a cap Apply set: the cap before it, and not offered again.
+pub(super) fn undo_cap(s: &mut Settings, before: &str) {
+    s.frame_rate = before.into();
+    never_cap(s);
 }
 
 /// A row of the notice: a switch the change turned off.
@@ -135,6 +241,157 @@ impl App {
     /// The Play page's notices of things that now ask first.
     pub(super) fn askfirst_notices(&mut self, ui: &mut egui::Ui) {
         self.askfirst_said(ui);
+        self.askfirst_guard(ui);
+        self.askfirst_fit(ui);
+        self.askfirst_cap(ui);
+    }
+
+    /// What the Series S guard changed by itself, until OK.
+    fn askfirst_guard(&mut self, ui: &mut egui::Ui) {
+        let Some(note) = &self.askfirst.guard else {
+            return;
+        };
+        let title = "Changed for this start";
+        let ok = widgets::notice(
+            ui,
+            "asks-first-guard",
+            NoticeTone::Neutral,
+            title,
+            note,
+            &["OK"],
+        );
+        if ok.is_some() {
+            self.askfirst.guard = None;
+        }
+    }
+
+    /// The screen fit: offered, or made with its Undo.
+    fn askfirst_fit(&mut self, ui: &mut egui::Ui) {
+        let vram_mb = self.card.as_ref().map(|c| c.vram_mb);
+        if let Some((fitted, before)) = &self.askfirst.fit_made {
+            let body = crate::fitscreen::words(fitted);
+            let title = "Output fitted to your screen";
+            match widgets::notice(
+                ui,
+                "asks-first-fit",
+                NoticeTone::Ok,
+                title,
+                &body,
+                &["OK", "Undo"],
+            ) {
+                Some(0) => self.askfirst.fit_made = None,
+                Some(_) => {
+                    before.undo(&mut self.settings, self.display);
+                    self.askfirst.fit_made = None;
+                }
+                None => {}
+            }
+            return;
+        }
+        let Some(fitted) = &self.askfirst.fit else {
+            return;
+        };
+        let body = fit_words(fitted);
+        let buttons = ["Apply", "Not now", "Never"];
+        let title = "Fit the output to your screen?";
+        match widgets::notice(
+            ui,
+            "asks-first-fit",
+            NoticeTone::Neutral,
+            title,
+            &body,
+            &buttons,
+        ) {
+            Some(0) => {
+                self.askfirst.fit = None;
+                let before = FitBefore::of(&self.settings);
+                let files = super::screen_files(&self.settings, &self.paths);
+                match files.fit(&mut self.settings, self.display, vram_mb) {
+                    Some(f) => self.askfirst.fit_made = Some((f, before)),
+                    None => {
+                        let ctx = ui.ctx().clone();
+                        self.toast(
+                            &ctx,
+                            Icon::Info,
+                            WEAK,
+                            "Nothing to change: a size is set now.",
+                        );
+                    }
+                }
+            }
+            Some(1) => self.askfirst.fit = None,
+            Some(_) => {
+                self.askfirst.fit = None;
+                never_fit(&mut self.settings, self.display);
+            }
+            None => {}
+        }
+    }
+
+    /// The frame-rate cap: offered, or set with its Undo.
+    fn askfirst_cap(&mut self, ui: &mut egui::Ui) {
+        let vram_mb = self.card.as_ref().map(|c| c.vram_mb);
+        if let Some((cap, before)) = &self.askfirst.cap_made {
+            let body =
+                format!("The frame-rate cap is {cap} now. Graphics > Frame-rate cap changes it.");
+            let title = "Frame-rate cap raised";
+            match widgets::notice(
+                ui,
+                "asks-first-cap",
+                NoticeTone::Ok,
+                title,
+                &body,
+                &["OK", "Undo"],
+            ) {
+                Some(0) => self.askfirst.cap_made = None,
+                Some(_) => {
+                    undo_cap(&mut self.settings, before);
+                    self.askfirst.cap_made = None;
+                }
+                None => {}
+            }
+            return;
+        }
+        let Some(cap) = &self.askfirst.cap else {
+            return;
+        };
+        let body = cap_words(self.refresh_hz, cap);
+        let buttons = ["Apply", "Not now", "Never"];
+        let title = "Raise the frame-rate cap?";
+        match widgets::notice(
+            ui,
+            "asks-first-cap",
+            NoticeTone::Neutral,
+            title,
+            &body,
+            &buttons,
+        ) {
+            Some(0) => {
+                self.askfirst.cap = None;
+                let before = self.settings.frame_rate.clone();
+                let files = super::screen_files(&self.settings, &self.paths);
+                if files
+                    .cap(&mut self.settings, self.refresh_hz, vram_mb)
+                    .is_some()
+                {
+                    self.askfirst.cap_made = Some((self.settings.frame_rate.clone(), before));
+                } else {
+                    let ctx = ui.ctx().clone();
+                    self.toast(
+                        &ctx,
+                        Icon::Info,
+                        WEAK,
+                        "Nothing to change: a cap is set now.",
+                    );
+                }
+            }
+            Some(1) => self.askfirst.cap = None,
+            Some(_) => {
+                self.askfirst.cap = None;
+                never_cap(&mut self.settings);
+            }
+            None => {}
+        }
     }
 
     /// Once after an older file: what is off now, each with a way back.
@@ -254,6 +511,92 @@ mod tests {
         s.autopilot_apply = true;
         Row::Autopilot.set(&mut s, false);
         assert!(!s.autopilot_apply);
+    }
+
+    const QHD: Option<(u32, u32)> = Some((2560, 1440));
+
+    fn big() -> crate::fitscreen::Around<'static> {
+        crate::fitscreen::Around {
+            vram_mb: Some(16_304),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_screen_fit_is_offered_not_made_and_each_answer_has_a_way_back() {
+        let mine = Settings {
+            upscaler: "fsr".into(),
+            upscaler_scale: "balanced".into(),
+            ..Settings::default()
+        };
+        // Worked out on a copy: nothing changes until Apply.
+        let mut s = mine.clone();
+        let offer = fit_offer(&mut s, |s| crate::fitscreen::fit(s, QHD, big())).expect("offered");
+        assert_eq!(offer.resolution, "2560x1440");
+        assert_eq!(s, mine, "nothing changed");
+        assert!(fit_words(&offer).len() <= 120, "{}", fit_words(&offer));
+        // Apply makes it; Undo puts back what was there, and it is not offered again.
+        let before = FitBefore::of(&s);
+        assert!(crate::fitscreen::fit(&mut s, QHD, big()).is_some());
+        assert_eq!(s.resolution, "2560x1440");
+        before.undo(&mut s, QHD);
+        assert_eq!(
+            (s.resolution.as_str(), s.upscaler_scale.as_str()),
+            ("", "balanced")
+        );
+        assert_eq!(
+            fit_offer(&mut s.clone(), |s| crate::fitscreen::fit(s, QHD, big())),
+            None
+        );
+        // Never: decided, never offered again, nothing else changed.
+        let mut s = mine.clone();
+        never_fit(&mut s, QHD);
+        assert_eq!(s.screen_fit, "2560x1440");
+        assert_eq!(
+            fit_offer(&mut s, |s| crate::fitscreen::fit(s, QHD, big())),
+            None
+        );
+        assert_eq!(
+            (s.resolution.as_str(), s.upscaler_scale.as_str()),
+            ("", "balanced")
+        );
+        // A screen with nothing to fit: the record is kept at once, nothing said.
+        let mut s = mine.clone();
+        let uhd = Some((3840, 2160));
+        assert_eq!(
+            fit_offer(&mut s, |s| crate::fitscreen::fit(s, uhd, big())),
+            None
+        );
+        assert_eq!(s.screen_fit, "3840x2160");
+        assert_eq!(s.resolution, "");
+    }
+
+    #[test]
+    fn the_frame_rate_cap_is_offered_not_filled_and_never_stops_it() {
+        let mine = Settings::default();
+        let cap = |s: &mut Settings| {
+            crate::perfprofile::fill_unset_cap(s, None, &[], Some(165), Some(16_304))
+        };
+        let mut s = mine.clone();
+        let offer = cap_offer(&s, cap).expect("offered");
+        assert_eq!(offer, "120");
+        assert_eq!(s, mine, "nothing changed");
+        assert_eq!(
+            cap_words(Some(165), &offer),
+            "Your screen runs at 165 Hz. Raise the frame-rate cap to 120?"
+        );
+        // Apply fills it; Undo puts the cap back and it is not offered again.
+        let before = s.frame_rate.clone();
+        assert!(cap(&mut s).is_some());
+        assert_eq!(s.frame_rate, "120");
+        undo_cap(&mut s, &before);
+        assert_eq!(s.frame_rate, "");
+        assert_eq!(cap_offer(&s, cap), None);
+        // Never: not offered again, the cap untouched.
+        let mut s = mine.clone();
+        never_cap(&mut s);
+        assert_eq!(cap_offer(&s, cap), None);
+        assert_eq!(s.frame_rate, "");
     }
 
     #[test]

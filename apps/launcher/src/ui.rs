@@ -154,9 +154,6 @@ pub struct App {
     refresh_hz: Option<u32>,
     /// The primary display's size (`gpu::display_size`).
     display: Option<(u32, u32)>,
-    /// What the screen fit changed at this start, said once
-    /// (`crate::fitscreen`).
-    screen_note: Option<String>,
     page: Page,
     page_since: f64,
     /// Which way the last page change went along the tabs (`anim::begin_page`).
@@ -373,19 +370,25 @@ impl App {
         crate::saves::set_mirror(config::clean_path(&settings.backup_mirror).map(std::path::PathBuf::from));
         let (card, refresh_hz) = gpu::detect();
         let display = gpu::display_size();
-        // Once, for a player who has played: the output fitted to a 1440p or
-        // 1080p screen where nothing chose one (a first start's profile
-        // picks it with the rest); then kept in step (`fitscreen::follow`).
-        let screen_note = {
+        // For a player who has played: the output fitted to a 1440p or 1080p
+        // screen where nothing chose one, and a frame-rate cap nobody chose
+        // (the game held its own 60), each worked out and offered on the
+        // Play page, never made by themselves (`askfirst`). The Series S
+        // guard is kept in step at once and says what it changed
+        // (`fitscreen::follow`).
+        let (fit_offer, guard, cap_offer) = {
             let vram_mb = card.as_ref().map(|c| c.vram_mb);
-            let fitted = (settings.sessions > 0)
-                .then(|| screen_files(&settings, &paths).fit(&mut settings, display, vram_mb))
-                .flatten()
-                .map(|f| crate::fitscreen::words(&f));
-            let followed = screen_files(&settings, &paths).follow(&mut settings, vram_mb);
-            // A frame-rate cap nobody chose: the game held its own 60.
-            let capped = (settings.sessions > 0).then(|| screen_files(&settings, &paths).cap(&mut settings, refresh_hz, vram_mb)).flatten();
-            [fitted, followed, capped].into_iter().flatten().reduce(|a, b| format!("{a} {b}"))
+            let played = settings.sessions > 0;
+            let files = screen_files(&settings, &paths);
+            let fit = played
+                .then(|| askfirst::fit_offer(&mut settings, |s| files.fit(s, display, vram_mb)))
+                .flatten();
+            let guard = screen_files(&settings, &paths).follow(&mut settings, vram_mb);
+            let files = screen_files(&settings, &paths);
+            let cap = played
+                .then(|| askfirst::cap_offer(&settings, |s| files.cap(s, refresh_hz, vram_mb)))
+                .flatten();
+            (fit, guard, cap)
         };
         let ctx = cc.egui_ctx.clone();
         let wake: Wake = Arc::new(move || ctx.request_repaint());
@@ -423,7 +426,6 @@ impl App {
             card,
             refresh_hz,
             display,
-            screen_note,
             page,
             page_since: 0.0,
             page_travel: 0.0,
@@ -562,8 +564,12 @@ impl App {
         // The welcome plays over the first frames while the rest goes on.
         app.welcome_at_start(first_start);
         app.count_cache();
-        // Older copies of the cache Autopilot was deleting when it closed.
+        // What now asks first, said and offered on the Play page.
         app.askfirst_at_start(&switched_off);
+        app.askfirst.fit = fit_offer;
+        app.askfirst.guard = guard;
+        app.askfirst.cap = cap_offer;
+        // Older copies of the cache Autopilot was deleting when it closed.
         app.autopilot_at_start();
         // A mod hunt going, and the mods of a round cut short put back.
         app.hunt_at_start();
@@ -574,8 +580,8 @@ impl App {
         app.modlib_at_start();
         // Mods installed on trial: an install or a turn-off cut short, finished.
         app.trial_at_start();
-        // The mod update watcher: newer releases of those mods, twice a day at most.
-        app.trial_watch();
+        // The mod update watcher is not started here: Mods Refresh and
+        // Tools Check run it (`trial_watch`).
         // No saves here (and none moved in above)? Look for them on every drive.
         app.saves_at_start();
         // A new build's first start: what changed, in a card over the rest.
@@ -1112,13 +1118,12 @@ impl App {
         // The screen fit kept in step with the console and resolution this
         // start runs with (Autopilot's or the player's changes since).
         let vram_mb = self.card.as_ref().map(|c| c.vram_mb);
+        // The Series S guard acts by itself (a boot crash otherwise) and
+        // says so: in the run's log, a toast and a line on the Play page.
         if let Some(note) = screen_files(&self.settings, &self.paths).follow(&mut self.settings, vram_mb) {
             self.game.push(format!("[launcher] {note}"));
-            self.toast(ctx, Icon::Display, GOOD, note);
-        }
-        if let Some(note) = screen_files(&self.settings, &self.paths).cap(&mut self.settings, self.refresh_hz, vram_mb) {
-            self.game.push(format!("[launcher] {note}"));
-            self.toast(ctx, Icon::Display, GOOD, note);
+            self.toast(ctx, Icon::Display, GOOD, note.clone());
+            self.askfirst.guard = Some(note);
         }
         // Nothing is asked of the card while the game starts and runs.
         self.fsr_probe.stop();
@@ -1573,9 +1578,6 @@ impl eframe::App for App {
         self.poll_detect(&ctx);
         self.poll_saves(&ctx);
         self.poll_firstrun(&ctx);
-        if let Some(note) = self.screen_note.take() {
-            self.toast(&ctx, Icon::Display, GOOD, note);
-        }
         self.poll_modlib(&ctx);
         self.poll_trial(&ctx);
         self.poll_prep(&ctx);

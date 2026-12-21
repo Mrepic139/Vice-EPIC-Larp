@@ -55,23 +55,28 @@ impl App {
         }
     }
 
-    /// A first start whose graphics were never picked: the profile for this
-    /// PC, applied (with Undo on the Graphics page). Potato is only
-    /// suggested (it asks first); then the first start's own pick is made,
-    /// as before the profiles.
-    pub(super) fn tune_first_start(&mut self) {
+    /// A first start whose graphics were never picked: the profile that
+    /// suits this PC, to offer (none: nothing to offer, or answered for
+    /// this PC). Nothing is applied here.
+    pub(super) fn tune_first_offer(&self) -> Option<Profile> {
         let (m, name) = self.tune_machine();
         let recommended = autotune::recommend(&m);
         let current = perfprofile::current(&self.settings, &m);
         let print = autotune::fingerprint(&m, name.as_deref());
         match autotune::offer(self.card.is_some(), true, false, &self.settings.autotune_seen, &print, current, recommended) {
-            Offer::Apply(p) => {
-                self.tune.last = perfprofile::apply(&mut self.settings, p, &m);
-                self.settings.autotune_seen = print;
-            }
-            Offer::Suggest(_) | Offer::Quiet => {
-                self.pick_recommended(false);
-            }
+            Offer::Suggest(p) => Some(p),
+            Offer::Quiet => None,
+        }
+    }
+
+    /// The first start's offer answered: Apply picks `p` as the Profile
+    /// section does (with its Undo there); either answer is kept for this
+    /// PC, so the Graphics page does not ask again.
+    pub(super) fn tune_first_answer(&mut self, ctx: &egui::Context, apply: Option<Profile>) {
+        let (m, name) = self.tune_machine();
+        self.settings.autotune_seen = autotune::fingerprint(&m, name.as_deref());
+        if let Some(p) = apply {
+            self.pick_profile(ctx, p, &m);
         }
     }
 

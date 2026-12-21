@@ -1,7 +1,8 @@
 //! "Getting ready": the first start's card at the top of the Play page. It
 //! runs what the launcher already has as one flow (finds the game, finds
-//! the saves, picks settings for the card, fetches the missing runtimes)
-//! and says "Ready" when the game can start (`crate::firstrun`).
+//! the saves, offers the settings for the card, offers the missing
+//! runtimes with their size) and says "Ready" when the game can start
+//! (`crate::firstrun`). Nothing is changed or downloaded without a click.
 
 use eframe::egui::{self, RichText, Sense, vec2};
 
@@ -9,7 +10,8 @@ use super::theme::*;
 use super::widgets::{self, Icon, button, card_with, chip};
 use super::{App, Page, anim, pick_folder};
 use crate::config;
-use crate::firstrun::{self, Saves, State};
+use crate::firstrun::{self, Pick, Saves, State};
+use crate::perfprofile::Profile;
 use crate::ready::Fetch;
 use crate::savefind::Notice;
 
@@ -20,9 +22,13 @@ pub(super) struct FirstRunView {
     since: Option<f64>,
     /// When every step first settled.
     ready_at: Option<f64>,
-    /// The settings step: none until decided; then the settings picked for
-    /// the card, or none when the player's own were kept.
-    picked: Option<Option<String>>,
+    /// The settings step: none until decided; then the profile offered,
+    /// what Apply set, or the settings kept.
+    pick: Option<Pick>,
+    /// The profile offered, for Apply.
+    offered: Option<Profile>,
+    /// The runtimes' button was clicked: they are fetched from then on.
+    get: bool,
     /// Downloads started this start (one try each; "Try again" clears it).
     tried: Vec<Fetch>,
     /// Titles with saves in this folder, and when that was read.
@@ -37,6 +43,8 @@ enum Act {
     Browse,
     Retry,
     Graphics,
+    Apply,
+    NotNow,
     Play,
     Hide,
 }
@@ -53,15 +61,16 @@ impl App {
         self.settings.sessions == 0 && !self.firstrun.hidden
     }
 
-    /// Each frame: on a first start, picks the settings for the card (once)
-    /// and starts the next missing runtime download.
+    /// Each frame: on a first start, works out the settings to offer for
+    /// the card (once) and, once the player asked for them, starts the next
+    /// missing runtime download.
     pub(super) fn poll_firstrun(&mut self, ctx: &egui::Context) {
         if !self.first_start() {
             return;
         }
         let now = ctx.input(|i| i.time);
         self.firstrun.since.get_or_insert(now);
-        if self.firstrun.picked.is_none() {
+        if self.firstrun.pick.is_none() {
             let s = &self.settings;
             let wants = self.card.is_some()
                 && firstrun::wants_recommended(
@@ -71,12 +80,11 @@ impl App {
                     &s.upscaler_scale,
                     &s.frame_rate,
                 );
-            self.firstrun.picked = Some(if wants {
-                // The profile for this PC (`perfprofile`), or the pick as before.
-                self.tune_first_start();
-                Some(self.picked_words())
-            } else {
-                None
+            // The profile for this PC (`perfprofile`), offered.
+            self.firstrun.offered = if wants { self.tune_first_offer() } else { None };
+            self.firstrun.pick = Some(match self.firstrun.offered {
+                Some(p) => Pick::Offered(p.name().to_owned(), p == Profile::Potato),
+                None => Pick::Kept,
             });
         }
         #[cfg(feature = "preview")]
@@ -90,7 +98,8 @@ impl App {
         let Some(checks) = self.fresh_checks() else {
             return;
         };
-        if let Some(f) = firstrun::next_fetch(&firstrun::missing(&checks), &self.firstrun.tried) {
+        let missing = firstrun::missing(&checks);
+        if let Some(f) = firstrun::fetch_now(&missing, &self.firstrun.tried, self.firstrun.get) {
             self.firstrun.tried.push(f);
             self.fetch_runtime(f);
         }
@@ -151,19 +160,16 @@ impl App {
         };
         let saves = firstrun::saves(&search, self.firstrun.saves_here);
 
-        let settings = match (&self.firstrun.picked, &self.card) {
-            (Some(Some(words)), Some(card)) => State::Done(format!("{}: {words}", card.name)),
-            (Some(None), Some(_)) => State::Done("Your own settings, kept as they are".into()),
-            (_, None) => State::Done("Defaults kept: the card could not be read".into()),
-            (None, Some(_)) => State::Busy("Reading your card…".into()),
-        };
+        let card = self.card.as_ref().map(|c| c.name.as_str());
+        let settings = firstrun::settings(card, self.firstrun.pick.as_ref());
 
         let title = self.tool.title();
         let fetching = [Fetch::Agility, Fetch::Fsr]
             .into_iter()
             .find(|f| self.tool.is_busy() && title == format!("Get {}", f.label()));
         let checks = self.fresh_checks();
-        let runtimes = firstrun::runtimes(checks.as_deref(), fetching, &self.firstrun.tried);
+        let runtimes =
+            firstrun::runtimes(checks.as_deref(), fetching, &self.firstrun.tried, self.firstrun.get);
 
         [game, saves, settings, runtimes]
     }
@@ -197,6 +203,10 @@ impl App {
         let took = self.firstrun.ready_at.map(|at| firstrun::took(at - since));
         let settled = firstrun::settled_count(&steps);
         let busy = self.tool.is_busy() || self.game.phase().busy();
+        let missing = self.fresh_checks().map(|c| firstrun::missing(&c)).unwrap_or_default();
+        let get_words = firstrun::get_words(&missing);
+        let get = self.firstrun.get;
+        let potato = matches!(self.firstrun.pick, Some(Pick::Offered(_, true)));
         let mut act = None;
 
         card_with(
@@ -216,7 +226,7 @@ impl App {
                 } else if steps_done {
                     "All found, but bin\\larp.exe is missing: keep ViceLarp.exe in the Larp folder next to bin\\."
                 } else {
-                    "First start: ViceLarp is setting itself up for this PC. Nothing to do unless a step asks."
+                    "First start: ViceLarp checks this PC. Nothing changes or downloads until you click."
                 };
                 ui.label(RichText::new(intro).size(13.0).color(SOFT));
                 ui.add_space(10.0);
@@ -253,8 +263,26 @@ impl App {
                                 act = Some(Act::Graphics);
                             }
                         }
+                        (2, State::Offer(_)) if potato => {
+                            if button(ui, None, "Graphics", true, true).clicked() {
+                                act = Some(Act::Graphics);
+                            }
+                        }
+                        (2, State::Offer(_)) => {
+                            // Right to left: Apply ends up first.
+                            if button(ui, None, "Not now", false, true).clicked() {
+                                act = Some(Act::NotNow);
+                            }
+                            if button(ui, Some(Icon::Check), "Apply", true, true)
+                                .on_hover_text("Undo is on the Graphics page")
+                                .clicked()
+                            {
+                                act = Some(Act::Apply);
+                            }
+                        }
                         (3, State::Offer(_)) => {
-                            if button(ui, None, "Try again", true, !busy).clicked() {
+                            let words = if get { "Try again" } else { get_words.as_str() };
+                            if button(ui, None, words, true, !busy).clicked() {
                                 act = Some(Act::Retry);
                             }
                         }
@@ -293,8 +321,21 @@ impl App {
                     self.settings.game_dir = dir.to_string_lossy().into_owned();
                 }
             }
-            Some(Act::Retry) => self.firstrun.tried.clear(),
+            Some(Act::Retry) => {
+                self.firstrun.get = true;
+                self.firstrun.tried.clear();
+            }
             Some(Act::Graphics) => self.go(Page::Graphics, &ctx),
+            Some(Act::Apply) => {
+                let p = self.firstrun.offered.take();
+                self.tune_first_answer(&ctx, p);
+                self.firstrun.pick = Some(Pick::Applied(self.picked_words()));
+            }
+            Some(Act::NotNow) => {
+                self.firstrun.offered = None;
+                self.tune_first_answer(&ctx, None);
+                self.firstrun.pick = Some(Pick::Kept);
+            }
             Some(Act::Play) => self.start_game(&ctx),
             Some(Act::Hide) => self.firstrun.hidden = true,
             None => {}
