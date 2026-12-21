@@ -22,12 +22,26 @@ const GAP: f32 = 36.0;
 /// The least the options keep beside the panel, and beside both.
 const COLUMN_MIN: f32 = 700.0;
 
+/// The Mods page's detail panel (`ui/modlib/browse.rs`): wider than an
+/// option's on a wide window (`DETAIL_MIN` on a smaller one), beside a list
+/// that keeps at least `LIST_MIN` and reads best no wider than `LIST_MAX`.
+pub const DETAIL_W: f32 = 480.0;
+const DETAIL_MIN: f32 = 400.0;
+const LIST_MIN: f32 = 460.0;
+const LIST_MAX: f32 = 820.0;
+
+/// The Runs page's one column, wider than a page of reading: its dashboard
+/// stands its kept runs and the picked run side by side (`runspage::dash`).
+pub const DASHBOARD_W: f32 = 1400.0;
+
 /// Where a page's parts stand, from the left of the room it has.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Parts {
     pub nav: Option<f32>,
     pub column: (f32, f32),
     pub panel: Option<f32>,
+    /// The panel's width.
+    pub panel_w: f32,
 }
 
 /// Whether `page` is one of options, laid out as a workbench.
@@ -35,17 +49,33 @@ pub fn has(page: Page) -> bool {
     matches!(page, Page::Graphics | Page::Controls | Page::Language | Page::Tools)
 }
 
+/// Whether `page` is a list with the picked item's detail beside it.
+pub fn has_detail(page: Page) -> bool {
+    page == Page::Mods
+}
+
 /// The parts of `page` in `room` points: whole, centred together.
 pub fn arrange(page: Page, room: f32) -> Parts {
-    let alone = room.clamp(320.0, COLUMN);
+    let most = if page == Page::Runs { DASHBOARD_W } else { COLUMN };
+    let alone = room.clamp(320.0, most);
+    let single = Parts { nav: None, column: (((room - alone) / 2.0).max(0.0), alone), panel: None, panel_w: PANEL_W };
+    if has_detail(page) {
+        if room < LIST_MIN + GAP + DETAIL_MIN {
+            return single;
+        }
+        let detail = (room * 0.42).clamp(DETAIL_MIN, DETAIL_W);
+        let width = (room - GAP - detail).min(LIST_MAX);
+        let side = ((room - width - GAP - detail) / 2.0).max(0.0);
+        return Parts { nav: None, column: (side, width), panel: Some(side + width + GAP), panel_w: detail };
+    }
     if !has(page) || room < COLUMN_MIN + GAP + PANEL_W {
-        return Parts { nav: None, column: (((room - alone) / 2.0).max(0.0), alone), panel: None };
+        return single;
     }
     let nav = room >= COLUMN_MIN + 2.0 * GAP + PANEL_W + NAV_W;
     let lead = if nav { NAV_W + GAP } else { 0.0 };
     let width = (room - lead - GAP - PANEL_W).min(COLUMN);
     let side = ((room - lead - width - GAP - PANEL_W) / 2.0).max(0.0);
-    Parts { nav: nav.then_some(side), column: (side + lead, width), panel: Some(side + lead + width + GAP) }
+    Parts { nav: nav.then_some(side), column: (side + lead, width), panel: Some(side + lead + width + GAP), panel_w: PANEL_W }
 }
 
 // ------------------------------------------------------------ this frame ---
@@ -224,6 +254,32 @@ pub fn panel(ui: &mut Ui, rect: Rect, path: Option<&framepath::Path>) {
 
 const PAD: f32 = 20.0;
 
+/// A surface at the top of `rect` as tall as what `add` puts in it (as it
+/// was last frame; it scrolls when that is more than there is); gives where
+/// the next one starts.
+pub fn boxed(ui: &mut Ui, rect: Rect, salt: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui)) -> f32 {
+    let id = id().with(("boxed", salt));
+    let h = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(240.0).min(rect.height());
+    surface(ui, Rect::from_min_size(rect.min, vec2(rect.width(), h)));
+    let mut inner = ui.new_child(UiBuilder::new().id_salt(id).max_rect(rect.shrink(PAD)));
+    let took = egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, true])
+        .max_height(rect.height() - 2.0 * PAD)
+        .show(&mut inner, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            add(ui);
+            ui.min_rect().height()
+        })
+        .inner;
+    let used = took + 2.0 * PAD;
+    if (used - h).abs() > 0.5 && (h < rect.height() || used < h) {
+        ui.ctx().data_mut(|d| d.insert_temp(id, used));
+        ui.ctx().request_repaint();
+    }
+    rect.top() + h + 16.0
+}
+
 fn surface(ui: &Ui, r: Rect) {
     ui.painter().rect_filled(r, corner(R_GROUP), GLASS);
     ui.painter().rect_stroke(r, corner(R_GROUP), Stroke::new(1.0, white(8)), egui::StrokeKind::Inside);
@@ -314,6 +370,60 @@ mod tests {
                 assert!(end <= room as f32 + 0.5 && p.column.0 >= 0.0, "{room}: {p:?}");
             }
         }
+    }
+
+    /// Mods: its list and, beside it, the picked mod's detail in a wider
+    /// panel; no sections. With too little room the list stands alone and
+    /// the detail opens under the picked row.
+    #[test]
+    fn mods_get_a_list_and_a_wider_detail_panel_without_sections() {
+        let room = |w: f32| w - SIDEBAR_W - 2.0 * GUTTER;
+        for w in [1280.0, 1440.0, 1920.0, 2560.0, 3840.0] {
+            let p = arrange(Page::Mods, room(w));
+            assert_eq!(p.nav, None, "{w}");
+            let x = p.panel.expect("the detail beside the list");
+            assert!(p.panel_w >= DETAIL_MIN && p.panel_w <= DETAIL_W, "{w}: {p:?}");
+            assert!(p.column.1 >= p.panel_w, "the list is the wider part: {w}: {p:?}");
+            if w >= 1920.0 {
+                assert_eq!(p.panel_w, DETAIL_W);
+            }
+            assert!(p.column.1 >= LIST_MIN && p.column.1 <= LIST_MAX, "{w}: {p:?}");
+            assert!(p.column.0 + p.column.1 + GAP <= x + 0.1, "{w}: {p:?}");
+            let right = room(w) - (x + p.panel_w);
+            assert!(right >= -0.5 && (right - p.column.0).abs() < 0.5, "centred: {w}: {p:?}");
+        }
+        for w in [800.0, 960.0, 1100.0] {
+            let p = arrange(Page::Mods, room(w));
+            assert_eq!((p.nav, p.panel), (None, None), "{w}");
+        }
+        for r in (320..4000).step_by(11) {
+            let p = arrange(Page::Mods, r as f32);
+            let end = p.panel.map_or(p.column.0 + p.column.1, |x| x + p.panel_w);
+            assert!(end <= r as f32 + 0.5 && p.column.0 >= 0.0 && p.column.1 > 0.0, "{r}: {p:?}");
+            if p.panel.is_some() {
+                assert!(p.column.1 >= p.panel_w && p.column.1 >= LIST_MIN, "{r}: {p:?}");
+            }
+        }
+        // The pages of options keep their panel, and Mods asks for no option.
+        assert_eq!(arrange(Page::Tools, room(1920.0)).panel_w, PANEL_W);
+        assert!(has_detail(Page::Mods) && !has(Page::Mods) && !has_detail(Page::Tools));
+    }
+
+    /// Runs: one wider column for its dashboard (its list and the picked
+    /// run side by side), centred; no sections, no panel.
+    #[test]
+    fn runs_get_one_wider_column_for_its_dashboard() {
+        let room = |w: f32| w - SIDEBAR_W - 2.0 * GUTTER;
+        for w in [960.0, 1280.0, 1440.0, 1920.0, 2560.0, 3840.0] {
+            let p = arrange(Page::Runs, room(w));
+            assert_eq!((p.nav, p.panel), (None, None), "{w}");
+            assert!(p.column.1 <= DASHBOARD_W && p.column.1 <= room(w), "{w}: {p:?}");
+            assert!((p.column.0 * 2.0 + p.column.1 - room(w)).abs() < 0.5, "centred: {w}: {p:?}");
+        }
+        assert_eq!(arrange(Page::Runs, room(2560.0)).column.1, DASHBOARD_W);
+        assert!(arrange(Page::Runs, room(1920.0)).column.1 > COLUMN);
+        // Every other page without a panel keeps the reading column.
+        assert_eq!(arrange(Page::About, room(2560.0)).column.1, COLUMN);
     }
 
     #[test]

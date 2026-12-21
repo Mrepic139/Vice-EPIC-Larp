@@ -188,6 +188,44 @@ pub fn ambient_phase(ctx: &Context, period: f64) -> Option<f32> {
     Some((now(ctx) / period).fract() as f32)
 }
 
+/// How long a loop that only accompanies the window ([`used_phase`]) goes
+/// on after the window was last used.
+const USED_FOR: f32 = 4.0;
+
+/// How fast such a loop runs `rested` seconds after the window was last
+/// used: full, then easing to a stop over its last second.
+fn used_speed(rested: f32) -> f32 {
+    let t = (USED_FOR - rested).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The phase, 0 to 1 over `period` seconds, of a loop that runs while the
+/// window is used and comes to rest where it is [`USED_FOR`] seconds after
+/// (the page opening counts as a use). At rest it asks for no frame, so a
+/// window left open costs nothing.
+pub fn used_phase(ctx: &Context, id: Id, period: f32) -> f32 {
+    #[derive(Clone, Copy, Default)]
+    struct Loop {
+        phase: f32,
+        used: f64,
+    }
+    let mut l = ctx.data(|d| d.get_temp::<Loop>(id)).unwrap_or_default();
+    if reduced(ctx) || !ambient(ctx) {
+        return l.phase;
+    }
+    let (now, dt, used) = ctx.input(|i| (i.time, i.stable_dt.min(0.05), i.pointer.delta() != egui::Vec2::ZERO || !i.events.is_empty()));
+    if used {
+        l.used = now;
+    }
+    let speed = used_speed((now - l.used.max(state(ctx).page_since)) as f32);
+    if speed > 0.0 {
+        l.phase = (l.phase + dt * speed / period).fract();
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
+    ctx.data_mut(|d| d.insert_temp(id, l));
+    l.phase
+}
+
 /// [`ambient_phase`] for a loop that moves only in the first `moving` part
 /// of each period (a sweep, then a rest): during the rest the window draws
 /// nothing until the next sweep starts.
@@ -318,4 +356,48 @@ pub fn entering<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, f32) -> R)
         ui.add_space(-rise);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A window left alone comes to rest and then asks for no frame; used
+    /// again, its loops go on from where they stood.
+    #[test]
+    fn a_loop_that_goes_with_use_rests_when_the_window_is_left_alone() {
+        let ctx = Context::default();
+        let id = Id::unique("loop-under-test");
+        let mut frame = |t: f64, events: Vec<egui::Event>| {
+            let mut phase = 0.0;
+            let input = egui::RawInput { time: Some(t), events, focused: true, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| phase = used_phase(ui.ctx(), id, 2.4));
+            out.textures_delta.clear();
+            let next = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
+            (phase, next)
+        };
+        let move_to = |x: f32| vec![egui::Event::PointerMoved(egui::pos2(x, 10.0))];
+        frame(100.0, move_to(5.0));
+        let (a, _) = frame(100.03, move_to(9.0));
+        let (b, next) = frame(100.06, Vec::new());
+        assert!(b > a && next <= std::time::Duration::from_millis(33), "it moves while the window is used: {a} {b} {next:?}");
+        let mut t = 100.06;
+        while t < 100.06 + f64::from(USED_FOR) + 0.2 {
+            t += 0.03;
+            frame(t, Vec::new());
+        }
+        let (rest, _) = frame(t + 1.0, Vec::new());
+        let (still, next) = frame(t + 60.0, Vec::new());
+        assert_eq!(rest, still);
+        assert!(next > std::time::Duration::from_secs(5), "at rest it asks for no frame: {next:?}");
+        let (on, next) = frame(t + 60.03, move_to(40.0));
+        assert!(on > still && on - still < 0.1 && next <= std::time::Duration::from_millis(33), "{still} {on} {next:?}");
+    }
+
+    #[test]
+    fn it_slows_to_its_rest_and_never_runs_past_it() {
+        assert_eq!((used_speed(0.0), used_speed(USED_FOR - 1.0)), (1.0, 1.0));
+        assert!(used_speed(USED_FOR - 0.5) > 0.0 && used_speed(USED_FOR - 0.5) < 1.0);
+        assert_eq!((used_speed(USED_FOR), used_speed(1e9)), (0.0, 0.0));
+    }
 }

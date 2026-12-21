@@ -19,17 +19,15 @@ mod modlib;
 mod diagram;
 mod modtrial;
 mod modfile;
-mod discordcard;
 mod glass;
 mod guideui;
 mod hidden;
 mod holdrow;
 mod hunt;
-mod keysheet;
-mod sticks;
 mod playnotices;
 mod modwatch;
 mod pages;
+mod padnav;
 mod perfprofile;
 mod phonemap;
 mod potato;
@@ -41,7 +39,7 @@ mod history;
 mod undo;
 mod runspage;
 mod savebanner;
-mod sharecard;
+mod benchcard;
 mod skyline;
 mod testcard;
 mod freezes;
@@ -96,8 +94,8 @@ const PAGES: [(Page, Icon, &str, &str); 8] = [
     (Page::Runs, Icon::Gauge, "Runs", "Ctrl+3"),
     (Page::Graphics, Icon::Display, "Graphics", "Ctrl+4"),
     (Page::Controls, Icon::Pad, "Controls", "Ctrl+5"),
-    (Page::Tools, Icon::Tools, "Tools", "Ctrl+6"),
-    (Page::Language, Icon::Globe, "Language", "Ctrl+7"),
+    (Page::Language, Icon::Globe, "Language", "Ctrl+6"),
+    (Page::Tools, Icon::Tools, "Tools", "Ctrl+7"),
     (Page::About, Icon::Info, "About", "Ctrl+8"),
 ];
 
@@ -177,10 +175,16 @@ pub struct App {
     wake: Wake,
     last_phase: Phase,
     confirm_clear: bool,
-    /// From where to where Glass's page in parts reached (`glass::bench`).
+    /// From where to where Glass's page of options reached (`glass::bench`).
     parts_at: Option<(f32, f32)>,
+    /// Glass's Controls page (`glass::controls`).
+    controls: glass::controls::ControlsView,
+    /// The launcher moved about with a controller (`padnav`).
+    padnav: padnav::PadNav,
     /// Potato mode's two-click switch (`crate::potato::Confirm`).
     potato_confirm: crate::potato::Confirm,
+    /// Tools' fixes that need Administrator: which one asks first.
+    fix_asks: pages::FixAsks,
     close_blocked: bool,
     show_output: bool,
     save_error: Option<String>,
@@ -276,8 +280,8 @@ pub struct App {
     profiles_view: profiles::ProfilesView,
     /// The first start's "Getting ready" card (`firstrun`).
     firstrun: firstrun::FirstRunView,
-    /// The Runs page's benchmark results and share card (`sharecard`).
-    share: sharecard::Sharing,
+    /// The Runs page's benchmark results (`benchcard`).
+    benches: benchcard::Benches,
     /// "Test my PC" (`testcard`).
     testpc: testcard::TestView,
     /// The frame rate now and the Discord status, on a thread of their own.
@@ -300,10 +304,6 @@ pub struct App {
     tune: perfprofile::TuneView,
     /// The Tools page's "This PC" readings (`thispc`).
     this_pc: thispc::ThisPcView,
-    /// Glass's key binding editor (`keysheet`).
-    keysheet: keysheet::KeySheet,
-    /// Glass's stick dead zone and curve rows (`sticks`).
-    sticks: sticks::SticksEdit,
     /// Autopilot for mods: the mods of each run, and its card (`modwatch`).
     modwatch: modwatch::ModWatchView,
     /// The Mods page's Mod keys card (`ui/modkeys.rs`).
@@ -453,7 +453,10 @@ impl App {
             wake,
             last_phase: Phase::Idle,
             confirm_clear: false,
+            fix_asks: pages::FixAsks::default(),
             parts_at: None,
+            controls: glass::controls::ControlsView::default(),
+            padnav: padnav::PadNav::default(),
             potato_confirm: {
                 #[allow(unused_mut)]
                 let mut c = crate::potato::Confirm::default();
@@ -519,7 +522,7 @@ impl App {
             profiles_unreadable,
             profiles_view: profiles::ProfilesView::default(),
             firstrun: firstrun::FirstRunView::default(),
-            share: sharecard::Sharing::default(),
+            benches: benchcard::Benches::default(),
             testpc: testcard::TestView::default(),
             presence: None,
             prepcard: prepcard::PrepCard::default(),
@@ -531,8 +534,6 @@ impl App {
             welcome: welcome::WelcomeView::default(),
             tune: perfprofile::TuneView::default(),
             this_pc: thispc::ThisPcView::default(),
-            keysheet: keysheet::KeySheet::default(),
-            sticks: sticks::SticksEdit::default(),
             modwatch: modwatch::ModWatchView::default(),
             modkeys: modkeys::ModKeysView::default(),
             best: bestset::BestView::default(),
@@ -1298,6 +1299,7 @@ impl App {
             self.page_since = ctx.input(|i| i.time);
             self.confirm_clear = false;
             self.potato_confirm.cancel();
+            self.fix_asks.cancel();
             if page == Page::Runs {
                 // A play.log put in place by hand (or another launcher's run).
                 self.read_card_times();
@@ -1501,6 +1503,7 @@ impl App {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.confirm_clear = false;
             self.potato_confirm.cancel();
+            self.fix_asks.cancel();
         }
         // While a box takes typing, keys are the box's: no page change and
         // no start with half a path typed.
@@ -1576,6 +1579,10 @@ impl eframe::App for App {
         }
     }
 
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.pad_input(ctx, raw);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         #[cfg(feature = "preview")]
@@ -1605,8 +1612,12 @@ impl eframe::App for App {
         // No tool starts while an update replaces the files it uses.
         self.tool.hold(self.updating());
         // A key being bound takes the frame's keys before any shortcut.
-        self.keys_capture(&ctx);
+        self.controls_capture(&ctx);
+        if self.page != Page::Controls || self.game.phase().busy() {
+            self.controls.rest();
+        }
         self.shortcuts(&ctx);
+        self.pad_acts(&ctx);
         self.track_window(&ctx);
         self.qol_track(&ctx);
         self.sync_presence();
@@ -1705,7 +1716,6 @@ impl eframe::App for App {
         }
         self.trial_sheet(&ctx);
         self.modfile_frame(&ctx);
-        self.keys_sheet(&ctx);
         self.welcome_frame(&ctx, self.look_shown == config::Look::Glass);
         // The "What's new" card waits for the welcome to end.
         if !self.welcome.covering()

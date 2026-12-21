@@ -1293,16 +1293,21 @@ const CARD_MIN_W: f32 = 180.0;
 
 /// The page's column: from the left of its cards to their right, and from
 /// the page's top to the foot of the last thing standing in it. None on a
-/// page with no card. `parts`: from where to where a page in parts reaches.
+/// page with neither. `parts`: from where to where a page in parts reaches.
 fn column(covers: &[Cover], page: Rect, parts: Option<(f32, f32)>) -> Option<Rect> {
     let cards = covers.iter().filter_map(|c| match *c {
         Cover::Surface(r) if r.width() >= CARD_MIN_W && page.contains(r.center()) => Some(r),
         _ => None,
     });
-    let cards = cards.reduce(Rect::union)?;
-    // A page in parts is as wide as they are, whatever was drawn first (a
-    // full page has more than [`COVERS`] pieces).
-    let cards = parts.map_or(cards, |(l, r)| Rect::from_x_y_ranges(cards.left().min(l)..=cards.right().max(r), cards.y_range()));
+    let cards = cards.reduce(Rect::union);
+    // A page in parts is shaded as wide as they are and to its foot,
+    // whatever was drawn first: a full page (a drawn keyboard) has more than
+    // [`COVERS`] pieces, so its cards may not be among them.
+    if let Some((l, r)) = parts {
+        let (l, r) = cards.map_or((l, r), |c| (l.min(c.left()), r.max(c.right())));
+        return Some(Rect::from_x_y_ranges(l..=r, page.y_range()));
+    }
+    let cards = cards?;
     let foot = covers.iter().map(rect_of).filter(|r| in_column(*r, cards) && page.contains(r.center())).fold(cards.bottom(), |y, r| y.max(r.bottom()));
     Some(Rect::from_x_y_ranges(cards.x_range(), page.top()..=foot.min(page.bottom())))
 }

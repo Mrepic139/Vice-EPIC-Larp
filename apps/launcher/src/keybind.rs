@@ -516,18 +516,6 @@ pub fn current(text: Option<&str>) -> (Layout, Keys) {
     (layout, keys)
 }
 
-/// The layout the file has once `keys` are saved into a file that is
-/// `before` now.
-pub fn layout_after(before: Layout, keys: &Keys) -> Layout {
-    if keys == &classic() {
-        Layout::Classic
-    } else if keys == &modern() && before == Layout::Modern {
-        Layout::Modern
-    } else {
-        Layout::Custom
-    }
-}
-
 /// A binding's keys as a value of the file.
 fn value_text(keys: &[u8]) -> String {
     let names: Vec<String> = keys.iter().filter(|&&k| k != MAP_BUILT_IN).map(|&k| vk_name(k)).collect();
@@ -656,18 +644,6 @@ pub enum Group {
     OnFoot,
     Driving,
     Menus,
-}
-
-impl Group {
-    pub const ALL: [Group; 3] = [Group::OnFoot, Group::Driving, Group::Menus];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Group::OnFoot => "On foot",
-            Group::Driving => "Driving",
-            Group::Menus => "Menus",
-        }
-    }
 }
 
 /// What pressing a binding sends: two bindings that send the same never
@@ -812,11 +788,6 @@ pub fn kept_keys() -> impl Iterator<Item = (u8, &'static str)> {
     KEPT_KEYS.iter().map(|(k, label, _)| (*k, *label))
 }
 
-/// The rows of `group`, in order.
-pub fn rows(group: Group) -> impl Iterator<Item = &'static Action> {
-    ACTIONS.iter().filter(move |a| a.group == Some(group))
-}
-
 /// Whether two bindings on one key get in each other's way.
 fn clash(a: &Action, b: &Action) -> bool {
     if a.out == b.out {
@@ -870,6 +841,155 @@ pub fn default_of(layout: Layout, name: &str) -> Vec<u8> {
     base.get(name).cloned().unwrap_or_default()
 }
 
+// ---------------------------------------------------------- changes ---
+
+/// The actions a view of the keyboard shows: a group's own, and at the
+/// wheel the ones on foot that act there too.
+pub fn on_view(group: Group) -> impl Iterator<Item = &'static Action> {
+    ACTIONS.iter().filter(move |a| a.group == Some(group) || (group == Group::Driving && a.when == When::AtTheWheelToo && a.group == Some(Group::OnFoot)))
+}
+
+/// A listed action by its name.
+pub fn action(name: &str) -> Option<&'static Action> {
+    ACTIONS.iter().find(|a| a.name == name && a.group.is_some())
+}
+
+/// An action in the word or two a key cap has room for, as `group` uses it.
+pub fn short(name: &str, group: Group) -> &'static str {
+    let wheel = group == Group::Driving;
+    match name {
+        "move_up" => if wheel { "Gas" } else { "Forward" },
+        "move_down" => if wheel { "Brake" } else { "Back" },
+        "move_left" => "Left",
+        "move_right" => "Right",
+        "crouch" => "Sprint",
+        "sprint" => "Jump",
+        "reload" => "Crouch",
+        "jump" => "Melee",
+        "walk" => "Walk",
+        "aim_key" => "Aim",
+        "shoot_key" => "Shoot",
+        "weapon_wheel" => "Weapons",
+        "cover" => "Cover",
+        "enter_vehicle" => if wheel { "Get out" } else { "Get in" },
+        "interact" => "Use",
+        "look_behind" => "Behind",
+        "focus" => "Focus",
+        "handbrake" => "Handbrake",
+        "horn" => "Horn",
+        "radio_wheel" => "Radio",
+        "headlights" => "Lights",
+        "menu" | "pause" => "Pause",
+        "view" => "Camera",
+        "confirm" => "OK",
+        "cancel" => "Back",
+        "dpad_up" => "Phone",
+        "dpad_down" => "Down",
+        "dpad_left" => "Left",
+        "dpad_right" => "Right",
+        _ => "",
+    }
+}
+
+/// What a pad's button does on foot under the game's Default scheme, by its
+/// XInput number; `LT` and `RT` are 1 and 2 past them ([`PAD_LT`]).
+pub fn pad_does(button: u32) -> Option<&'static str> {
+    use crate::pad;
+    let out = match button {
+        PAD_LT => Out::Lt,
+        PAD_RT => Out::Rt,
+        b => match u16::try_from(b).ok()? {
+            pad::A => Out::A,
+            pad::B => Out::B,
+            pad::X => Out::X,
+            pad::Y => Out::Y,
+            pad::LB => Out::Lb,
+            pad::RB => Out::Rb,
+            pad::LS => Out::Ls,
+            pad::RS => Out::Rs,
+            pad::MENU => Out::Start,
+            pad::VIEW => Out::View,
+            pad::UP => Out::Up,
+            pad::RIGHT => Out::Right,
+            _ => return None,
+        },
+    };
+    let find = |g: Group| ACTIONS.iter().find(|a| a.group == Some(g) && a.out == out);
+    find(Group::OnFoot).or_else(|| find(Group::Menus)).map(|a| a.label.trim_end_matches(" (key)"))
+}
+
+pub const PAD_LT: u32 = 0x1_0000;
+pub const PAD_RT: u32 = 0x2_0000;
+
+/// What a key is kept for, if larp or the launcher keeps it from `name`.
+pub fn kept_from(name: &str, vk: u8) -> Option<&'static str> {
+    match vk {
+        0x01 => return Some("Shoot (left mouse button)"),
+        0x02 => return Some("Aim (right mouse button)"),
+        _ => {}
+    }
+    let out = action(name).map(|a| a.out);
+    KEPT_KEYS.iter().find(|(k, _, o)| *k == vk && (o.is_none() || *o != out)).map(|(_, label, _)| *label)
+}
+
+/// A change of key made: the keys after it, the actions that took its old
+/// key in exchange, and those left with none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bound {
+    pub keys: Keys,
+    pub swapped: Vec<&'static str>,
+    pub bare: Vec<&'static str>,
+}
+
+/// `name` put on the key `to`: in place of its key `from` when it has
+/// several, else as its only one. What was on `to` and would get in its way
+/// takes the key given up, so no two clash; one that cannot is left
+/// without. A key kept for something else is refused, with what for.
+pub fn bind(keys: &Keys, name: &'static str, from: Option<u8>, to: u8) -> Result<Bound, String> {
+    let me = action(name).ok_or("That action has no key of its own.")?;
+    if let Some(what) = kept_from(name, to) {
+        return Err(format!("{} is kept for {what}.", cap(to)));
+    }
+    let mut new = keys.clone();
+    let old = shown(keys, name);
+    let given = from.filter(|k| old.contains(k)).or(old.first().copied());
+    let mut mine: Vec<u8> = match from.filter(|k| old.contains(k)) {
+        Some(from) => old.iter().map(|k| if *k == from { to } else { *k }).collect(),
+        None => vec![to],
+    };
+    let mut seen = Vec::new();
+    mine.retain(|k| !seen.contains(k) && { seen.push(*k); true });
+    new.insert(name, mine);
+    let (mut swapped, mut bare) = (Vec::new(), Vec::new());
+    for other in ACTIONS {
+        if other.name == name || !clash(me, other) || !shown(&new, other.name).contains(&to) {
+            continue;
+        }
+        let mut left = shown(&new, other.name);
+        left.retain(|k| *k != to);
+        new.insert(other.name, left.clone());
+        // The key given up, when it is free for this one.
+        if let Some(g) = given.filter(|g| *g != to && !left.contains(g) && kept_from(other.name, *g).is_none())
+            && (left.is_empty() || binding(other.name).is_some_and(|b| !b.single))
+        {
+            let mut tried = new.clone();
+            let mut with = left.clone();
+            with.insert(0, g);
+            tried.insert(other.name, with);
+            let clashes = ACTIONS.iter().any(|b| b.name != other.name && clash(other, b) && shown(&tried, b.name).contains(&g));
+            if !clashes {
+                new = tried;
+                swapped.push(other.label);
+                continue;
+            }
+        }
+        if left.is_empty() {
+            bare.push(other.label);
+        }
+    }
+    Ok(Bound { keys: new, swapped, bare })
+}
+
 // ------------------------------------------------------------- disk ---
 
 /// The backup kept beside `controls.ini` before a save.
@@ -877,14 +997,6 @@ pub fn backup_path(path: &Path) -> std::path::PathBuf {
     let mut name = path.file_name().map(std::ffi::OsString::from).unwrap_or_default();
     name.push(".bak");
     path.with_file_name(name)
-}
-
-/// What a save did, for its Undo: the file as it was (none: there was no
-/// file) and as written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Saved {
-    pub before: Option<Vec<u8>>,
-    pub written: String,
 }
 
 /// Reads `controls.ini` (none: no file); an error other than a missing file
@@ -899,38 +1011,26 @@ pub fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
 
 /// Saves `want` into the `controls.ini` at `path` as it is on the disk now:
 /// a copy of it first as `controls.ini.bak`, then the new file written
-/// whole beside it and renamed over it. None when nothing changes.
-pub fn save(path: &Path, want: &Keys) -> Result<Option<Saved>, String> {
+/// whole beside it and renamed over it. Whether anything changed. With no
+/// `backup`, the one kept already stays (the second and later changes of a
+/// sitting: it holds the file from before the first).
+pub fn save(path: &Path, want: &Keys, backup: bool) -> Result<bool, String> {
     let before = read(path)?;
     let text = before.as_deref().map(decode).unwrap_or_default();
     let written = match write(&text, want) {
         Ok(Some(t)) => t,
-        Ok(None) => return Ok(None),
+        Ok(None) => return Ok(false),
         Err(WriteError::ReadsBack(which)) => {
             return Err(format!("Nothing was saved: the file would not read back as set ({which})."));
         }
     };
-    if let Some(bytes) = &before {
+    if let Some(bytes) = before.as_ref().filter(|_| backup) {
         crate::config::write_replacing(&backup_path(path), bytes)
             .map_err(|e| format!("Nothing was saved: the backup controls.ini.bak could not be written ({e})."))?;
     }
     crate::config::write_replacing(path, written.as_bytes())
         .map_err(|e| format!("controls.ini could not be written ({e}). It is as it was."))?;
-    Ok(Some(Saved { before, written }))
-}
-
-/// Puts `controls.ini` back as it was before `saved`, when the file is
-/// still what that save wrote.
-pub fn undo(path: &Path, saved: &Saved) -> Result<(), String> {
-    let now = read(path)?;
-    if now.as_deref() != Some(saved.written.as_bytes()) {
-        return Err("controls.ini changed since that save: nothing was undone.".to_owned());
-    }
-    match &saved.before {
-        Some(bytes) => crate::config::write_replacing(path, bytes),
-        None => std::fs::remove_file(path),
-    }
-    .map_err(|e| format!("controls.ini could not be put back ({e})."))
+    Ok(true)
 }
 
 // ----------------------------------------------------------- sticks ---
@@ -980,14 +1080,13 @@ pub fn write_sticks(text: &str, want: &Sticks) -> String {
 }
 
 /// Saves the sticks into the `controls.ini` at `path` as it is on the disk
-/// now, as [`save`] saves keys: a backup first, then the whole file. None
-/// when nothing changes.
-pub fn save_sticks(path: &Path, want: &Sticks) -> Result<Option<Saved>, String> {
+/// now, as [`save`] saves keys: a backup first, then the whole file.
+pub fn save_sticks(path: &Path, want: &Sticks, backup: bool) -> Result<bool, String> {
     let before = read(path)?;
     let text = before.as_deref().map(decode).unwrap_or_default();
     let written = write_sticks(&text, want);
     if written == text {
-        return Ok(None);
+        return Ok(false);
     }
     let back = sticks(&written);
     for (i, v) in want.0.iter().enumerate() {
@@ -996,13 +1095,13 @@ pub fn save_sticks(path: &Path, want: &Sticks) -> Result<Option<Saved>, String> 
             return Err(format!("Nothing was saved: the file would not read back as set ({}).", STICK_KEYS[i]));
         }
     }
-    if let Some(bytes) = &before {
+    if let Some(bytes) = before.as_ref().filter(|_| backup) {
         crate::config::write_replacing(&backup_path(path), bytes)
             .map_err(|e| format!("Nothing was saved: the backup controls.ini.bak could not be written ({e})."))?;
     }
     crate::config::write_replacing(path, written.as_bytes())
         .map_err(|e| format!("controls.ini could not be written ({e}). It is as it was."))?;
-    Ok(Some(Saved { before, written }))
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -1051,18 +1150,19 @@ mod stick_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("controls.ini");
         // No file and nothing set: no file made.
-        assert_eq!(save_sticks(&path, &Sticks::default()), Ok(None));
+        assert_eq!(save_sticks(&path, &Sticks::default(), true), Ok(false));
         assert!(!path.exists());
         std::fs::write(&path, "jump = space\n").unwrap();
         let want = set(["15", "", "", "2"]);
-        let saved = save_sticks(&path, &want).unwrap().unwrap();
-        assert_eq!(saved.before.as_deref(), Some(&b"jump = space\n"[..]));
+        assert_eq!(save_sticks(&path, &want, true), Ok(true));
         assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), "jump = space\n");
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(sticks(&text), want);
         assert!(text.starts_with("jump = space\n"), "{text}");
-        assert_eq!(save_sticks(&path, &want), Ok(None));
-        undo(&path, &saved).unwrap();
+        assert_eq!(save_sticks(&path, &want, true), Ok(false));
+        // Back to nothing set: the lines go again. With no backup asked for,
+        // the one kept stays.
+        assert_eq!(save_sticks(&path, &Sticks::default(), false), Ok(true));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "jump = space\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1099,6 +1199,93 @@ mod tests {
     fn with(mut keys: Keys, name: &'static str, vks: &[u8]) -> Keys {
         keys.insert(name, vks.to_vec());
         keys
+    }
+
+    #[test]
+    fn a_key_moved_onto_a_taken_one_swaps_and_never_clashes() {
+        let keys = classic();
+        // Melee (B) onto Cover's Q: Cover takes B, and keeps its other key.
+        let done = bind(&keys, "jump", None, b'Q').unwrap();
+        assert_eq!(shown(&done.keys, "jump"), [b'Q']);
+        assert!(shown(&done.keys, "cover").contains(&b'B') && !shown(&done.keys, "cover").contains(&b'Q'));
+        assert_eq!((done.swapped, done.bare), (vec!["Cover"], vec![]));
+        assert!(conflicts(&done.keys).is_empty(), "{:?}", conflicts(&done.keys));
+        // A free key: nothing else moves.
+        let done = bind(&keys, "jump", None, b'N').unwrap();
+        assert!(done.swapped.is_empty() && done.bare.is_empty());
+        // One of two keys moved: the other stays.
+        let done = bind(&keys, "enter_vehicle", Some(b'E'), b'N').unwrap();
+        assert_eq!(shown(&done.keys, "enter_vehicle"), [b'F', b'N']);
+        // Onto the key it has: the same keys.
+        assert_eq!(bind(&keys, "jump", Some(b'B'), b'B').unwrap().keys, keys);
+    }
+
+    #[test]
+    fn keys_kept_for_something_else_are_refused_with_what_for() {
+        let keys = classic();
+        for (vk, what) in [(0x01, "Shoot"), (0x02, "Aim"), (0x79, "settings menu"), (b'1', "D-pad")] {
+            let why = bind(&keys, "jump", None, vk).unwrap_err();
+            assert!(why.contains(what), "{why}");
+        }
+        // The phone is the D-pad's up, so 1 is its own.
+        assert!(bind(&keys, "dpad_up", None, b'1').is_ok());
+    }
+
+    /// Every action onto every key, from each layout: it lands there, or is
+    /// refused; nothing clashes that did not before; and the file written
+    /// reads back as shown.
+    #[test]
+    fn any_action_on_any_key_leaves_no_clash_and_reads_back() {
+        for (start, text) in [(classic(), String::new()), (modern(), "profile = modern\n".to_owned())] {
+            let was = conflicts(&start);
+            for a in ACTIONS.iter().filter(|a| a.group.is_some()) {
+                for &(_, vk) in VK_NAMES.iter().chain([(&["A"][..], b'A'), (&["G"][..], b'G'), (&["7"][..], b'7')].iter()) {
+                    let Ok(done) = bind(&start, a.name, None, vk) else { continue };
+                    assert_eq!(shown(&done.keys, a.name), [vk], "{} on {}", a.name, vk_name(vk));
+                    let now = conflicts(&done.keys);
+                    assert!(now.keys().all(|k| was.contains_key(k)), "{} on {}: {now:?}", a.name, vk_name(vk));
+                    if let Some(out) = write(&text, &done.keys).unwrap() {
+                        assert_eq!(current(Some(&out)).1, done.keys, "{} on {}", a.name, vk_name(vk));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_pads_buttons_say_what_they_do() {
+        use crate::pad;
+        for (b, does) in [(pad::A, "Jump"), (pad::B, "Crouch"), (pad::X, "Melee"), (pad::Y, "Enter / exit vehicle"), (pad::MENU, "Pause menu"), (pad::UP, "Phone / up")] {
+            assert_eq!(pad_does(u32::from(b)), Some(does));
+        }
+        assert_eq!((pad_does(PAD_LT), pad_does(PAD_RT)), (Some("Aim"), Some("Shoot")));
+        assert_eq!(pad_does(0), None);
+    }
+
+    #[test]
+    fn every_action_has_a_word_a_key_has_room_for() {
+        for g in [Group::OnFoot, Group::Driving, Group::Menus] {
+            for a in on_view(g) {
+                let w = short(a.name, g);
+                assert!(!w.is_empty() && w.len() <= 9, "{}: {w:?}", a.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_sittings_later_saves_keep_the_first_backup() {
+        let dir = temp("kept-backup");
+        let path = dir.join("controls.ini");
+        std::fs::write(&path, "; mine\nsensitivity = 3\n").unwrap();
+        let first = bind(&classic(), "jump", None, b'N').unwrap().keys;
+        assert_eq!(save(&path, &first, true), Ok(true));
+        let second = bind(&first, "horn", None, b'K').unwrap().keys;
+        assert_eq!(save(&path, &second, false), Ok(true));
+        assert_eq!(std::fs::read(backup_path(&path)).unwrap(), b"; mine\nsensitivity = 3\n");
+        let text = decode(&std::fs::read(&path).unwrap());
+        assert!(text.contains("; mine") && text.contains("sensitivity = 3"));
+        assert_eq!(current(Some(&text)).1, second);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1376,40 +1563,33 @@ mod tests {
     }
 
     #[test]
-    fn a_save_keeps_a_backup_and_undo_puts_the_file_back() {
+    fn a_save_keeps_a_backup_of_the_file_from_before_it() {
         let dir = temp("save");
         let path = dir.join("controls.ini");
         let old = "; mine\nsensitivity = 1.4\n";
         std::fs::write(&path, old).unwrap();
         let want = with(classic(), "jump", b"V");
-        let saved = save(&path, &want).unwrap().expect("written");
+        assert_eq!(save(&path, &want, true), Ok(true));
         assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), old);
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(keys_of(&text), want);
         assert!(!dir.join("controls.ini.new").exists());
         // Saving the same again changes nothing.
-        assert_eq!(save(&path, &want), Ok(None));
-        undo(&path, &saved).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
-        // Undo once the file changed again: nothing is undone.
-        let saved = save(&path, &want).unwrap().unwrap();
-        std::fs::write(&path, "changed\n").unwrap();
-        assert!(undo(&path, &saved).unwrap_err().contains("changed"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "changed\n");
+        assert_eq!(save(&path, &want, true), Ok(false));
+        // A later change of the same sitting leaves the first backup.
+        assert_eq!(save(&path, &with(classic(), "jump", b"N"), false), Ok(true));
+        assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), old);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_save_with_no_file_makes_one_and_undo_takes_it_away() {
+    fn a_save_with_no_file_makes_one() {
         let dir = temp("new");
         let path = dir.join("controls.ini");
         let want = with(classic(), "horn", b"N");
-        let saved = save(&path, &want).unwrap().unwrap();
-        assert_eq!(saved.before, None);
+        assert_eq!(save(&path, &want, true), Ok(true));
         assert!(!backup_path(&path).exists(), "nothing to back up");
         assert_eq!(keys_of(&std::fs::read_to_string(&path).unwrap()), want);
-        undo(&path, &saved).unwrap();
-        assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1427,7 +1607,7 @@ mod tests {
         let dir = temp("refused");
         let path = dir.join("controls.ini");
         std::fs::create_dir_all(&path).unwrap();
-        assert!(save(&path, &with(classic(), "jump", b"V")).is_err());
+        assert!(save(&path, &with(classic(), "jump", b"V"), true).is_err());
         assert!(path.is_dir());
         let _ = std::fs::remove_dir_all(&dir);
     }

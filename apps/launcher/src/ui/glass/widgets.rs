@@ -17,7 +17,7 @@ use super::depth::{self, Tilt};
 use super::fx;
 use super::tokens::*;
 use super::touch::{self, Touch};
-use crate::config::{self, Choice};
+use crate::config;
 use crate::motion;
 
 /// A value on the spring toward `target` (`classic::glide_with`).
@@ -243,7 +243,7 @@ pub fn chevron_icon(id: Id) -> impl FnOnce(&Ui, Rect, &egui::style::WidgetVisual
 /// in by the value picked. The field is drawn here, not by egui, so it can
 /// rise under the pointer with its words and chevron; a new value rolls
 /// in.
-pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[Choice], width: f32) -> Response {
+pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[(&str, &str)], width: f32) -> Response {
     let before = value.clone();
     let open = Id::unique(("g-combo-open", id));
     let mut layer = None;

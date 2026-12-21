@@ -1,6 +1,5 @@
 //! The launcher's faces and where they are read from, for the window
-//! (`ui::theme::install_fonts`) and for the share card (`share::font`), so
-//! both draw with the same type.
+//! (`ui::theme::install_fonts`).
 //!
 //! The faces Windows ships, read from its Fonts folder so none are bundled:
 //! Segoe UI for text, Bahnschrift (a variable font, at three weights) for

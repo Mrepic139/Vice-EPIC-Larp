@@ -1,4 +1,4 @@
-//! The Mods page in Glass, at Play's level: the head as count chips, each
+//! The Mods page in Glass, at Play's level: each
 //! mod a row of a grouped list (its monogram in a 40 px squircle, name and
 //! owner, one line of what it is, its chips, and its controls on the name's
 //! line at the right), and an empty state for a library not asked for yet.
@@ -13,30 +13,6 @@ use crate::ui::glass::depth;
 /// How much lower the library's rows start in Glass than where the filters
 /// end: the filters' group's foot, the gap between, the rows' group's top.
 pub(super) const LIST_SHIFT: f32 = 12.0 + 8.0 + 4.0;
-
-/// The head: the mods checked, installed and on, as chips under the title.
-pub(super) fn head(ui: &mut egui::Ui, checked: usize, installed: usize, on: usize) {
-    super::super::pages::glass_subtitle(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            for (i, (figure, words)) in lib::head_counts(checked, installed, on).into_iter().enumerate() {
-                let tone = match i {
-                    0 => Tone::Tide,
-                    _ if installed == 0 => Tone::Plain,
-                    1 => Tone::Plain,
-                    _ if on == 0 => Tone::Plain,
-                    _ => Tone::Good,
-                };
-                let tip = match i {
-                    0 => "Read and built by ViceLarp itself. Info says exactly what was checked.",
-                    1 => "In mods\\ now, from the shelf or the library",
-                    _ => "Of those installed, how many load with the game",
-                };
-                rows::stat_chip(ui, &figure, words, tone).on_hover_text(tip);
-            }
-        });
-    });
-}
 
 /// The library before any search: its icon, what Refresh does, and
 /// Refresh. Whether it was pressed.

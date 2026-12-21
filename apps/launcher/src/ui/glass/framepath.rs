@@ -167,8 +167,7 @@ fn draw(ui: &Ui, path: &Path, boxes: &[Rect; 4], words: impl Fn(usize) -> Rect, 
     let p = ui.painter();
     let stages = path.stages();
     // The frames move while the window is used, and stand evenly at rest.
-    let used = ui.ctx().input(|i| rails_move(i.focused, i.pointer.time_since_last_movement()));
-    let phase = if used { anim::ambient_phase(ui.ctx(), 2.4).unwrap_or(0.0) } else { 0.0 };
+    let phase = anim::used_phase(ui.ctx(), eframe::egui::Id::unique("frame-path"), 2.4);
     let own = path.cap;
     let rails: [(Option<u32>, usize); 3] = [(own, 0), (own, 0), (path.made(), path.lost().map_or(0, |l| dots(Some(l))))];
     for (i, (fps, lost)) in rails.into_iter().enumerate() {
@@ -259,32 +258,10 @@ pub fn cap_of(word: &str) -> Option<u32> {
     fgtruth::cap_at_start(word).trim().parse().ok().filter(|c| (1..=1000).contains(c))
 }
 
-/// How long the frames go on moving after the pointer last moved.
-const MOVE_FOR: f32 = 6.0;
-
-/// Whether the frames move: only in a window in front that was used in
-/// the last [`MOVE_FOR`] seconds; at rest they stand and ask for no frame.
-pub fn rails_move(focused: bool, idle: f32) -> bool {
-    // An idle time that is not a number stands them still too.
-    focused && idle < MOVE_FOR
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::fgtruth::Generator;
-
-    #[test]
-    fn the_frames_stand_still_once_the_window_rests() {
-        assert!(rails_move(true, 0.0));
-        assert!(rails_move(true, MOVE_FOR - 0.1));
-        assert!(!rails_move(true, MOVE_FOR), "at rest");
-        assert!(!rails_move(true, f32::NAN));
-        assert!(!rails_move(false, 0.0), "the window away");
-        let src = include_str!("framepath.rs");
-        let draw = &src[src.find("fn draw(").unwrap()..];
-        assert!(draw[..draw.find("\n}\n").unwrap()].contains("rails_move("), "draw asks first");
-    }
 
     fn sample() -> Path {
         Path {

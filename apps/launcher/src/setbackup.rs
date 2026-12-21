@@ -332,6 +332,7 @@ const GAME_KEYS: &[(&str, &str, Option<&[crate::config::Choice]>)] = {
         ("display_mode", "Window", Some(DISPLAY_MODES)),
         ("resolution", "Resolution", Some(RESOLUTIONS)),
         ("hdr", "HDR10", None),
+        ("motion_blur", "Motion blur", None),
         ("no_tearing", "No tearing", None),
         ("frame_rate", "Frame-rate cap", Some(FRAME_RATES)),
         ("even_pacing", "Even frame pacing", None),

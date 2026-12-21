@@ -160,7 +160,8 @@ impl App {
     }
 
     /// Under the look's switch, in Glass only (Classic stays as it was):
-    /// the accent, the text size, the density and the start page.
+    /// the accent, the text size and the density. (The start page's switch
+    /// is on Tools, behind "Show advanced options".)
     pub(super) fn look_extras(&mut self, ui: &mut egui::Ui) {
         if !glass::on() {
             return;
@@ -176,7 +177,7 @@ impl App {
             super::widgets::segmented(ui, "qol-accent", &mut self.settings.prefs.accent, &OPTIONS);
         });
         super::widgets::divider(ui);
-        super::widgets::setting(ui, "Launcher text size", "Everything in the launcher, as far as the window has room. The game is not affected.", |ui| {
+        super::widgets::setting(ui, "Launcher text size", "The launcher's text only; the game's stays as it is.", |ui| {
             const OPTIONS: [(&str, &str, Option<Icon>); 4] = [("90", "90%", None), ("100", "100%", None), ("115", "115%", None), ("130", "130%", None)];
             let mut size = self.settings.prefs.text_size.to_string();
             let mut picked = super::widgets::segmented(ui, "qol-text-size", &mut size, &OPTIONS);
@@ -202,15 +203,6 @@ impl App {
                 self.settings.prefs.compact = density == "compact";
             }
         });
-        super::widgets::divider(ui);
-        super::widgets::setting(
-            ui,
-            "Open on Play every start",
-            "Off: the launcher opens on the page you left it on.",
-            |ui| {
-                super::widgets::toggle(ui, &mut self.settings.prefs.start_on_play);
-            },
-        );
     }
 }
 
@@ -639,9 +631,13 @@ impl App {
             super::widgets::setting(
                 ui,
                 "Back up my settings",
-                "Every .ini of ViceLarp: the launcher's, larp's, F10's, the controls and each mod's own, into settings-backups\\. Saves are not part of it.",
+                "Every .ini of ViceLarp and its mods. Saves are not in it.",
                 |ui| {
-                    back_up = super::widgets::button(ui, None, "Back up now", false, true).clicked();
+                    back_up = super::widgets::button(ui, None, "Back up now", false, true)
+                        .on_hover_text(
+                            "The launcher's, larp's, F10's, the controls and each mod's own, into settings-backups\\",
+                        )
+                        .clicked();
                 },
             );
             for k in kept.iter().take(crate::setbackup::LISTED) {
@@ -1073,20 +1069,16 @@ mod view_tests {
 
 /// What an Escape closes, the nearest first: nothing of the page's while a
 /// sheet is up (the palette, the key bindings, the close question and the
-/// rest close on it themselves), else a row's sign panel, else Glass's
-/// Undo note.
+/// rest close on it themselves), else Glass's Undo note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EscCloses {
-    SignPanel,
     UndoNote,
     Nothing,
 }
 
-pub fn esc_closes(sheet_up: bool, sign_panel_open: bool, undo_note: bool) -> EscCloses {
+pub fn esc_closes(sheet_up: bool, undo_note: bool) -> EscCloses {
     if sheet_up {
         EscCloses::Nothing
-    } else if sign_panel_open {
-        EscCloses::SignPanel
     } else if undo_note {
         EscCloses::UndoNote
     } else {
@@ -1114,9 +1106,7 @@ impl App {
         if !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             return;
         }
-        let sheet = sheet_up(ctx);
-        let panel = !sheet && super::guideui::close(ctx);
-        if esc_closes(sheet, panel, self.qol.undo.is_some()) == EscCloses::UndoNote {
+        if esc_closes(sheet_up(ctx), self.qol.undo.is_some()) == EscCloses::UndoNote {
             self.qol.undo = None;
         }
         ctx.request_repaint();
@@ -1129,11 +1119,13 @@ mod esc_tests {
 
     #[test]
     fn escape_closes_the_nearest_thing_first() {
-        assert_eq!(esc_closes(false, true, true), EscCloses::SignPanel);
-        assert_eq!(esc_closes(false, false, true), EscCloses::UndoNote);
-        assert_eq!(esc_closes(false, false, false), EscCloses::Nothing);
+        assert_eq!(esc_closes(false, true), EscCloses::UndoNote);
+        assert_eq!(esc_closes(false, false), EscCloses::Nothing);
         // A sheet up has the Escape to itself.
-        assert_eq!(esc_closes(true, true, true), EscCloses::Nothing);
+        assert_eq!(esc_closes(true, true), EscCloses::Nothing);
+        // Signs open no panel, so Escape asks no one about one.
+        let src = include_str!("qol.rs").split("mod esc_tests").next().unwrap_or_default();
+        assert!(!src.contains("guideui::close") && !src.contains("SignPanel"));
     }
 
     #[test]

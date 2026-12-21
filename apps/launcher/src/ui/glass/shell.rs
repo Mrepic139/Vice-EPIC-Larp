@@ -96,9 +96,15 @@ impl App {
                 ui.multiply_opacity(anim::page_fade(ui.ctx()));
                 let page = self.page;
                 let parts = bench::arrange(page, panel.width() - 2.0 * GUTTER);
-                bench::begin(ui.ctx(), page, parts.panel.is_some());
+                // Mods' panel is its picked mod's, not an option's.
+                bench::begin(ui.ctx(), page, parts.panel.is_some() && bench::has(page));
                 let from = panel.left() + GUTTER;
-                self.parts_at = parts.panel.map(|x| (from + parts.nav.unwrap_or(parts.column.0), from + x + bench::PANEL_W));
+                let right = parts.panel.map_or(parts.column.0 + parts.column.1, |x| x + parts.panel_w);
+                // Every page of cards is shaded from side to side; Play has
+                // its own scene, and with no run yet there is nothing to
+                // read below the first card.
+                let bare = page == Page::Play || (page == Page::Runs && self.settings.runs.is_empty());
+                self.parts_at = (!bare).then(|| (from + parts.nav.unwrap_or(parts.column.0), from + right));
                 let path = (page == Page::Graphics).then(|| self.frame_path());
                 // Play's first screen: its scene edge to edge, no title.
                 let play = page == Page::Play;
@@ -158,7 +164,19 @@ impl App {
                     bench::nav(ui, at(x, bench::NAV_W), top + 90.0, at_end);
                 }
                 if let Some(x) = parts.panel {
-                    bench::panel(ui, at(x, bench::PANEL_W), path.as_ref());
+                    let mut room = at(x, parts.panel_w);
+                    if bench::has_detail(page) {
+                        self.mods_detail_panel(ui, room);
+                    } else {
+                        // Each page's live instrument, then the option told.
+                        room.min.y = match page {
+                            Page::Controls => self.controls_panel(ui, room),
+                            Page::Language => self.language_panel(ui, room),
+                            Page::Tools => self.this_pc_panel(ui, room),
+                            _ => room.min.y,
+                        };
+                        bench::panel(ui, room, path.as_ref());
+                    }
                 }
                 // On Play the bar stays clear over the scene, and turns to
                 // glass as the scene's foot passes under it.
