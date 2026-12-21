@@ -1,4 +1,5 @@
-//! What each setting costs on this PC, learned from its own runs. Each
+//! What each setting costs on this PC, learned from its own runs (kept;
+//! the Runs page's card that showed it is gone). Each
 //! run kept is set beside every earlier kept run that differs from it in
 //! one setting only, and the change in frame rate between the two is put
 //! down against that setting's change. The ledger is kept in
@@ -17,8 +18,6 @@ use crate::runs::{self, Run};
 pub const MIN_SECONDS: u64 = 120;
 /// Entries kept; past this the one with the fewest pairs, then the oldest, goes.
 pub const KEPT: usize = 40;
-/// Below this change either way, a setting is said to cost nothing.
-pub const SAME_WITHIN: f64 = 0.02;
 /// An average this close to its cap was held by the cap, not the setting.
 const AT_CAP: f64 = 0.95;
 
@@ -44,57 +43,17 @@ pub struct Learned {
     pub last: u64,
 }
 
-/// A [`Learned`] as the Runs page shows it: the way that is faster.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Shown {
-    pub label: &'static str,
-    /// The slower value and the faster, in words.
-    pub slower: String,
-    pub faster: String,
-    /// From `slower` to `faster`: the frame rate's change and the 1% low's,
-    /// as shares (0.18 is 18 % more).
-    pub fps: f64,
-    pub low: f64,
-    pub pairs: u32,
-    /// Within [`SAME_WITHIN`] either way.
-    pub same: bool,
-    /// The figure is frames on screen (frame generation).
-    pub on_screen: bool,
-}
-
 impl Learned {
+    #[cfg(test)]
     fn mean(sum: f64, pairs: u32) -> f64 {
         (sum / f64::from(pairs.max(1))).exp() - 1.0
     }
 
-    /// From `from` to `to`: the frame rate's change, as a share.
+    /// From `from` to `to`: the frame rate's change, as a share (read by
+    /// the tests; nothing on screen shows it now).
+    #[cfg(test)]
     pub fn fps_change(&self) -> f64 {
         Self::mean(self.fps, self.pairs)
-    }
-
-    pub fn low_change(&self) -> f64 {
-        Self::mean(self.low, self.pairs)
-    }
-
-    pub fn shown(&self) -> Shown {
-        let (fps, low) = (self.fps_change(), self.low_change());
-        let flip = |c: f64| 1.0 / (1.0 + c) - 1.0;
-        let words = |v: &str| runs::words(&self.key, v);
-        let (slower, faster, fps, low) = if fps >= 0.0 {
-            (words(&self.from), words(&self.to), fps, low)
-        } else {
-            (words(&self.to), words(&self.from), flip(fps), flip(low))
-        };
-        Shown {
-            label: runs::SWITCHES.iter().find(|s| s.key == self.key).map_or("Setting", |s| s.label),
-            slower,
-            faster,
-            fps,
-            low,
-            pairs: self.pairs,
-            same: fps.abs() < SAME_WITHIN,
-            on_screen: ON_SCREEN.contains(&self.key.as_str()),
-        }
     }
 
     /// As `launcher.ini` keeps it: `key|from|to|pairs|fps|low|last`.
@@ -225,49 +184,10 @@ pub fn from_runs(kept: &[Run]) -> Vec<Learned> {
     ledger
 }
 
-/// The ledger as the Runs page lists it: the largest change first.
-pub fn shown(ledger: &[Learned]) -> Vec<Shown> {
-    let mut rows: Vec<Shown> = ledger.iter().map(Learned::shown).collect();
-    rows.sort_by(|a, b| b.fps.total_cmp(&a.fps).then(b.pairs.cmp(&a.pairs)));
-    rows
-}
-
-/// The settings that move the frame rate most, the most first: worth
-/// learning before the others.
-const WORTH_LEARNING: &[&str] = &["frame_generation", "ray_tracing", "upscaler_scale", "upscaler", "resolution", "even_pacing"];
-
-/// Of the settings worth learning, the names of those nothing is learned
-/// about yet, the most worth it first: what to change (one at a time)
-/// between the next runs.
-pub fn not_learned(ledger: &[Learned]) -> Vec<&'static str> {
-    WORTH_LEARNING
-        .iter()
-        .filter(|key| !ledger.iter().any(|l| l.key == **key))
-        .filter_map(|key| runs::SWITCHES.iter().find(|s| s.key == *key).map(|s| s.label))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::run::FrameReport;
-
-    #[test]
-    fn what_to_learn_next_leaves_out_what_is_learned() {
-        let all = not_learned(&[]);
-        assert_eq!(all.len(), WORTH_LEARNING.len(), "every one is a switch kept with runs");
-        assert_eq!(all[0], "Frame generation");
-        let learned = Learned::parse_line("ray_tracing|off|on|2|-0.4|-0.2|7").unwrap();
-        let rest = not_learned(std::slice::from_ref(&learned));
-        assert!(!rest.contains(&"Ray tracing"), "{rest:?}");
-        assert_eq!(rest.len(), all.len() - 1);
-        let every: Vec<Learned> = WORTH_LEARNING
-            .iter()
-            .filter_map(|k| Learned::parse_line(&format!("{k}|a|b|1|0.1|0.1|7")))
-            .collect();
-        assert_eq!(every.len(), WORTH_LEARNING.len());
-        assert!(not_learned(&every).is_empty());
-    }
 
     fn run(fps: f64, low: f64, secs: u64, switches: &[(&str, &str)]) -> Run {
         // Every switch, as a kept run has them.
@@ -311,11 +231,9 @@ mod tests {
         let c = run(98.0, 59.0, 600, &[]);
         learn(&mut ledger, std::slice::from_ref(&b), &c, 9);
         assert_eq!((ledger.len(), ledger[0].pairs, ledger[0].last), (1, 2, 9));
-        let shown = ledger[0].shown();
-        assert_eq!(shown.label, "Render size");
-        assert!(shown.fps > 0.2 && shown.fps < 0.3, "{shown:?}");
-        assert!(!shown.same && !shown.on_screen);
-        assert_ne!(shown.slower, shown.faster);
+        // Quality to performance: about a fifth more frames (two pairs).
+        let change = ledger[0].fps_change();
+        assert!((-0.25..-0.15).contains(&change), "{change}");
         // Kept and read back as it was.
         let back = Learned::parse_line(&ledger[0].to_line()).unwrap();
         assert_eq!(back.pairs, 2);
@@ -355,8 +273,9 @@ mod tests {
         on.report.on_screen_fps = Some(160.0);
         let mut ledger = Vec::new();
         learn(&mut ledger, std::slice::from_ref(&off), &on, 1);
-        let shown = ledger[0].shown();
-        assert!(shown.on_screen && (shown.fps - (160.0 / 90.0 - 1.0)).abs() < 1e-9, "{shown:?}");
+        let e = &ledger[0];
+        assert_eq!((e.from.as_str(), e.to.as_str()), ("2x", "off"));
+        assert!((e.fps_change() - (90.0 / 160.0 - 1.0)).abs() < 1e-9, "{e:?}");
     }
 
     #[test]

@@ -63,6 +63,43 @@ impl App {
         !matches!(self.testpc.state, State::Idle | State::Stopped(_))
     }
 
+    /// The Runs page shows the test's card: under way, done or stopped.
+    pub(super) fn test_to_show(&self) -> bool {
+        !matches!(self.testpc.state, State::Idle)
+    }
+
+    /// The Runs page before any run: one empty state, with Test my PC.
+    pub(super) fn runs_empty(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let ready = self.ready() && !self.game.phase().busy();
+        let menu_on = self.test_menu_on();
+        let line = "No runs yet";
+        let footnote = "Each run is kept when the game closes. Test my PC runs the benchmark once and writes a report.";
+        let mut start = false;
+        card_with(
+            ui,
+            Icon::Gauge,
+            "Your first run",
+            |_| {},
+            |ui| {
+                if super::glass::on() {
+                    start = super::glass::rows::empty_state(ui, Icon::Gauge, line, footnote, Some(("Test my PC", true, ready)));
+                } else {
+                    ui.label(RichText::new(line).font(semibold(14.0)).color(TEXT));
+                    ui.add(Label::new(RichText::new(footnote).size(13.0).color(SOFT)).wrap());
+                    ui.add_space(6.0);
+                    start = button(ui, Some(Icon::Play), "Test my PC", true, ready).clicked();
+                }
+                if !menu_on {
+                    warn_line(ui, testpc::menu_off(super::glass::on()));
+                }
+            },
+        );
+        if start {
+            self.start_test(&ctx);
+        }
+    }
+
     /// The test's game, started by this launcher, has not ended yet.
     fn test_running(&self) -> Option<&Running> {
         match &self.testpc.state {
@@ -449,27 +486,9 @@ impl App {
                     .clicked();
             },
         );
-        let menu_on = self.test_menu_on();
-        if !menu_on {
+        if !self.test_menu_on() {
             warn_line(ui, testpc::menu_off(super::glass::on()));
         }
-        rows::hairline(ui, rows::LEAD);
-        ui.horizontal(|ui| {
-            ui.add_space(rows::LEAD - 6.0);
-            ui.vertical(|ui| {
-                if widgets::disclosure(ui, egui::Id::unique("pc-test-how"), "How it works") {
-                    ui.add_space(2.0);
-                    icon_line(ui, Icon::Info, "The game starts with \"Where frame time goes\" on for this run alone.", SOFT);
-                    icon_line(ui, Icon::Bolt, PREPARED_FIRST, SOFT);
-                    if menu_on {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new("In the game").font(g::strong(g::FOOTNOTE)).color(g::TEXT));
-                        let (key, chord) = self.test_key();
-                        steps(ui, &testpc::steps(&key, chord));
-                    }
-                }
-            });
-        });
         clicked.then_some(Act::Start)
     }
 
@@ -493,25 +512,8 @@ impl App {
             )
             .wrap(),
         );
-        let menu_on = self.test_menu_on();
-        if !menu_on {
+        if !self.test_menu_on() {
             warn_line(ui, testpc::menu_off(super::glass::on()));
-        }
-        if widgets::disclosure(ui, egui::Id::unique("pc-test-how"), "How it works") {
-            ui.add_space(2.0);
-            icon_line(
-                ui,
-                Icon::Info,
-                "The game starts with \"Where frame time goes\" on for this run alone.",
-                SOFT,
-            );
-            icon_line(ui, Icon::Bolt, PREPARED_FIRST, SOFT);
-            if menu_on {
-                ui.add_space(4.0);
-                ui.label(widgets::caps_job("In the game", display_strong(11.0), TEXT));
-                let (key, chord) = self.test_key();
-                steps(ui, &testpc::steps(&key, chord));
-            }
         }
         ui.add_space(6.0);
         let ready = self.ready() && !self.game.phase().busy();

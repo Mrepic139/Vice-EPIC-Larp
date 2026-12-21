@@ -41,7 +41,7 @@ mod history;
 mod undo;
 mod runspage;
 mod savebanner;
-mod sharecard;
+mod benchcard;
 mod skyline;
 mod testcard;
 mod freezes;
@@ -261,8 +261,8 @@ pub struct App {
     profiles_view: profiles::ProfilesView,
     /// The first start's "Getting ready" card (`firstrun`).
     firstrun: firstrun::FirstRunView,
-    /// The Runs page's benchmark results and share card (`sharecard`).
-    share: sharecard::Sharing,
+    /// The Runs page's benchmark results (`benchcard`).
+    benches: benchcard::Benches,
     /// "Test my PC" (`testcard`).
     testpc: testcard::TestView,
     /// The frame rate now and the Discord status, on a thread of their own.
@@ -505,7 +505,7 @@ impl App {
             profiles_unreadable,
             profiles_view: profiles::ProfilesView::default(),
             firstrun: firstrun::FirstRunView::default(),
-            share: sharecard::Sharing::default(),
+            benches: benchcard::Benches::default(),
             testpc: testcard::TestView::default(),
             presence: None,
             prepcard: prepcard::PrepCard::default(),
