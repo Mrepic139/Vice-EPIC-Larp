@@ -879,6 +879,20 @@ mod tests {
     }
 
     #[test]
+    fn both_looks_list_the_pages_in_the_sidebars_groups_order() {
+        use super::super::super::{PAGES, key_order};
+        // Play / Mods, Runs / Graphics, Controls, Language / Tools, About:
+        // Classic's tabs as Glass's sidebar, so a key opens the same page.
+        assert_eq!(key_order(false), key_order(true));
+        // Each page's launcher.ini key stays with its page.
+        for (page, ..) in PAGES {
+            assert_eq!(crate::ui::qol::page_of_key(crate::ui::qol::page_key(page)), page);
+        }
+        assert_eq!(crate::ui::qol::page_key(Page::Language), "language");
+        assert_eq!(crate::ui::qol::page_key(Page::Tools), "tools");
+    }
+
+    #[test]
     fn text_on_the_translucent_dock_keeps_its_contrast_whatever_shows_through() {
         // The rows and captions (the first caption is over 100 pt down):
         // through the glass the night, bright night scenes, or the worst,

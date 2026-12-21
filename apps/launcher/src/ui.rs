@@ -96,8 +96,8 @@ const PAGES: [(Page, Icon, &str, &str); 8] = [
     (Page::Runs, Icon::Gauge, "Runs", "Ctrl+3"),
     (Page::Graphics, Icon::Display, "Graphics", "Ctrl+4"),
     (Page::Controls, Icon::Pad, "Controls", "Ctrl+5"),
-    (Page::Tools, Icon::Tools, "Tools", "Ctrl+6"),
-    (Page::Language, Icon::Globe, "Language", "Ctrl+7"),
+    (Page::Language, Icon::Globe, "Language", "Ctrl+6"),
+    (Page::Tools, Icon::Tools, "Tools", "Ctrl+7"),
     (Page::About, Icon::Info, "About", "Ctrl+8"),
 ];
 
