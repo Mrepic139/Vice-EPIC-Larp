@@ -564,7 +564,6 @@ impl App {
         self.away_notice(ui);
         self.hero(ui);
         self.firstrun_card(ui);
-        self.live_strip(ui);
         self.last_run_strip(ui);
         self.photos_card(ui);
         // Glass's hero has the play time, the sessions and today's play.
@@ -1522,6 +1521,13 @@ mod pg_tests {
         for (name, src) in [("pages.rs", PAGES_RS), ("glass/play.rs", GLASS_PLAY_RS), ("qol.rs", QOL_RS)] {
             assert!(!src.contains(look), "{name} asks the ready timer's answer");
         }
+    }
+
+    #[test]
+    fn the_status_thread_runs_only_for_discord() {
+        let sync = body(UI_RS, "sync_presence");
+        assert!(sync.contains("&self.settings.discord_app_id, false)"), "{sync}");
+        assert!(!sync.contains("Phase::Running"), "{sync}");
     }
 }
 

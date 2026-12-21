@@ -1116,13 +1116,12 @@ impl App {
         true
     }
 
-    /// Hands the Discord choice and whether a running game's frame rate is
-    /// shown (the Play page's live strip) to the status thread, which runs
-    /// only while one of them wants it (cheap: every frame).
+    /// Hands the Discord choice to the status thread, which runs only while
+    /// it is on (cheap: every frame). Nothing on the pages shows a running
+    /// game's frame rate live, so it never runs for that.
     fn sync_presence(&self) {
         if let Some(p) = &self.presence {
-            let live = matches!(self.game.phase(), run::Phase::Running { .. });
-            p.configure(self.settings.discord_status, &self.settings.discord_app_id, live);
+            p.configure(self.settings.discord_status, &self.settings.discord_app_id, false);
         }
     }
 
