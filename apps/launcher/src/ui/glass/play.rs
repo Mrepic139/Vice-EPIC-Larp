@@ -329,15 +329,14 @@ impl App {
         let sweeping = self.detect_busy() && !self.game_ok();
         let scanned = self.detect_scanned();
         let words = self.hero_words();
-        let pace = words.1 == self.pace_words();
         let (title, detail) = hero_title(words, rows);
 
         // The hero: the skyline and its buttons; over it, the state, and
         // how far a sweep or a move is.
         let rect = self.hero_dashboard(ui, &title, &detail);
-        // Frame generation past the display: the line under the title is
-        // amber and opens the ways that fit it, as the bar's does.
-        let past_hz = self.past_screen_hz().filter(|_| pace);
+        // Frame generation past the display: a quiet note on its own
+        // ground, under the line, that opens the ways that fit it.
+        let past = self.past_screen().filter(|_| self.ready() && !self.game.phase().busy());
         let inner = rect.shrink2(vec2(28.0, 24.0));
         // A child that leaves the page's cursor under the hero.
         let mut over = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
@@ -347,26 +346,23 @@ impl App {
             ui.add_space(2.0);
             ui.label(RichText::new(&title).font(strong(TITLE)).color(TEXT));
             ui.add_space(-6.0);
-            match past_hz {
-                Some(hz) => {
-                    let said = ui.add(
-                        egui::Label::new(RichText::new(detail.as_str()).font(body(FOOTNOTE)).color(SODIUM))
-                            .sense(Sense::click()),
-                    );
-                    if said.hovered() {
-                        ui.painter().hline(said.rect.x_range(), said.rect.bottom() + 1.0, Stroke::new(1.0, fade(SODIUM, 0.6)));
-                    }
-                    let said = said
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(super::super::fgrow::past_link_words(&detail, hz));
-                    if said.clicked() {
-                        let ctx = ui.ctx().clone();
-                        self.go(Page::Graphics, &ctx);
-                        jump_to(&ctx, super::super::fgrow::FG_SECTION);
-                    }
+            ui.label(RichText::new(detail.as_str()).font(body(FOOTNOTE)).color(super::hero::SOFT));
+            if let Some((made, hz)) = past {
+                let words = super::super::fgrow::past_note(made, hz);
+                let font = body(FOOTNOTE);
+                let g = ui.painter().layout_no_wrap(words, font, super::hero::NOTE_INK);
+                let (r, said) = ui.allocate_exact_size(g.size() + vec2(20.0, 8.0), Sense::click());
+                let ground = egui::Color32::from_rgba_unmultiplied(BAY_NIGHT.r(), BAY_NIGHT.g(), BAY_NIGHT.b(), (255.0 * super::hero::NOTE_ALPHA) as u8);
+                ui.painter().rect_filled(r, corner(R_CONTROL), ground);
+                ui.painter().galley(r.min + vec2(10.0, 4.0), g, super::hero::NOTE_INK);
+                if said.hovered() {
+                    ui.painter().hline(r.shrink2(vec2(10.0, 0.0)).x_range(), r.bottom() - 4.0, Stroke::new(1.0, fade(super::hero::NOTE_INK, 0.5)));
                 }
-                None => {
-                    ui.label(RichText::new(detail.as_str()).font(body(FOOTNOTE)).color(super::hero::SOFT));
+                let said = said.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(super::super::fgrow::past_link_words(hz));
+                if said.clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.go(Page::Graphics, &ctx);
+                    jump_to(&ctx, super::super::fgrow::FG_SECTION);
                 }
             }
             let w = inner.width().min(420.0);

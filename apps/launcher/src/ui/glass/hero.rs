@@ -42,6 +42,9 @@ pub const SOFT: Color32 = Color32::from_rgb(0xCB, 0xC6, 0xDD);
 pub const TOP_SHADE: f32 = 0.62;
 /// The buttons' glass under their words.
 pub const BUTTON_ALPHA: f32 = 0.72;
+/// The past-the-screen note's glass, and its quiet ink.
+pub const NOTE_ALPHA: f32 = 0.8;
+pub const NOTE_INK: Color32 = SOFT;
 
 // --------------------------------------------------------------- glass ---
 
@@ -518,5 +521,15 @@ mod tests {
         assert!(button_h(true) >= 52.0 && button_h(false) < button_h(true));
         assert!(button_font(true) > button_font(false));
         assert!(WORDS_BOTTOM + 24.0 < HEIGHT - PAD - button_h(true), "the words' shade ends above it");
+    }
+
+    #[test]
+    fn the_past_the_screen_note_reads_on_its_own_ground() {
+        // Its glass over the brightest the scene can be (white), in the
+        // quiet ink: no amber over the trees.
+        let ground = over([255.0; 3], rgb(BAY_NIGHT), NOTE_ALPHA);
+        let k = contrast(rgb(SOFT), ground);
+        assert!(k >= 4.5, "{k:.2}");
+        assert_eq!(NOTE_INK, SOFT);
     }
 }

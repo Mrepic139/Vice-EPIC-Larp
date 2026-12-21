@@ -1379,6 +1379,13 @@ mod pg_tests {
         // F5 starts the game from any page, bar or not.
         assert!(body(UI_RS, "shortcuts").contains("Key::F5"));
     }
+
+    #[test]
+    fn the_bar_never_says_the_screen_is_passed() {
+        let bar = body(SHELL_RS, "glass_play_bar");
+        assert!(!bar.contains("past_screen_hz") && !bar.contains("SODIUM"), "Glass");
+        assert!(!body(UI_RS, "play_bar").contains("past_screen_hz"), "Classic");
+    }
 }
 
 impl App {
