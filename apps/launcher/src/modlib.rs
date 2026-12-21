@@ -6,9 +6,10 @@
 //! reading the cache, telling a mod from the rest of what the search finds
 //! (live-action role-play, other games' "larp" mods, builds and launchers of
 //! larp itself), a category and what each mod needs, and what the page may
-//! offer for it. Only mods V2 checked itself ([`crate::vetted`]) can be
-//! installed from the launcher; every other one gets a link to its page and
-//! nothing that downloads.
+//! offer for it. A mod V2 checked itself ([`crate::vetted`]) installs as V2
+//! built it ([`actions`]); any other installs on trial, from its GitHub
+//! release (`crate::modget`, `crate::trial`), only after the player has seen
+//! what is in it and confirmed.
 //!
 //! The search runs in Windows PowerShell ([`SCRIPT`]): the launcher has no
 //! HTTP or JSON code of its own. It asks without an account, so at most ten
@@ -1311,9 +1312,9 @@ pub fn tested_tip(v: &Vetted) -> String {
 
 // --------------------------------------------------------------- actions ---
 
-/// What the page may offer for a mod. Install and its kin are for tested
-/// mods only: a mod V2 has not checked gets its page and its link, and
-/// nothing that downloads.
+/// What the page may offer for a tested mod, from V2's own record. A mod V2
+/// has not checked has none of these: its install on trial is the page's
+/// Download (`crate::modget`, `crate::trial`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Install,
