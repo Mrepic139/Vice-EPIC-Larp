@@ -152,8 +152,12 @@ impl App {
             }
         });
         // Figures in Arabic text: only for a language read right to left
-        // (and while picked, so it can be put back).
-        if shows_digits(&self.settings.language) || self.settings.text.numerals != Numerals::Western {
+        // (and while picked, so it can be put back, or when the palette
+        // leads to the row).
+        if shows_digits(&self.settings.language)
+            || self.settings.text.numerals != Numerals::Western
+            || super::cmdpal::going_to(ui.ctx(), "Digits")
+        {
             divider(ui);
             setting(ui, "Digits", "Figures in Arabic text; names like F10 keep theirs.", |ui| {
                 let mut digits = self.settings.text.numerals.key().to_owned();
@@ -310,7 +314,7 @@ impl App {
         }
         divider(ui);
         let pack_about = if have {
-            "In arabic\\. Made by Tetn_5 (github.com/Tetn5/GTA6-Arabic)."
+            "In arabic\\. Made by Tetn_5; credits in its README.md."
         } else {
             "Tetn_5's pack, about 19 MB, every file checked by SHA-256."
         };
@@ -341,13 +345,12 @@ impl App {
         let names = self.game_text.names();
         let set = more.is_some_and(|m| m.weight != Weight::default() || m.shadow == Shadow::Strong)
             || names != Names::default();
-        if set {
-            ui.ctx().data_mut(|d| {
-                if d.get_temp::<bool>(open_id).is_none() {
-                    d.insert_temp(open_id, true);
-                }
-            });
-        }
+        let sought = MORE_ROWS.iter().any(|t| super::cmdpal::going_to(ui.ctx(), t));
+        ui.ctx().data_mut(|d| {
+            if let Some(open) = fold(d.get_temp::<bool>(open_id), set, sought) {
+                d.insert_temp(open_id, open);
+            }
+        });
         if !widgets::disclosure(ui, open_id, "More text options") {
             return;
         }
@@ -456,6 +459,20 @@ impl App {
             self.toast(ctx, Icon::Warn, WARN, format!("Not written to the F10 menu's file: {e}"));
         }
     }
+}
+
+/// The rows under "More text options".
+const MORE_ROWS: [&str; 3] = ["Text weight", "Shadow strength", "Speaker names"];
+
+/// Whether "More text options" is open, from how it was left (`was`; none:
+/// never touched): open for a row the palette or a tip leads to (`sought`),
+/// open the first time while one of its options is set (`set`), else as
+/// it was left. None: leave it folded.
+fn fold(was: Option<bool>, set: bool, sought: bool) -> Option<bool> {
+    if sought {
+        return Some(true);
+    }
+    was.or(set.then_some(true))
 }
 
 /// What the page last read of the F10 menu's file.
@@ -1116,6 +1133,25 @@ mod words_tests {
         assert_eq!(seen(Some(bold), true).more(), Some(bold), "the file's own");
         assert_eq!(seen(None, true).more(), Some(More::default()), "a folder, no file yet");
         assert_eq!(seen(None, false).more(), None, "no folder: nothing to write into");
+    }
+
+    #[test]
+    fn more_text_options_open_for_a_set_option_or_a_row_sought_and_otherwise_stay_as_left() {
+        // Nothing set, nothing sought, never touched: folded.
+        assert_eq!(fold(None, false, false), None);
+        // An option set: open the first time; closed by hand, it stays closed.
+        assert_eq!(fold(None, true, false), Some(true));
+        assert_eq!(fold(Some(false), true, false), Some(false));
+        // A row the palette or a tip leads to: open, however it was left.
+        assert_eq!(fold(Some(false), false, true), Some(true));
+        assert_eq!(fold(None, false, true), Some(true));
+        // Opened by hand: open.
+        assert_eq!(fold(Some(true), false, false), Some(true));
+        // The rows it opens for are its own.
+        let src = include_str!("language.rs");
+        for title in MORE_ROWS {
+            assert!(src.contains(&format!("setting(ui, \"{title}\"")), "{title}");
+        }
     }
 
     #[test]
