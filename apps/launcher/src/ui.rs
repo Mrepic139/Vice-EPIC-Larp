@@ -5,6 +5,7 @@
 //! corner, and a bar at the foot with the game's state and the Play button.
 
 mod anim;
+mod askfirst;
 mod autopilot;
 mod cmdpal;
 mod fgrow;
@@ -267,6 +268,8 @@ pub struct App {
     prepcard: prepcard::PrepCard,
     /// Autopilot's notice after a run (`autopilot`).
     autopilot: autopilot::AutopilotView,
+    /// What now asks first, said on the Play page (`askfirst`).
+    askfirst: askfirst::AskFirstView,
     /// The "What's new" card over everything (`whatsnew`).
     whatsnew: whatsnew::WhatsNewView,
     /// The Updates card and the updater's threads (`updates`).
@@ -343,8 +346,10 @@ impl App {
             config::IniRead::Unreadable(e) => (Settings::default(), Some(e)),
         };
         // What the file holds: nothing is written until something changes
-        // (a first start writes the file at once).
-        let loaded = (!first_start && ini_unreadable.is_none()).then(|| settings.clone());
+        // (a first start writes the file at once). What the read turned off
+        // that acted by itself is written once and said once.
+        let (held, switched_off) = settings.as_read();
+        let loaded = (!first_start && ini_unreadable.is_none()).then_some(held);
         // The play tally's first start: it begins with the runs kept, once
         // (`crate::playstats`).
         if ini_unreadable.is_none() {
@@ -495,6 +500,7 @@ impl App {
             presence: None,
             prepcard: prepcard::PrepCard::default(),
             autopilot: autopilot::AutopilotView::default(),
+            askfirst: askfirst::AskFirstView::default(),
             whatsnew: whatsnew::WhatsNewView::default(),
             updates: updates::UpdatesView::default(),
             hunt: hunt::HuntView::default(),
@@ -557,6 +563,7 @@ impl App {
         app.welcome_at_start(first_start);
         app.count_cache();
         // Older copies of the cache Autopilot was deleting when it closed.
+        app.askfirst_at_start(&switched_off);
         app.autopilot_at_start();
         // A mod hunt going, and the mods of a round cut short put back.
         app.hunt_at_start();

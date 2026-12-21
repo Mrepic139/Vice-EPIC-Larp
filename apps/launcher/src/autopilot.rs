@@ -1270,6 +1270,51 @@ impl Unread {
     }
 }
 
+/// Offers the player said "Not now" to, kept at most (each cause and
+/// change once: there are fewer of those together than this).
+pub const DECLINED_KEPT: usize = 64;
+
+/// An offer said "Not now" to, as `launcher.ini` keeps it: `cause|step`.
+pub fn declined_line((cause, step): (Cause, Step)) -> String {
+    format!("{}|{}", cause.key(), step.key())
+}
+
+/// [`declined_line`] read back; none for a cause or change this build does
+/// not know.
+pub fn parse_declined(line: &str) -> Option<(Cause, Step)> {
+    let (cause, step) = line.trim().split_once('|')?;
+    Some((Cause::parse(cause.trim())?, Step::parse(step.trim())?))
+}
+
+/// Whether `fix` is an offer the player said "Not now" to: it is not
+/// offered again for that cause.
+pub fn declined(list: &[(Cause, Step)], fix: &Fix) -> bool {
+    list.contains(&(fix.cause, fix.step))
+}
+
+/// What Autopilot does when a normal run ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterRun {
+    /// Autopilot is off: the end is read for the other pages (the problem
+    /// log, the last build that ended well) and nothing is decided,
+    /// offered or changed.
+    ReadOnly,
+    /// The one change is decided and offered: Apply makes it.
+    Offer,
+    /// The one change is made at once: the player let it.
+    Make,
+}
+
+/// [`AfterRun`] for Autopilot's switch `on` and "Make changes without
+/// asking" (`by_itself`), which counts only while Autopilot is on.
+pub fn after_run(on: bool, by_itself: bool) -> AfterRun {
+    match (on, by_itself) {
+        (false, _) => AfterRun::ReadOnly,
+        (true, false) => AfterRun::Offer,
+        (true, true) => AfterRun::Make,
+    }
+}
+
 /// The history as `launcher.ini` keeps it, the oldest first: the fixes, and
 /// the lines this build could not read in their places by time (after a fix
 /// of the same second).
@@ -1735,6 +1780,43 @@ fn file_name(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn off_autopilot_reads_the_end_and_offers_or_changes_nothing() {
+        assert_eq!(after_run(false, false), AfterRun::ReadOnly);
+        assert_eq!(after_run(false, true), AfterRun::ReadOnly, "changes by itself need Autopilot on");
+        assert_eq!(after_run(true, false), AfterRun::Offer);
+        assert_eq!(after_run(true, true), AfterRun::Make);
+    }
+
+    #[test]
+    fn an_offer_told_not_now_is_kept_by_its_cause_and_change() {
+        for &(cause, _) in CAUSES {
+            for &(step, _) in STEPS {
+                assert_eq!(parse_declined(&declined_line((cause, step))), Some((cause, step)));
+            }
+        }
+        assert_eq!(declined_line((Cause::Pacing, Step::EvenPacing)), "pacing|even-pacing");
+        assert_eq!(parse_declined(" pacing | even-pacing "), Some((Cause::Pacing, Step::EvenPacing)));
+        for bad in ["", "pacing", "pacing|", "|even-pacing", "nonsense|even-pacing", "pacing|nonsense"] {
+            assert_eq!(parse_declined(bad), None, "{bad:?}");
+        }
+        assert!(DECLINED_KEPT >= CAUSES.len(), "room for one offer of each cause at least");
+        let fix = |cause, step| Fix {
+            at: 1,
+            cause,
+            step,
+            knob: Knob::EvenPacing,
+            from: "off".into(),
+            to: "on".into(),
+            undone: false,
+        };
+        let list = [(Cause::Pacing, Step::EvenPacing)];
+        assert!(declined(&list, &fix(Cause::Pacing, Step::EvenPacing)));
+        // Another change for the same cause, or the same change for another, is offered.
+        assert!(!declined(&list, &fix(Cause::Pacing, Step::FrameGeneration)));
+        assert!(!declined(&list, &fix(Cause::CardLimit, Step::EvenPacing)));
+    }
     use crate::run::COMPILE_RUN;
 
     /// A log's lines, each written after a `|` margin.
