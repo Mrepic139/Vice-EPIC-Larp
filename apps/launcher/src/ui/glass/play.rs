@@ -248,7 +248,7 @@ impl App {
             Some(_) => Folder::Missing,
             None => Folder::None,
         };
-        let rows = ready_rows(folder, self.paths.larp_exe.is_file(), summary.as_ref());
+        let rows = ready_rows(folder, self.files_seen().1, summary.as_ref());
         // Autopilot for mods: a mod that came on before a crash or a slower
         // run, last in the list (`ui/modwatch.rs`).
         let mods_row = self.modwatch_row();
@@ -516,7 +516,7 @@ impl App {
                 (None, _) => (Status::Problem, "No folder picked yet".to_owned()),
             };
             status_line(ui, status, &words);
-            if !self.paths.larp_exe.is_file() {
+            if !self.files_seen().1 {
                 glass::icon_divider(ui);
                 status_line(
                     ui,

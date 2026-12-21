@@ -144,12 +144,11 @@ fn loops_may_run(phase: &Phase) -> bool {
     !phase.busy()
 }
 
-/// The game's exe and larp.exe, as last looked at ([`App::files_seen`]).
+/// The game's exe, as last looked at ([`App::files_seen`]).
 struct FilesSeen {
     at: std::time::Instant,
     game_dir: String,
     game: bool,
-    larp: bool,
 }
 
 pub struct App {
@@ -259,6 +258,9 @@ pub struct App {
     font_samples: language::FontSamples,
     /// Mod profiles (`crate::profiles`) and their row on the Mods card.
     files_seen: std::cell::RefCell<Option<FilesSeen>>,
+    /// Whether larp.exe is in place, looked at on the ready check's timer
+    /// ([`App::look_for_larp`]), not every frame.
+    larp_there: bool,
     profiles: crate::profiles::Store,
     /// profiles.ini was there at start but could not be read: it is not
     /// written over.
@@ -505,6 +507,7 @@ impl App {
             pc_check: Default::default(),
             font_samples: Default::default(),
             files_seen: std::cell::RefCell::new(None),
+            larp_there: false,
             profiles,
             profiles_unreadable,
             profiles_view: profiles::ProfilesView::default(),
@@ -531,6 +534,7 @@ impl App {
             problems: problems::ProblemsView::default(),
         };
         // The page the last start ended on.
+        app.look_for_larp();
         app.qol_at_start();
         // No thread until it is wanted (`sync_presence`).
         app.presence = Some(crate::presence::Presence::new(
@@ -850,6 +854,7 @@ impl App {
             return;
         }
         self.ready_at = now;
+        self.look_for_larp();
         // The FSR files may have changed too: the pre-check looks again
         // (their sums are read again only if they did).
         self.fsr_probe.want();
@@ -970,9 +975,16 @@ impl App {
         game && larp
     }
 
-    /// Whether the game's exe and larp.exe are there, looked at no more
-    /// than twice a second (the frame asks many times) and again at once
-    /// when the game folder changes.
+    /// Whether larp.exe is in place: looked at when the ready check runs
+    /// (every 20 s on the Play page, and at once after a download), never
+    /// every frame.
+    fn look_for_larp(&mut self) {
+        self.larp_there = self.paths.larp_exe.is_file();
+    }
+
+    /// Whether the game's exe and larp.exe are there: the game's looked at
+    /// no more than twice a second (the frame asks many times) and again at
+    /// once when the game folder changes; larp.exe on the ready timer.
     fn files_seen(&self) -> (bool, bool) {
         let mut seen = self.files_seen.borrow_mut();
         let fresh = seen.as_ref().is_some_and(|s| {
@@ -983,10 +995,9 @@ impl App {
                 at: std::time::Instant::now(),
                 game_dir: self.settings.game_dir.clone(),
                 game: self.settings.game_exe().is_some_and(|p| p.is_file()),
-                larp: self.paths.larp_exe.is_file(),
             });
         }
-        seen.as_ref().map_or((false, false), |s| (s.game, s.larp))
+        (seen.as_ref().is_some_and(|s| s.game), self.larp_there)
     }
 
     /// Announces the first part of a move and copies the rest (shaders, mods)
@@ -2040,7 +2051,7 @@ impl App {
                 "That was safe mode: the next Play is a normal one, with your mods and settings.".into()
             }
             _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),
-            _ if !self.paths.larp_exe.is_file() => "bin\\larp.exe is missing next to ViceLarp.exe.".into(),
+            _ if !self.files_seen().1 => "bin\\larp.exe is missing next to ViceLarp.exe.".into(),
             _ if away.is_some() => away.unwrap_or_default(),
             // The Play page's own top says all this, larger.
             _ if self.page == Page::Play => String::new(),

@@ -617,7 +617,7 @@ impl App {
                 Some(exe) => bad_line(ui, &format!("{} is not there", exe.display())),
                 None => bad_line(ui, "No folder picked yet"),
             }
-            if !self.paths.larp_exe.is_file() {
+            if !self.files_seen().1 {
                 bad_line(
                     ui,
                     &format!(
@@ -1489,6 +1489,9 @@ mod pg_tests {
     use crate::run::Phase;
 
     const UI_RS: &str = include_str!("../ui.rs");
+    const PAGES_RS: &str = include_str!("pages.rs");
+    const GLASS_PLAY_RS: &str = include_str!("glass/play.rs");
+    const QOL_RS: &str = include_str!("qol.rs");
 
     /// The body of `fn name` in `src`, to its closing brace at the same
     /// indent.
@@ -1508,6 +1511,17 @@ mod pg_tests {
         let since = std::time::Instant::now();
         assert!(!loops_may_run(&Phase::Running { pid: 1, since }), "running");
         assert!(body(UI_RS, "ui").contains("anim::configure(&ctx, self.settings.reduce_motion, loops_may_run(&self.game.phase()))"));
+    }
+
+    #[test]
+    fn larp_exe_is_looked_for_only_on_the_ready_timer() {
+        let look = concat!("larp_exe", ".is_file()");
+        assert_eq!(UI_RS.matches(look).count(), 1, "ui.rs looks in one place");
+        assert!(body(UI_RS, "look_for_larp").contains(look));
+        assert!(body(UI_RS, "refresh_ready").contains("self.look_for_larp()"));
+        for (name, src) in [("pages.rs", PAGES_RS), ("glass/play.rs", GLASS_PLAY_RS), ("qol.rs", QOL_RS)] {
+            assert!(!src.contains(look), "{name} asks the ready timer's answer");
+        }
     }
 }
 

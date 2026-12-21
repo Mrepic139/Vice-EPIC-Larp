@@ -1219,7 +1219,7 @@ impl App {
             Some(_) => Folder::Missing,
             None => Folder::None,
         };
-        glass::play::ready_rows(folder, self.paths.larp_exe.is_file(), summary.as_ref())
+        glass::play::ready_rows(folder, self.files_seen().1, summary.as_ref())
     }
 }
 
