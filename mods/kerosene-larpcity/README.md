@@ -6,7 +6,28 @@ applied, and ships the result as `mods\Kerosene.asi`. ViceHook.dll and the `Kero
 Kerosene's release (launcher: Get Kerosene). The menu, its pages and its look are Kerosene's, unchanged: GG Mod stays
 on F9.
 
-In game, Menu Settings shows the version as `v0.10.1-alpha+LarpCity.2`.
+In game, Menu Settings shows the version as `v0.10.1-alpha+LarpCity.3`.
+
+## New in LarpCity.3: a bridge for LarpCity's addons
+
+`patches\0003-larp-bridge.patch` adds one export, `kerosene_larp_bridge_v1`, and nothing you can see in the menu.
+GG Police and GG Extras (Addons in Kerosene) use it so that two things they offer go through Kerosene's own tested
+code instead of their own:
+
+- **Spawn a vehicle**: the Vehicle Spawner's path, the same as a row of Vehicles > Police & Service. The model is
+  loaded, a clear spot found (or the spawn refused), a preset such as a police version applied, and you are seated.
+  Spawn Inside and Despawn Previous work as you set them.
+- **Equip a loadout**: Weapons > Loadouts' path. What you carry of each kind is removed (not dropped) and the
+  loadout put in its places, with full ammo. The addon can also read what you carry first, so it can put it back
+  the same way.
+
+Each function only queues Kerosene's own job, as a menu row does. It works only on Kerosene's own frame (an addon's
+tick, menu row or event); called from anywhere else it does nothing and says so. The addon ABI (`kerosene_addon.h`)
+is unchanged. Without this patch (stock Kerosene), the addons grey those rows out and never call them.
+
+Checked in Kerosene's simulator: 12 checks for the bridge (bad arguments refused, nothing done outside the frame,
+a Police Stanier spawned with its police preset, a loadout queued and a second one at once refused as busy). Not
+checked in game yet.
 
 ## New in LarpCity.2
 
@@ -91,7 +112,7 @@ comes prebuilt from Kerosene's 0.10.1 release, so it can't be patched here. The 
 HID device every 2 s isn't in 0.10.1 (it came with 0.10.2), so there is nothing to fix.
 
 All the hotkeys stay as they were: F3 menu, Home clean recording mode, F4 ghost, End noclip, F12 first person,
-Page Down waypoint. LarpCity.2 adds no hotkey and no settings.ini key.
+Page Down waypoint. LarpCity.2 and LarpCity.3 add no hotkey and no settings.ini key.
 
 ## What is fixed (LarpCity.1)
 

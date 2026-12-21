@@ -603,7 +603,7 @@ releases before you run anything from it.
 Kerosene with LarpCity's fixes: this zip carries mods\Kerosene.asi, built
 from Kerosene's own source (MIT) with LarpCity's fixes; copying the zip over
 your Larp folder puts it in place of the release's (Menu Settings shows
-v0.10.1-alpha+LarpCity.2). Get Kerosene keeps it and still brings
+v0.10.1-alpha+LarpCity.3). Get Kerosene keeps it and still brings
 ViceHook.dll and the Kerosene folder. New: Weapons > Give Weapons > Give
 Every Weapon puts every weapon the game accepts (the hidden ones too) in
 your inventory with full ammo -- given, not shop-unlocked, and the wheel

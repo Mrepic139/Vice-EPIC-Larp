@@ -1,0 +1,6 @@
+build/
+build-mingw/
+*.asi
+*.obj
+*.lib
+*.exp

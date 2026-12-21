@@ -516,6 +516,14 @@ jobs:
         shell: cmd
         run: call mods\gg-extras\build.bat test
 
+      # GG Police, LarpCity's police addon for Kerosene, the same way: shipped in
+      # extras\, off until added. Its tests run it against a fake ViceHook and a
+      # fake Kerosene, with and without the LarpCity bridge (patch 0003).
+      - name: Build and test GG Police (Kerosene addon)
+        if: steps.filter.outputs.code_changed == 'true'
+        shell: cmd
+        run: call mods\gg-police\build.bat test
+
       # Mission Skipper, the same way; its tests run it against a fake ViceHook
       # and the restore tool on made-up saves.
       - name: Build and test Mission Skipper (Kerosene addon)
@@ -589,6 +597,10 @@ jobs:
           cp mods/gg-extras/build/GG-Extras.asi dist/extras/
           cp mods/gg-extras/README.md dist/extras/GG-Extras-README.md
           cp mods/gg-extras/NOTICE.md dist/extras/GG-Extras-NOTICE.md
+          # GG Police: the addon, its guide and its credits.
+          cp mods/gg-police/build/GG-Police.asi dist/extras/
+          cp mods/gg-police/README.md dist/extras/GG-Police-README.md
+          cp mods/gg-police/NOTICE.md dist/extras/GG-Police-NOTICE.md
           # Mission Skipper: the addon, its guide, its licences, and the tool
           # that puts a save copy back (it looks for data\ beside itself).
           cp mods/mission-skipper/build/MissionSkipper.asi dist/extras/
