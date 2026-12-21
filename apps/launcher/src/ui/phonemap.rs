@@ -45,8 +45,7 @@ impl App {
             setting(
                 ui,
                 "Your phone becomes the map",
-                "Open a link on your phone, on the same Wi-Fi: a live map with where you are, your waypoint \
-                 and nearby markers. Tap it to drop a waypoint pin in the game. Home network only.",
+                "A live map on your phone, over your home Wi-Fi.",
                 |ui| {
                     toggle(ui, &mut self.settings.phone_map);
                 },
@@ -77,8 +76,7 @@ impl App {
             setting(
                 ui,
                 "Offer to resume where I left off",
-                "GG Extras keeps your spot, vehicle, time and weather as you play. At the next start, once you \
-                 are in free roam, it asks first (F9, Teleport). It never moves you on its own.",
+                "GG Extras keeps your spot and asks first at the next start.",
                 |ui| {
                     toggle(ui, &mut self.settings.offer_resume);
                 },

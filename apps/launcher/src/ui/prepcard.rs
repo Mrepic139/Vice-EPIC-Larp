@@ -992,9 +992,7 @@ impl App {
                 setting(
                     ui,
                     "Prepare automatically before Play",
-                    "When this larp or the driver is new, Play checks and prepares first and the game starts after; \
-                     Skip this time starts it at once. Off: Play starts the game at once and nothing is checked \
-                     unless you ask here.",
+                    "Play prepares first after a larp or driver update.",
                     |ui| {
                         toggle(ui, &mut self.settings.prep_before_play);
                     },
@@ -1006,7 +1004,7 @@ impl App {
                 setting(
                     ui,
                     "Low priority",
-                    "Preparing leaves the processor to whatever else you are doing. Takes effect at the next prep.",
+                    "Leaves the processor to you. From the next prep.",
                     |ui| {
                         toggle(ui, &mut self.settings.prep_low_priority);
                     },

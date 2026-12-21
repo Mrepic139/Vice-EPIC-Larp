@@ -153,7 +153,7 @@ impl App {
             setting(
                 ui,
                 "AMD frame pacing",
-                "AMD's own frame generation swap chain, whose driver spaces the frames (RX 9000, Adrenalin 26.10.1 or later). Off until seen working on players' cards: try it if generated frames feel uneven.",
+                "The driver spaces the frames (RX 9000). Not yet proven.",
                 |ui| {
                     combo(
                         ui,
@@ -168,7 +168,7 @@ impl App {
             setting(
                 ui,
                 "Frame generation on async compute",
-                "Generates on a compute queue of its own, beside the game's drawing. Off until seen working on players' cards: try it with FSR frame generation at 2x.",
+                "Generates beside the game's drawing. Not yet proven.",
                 |ui| {
                     combo(
                         ui,
@@ -974,7 +974,7 @@ impl App {
         header(
             ui,
             "Graphics",
-            "What the game starts with; F10 changes it while you play, and that shows here after. \"Needs a restart\" rows apply at the next start.",
+            "What the game starts with; F10 changes it in game.",
         );
         // Glass: the last change can be undone, a section reset (`undo`).
         self.undo_begin(ui);
@@ -1017,7 +1017,7 @@ impl App {
             setting(
                 ui,
                 "Resolution",
-                "The output size; the upscaler renders below it. Needs a restart.",
+                "The output size. Needs a restart.",
                 |ui| {
                     combo(
                         ui,
@@ -1041,7 +1041,7 @@ impl App {
             setting(
                 ui,
                 "No tearing",
-                "Turn on if you see a tear band; leave off for VRR (FreeSync, G-Sync). Needs a restart.",
+                "On for tearing; off with FreeSync, G-Sync. Needs a restart.",
                 |ui| {
                     toggle(ui, &mut self.settings.no_tearing);
                 },
@@ -1105,7 +1105,7 @@ impl App {
             setting(
                 ui,
                 "Even frame pacing",
-                "Steadier frame times with frame generation, for a little latency. Needs a restart.",
+                "Steadier frames with frame generation. Needs a restart.",
                 |ui| {
                     toggle(ui, &mut self.settings.even_pacing);
                 },
@@ -1117,7 +1117,7 @@ impl App {
                 setting(
                     ui,
                     "Frame-time log",
-                    "Every frame's time in logs\\frametimes.csv, for graphs. The run's average, 99th percentile and 1% low show on the Play page either way.",
+                    "Each frame's time in logs\\frametimes.csv, for graphs.",
                     |ui| {
                         toggle(ui, &mut self.settings.frametimes_csv);
                     },
@@ -1128,7 +1128,7 @@ impl App {
                 setting(
                     ui,
                     "Where frame time goes (one run)",
-                    "For finding stutter, not for measuring fps: the next run logs the card's time by kind of work (shown on the Runs page), costing a few fps, and this turns itself off when the game closes.",
+                    "One run logs where the card's time goes; costs a few fps.",
                     |ui| {
                         toggle(ui, &mut self.settings.card_times);
                     },
@@ -1265,7 +1265,7 @@ impl App {
                 setting(
                     ui,
                     "Shader compile threads",
-                    "More threads finish the first start sooner, with the PC busier meanwhile.",
+                    "More threads: a faster first start, a busier PC.",
                     |ui| {
                         combo(
                             ui,
@@ -1365,6 +1365,26 @@ mod pg_tests {
         for gone in ["\"This session\"", "\"Your system\"", "\"Your setup\"", "live_strip", "stats_row", "photos_card"] {
             assert!(!play.contains(gone), "{gone} left Play");
         }
+    }
+
+    #[test]
+    fn every_play_and_graphics_row_says_its_line_in_60_characters_or_fewer() {
+        use super::super::Page;
+        let long: Vec<String> = super::super::cmdpal::rows()
+            .iter()
+            .filter(|r| matches!(r.page, Page::Play | Page::Graphics) && r.about.chars().count() > 60)
+            .map(|r| format!("{} ({}): {}", r.title, r.about.chars().count(), r.about))
+            .collect();
+        assert!(long.is_empty(), "{long:#?}");
+    }
+
+    #[test]
+    fn the_graphics_page_says_what_it_is_in_one_short_line() {
+        let page = body(PAGES_RS, "graphics_page");
+        let head = &page[page.find("header(").expect("a header")..];
+        let line = head.split('"').nth(3).expect("its line");
+        assert!(line.chars().count() <= 60, "{line}");
+        assert!(!line.trim_end_matches('.').contains(". "), "one sentence: {line}");
     }
 
     #[test]
