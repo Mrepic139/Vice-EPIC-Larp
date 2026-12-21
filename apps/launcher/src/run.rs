@@ -366,7 +366,9 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake:
     let mut env = if safe { settings.safe_environment(layout) } else { settings.environment(layout) };
     let refuse = mode == Mode::Hunt || settings.safe_mode_refused;
     let cache = crate::migrate::cache_dir(&env, layout);
-    env.extend(crate::saferun::variable(&env, &cache, &settings.mod_runs, refuse));
+    let refusal = crate::saferun::refuse(&env, &cache, &settings.mod_runs, refuse);
+    let cleared = refusal == crate::saferun::Refusal::Cleared;
+    env.extend(refusal.variable());
     let plain;
     let settings = if safe {
         plain = settings.safe_mode();
@@ -396,6 +398,12 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake:
         "[launcher] ViceLarp launcher {}",
         crate::VERSION
     ));
+    if cleared {
+        game.push(
+            "[launcher] the last run's Safe Mode marker is cleared: this start uses your settings and keeps its shader list"
+                .into(),
+        );
+    }
     if safe {
         game.push(
             "[launcher] safe mode, this start only: every mod off, frame generation and the upscaler off, \
