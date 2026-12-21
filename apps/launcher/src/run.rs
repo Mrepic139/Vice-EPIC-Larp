@@ -365,7 +365,8 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake:
     let safe = mode == Mode::Safe;
     let mut env = if safe { settings.safe_environment(layout) } else { settings.environment(layout) };
     let refuse = mode == Mode::Hunt || settings.safe_mode_refused;
-    env.extend(crate::saferun::variable(&env, &layout.root.join("cache"), &settings.mod_runs, refuse));
+    let cache = crate::migrate::cache_dir(&env, layout);
+    env.extend(crate::saferun::variable(&env, &cache, &settings.mod_runs, refuse));
     let plain;
     let settings = if safe {
         plain = settings.safe_mode();

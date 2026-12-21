@@ -275,7 +275,8 @@ impl App {
         mode: crate::run::Mode,
     ) -> Option<bool> {
         let env = self.settings.environment(&self.paths);
-        let marker = crate::saferun::marker_at(&self.paths.root.join("cache"));
+        let cache = crate::migrate::cache_dir(&env, &self.paths);
+        let marker = crate::saferun::marker_at(&cache);
         let stands = crate::saferun::stands(&env, marker, &self.settings.mod_runs);
         match safe_start(stands, self.askfirst.safe_answer) {
             SafeStart::Go { refuse } => Some(refuse),

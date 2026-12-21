@@ -144,6 +144,19 @@ mod tests {
         assert!(run.contains("if crate::saferun::says_so(&line) {"));
     }
 
+    /// The question before Play and the start look for the marker in the
+    /// same folder: the cache larp uses with the start's variables.
+    #[test]
+    fn the_question_and_the_start_read_the_marker_in_the_cache_larp_uses() {
+        let run = include_str!("run.rs");
+        assert!(run.contains("let cache = crate::migrate::cache_dir(&env, layout);"));
+        assert!(run.contains("crate::saferun::variable(&env, &cache, &settings.mod_runs, refuse)"));
+        let ask = include_str!("ui/askfirst.rs");
+        assert!(ask.contains("let cache = crate::migrate::cache_dir(&env, &self.paths);"));
+        assert!(ask.contains("crate::saferun::marker_at(&cache)"));
+        assert!(!run.contains("saferun::variable(&env, &layout.root.join(\"cache\")"));
+    }
+
     /// The names and the banner are larp.exe's, read from its source.
     #[test]
     fn larp_keeps_the_marker_and_says_it_as_read_here() {
