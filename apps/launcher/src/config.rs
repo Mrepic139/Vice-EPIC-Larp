@@ -184,6 +184,9 @@ pub struct Settings {
     pub language: String,
     pub skip_intro: bool,
     pub hdr: bool,
+    /// The game's motion blur (its own setting, on in the game); off here
+    /// until it is asked for: at high frame rates it only smears.
+    pub motion_blur: bool,
     pub no_tearing: bool,
     pub even_pacing: bool,
     pub direct_mouse: bool,
@@ -509,6 +512,7 @@ impl Default for Settings {
             language: String::new(),
             skip_intro: true,
             hdr: false,
+            motion_blur: false,
             no_tearing: false,
             even_pacing: false,
             direct_mouse: true,
@@ -713,6 +717,7 @@ const KNOWN_KEYS: &[&str] = &[
     "mod_menu",
     "mod_run",
     "mods_checked",
+    "motion_blur",
     "moving_background",
     "no_tearing",
     "not_mine",
@@ -862,6 +867,7 @@ impl Settings {
                 "language" => choice(&mut s.language, LANGUAGES),
                 "skip_intro" => toggle(&mut s.skip_intro),
                 "hdr" => toggle(&mut s.hdr),
+                "motion_blur" => toggle(&mut s.motion_blur),
                 "no_tearing" => toggle(&mut s.no_tearing),
                 "even_pacing" => toggle(&mut s.even_pacing),
                 "direct_mouse" => toggle(&mut s.direct_mouse),
@@ -1095,6 +1101,7 @@ impl Settings {
         put("language", &self.language);
         put("skip_intro", flag(self.skip_intro));
         put("hdr", flag(self.hdr));
+        put("motion_blur", flag(self.motion_blur));
         put("no_tearing", flag(self.no_tearing));
         put("even_pacing", flag(self.even_pacing));
         put("direct_mouse", flag(self.direct_mouse));

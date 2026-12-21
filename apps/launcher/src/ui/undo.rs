@@ -18,7 +18,7 @@ use crate::config::Settings;
 /// back what it changed itself, and "Hold input until shaders are ready"
 /// is the game's own file.
 pub const SECTIONS: [(&str, &[&str]); 5] = [
-    ("Display", &["display_mode", "resolution", "hdr", "no_tearing"]),
+    ("Display", &["display_mode", "resolution", "hdr", "motion_blur", "no_tearing"]),
     ("Frame rate", &["frame_rate", "even_pacing", "frametimes_csv", "card_times"]),
     ("Upscaling and frame generation", &["upscaler", "upscaler_scale", "frame_generation", "frame_generator"]),
     ("AMD FSR", &["fsr_version", "fsr_fg_version", "fsr_fg_pacing", "fg_async"]),

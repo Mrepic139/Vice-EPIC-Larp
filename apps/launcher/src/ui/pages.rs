@@ -1040,6 +1040,15 @@ impl App {
             divider(ui);
             setting(
                 ui,
+                "Motion blur",
+                "The game's own. Off keeps the picture sharp in motion.",
+                |ui| {
+                    toggle(ui, &mut self.settings.motion_blur);
+                },
+            );
+            divider(ui);
+            setting(
+                ui,
                 "No tearing",
                 "On for tearing; off with FreeSync, G-Sync. Needs a restart.",
                 |ui| {

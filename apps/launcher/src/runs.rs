@@ -341,6 +341,14 @@ pub const SWITCHES: &[Switch] = &[
         default: "default",
     },
     Switch {
+        key: "motion_blur",
+        label: "Motion blur",
+        var: None,
+        kept: Kept::Settings("motion_blur"),
+        read: word,
+        default: "default",
+    },
+    Switch {
         key: "even_pacing",
         label: "Even frame pacing",
         var: Some("LARP_EVEN_PACING"),

@@ -36,6 +36,10 @@
 //! passed as `LARP_HDR=1`, as before. A launcher.ini from before this
 //! takes F10's `on` (it ran on), and keeps its own on over F10's off.
 //!
+//! The game's motion blur is the other switch ([`FLAGS`]): on in the game,
+//! so a file that says nothing is on, and off here until asked for. An `on`
+//! said in F10 before the launcher had the switch is kept.
+//!
 //! Also here: the rows as the next start takes them ([`Seen`]), so a page
 //! can say what will run and not only what was picked.
 
@@ -317,29 +321,42 @@ pub fn synced_of(settings: &Settings) -> String {
         .join("|")
 }
 
-/// The HDR10 key of the F10 menu's file.
-const HDR: &str = "hdr";
+/// A switch of the launcher kept in the F10 menu's file beside the rows.
+struct Flag {
+    key: &'static str,
+    /// What the game does while the file does not say (`default`, no line
+    /// or another word).
+    unsaid: bool,
+    get: fn(&Settings) -> bool,
+    set: fn(&mut Settings, bool),
+}
 
-fn hdr_word(on: bool) -> &'static str {
+const FLAGS: [Flag; 2] = [
+    Flag { key: "hdr", unsaid: false, get: |s| s.hdr, set: |s, on| s.hdr = on },
+    Flag { key: "motion_blur", unsaid: true, get: |s| s.motion_blur, set: |s, on| s.motion_blur = on },
+];
+
+fn flag_word(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
 
-/// The file's `hdr` where it says `on` or `off`; none for `default`, no
-/// line or another word (off, said by nobody).
-fn hdr_said(text: &str) -> Option<bool> {
-    match value_of(text, HDR)?.trim().to_ascii_lowercase().as_str() {
-        "on" => Some(true),
-        "off" => Some(false),
-        _ => None,
+impl Flag {
+    /// The file's word where it says `on` or `off`.
+    fn said(&self, text: &str) -> Option<bool> {
+        match value_of(text, self.key)?.trim().to_ascii_lowercase().as_str() {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        }
     }
 }
 
 /// `f10_synced` after a start whose file was written: the rows picked and
-/// HDR10.
+/// the switches.
 pub fn synced_at_start(settings: &Settings) -> String {
     let rows = synced_of(settings);
-    let hdr = format!("{HDR}={}", hdr_word(settings.hdr));
-    if rows.is_empty() { hdr } else { format!("{rows}|{hdr}") }
+    let flags = FLAGS.iter().map(|f| format!("{}={}", f.key, flag_word((f.get)(settings))));
+    Some(rows).filter(|r| !r.is_empty()).into_iter().chain(flags).collect::<Vec<_>>().join("|")
 }
 
 /// The `text` of one of the menu's files with the launcher's picks put in:
@@ -364,10 +381,11 @@ pub fn merged(text: &str, settings: &Settings, kept: Kept) -> Option<String> {
             out = new;
         }
     }
-    if kept == Kept::Settings {
+    for flag in FLAGS.iter().filter(|_| kept == Kept::Settings) {
         let now = out.as_deref().unwrap_or(text);
-        if hdr_said(now).unwrap_or(false) != settings.hdr {
-            out = Some(with_entry(now, HDR, hdr_word(settings.hdr)));
+        let on = (flag.get)(settings);
+        if flag.said(now).unwrap_or(flag.unsaid) != on {
+            out = Some(with_entry(now, flag.key, flag_word(on)));
         }
     }
     out
@@ -393,7 +411,7 @@ impl<'a> Texts<'a> {
 /// Takes into `settings` the rows the files hold otherwise than
 /// `settings.f10_synced` says: changed in F10 or by hand since the launcher
 /// last wrote or saw them. The keys of the rows taken. A row never synced is
-/// not read (see the module's rules), HDR10 as they say.
+/// not read (see the module's rules), a switch as they say.
 pub fn read_back(settings: &mut Settings, texts: Texts<'_>) -> Vec<&'static str> {
     let was = settings.f10_synced.clone();
     let was = synced(&was);
@@ -418,20 +436,22 @@ pub fn read_back(settings: &mut Settings, texts: Texts<'_>) -> Vec<&'static str>
             next.push(format!("{}={file}", row.key));
         }
     }
-    // HDR10: F10's word since the launcher last saw another is taken; with
-    // none seen yet, only `on` (as it ran). A file that says nothing keeps
-    // what was seen.
-    let seen = was.iter().find(|(k, _)| *k == HDR).map(|(_, v)| *v);
-    let said = texts.settings.and_then(hdr_said);
-    if let Some(on) = said
-        && on != settings.hdr
-        && seen.map_or(on, |w| w != hdr_word(on))
-    {
-        settings.hdr = on;
-        taken.push(HDR);
-    }
-    if let Some(word) = said.map(hdr_word).or(seen) {
-        next.push(format!("{HDR}={word}"));
+    // The switches: F10's word since the launcher last saw another is
+    // taken; with none seen yet, only `on` (as it ran). A file that says
+    // nothing keeps what was seen.
+    for flag in &FLAGS {
+        let seen = was.iter().find(|(k, _)| *k == flag.key).map(|(_, v)| *v);
+        let said = texts.settings.and_then(|t| flag.said(t));
+        if let Some(on) = said
+            && on != (flag.get)(settings)
+            && seen.map_or(on, |w| w != flag_word(on))
+        {
+            (flag.set)(settings, on);
+            taken.push(flag.key);
+        }
+        if let Some(word) = said.map(flag_word).or(seen) {
+            next.push(format!("{}={word}", flag.key));
+        }
     }
     settings.f10_synced = next.join("|");
     taken
@@ -464,9 +484,10 @@ pub fn write_at_start(settings: &Settings, layout: &Layout) -> Result<Done, Stri
 
 /// [`write_at_start`] for the file at `path`, which keeps the rows `kept`.
 fn write_one(settings: &Settings, path: &std::path::Path, kept: Kept) -> Result<Done, String> {
-    // With no row of the file picked, only HDR10 may need it, and where it
-    // cannot be had HDR needs nothing of it: off is the game's own, on goes
-    // as `LARP_HDR=1`. Nothing is then recorded as seen in it.
+    // With no row of the file picked, only the switches may need it, and
+    // where it cannot be had they do without: HDR's off is the game's own
+    // and its on goes as `LARP_HDR=1`, and motion blur waits for a start
+    // that can write it. Nothing is then recorded as seen in it.
     let picked = ROWS.iter().any(|r| r.kept == kept && !r.pick(settings).is_empty());
     // A file that is there but cannot be read is left alone: written from
     // nothing, it would lose the player's other settings.
@@ -572,6 +593,12 @@ mod tests {
     /// The launcher's default display mode, which every start has picked.
     const SHOWN: &str = "display_mode=borderless";
 
+    /// The settings a test starts from: the game's own motion blur, which
+    /// the file needs no word for (it has a test of its own).
+    fn plain() -> Settings {
+        Settings { motion_blur: true, ..Settings::default() }
+    }
+
     /// Play writes the rows and the window reads them back, at its start and when the game closes.
     #[test]
     fn the_window_writes_the_rows_at_play_and_reads_them_back() {
@@ -584,13 +611,13 @@ mod tests {
 
     #[test]
     fn a_reading_is_made_again_for_changed_rows() {
-        let before = key(&Settings::default());
-        let a = Settings { frame_generator: "mvfg".into(), ..Settings::default() };
+        let before = key(&plain());
+        let a = Settings { frame_generator: "mvfg".into(), ..plain() };
         assert_ne!(key(&a), before);
-        let b = Settings { extra_env: "LARP_FRAME_GENERATION=6x".into(), ..Settings::default() };
+        let b = Settings { extra_env: "LARP_FRAME_GENERATION=6x".into(), ..plain() };
         assert_ne!(key(&b), before);
         // A row that no switch here depends on does not ask for a reading.
-        let c = Settings { skip_intro: !Settings::default().skip_intro, ..Settings::default() };
+        let c = Settings { skip_intro: !plain().skip_intro, ..plain() };
         assert_eq!(key(&c), before);
     }
 
@@ -600,7 +627,7 @@ mod tests {
             upscaler: "fsr".into(),
             upscaler_scale: "quality".into(),
             frame_generation: "6x".into(),
-            ..Settings::default()
+            ..plain()
         }
     }
 
@@ -650,9 +677,9 @@ mod tests {
         // Written once, there is nothing more to write; the generator row,
         // left to F10, was not touched.
         assert_eq!(put(&new, &picked()), None);
-        assert_eq!(put(text, &Settings::default()), None);
+        assert_eq!(put(text, &plain()), None);
         // No file yet.
-        let fresh = put("", &Settings { frame_rate: "uncap".into(), ..Settings::default() }).unwrap();
+        let fresh = put("", &Settings { frame_rate: "uncap".into(), ..plain() }).unwrap();
         assert_eq!(fresh, "[picture]\nframe_rate = uncap\n");
     }
 
@@ -748,7 +775,7 @@ mod tests {
         assert_eq!((s.frame_rate.as_str(), s.frame_generation.as_str()), ("120", "2x"));
         // The next Play writes the launcher's, as its variables won before.
         let new = put(stale, &s).unwrap();
-        assert_eq!(new, "[picture]\nframe_rate = 120\nframe_generation = 2x\nupscaler = fsr\n");
+        assert_eq!(new, "[picture]\nframe_rate = 120\nframe_generation = 2x\nupscaler = fsr\nmotion_blur = off\n");
         s.f10_synced = synced_of(&s);
         let back = Settings::parse(&s.to_ini());
         assert_eq!(back.f10_synced, format!("frame_rate=120|upscaler=fsr|frame_generation=2x|{SHOWN}"));
@@ -795,7 +822,7 @@ mod tests {
             fsr_fg_version: "default".into(),
             fsr_fg_pacing: "1".into(),
             fg_async: "0".into(),
-            ..Settings::default()
+            ..plain()
         };
         let before = "console = series-x\nfsr_fg_version = 3.1\npreset_applied = performance\nstyle = new\n";
         let file = merged(before, &picks, Kept::Menu).unwrap();
@@ -827,7 +854,7 @@ mod tests {
 
     #[test]
     fn the_resolution_and_language_follow_f10_and_go_out_again_with_the_pick() {
-        let mut s = started(Settings { resolution: "1920x1080".into(), language: "ar".into(), ..Settings::default() });
+        let mut s = started(Settings { resolution: "1920x1080".into(), language: "ar".into(), ..plain() });
         let file = put("[picture]\nlanguage = en\nresolution = 2560x1440\n", &s).unwrap();
         assert_eq!(file, "[picture]\nlanguage = ar\nresolution = 1920x1080\n");
         let f10 = with_entry(&with_entry(&file, "resolution", "2560x1440"), "language", "pt-BR");
@@ -841,11 +868,11 @@ mod tests {
         assert!(s.resolution.is_empty() && s.language.is_empty());
         assert_eq!(put(&f10, &s).as_deref(), Some("[picture]\nlanguage = default\nresolution = default\n"));
         // A value F10 picked that the launcher never wrote or saw stays.
-        let mut s = Settings::default();
+        let mut s = plain();
         assert!(back(&mut s, &f10).is_empty());
         assert_eq!(put(&f10, &s), None);
         // Left to F10 after a pick, then changed there: F10's stays.
-        let mut s = started(Settings { resolution: "1920x1080".into(), ..Settings::default() });
+        let mut s = started(Settings { resolution: "1920x1080".into(), ..plain() });
         s.resolution.clear();
         back(&mut s, "[picture]\nresolution = 2560x1440\n");
         assert_eq!(put("[picture]\nresolution = 2560x1440\n", &s), None);
@@ -864,7 +891,7 @@ mod tests {
                 to: to.into(),
                 undone: false,
             }],
-            ..Settings::default()
+            ..plain()
         }
     }
 
@@ -895,7 +922,7 @@ mod tests {
         assert_eq!(s.extra_env, "LARP_LOG=info");
         // The player's own line, or one he changed, is still a variable.
         for s in [
-            Settings { extra_env: "LARP_TEXTURE_DETAIL=1".into(), ..Settings::default() },
+            Settings { extra_env: "LARP_TEXTURE_DETAIL=1".into(), ..plain() },
             Settings { extra_env: "LARP_TEXTURE_DETAIL=2".into(), ..autopilots("LARP_TEXTURE_DETAIL", "1") },
         ] {
             assert!(passed(&s, "LARP_TEXTURE_DETAIL"), "{}", s.extra_env);
@@ -913,7 +940,7 @@ mod tests {
         let title = root.join("data").join("1A2B3C4D");
         let layout = Layout::find(&root, |_| false);
         std::fs::create_dir_all(&title).unwrap();
-        let mut s = Settings { console: "series-s".into(), ..Settings::default() };
+        let mut s = Settings { console: "series-s".into(), ..plain() };
         s.text.size = 120;
         std::fs::write(title.join("settings.ini"), "[picture]\nhdr = off\n").unwrap();
         assert!(write_at_start(&s, &layout).unwrap().holds);
@@ -933,46 +960,46 @@ mod tests {
     fn the_launchers_hdr_switch_and_f10s_hdr_row_follow_each_other() {
         let on = "[picture]\nhdr = on\n";
         // Turned off here after it was on in both: the file says off at Play.
-        let mut s = Settings { hdr: false, f10_synced: "hdr=on".into(), ..Settings::default() };
+        let mut s = Settings { hdr: false, f10_synced: "hdr=on".into(), ..plain() };
         assert!(back(&mut s, on).is_empty());
         assert!(!s.hdr);
         assert_eq!(put(on, &s).as_deref(), Some("[picture]\nhdr = off\n"));
-        assert_eq!(synced_at_start(&s), format!("{SHOWN}|hdr=off"));
+        assert_eq!(synced_at_start(&s), format!("{SHOWN}|hdr=off|motion_blur=on"));
         // Turned on in F10 since the launcher saw off: the launcher takes it.
-        let mut s = Settings { hdr: false, f10_synced: "hdr=off".into(), ..Settings::default() };
+        let mut s = Settings { hdr: false, f10_synced: "hdr=off".into(), ..plain() };
         assert_eq!(back(&mut s, on), ["hdr"]);
         assert!(s.hdr);
         assert_eq!(s.f10_synced, "hdr=on");
         // On in both: nothing taken, nothing written.
-        let mut s = Settings { hdr: true, f10_synced: "hdr=on".into(), ..Settings::default() };
+        let mut s = Settings { hdr: true, f10_synced: "hdr=on".into(), ..plain() };
         assert!(back(&mut s, on).is_empty());
         assert_eq!(put(on, &s), None);
         // F10's `default` (or no line) is off, said by nobody: the launcher keeps its own.
-        let mut s = Settings { hdr: true, f10_synced: "hdr=on".into(), ..Settings::default() };
+        let mut s = Settings { hdr: true, f10_synced: "hdr=on".into(), ..plain() };
         assert!(back(&mut s, "[picture]\nhdr = default\n").is_empty());
         assert!(s.hdr);
         assert_eq!(s.f10_synced, "hdr=on");
-        assert_eq!(put("", &Settings::default()), None);
+        assert_eq!(put("", &plain()), None);
         // The rows keep the HDR entry beside them.
         let mut s = Settings { hdr: true, ..picked() };
         s.f10_synced = synced_at_start(&s);
-        assert_eq!(s.f10_synced, format!("frame_rate=144|upscaler=fsr|upscaler_mode=quality|frame_generation=6x|{SHOWN}|hdr=on"));
+        assert_eq!(s.f10_synced, format!("frame_rate=144|upscaler=fsr|upscaler_mode=quality|frame_generation=6x|{SHOWN}|hdr=on|motion_blur=on"));
         let file = put("", &s).unwrap();
         assert!(back(&mut s, &with_entry(&file, "frame_rate", "90")) == ["frame_rate"]);
-        assert_eq!(s.f10_synced, format!("frame_rate=90|upscaler=fsr|upscaler_mode=quality|frame_generation=6x|{SHOWN}|hdr=on"));
+        assert_eq!(s.f10_synced, format!("frame_rate=90|upscaler=fsr|upscaler_mode=quality|frame_generation=6x|{SHOWN}|hdr=on|motion_blur=on"));
     }
 
     #[test]
     fn hdr_turned_on_in_f10_before_the_launcher_kept_it_stays_on() {
         // A launcher.ini from before: HDR off here, on in F10, and it ran on.
-        let mut s = Settings { hdr: false, ..Settings::default() };
+        let mut s = Settings { hdr: false, ..plain() };
         assert_eq!(back(&mut s, "[picture]\nhdr = on\n"), ["hdr"]);
         assert!(s.hdr);
         assert_eq!(s.f10_synced, "hdr=on");
         assert_eq!(put("[picture]\nhdr = on\n", &s), None);
         // On here and off in F10 ran on too (the variable won): still on,
         // and the next Play writes it.
-        let mut s = Settings { hdr: true, ..Settings::default() };
+        let mut s = Settings { hdr: true, ..plain() };
         assert!(back(&mut s, "[picture]\nhdr = off\n").is_empty());
         assert!(s.hdr);
         assert_eq!(s.f10_synced, "hdr=off");
@@ -988,7 +1015,7 @@ mod tests {
         std::fs::create_dir_all(&title).unwrap();
         std::fs::write(title.join("settings.ini"), "[picture]\nhdr = on\n").unwrap();
         // Nothing synced yet: F10's on is taken.
-        let mut s = Settings::default();
+        let mut s = plain();
         assert_eq!(read_back_file(&mut s, &layout), ["hdr"]);
         assert!(s.hdr);
         // Turned off here: Play writes it, with no row picked.
@@ -1001,7 +1028,7 @@ mod tests {
         // as seen in it.
         std::fs::remove_file(title.join("settings.ini")).unwrap();
         std::fs::create_dir(title.join("settings.ini")).unwrap();
-        let left = write_at_start(&Settings { hdr: true, ..Settings::default() }, &layout).unwrap();
+        let left = write_at_start(&Settings { hdr: true, ..plain() }, &layout).unwrap();
         assert!(!left.holds, "{}", left.said);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1016,7 +1043,7 @@ mod tests {
         let layout = Layout::find(&root, |_| false);
         std::fs::create_dir_all(&title).unwrap();
         std::fs::write(title.join("settings.ini"), "[picture]\nhdr = on\nframe_rate = 90\n").unwrap();
-        let mut s = Settings { hdr: false, frame_rate: "60".into(), f10_synced: "frame_rate=60|hdr=off".into(), ..Settings::default() };
+        let mut s = Settings { hdr: false, frame_rate: "60".into(), f10_synced: "frame_rate=60|hdr=off".into(), ..plain() };
         assert_eq!(take_changes(&mut s, &layout), ["frame_rate", "hdr"]);
         assert!(write_at_start(&s, &layout).unwrap().holds);
         assert!(s.hdr);
@@ -1030,5 +1057,31 @@ mod tests {
         let seen = Seen::default();
         assert_eq!(seen.switch("frame_generation"), "");
         assert_eq!(seen.runs(Some(crate::gpu::AMD)), crate::fgtruth::Runs::Off);
+    }
+
+    #[test]
+    fn motion_blur_is_off_until_asked_for_and_follows_f10() {
+        // A launcher.ini from before the switch, and a file that says
+        // nothing (on, in the game): off goes in at the next Play.
+        let mut s = Settings::default();
+        assert!(!s.motion_blur);
+        assert!(back(&mut s, "[picture]\nmotion_blur = default\n").is_empty());
+        assert_eq!(put("[picture]\nreflex = on\n", &s).as_deref(), Some("[picture]\nreflex = on\nmotion_blur = off\n"));
+        assert!(synced_at_start(&s).ends_with("|motion_blur=off"));
+        // Turned on in F10 before the launcher had it: kept, nothing written.
+        assert_eq!(back(&mut s, "[picture]\nmotion_blur = on\n"), ["motion_blur"]);
+        assert!(s.motion_blur);
+        assert_eq!(put("[picture]\nmotion_blur = on\n", &s), None);
+        // Off again here, then on in F10 after a run: F10's word is taken.
+        s.motion_blur = false;
+        assert_eq!(put("[picture]\nmotion_blur = on\n", &s).as_deref(), Some("[picture]\nmotion_blur = off\n"));
+        s.f10_synced = synced_at_start(&s);
+        assert!(back(&mut s, "[picture]\nmotion_blur = off\n").is_empty());
+        assert_eq!(back(&mut s, "[picture]\nmotion_blur = on\n"), ["motion_blur"]);
+        assert!(s.motion_blur);
+        // The rest of the blur (its limit, its strength) is F10's alone.
+        s.motion_blur = false;
+        let own = "[picture]\nmotion_blur = on\nmotion_blur_scale = 0.5\n";
+        assert_eq!(put(own, &s).as_deref(), Some("[picture]\nmotion_blur = off\nmotion_blur_scale = 0.5\n"));
     }
 }
