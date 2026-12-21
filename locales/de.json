@@ -753,7 +753,7 @@
         "setting.weather_fix.label": "Wetter-Korrektur",
         "setting.game_text.about": "Arabisch: die Untertitel der Geschichte, die Menüs und das Telefon auf Arabisch, aus dem arabischen Paket von Tetn_5 im Ordner arabic (der Launcher holt es), in der gewählten Schrift. Englisch ist der eigene Text des Spiels. Nur Spielversion 1.0.2.1; ab dem nächsten Start.",
         "setting.game_text.label": "Spieltext",
-        "setting.game_text_names.about": "Mit arabischem Spieltext: an, ein Untertitel nennt, wer spricht, rechts nach seiner ersten Zeile; aus, nur die Zeile.",
+        "setting.game_text_names.about": "Mit arabischem Spieltext: an, ein Untertitel nennt, wer spricht, nach seiner ersten Zeile; darüber, in einer eigenen Zeile über ihm; aus, nur die Zeile.",
         "setting.game_text_names.label": "Sprechernamen",
         "setting.world_height_shadow_quality.about": "Qualität der Welt-Höhenkarten-Schatten.",
         "setting.world_height_shadow_quality.label": "Höhenkarten-Schatten",
@@ -806,6 +806,15 @@
         "status.upscaler_missing": "{0} nicht verfügbar: {1}.",
         "status.waits_frame_reset": "Wartet auf Frame-Reset des Titels.",
         "freezeclip.kept": "Freeze-Clip gespeichert: die letzten 10 s, in logs\\",
-        "freezeclip.failed": "Freeze-Clip nicht geschrieben: siehe play.log"
+        "freezeclip.failed": "Freeze-Clip nicht geschrieben: siehe play.log",
+        "look.start.font_weight.label": "Schriftstärke",
+        "look.start.font_weight.about": "Wie kräftig die Buchstaben der Bibliotheksschrift sind. Fett liest sich über einem unruhigen Bild besser. Wirkt sofort.",
+        "look.weight.regular": "Normal",
+        "look.weight.bold": "Fett",
+        "look.shadow.soft": "weich",
+        "look.shadow.strong": "stark",
+        "menu.choice.above": "darüber",
+        "look.all.about": "Aus: die Optionen, die die meisten Spieler brauchen, und jede andere, die du geändert hast. An: auch die ungetesteten und die für ein einzelnes Problem oder einen Vergleich. So oder so geht nichts verloren.",
+        "look.all.label": "Alle Optionen zeigen"
     }
 }

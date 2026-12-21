@@ -753,7 +753,7 @@
         "setting.weather_fix.label": "天气修复",
         "setting.game_text.about": "阿拉伯语：剧情字幕、菜单和手机显示为阿拉伯语，来自 arabic 文件夹中 Tetn_5 的阿拉伯语包（由启动器获取），使用所选字体。英语为游戏自带文本。仅限游戏版本 1.0.2.1；下次启动时生效。",
         "setting.game_text.label": "游戏文本",
-        "setting.game_text_names.about": "使用阿拉伯语游戏文本时：开启后字幕会在第一行之后的右侧显示说话人；关闭则只显示台词。",
+        "setting.game_text_names.about": "使用阿拉伯语游戏文本时：开启后字幕在第一行之后显示说话人；上方则在字幕上方单独一行显示；关闭则只显示台词。",
         "setting.game_text_names.label": "说话人名字",
         "setting.world_height_shadow_quality.about": "世界高度图阴影品质。",
         "setting.world_height_shadow_quality.label": "高度图阴影品质",
@@ -806,6 +806,15 @@
         "status.upscaler_missing": "{0} 不可用：{1}。",
         "status.waits_frame_reset": "等待游戏帧重置。",
         "freezeclip.kept": "已保存卡顿片段：最后 10 秒，位于 logs\\",
-        "freezeclip.failed": "卡顿片段未写入：请查看 play.log"
+        "freezeclip.failed": "卡顿片段未写入：请查看 play.log",
+        "look.start.font_weight.label": "文字粗细",
+        "look.start.font_weight.about": "字体库字体的笔画粗细。粗体在杂乱画面上更易阅读。立即生效。",
+        "look.weight.regular": "常规",
+        "look.weight.bold": "粗体",
+        "look.shadow.soft": "柔和",
+        "look.shadow.strong": "强烈",
+        "menu.choice.above": "上方",
+        "look.all.about": "关闭：大多数玩家需要的选项，以及你改过的其他选项。开启：还包括未经测试的选项和只针对某个问题或对比的选项。两种情况下都不会丢失任何设置。",
+        "look.all.label": "显示所有选项"
     }
 }

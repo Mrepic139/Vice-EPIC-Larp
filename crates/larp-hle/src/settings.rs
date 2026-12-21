@@ -690,7 +690,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::WeatherFix => crate::weather::set(value.map(|v| v >= 0.5)),
         Target::GameText => crate::gametext::set(value.map_or(0, |v| v as u8)),
-        Target::GameTextNames => crate::gametext::set_names(u8::from(value != Some(0.0))),
+        Target::GameTextNames => crate::gametext::set_names(value.map_or(1, |v| v as u8)),
         Target::HoldFrameRate => hold::set(value.is_some_and(|v| v >= 0.5)),
         Target::Language => {
             const LANG_TAGS: [&str; 12] =
@@ -731,6 +731,7 @@ fn display_choice(target: Target, text: &str) -> String {
         "auto" => Some("menu.choice.auto"),
         "centered" => Some("menu.choice.centered"),
         "screen edges" => Some("menu.choice.screen_edges"),
+        "above" => Some("menu.choice.above"),
         _ => None,
     };
     key.map_or_else(|| text.to_owned(), |k| larp_core::i18n::text(k).to_owned())
@@ -1067,6 +1068,7 @@ pub fn load(path: PathBuf) {
     // menu's own file (the F10 rows, and the launcher's Language page before it starts us).
     let kept = menu_values(&path);
     larp_gpu::overlay::text::configure(larp_core::uifont::Choice::from_values(|k| kept.get(k).cloned()));
+    larp_core::uifont::configure_more(larp_core::uifont::More::from_values(|k| kept.get(k).cloned()));
     let file = file::File::parse(&text);
     let mut rejected = Vec::new();
     let mut opts: Vec<Opt> = SETTINGS

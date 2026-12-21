@@ -750,7 +750,7 @@
         "setting.weather_fix.label": "Hava durumu düzeltmesi",
         "setting.game_text.about": "Arapça: hikâyenin altyazıları, menüler ve telefon Arapça, arabic klasöründeki Tetn_5'in Arapça paketinden (başlatıcı indirir), seçtiğiniz yazı tipiyle. İngilizce oyunun kendi metnidir. Yalnızca 1.0.2.1 sürümü; bir sonraki başlatmadan itibaren.",
         "setting.game_text.label": "Oyun metni",
-        "setting.game_text_names.about": "Arapça oyun metniyle: açık, altyazı konuşanın adını ilk satırından sonra sağda gösterir; kapalı, yalnızca replik.",
+        "setting.game_text_names.about": "Arapça oyun metniyle: açık, altyazı konuşanın adını ilk satırından sonra gösterir; üstte, kendi satırında altyazının üstünde; kapalı, yalnızca replik.",
         "setting.game_text_names.label": "Konuşan adları",
         "setting.world_height_shadow_quality.about": "Dünya yükseklik haritası gölge kalitesi.",
         "setting.world_height_shadow_quality.label": "Yükseklik gölgeleri",
@@ -803,6 +803,15 @@
         "status.upscaler_missing": "{0} kullanılamıyor: {1}.",
         "status.waits_frame_reset": "Oyunun kare sıfırlaması bekleniyor.",
         "freezeclip.kept": "Donma klibi kaydedildi: son 10 sn, logs\\ içinde",
-        "freezeclip.failed": "Donma klibi kaydedilemedi: play.log dosyasına bakın"
+        "freezeclip.failed": "Donma klibi kaydedilemedi: play.log dosyasına bakın",
+        "look.start.font_weight.label": "Metin kalınlığı",
+        "look.start.font_weight.about": "Kütüphane yazı tipinin harflerinin ne kadar kalın olduğu. Kalın yazı, karışık bir görüntü üzerinde daha kolay okunur. Hemen uygulanır.",
+        "look.weight.regular": "Normal",
+        "look.weight.bold": "Kalın",
+        "look.shadow.soft": "hafif",
+        "look.shadow.strong": "güçlü",
+        "menu.choice.above": "üstte",
+        "look.all.about": "Kapalı: çoğu oyuncunun ihtiyaç duyduğu seçenekler ve değiştirdiğiniz diğerleri. Açık: test edilmemiş olanlar ve tek bir sorun ya da karşılaştırma için olanlar da. Her iki durumda da hiçbir şey kaybolmaz.",
+        "look.all.label": "Tüm seçenekleri göster"
     }
 }

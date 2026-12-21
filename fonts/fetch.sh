@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LarpCity V2's font library: fetches the fifteen families of fonts/files.txt (SIL Open Font
+# LarpCity V2's font library: fetches the thirty families of fonts/files.txt (SIL Open Font
 # License 1.1) from google/fonts at the pinned commit into <folder>, checks each file's SHA-256,
 # and puts fonts/README.txt beside them. No font is kept in this repository.
 #   bash fonts/fetch.sh <folder>

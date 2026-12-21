@@ -147,8 +147,8 @@ static WHY: Mutex<String> = Mutex::new(String::new());
 static ACTIVE: OnceLock<Active> = OnceLock::new();
 /// Whether `data.rpf`'s font chunks are swapped (read on every request).
 static FONTS_ON: AtomicBool = AtomicBool::new(false);
-/// Whether an Arabic subtitle names who speaks (`game_text_names`).
-static NAMES: AtomicBool = AtomicBool::new(true);
+/// Where an Arabic subtitle names who speaks (`game_text_names`, [`Names`] as a number).
+static NAMES: AtomicU8 = AtomicU8::new(Names::After as u8);
 
 static LOOKUP_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static SUBTITLE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -183,19 +183,47 @@ pub fn set(choice: u8) {
     CHOICE.store(if usize::from(choice) <= FONTS.len() { choice } else { 0 }, Relaxed);
 }
 
-/// The speaker names option from the settings (0 hidden, anything else shown).
-pub fn set_names(show: u8) {
-    NAMES.store(show != 0, Relaxed);
+/// Where an Arabic subtitle names who speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Names {
+    /// The line alone.
+    Off = 0,
+    /// After the subtitle's first line, in the speaker's colour (as before).
+    After = 1,
+    /// On a line of its own above the subtitle.
+    Above = 2,
+}
+
+impl Names {
+    /// The option's value from the settings: 0 off, 2 above, anything else after the first line.
+    pub fn from_setting(value: u8) -> Names {
+        match value {
+            0 => Names::Off,
+            2 => Names::Above,
+            _ => Names::After,
+        }
+    }
+}
+
+/// The speaker names option from the settings ([`Names::from_setting`]).
+pub fn set_names(value: u8) {
+    NAMES.store(Names::from_setting(value) as u8, Relaxed);
+}
+
+fn names() -> Names {
+    Names::from_setting(NAMES.load(Relaxed))
 }
 
 /// The speaker names option's line in the menu.
 pub fn names_status() -> String {
     if CHOICE.load(Relaxed) == 0 {
         "with Arabic game text".into()
-    } else if NAMES.load(Relaxed) {
-        "Arabic subtitles name who speaks".into()
     } else {
-        "Arabic subtitles show the line alone".into()
+        match names() {
+            Names::After => "Arabic subtitles name who speaks after the first line".into(),
+            Names::Above => "Arabic subtitles name who speaks on a line above".into(),
+            Names::Off => "Arabic subtitles show the line alone".into(),
+        }
     }
 }
 
@@ -537,8 +565,7 @@ unsafe extern "system" fn subtitle(out: *mut u8, arg: u64, colour: u32, speaker:
     let (name, line) = unsafe {
         (std::ffi::CStr::from_ptr(speaker.cast()).to_bytes(), std::ffi::CStr::from_ptr(dialogue.cast()).to_bytes())
     };
-    let name = if NAMES.load(Relaxed) { name } else { &[] };
-    let Some(text) = arranged(colour, name, line, SUBTITLE_CAP) else {
+    let Some(text) = arranged(colour, name, line, SUBTITLE_CAP, names()) else {
         // SAFETY: as above.
         return unsafe { original(out, arg, colour, speaker, dialogue) };
     };
@@ -556,35 +583,51 @@ unsafe extern "system" fn subtitle(out: *mut u8, arg: u64, colour: u32, speaker:
     }
 }
 
-/// A subtitle with Arabic in it, laid out for right to left: the first line,
-/// the speaker's name in the title's colour markup after it, the rest;
-/// NUL-terminated, at most `cap` bytes. `None` with no Arabic (no byte of
-/// 0x80 or above): the title formats it.
-fn arranged(colour: u32, name: &[u8], line: &[u8], cap: usize) -> Option<Vec<u8>> {
+/// A subtitle with Arabic in it, laid out for right to left with the speaker's name in the
+/// title's colour markup where `place` puts it: after the first line (then the rest), on a line
+/// of its own above, or nowhere; NUL-terminated, at most `cap` bytes (one at least). `None` with
+/// no Arabic (no byte of 0x80 or above): the title formats it.
+fn arranged(colour: u32, name: &[u8], line: &[u8], cap: usize, place: Names) -> Option<Vec<u8>> {
     if !name.iter().chain(line).any(|&b| b >= 0x80) {
         return None;
     }
+    let name = if place == Names::Off { &[][..] } else { name };
     let split = [line.windows(3).position(|w| w == b"~n~"), line.iter().position(|&b| b == b'\n')]
         .into_iter()
         .flatten()
         .min()
         .unwrap_or(line.len());
     let (first, rest) = line.split_at(split);
+    let cap = cap.max(1);
     let mut out = Vec::with_capacity(cap);
-    out.extend_from_slice(first);
-    if !name.is_empty() {
-        out.extend_from_slice(format!(" ~HC_0x{colour:08x}~:").as_bytes());
-        out.extend_from_slice(name);
-        out.extend_from_slice(b"~s~");
+    match place {
+        _ if name.is_empty() => out.extend_from_slice(line),
+        Names::Above => {
+            out.extend_from_slice(format!("~HC_0x{colour:08x}~").as_bytes());
+            out.extend_from_slice(name);
+            out.extend_from_slice(b"~s~~n~");
+            out.extend_from_slice(line);
+        }
+        Names::After | Names::Off => {
+            out.extend_from_slice(first);
+            out.extend_from_slice(format!(" ~HC_0x{colour:08x}~:").as_bytes());
+            out.extend_from_slice(name);
+            out.extend_from_slice(b"~s~");
+            out.extend_from_slice(rest);
+        }
     }
-    out.extend_from_slice(rest);
-    // Cut on a character boundary, never inside a UTF-8 sequence.
     if out.len() > cap - 1 {
+        // Cut on a character boundary, never inside a UTF-8 sequence, and never inside a
+        // `~...~` token: an open one would take the rest as markup.
         let mut at = cap - 1;
         while at > 0 && out[at] & 0xC0 == 0x80 {
             at -= 1;
         }
         out.truncate(at);
+        if out.iter().filter(|&&b| b == b'~').count() % 2 == 1 {
+            let open = out.iter().rposition(|&b| b == b'~').unwrap_or(0);
+            out.truncate(open);
+        }
     }
     out.push(0);
     Some(out)
@@ -821,12 +864,51 @@ mod tests {
     #[test]
     fn arabic_subtitles_put_the_speaker_after_the_first_line() {
         let ar = "ﺎﺒﺣﺮﻣ";
-        let got = arranged(0x11223344, b"Jason", format!("{ar}~n~two").as_bytes(), SUBTITLE_CAP).unwrap();
+        let got = arranged(0x11223344, b"Jason", format!("{ar}~n~two").as_bytes(), SUBTITLE_CAP, Names::After).unwrap();
         assert_eq!(got, format!("{ar} ~HC_0x11223344~:Jason~s~~n~two\0").into_bytes());
         // No Arabic: the title formats it.
-        assert_eq!(arranged(1, b"Jason", b"Hello", SUBTITLE_CAP), None);
+        assert_eq!(arranged(1, b"Jason", b"Hello", SUBTITLE_CAP, Names::After), None);
         // No speaker: the line alone.
-        assert_eq!(arranged(1, b"", ar.as_bytes(), SUBTITLE_CAP).unwrap(), format!("{ar}\0").into_bytes());
+        assert_eq!(arranged(1, b"", ar.as_bytes(), SUBTITLE_CAP, Names::After).unwrap(), format!("{ar}\0").into_bytes());
+    }
+
+    /// The speaker's name after the first line (as before), on a line of its own above the
+    /// subtitle, or not at all; the option as the settings give it (0 off, 2 above, else after).
+    #[test]
+    fn arabic_subtitles_put_the_speaker_above_the_line_or_leave_it_out() {
+        let ar = "ﺎﺒﺣﺮﻣ";
+        let line = format!("{ar}~n~two");
+        let above = arranged(0x11223344, b"Jason", line.as_bytes(), SUBTITLE_CAP, Names::Above).unwrap();
+        assert_eq!(above, format!("~HC_0x11223344~Jason~s~~n~{ar}~n~two\0").into_bytes());
+        let off = arranged(0x11223344, b"Jason", line.as_bytes(), SUBTITLE_CAP, Names::Off).unwrap();
+        assert_eq!(off, format!("{line}\0").into_bytes());
+        assert_eq!(arranged(1, b"Jason", b"Hello", SUBTITLE_CAP, Names::Above), None);
+        assert_eq!(arranged(1, b"", ar.as_bytes(), SUBTITLE_CAP, Names::Above).unwrap(), format!("{ar}\0").into_bytes());
+        assert_eq!(Names::from_setting(0), Names::Off);
+        assert_eq!(Names::from_setting(1), Names::After);
+        assert_eq!(Names::from_setting(2), Names::Above);
+        assert_eq!(Names::from_setting(9), Names::After, "anything else is the default");
+    }
+
+    /// However long the name and the line and wherever the name goes, a subtitle fits the
+    /// title's buffer with its NUL, ends on a whole character and never halves the colour
+    /// markup (an open `~` would eat the rest of the line).
+    #[test]
+    fn a_named_subtitle_is_bounded_and_cut_whole_in_every_place() {
+        let name = "ﺟﻴﺴﻮﻥ".repeat(4);
+        let line = format!("{}~n~{}", "ﺎ".repeat(30), "ﺏ".repeat(30));
+        for place in [Names::Off, Names::After, Names::Above] {
+            for cap in [1, 2, 5, 8, 13, 16, 21, 24, 32, 33, 40, 64, 128, SUBTITLE_CAP] {
+                let got = arranged(0xff00_ff00, name.as_bytes(), line.as_bytes(), cap, place).unwrap();
+                assert!(got.len() <= cap, "{place:?} {cap}: {}", got.len());
+                assert_eq!(*got.last().unwrap(), 0, "{place:?} {cap}");
+                let text = std::str::from_utf8(&got[..got.len() - 1]).unwrap_or_else(|e| panic!("{place:?} {cap}: {e}"));
+                assert_eq!(text.matches('~').count() % 2, 0, "{place:?} {cap}: {text}");
+            }
+        }
+        // Room enough: nothing cut.
+        let whole = arranged(0, name.as_bytes(), line.as_bytes(), SUBTITLE_CAP, Names::Above).unwrap();
+        assert!(String::from_utf8(whole).unwrap().ends_with(&format!("{}\0", "ﺏ".repeat(30))));
     }
 
     /// A line as the pack stores it: the words of `s` from right to left,
@@ -890,7 +972,7 @@ mod tests {
     #[test]
     fn a_long_subtitle_is_cut_on_a_character_boundary() {
         let line = "ﺎ".repeat(100);
-        let got = arranged(0, b"", line.as_bytes(), 32).unwrap();
+        let got = arranged(0, b"", line.as_bytes(), 32, Names::After).unwrap();
         assert!(got.len() <= 32);
         assert_eq!(*got.last().unwrap(), 0);
         assert!(std::str::from_utf8(&got[..got.len() - 1]).is_ok());

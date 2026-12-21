@@ -608,7 +608,7 @@ jobs:
           cp mods/nocrashcam/build/LICENSE.txt dist/extras/mods/nocrashcam/LICENSE.txt
           cp mods/nocrashcam/README.md dist/extras/mods/nocrashcam/README.txt
 
-      # V2's font library (fonts/README.txt): fifteen SIL OFL families from
+      # V2's font library (fonts/README.txt): thirty SIL OFL families from
       # google/fonts at the pinned commit, each file's SHA-256 checked, with
       # their licenses, in fonts\ beside bin\. No font is kept in the repository.
       - name: Fetch the font library

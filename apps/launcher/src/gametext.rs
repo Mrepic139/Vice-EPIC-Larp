@@ -99,7 +99,7 @@ pub struct GameText {
     error: Option<String>,
     /// The Arabic font chosen last (none yet: the pack's default).
     last_arabic: Option<usize>,
-    names: bool,
+    names: Names,
 }
 
 impl GameText {
@@ -136,9 +136,9 @@ impl GameText {
         self.last_arabic.unwrap_or(1)
     }
 
-    /// Whether Arabic subtitles name who speaks (`game_text_names`, on
-    /// unless the file says off).
-    pub fn names(&self) -> bool {
+    /// Where Arabic subtitles name who speaks (`game_text_names`: after
+    /// the first line unless the file says off or above).
+    pub fn names(&self) -> Names {
         self.names
     }
 
@@ -154,9 +154,9 @@ impl GameText {
         }
     }
 
-    pub fn set_names(&mut self, on: bool) {
-        if self.write(NAMES_KEY, if on { "on" } else { "off" }) {
-            self.names = on;
+    pub fn set_names(&mut self, names: Names) {
+        if self.write(NAMES_KEY, names.word()) {
+            self.names = names;
         }
     }
 
@@ -185,10 +185,38 @@ impl GameText {
     }
 }
 
-/// Whether a `game_text_names` value shows the names (anything but an off
-/// word does, as the game reads it).
-pub fn names_of(value: Option<&str>) -> bool {
-    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"))
+/// Where an Arabic subtitle names who speaks: the F10 option
+/// `game_text_names` (`larp_game::settings`), its words in its order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Names {
+    /// The line alone.
+    Off,
+    /// On the right after the first line (as before).
+    #[default]
+    After,
+    /// On a line of its own above.
+    Above,
+}
+
+impl Names {
+    /// The word the file keeps it as.
+    pub fn word(self) -> &'static str {
+        match self {
+            Names::Off => "off",
+            Names::After => "on",
+            Names::Above => "above",
+        }
+    }
+}
+
+/// A `game_text_names` value's place: off for an off word, above for
+/// `above`, after the first line for anything else, as the game reads it.
+pub fn names_of(value: Option<&str>) -> Names {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("off" | "0" | "false" | "no") => Names::Off,
+        Some("above") => Names::Above,
+        _ => Names::After,
+    }
 }
 
 #[cfg(test)]
@@ -196,12 +224,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn speaker_names_are_shown_unless_the_file_says_off() {
-        assert!(names_of(None));
-        assert!(names_of(Some("on")));
-        assert!(names_of(Some("whatever")));
-        assert!(!names_of(Some(" OFF ")));
-        assert!(!names_of(Some("0")));
+    fn speaker_names_follow_the_first_line_unless_the_file_says_off_or_above() {
+        assert_eq!(names_of(None), Names::After);
+        assert_eq!(names_of(Some("on")), Names::After);
+        assert_eq!(names_of(Some("whatever")), Names::After);
+        assert_eq!(names_of(Some(" OFF ")), Names::Off);
+        assert_eq!(names_of(Some("0")), Names::Off);
+        assert_eq!(names_of(Some(" Above ")), Names::Above);
+        // Written in the F10 option's words (larp_game::settings), and read back.
+        let all = [Names::Off, Names::After, Names::Above];
+        assert_eq!(all.map(Names::word), ["off", "on", "above"]);
+        for n in all {
+            assert_eq!(names_of(Some(n.word())), n);
+        }
+    }
+
+    #[test]
+    fn a_names_place_is_written_as_one_line_and_the_rest_stays() {
+        let dir = std::env::temp_dir().join(format!("vicelarp-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.ini");
+        std::fs::write(&file, "[picture]\nframe_rate = 120\n").unwrap();
+        let mut text = GameText { file: Some(file.clone()), ..GameText::default() };
+        text.set_names(Names::Above);
+        assert_eq!(text.names(), Names::Above);
+        let kept = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(kept, "[picture]\nframe_rate = 120\ngame_text_names = above\n");
+        text.set_names(Names::After);
+        assert_eq!(names_of(value_of(&std::fs::read_to_string(&file).unwrap(), NAMES_KEY)), Names::After);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

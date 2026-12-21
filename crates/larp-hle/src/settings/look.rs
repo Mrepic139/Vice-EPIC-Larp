@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Arc;
 
+use larp_core::uifont::{Shadow, Weight};
 use larp_game::settings::{Page, When};
 
 use crate::modules::gameinput::mouse;
@@ -91,7 +92,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.hdr", &["hdr", "hdr_paper_white", "hdr_peak_nits"]),
             ("look.section.effects", &["vignette", "film_grain", "lens_flares"]),
             ("look.section.fov", &["fov_third_on_foot", "fov_third_vehicle", "fov_first_on_foot", "fov_first_vehicle"]),
-            ("look.section.language", &["language", "game_text", "game_text_names", "+font", "+font_size", "+numerals", "+text_shadow"]),
+            ("look.section.language", &["language", "game_text", "game_text_names", "+font", "+font_size", "+numerals", "+text_shadow", "+font_weight"]),
             ("look.section.weather", &["weather_fix"]),
             ("look.section.output", &["+stretch"]),
             ("look.section.menu", &["*all", "*style", "*see", "*text", "*clock", "*export", "*import", "*recommend", "*restart"]),
@@ -616,14 +617,16 @@ struct View {
 }
 
 /// How the text is drawn where a font of the library is used (`larp_gpu::overlay::text`): its
-/// family, its size (1 for 100 %), whether letters get a dark edge, and whether the picture is
-/// mirrored for a language written right to left (labels at the right, values and their
-/// chevrons at the left, the tabs running from the right).
+/// family, its size (1 for 100 %), how strong the dark edge of light letters is, how heavy the
+/// letters are (`larp_core::uifont::More`), and whether the picture is mirrored for a language
+/// written right to left (labels at the right, values and their chevrons at the left, the tabs
+/// running from the right).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Lines {
     family: &'static str,
     size: f32,
-    shadow: bool,
+    shadow: Shadow,
+    weight: Weight,
     mirror: bool,
 }
 
@@ -631,7 +634,19 @@ impl Lines {
     /// As the player chose now; none keeps the menu's own faces (English with no font picked).
     fn now() -> Option<Lines> {
         use larp_gpu::overlay::text;
-        Some(Lines { family: text::family()?, size: text::size(), shadow: text::shadow(), mirror: larp_core::i18n::is_rtl() })
+        let more = larp_core::uifont::more();
+        Some(Lines {
+            family: text::family()?,
+            size: text::size(),
+            shadow: Shadow::from_parts(text::shadow(), more.shadow),
+            weight: more.weight,
+            mirror: larp_core::i18n::is_rtl(),
+        })
+    }
+
+    /// The weight a place of the menu asking for `base` draws at in the library's font.
+    fn weight(self, base: i32) -> u16 {
+        self.weight.apply(base.clamp(100, 900) as u16)
     }
 }
 
@@ -1417,7 +1432,7 @@ impl Canvas {
     fn width(&mut self, text: &str, font: Font) -> f32 {
         if let Some(l) = self.lines {
             use larp_gpu::overlay::text;
-            return text::advance(&text::shown(text), l.family, Self::em(l, font), font.2.clamp(100, 900) as u16) as f32;
+            return text::advance(&text::shown(text), l.family, Self::em(l, font), l.weight(font.2)) as f32;
         }
         let f = self.font(font);
         let wide: Vec<u16> = text.encode_utf16().collect();
@@ -1449,26 +1464,28 @@ impl Canvas {
 
     /// Text in the library's font as one shaped line, its start at `x` as the layout has it: in
     /// a mirrored picture its mask is laid in reversed, so that it reads right once the picture
-    /// is turned ([`Canvas::finish`]). A light letter gets a dark edge when asked for.
+    /// is turned ([`Canvas::finish`]). A light letter gets a dark edge as strong as asked for.
     fn text_line(&mut self, l: Lines, x: f32, mid: f32, text: &str, font: Font, rgb: Rgb) {
         use larp_gpu::overlay::text;
         let em = Self::em(l, font);
-        let Some(line) = text::line(&text::shown(text), l.family, em, font.2.clamp(100, 900) as u16) else {
+        let Some(line) = text::line(&text::shown(text), l.family, em, l.weight(font.2)) else {
             return;
         };
         let top = (mid - line.middle(em)).round() as i32;
         let (lw, origin, advance) = (line.width as i32, line.origin as i32, line.advance as i32);
         let left = if l.mirror { x.round() as i32 - lw + origin + advance } else { x.round() as i32 - origin };
         let light = u32::from(rgb.0) * 3 + u32::from(rgb.1) * 6 + u32::from(rgb.2) > 1000;
-        let edge = l.shadow && light;
+        let shadow = if light { l.shadow } else { Shadow::Off };
+        let edge = larp_core::textdraw::edge(&line, shadow);
+        let dark = shadow.alpha(0.55);
         let (w, h) = (self.w, self.h);
         let px = self.px();
         for my in 0..line.height as i32 {
             for mx in 0..lw {
                 let i = (my * lw + mx) as usize;
                 let at = left + if l.mirror { lw - 1 - mx } else { mx };
-                if edge && line.halo[i] > 0 {
-                    Self::put(px, w, h, at, top + my, (0x14, 0x00, 0x20), f32::from(line.halo[i]) / 255.0 * 0.55, true);
+                if let Some(&e) = edge.get(i).filter(|&&e| e > 0) {
+                    Self::put(px, w, h, at, top + my, (0x14, 0x00, 0x20), f32::from(e) / 255.0 * dark, true);
                 }
                 if line.cover[i] > 0 {
                     Self::put(px, w, h, at, top + my, rgb, f32::from(line.cover[i]) / 255.0, true);
@@ -2763,7 +2780,7 @@ pub(super) mod tests {
     /// menu still paints, with its text where the faces of the library are missing (Segoe UI).
     #[test]
     fn a_mirrored_picture_is_turned_left_for_right() {
-        let mirror = Lines { family: "Cairo", size: 1.0, shadow: true, mirror: true };
+        let mirror = Lines { family: "Cairo", size: 1.0, shadow: Shadow::Soft, weight: Weight::Regular, mirror: true };
         let mut c = Canvas::new(4, 1, Typography::Default, Some(mirror)).expect("canvas");
         c.rect(0.0, 0.0, 1.0, 1.0, WHITE, 1.0, true);
         let out = c.finish();
