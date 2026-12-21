@@ -778,6 +778,8 @@ impl Settings {
         self.saves_found = now.saves_found.clone();
         self.saves_not_mine = now.saves_not_mine.clone();
         self.fsr_probe = now.fsr_probe.clone();
+        // "Not now" to Autopilot is an answer, as "Never" is to the fit.
+        self.autopilot_declined = now.autopilot_declined.clone();
         // "Time the next run" is for one run: one asked for now stays, one
         // on when the backup was made does not come back.
         self.card_times = now.card_times;
@@ -2982,6 +2984,21 @@ mod tests {
         assert_eq!(back.asks_first, ASKS_FIRST, "the marker is not a record");
         assert!(!back.prep_when_away);
         assert_eq!(back.sessions, 40);
+    }
+
+    /// "Not now" to Autopilot is an answer, like "Never" to the screen fit:
+    /// a settings backup put back does not bring those offers back.
+    #[test]
+    fn a_settings_backup_put_back_keeps_todays_not_now_answers() {
+        use crate::autopilot::{Cause, Step};
+        let mut back = Settings::parse("[launcher]\nasks_first=1\nautopilot=1\n");
+        let now = Settings {
+            autopilot_declined: vec![(Cause::Hang, Step::CacheAside)],
+            ..Settings::default()
+        };
+        back.keep_records_of(&now);
+        assert_eq!(back.autopilot_declined, now.autopilot_declined);
+        assert!(back.autopilot, "the switch is the backup's, a setting");
     }
 
     #[test]
