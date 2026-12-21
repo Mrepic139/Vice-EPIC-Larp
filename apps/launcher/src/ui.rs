@@ -177,6 +177,8 @@ pub struct App {
     wake: Wake,
     last_phase: Phase,
     confirm_clear: bool,
+    /// From where to where Glass's page in parts reached (`glass::bench`).
+    parts_at: Option<(f32, f32)>,
     /// Potato mode's two-click switch (`crate::potato::Confirm`).
     potato_confirm: crate::potato::Confirm,
     close_blocked: bool,
@@ -451,6 +453,7 @@ impl App {
             wake,
             last_phase: Phase::Idle,
             confirm_clear: false,
+            parts_at: None,
             potato_confirm: {
                 #[allow(unused_mut)]
                 let mut c = crate::potato::Confirm::default();

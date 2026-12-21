@@ -17,7 +17,7 @@ fn window(w: f32, h: f32) -> Rect {
 }
 
 fn inputs(sky: Sky) -> Inputs {
-    Inputs { sidebar: 232.0, bar: 84.0, page: 0, sky, hero: None, game_running: false, reduce_motion: false, moving: true, shown: 1.0 }
+    Inputs { sidebar: 232.0, bar: 84.0, page: 0, sky, hero: None, parts: None, game_running: false, reduce_motion: false, moving: true, shown: 1.0 }
 }
 
 fn tick(now: f64, touched: bool, pointer: Option<Pos2>) -> Tick {
@@ -564,7 +564,7 @@ fn a_pages_text_and_cards_stand_on_one_even_column_not_a_patch_each() {
     let heading = Cover::Text(Rect::from_min_size(pos2(l + 2.0, 490.0), vec2(120.0, 18.0)));
     let saved = Cover::Text(Rect::from_min_size(pos2(2480.0, 18.0), vec2(50.0, 14.0)));
     let mut m = Mesh::default();
-    build_cover(&mut m, &[title, card(180.0, 260.0), heading, card(530.0, 330.0), saved], zone, page, 1.0);
+    build_cover(&mut m, &[title, card(180.0, 260.0), heading, card(530.0, 330.0), saved], zone, page, None, 1.0);
     // The same shade under the title, under a heading and in the gap beside
     // it, all as dark as text needs.
     for (x, y) in [(l + 40.0, 60.0), (l + 40.0, 498.0), (1600.0, 498.0), (1400.0, 150.0)] {
@@ -579,8 +579,13 @@ fn a_pages_text_and_cards_stand_on_one_even_column_not_a_patch_each() {
     }
     // Text away from the column keeps a shade of its own.
     assert!(dark_at(&m, pos2(2500.0, 25.0)) >= TEXT_COVER[0] - 0.01);
+    // A page in parts: the shade reaches from the first to the last.
+    build_cover(&mut m, &[title, card(180.0, 260.0)], zone, page, Some((620.0, 2280.0)), 1.0);
+    for x in [640.0, 1400.0, 2260.0] {
+        assert!(dark_at(&m, pos2(x, 300.0)) >= TEXT_COVER[0] - 0.01, "{x}");
+    }
     // It comes in with the page.
-    build_cover(&mut m, &[title, card(180.0, 260.0)], zone, page, 0.0);
+    build_cover(&mut m, &[title, card(180.0, 260.0)], zone, page, None, 0.0);
     assert_eq!(dark_at(&m, pos2(1400.0, 300.0)), 0.0);
 }
 

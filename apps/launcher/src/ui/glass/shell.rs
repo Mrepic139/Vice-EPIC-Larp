@@ -97,6 +97,8 @@ impl App {
                 let page = self.page;
                 let parts = bench::arrange(page, panel.width() - 2.0 * GUTTER);
                 bench::begin(ui.ctx(), page, parts.panel.is_some());
+                let from = panel.left() + GUTTER;
+                self.parts_at = parts.panel.map(|x| (from + parts.nav.unwrap_or(parts.column.0), from + x + bench::PANEL_W));
                 let path = (page == Page::Graphics).then(|| self.frame_path());
                 let out = egui::ScrollArea::vertical()
                     .id_salt(("g-page", page as u8))
@@ -194,6 +196,7 @@ impl App {
             page: PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0),
             sky: self.welcome.skyline.sky(),
             hero: self.welcome.skyline.hero_rect(ctx),
+            parts: self.parts_at,
             game_running: self.game.phase().busy(),
             reduce_motion: self.settings.reduce_motion,
             moving: self.settings.moving_background,
