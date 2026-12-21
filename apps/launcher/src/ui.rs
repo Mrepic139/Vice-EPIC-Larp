@@ -22,6 +22,7 @@ mod modfile;
 mod discordcard;
 mod glass;
 mod guideui;
+mod hidden;
 mod holdrow;
 mod hunt;
 mod keysheet;
@@ -1580,6 +1581,17 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Run before every `ui`, and alone while the window is minimized
+    /// ([`hidden`]): the close guard, and the window's return when the game
+    /// ends while it is down.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let busy = self.game.phase().busy();
+        let was_running = matches!(self.last_phase, Phase::Running { .. });
+        if hidden::logic(ctx, busy, was_running) {
+            self.close_blocked = true;
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         #[cfg(feature = "preview")]
