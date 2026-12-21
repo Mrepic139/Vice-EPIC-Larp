@@ -69,15 +69,18 @@ impl App {
             .frame(egui::Frame::new().fill(BAY_NIGHT))
             .show(ui, |ui| self.sidebar(ui));
 
-        egui::Panel::bottom("g-play-bar")
-            .exact_size(PLAY_BAR_H)
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(backdrop::glass(BAY_NIGHT, backdrop::BAR_SHOWS))
-                    .inner_margin(Margin::symmetric(GUTTER as i8, 0)),
-            )
-            .show(ui, |ui| self.glass_play_bar(ui));
+        // Not on the Play page: its hero has Play, larger.
+        if super::super::bar_shown(self.page) {
+            egui::Panel::bottom("g-play-bar")
+                .exact_size(PLAY_BAR_H)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(backdrop::glass(BAY_NIGHT, backdrop::BAR_SHOWS))
+                        .inner_margin(Margin::symmetric(GUTTER as i8, 0)),
+                )
+                .show(ui, |ui| self.glass_play_bar(ui));
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(Margin::ZERO))
@@ -139,7 +142,7 @@ impl App {
         self.welcome.skyline.read_clock(ctx);
         let inputs = backdrop::Inputs {
             sidebar: SIDEBAR_W,
-            bar: PLAY_BAR_H,
+            bar: if super::super::bar_shown(self.page) { PLAY_BAR_H } else { 0.0 },
             page: PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0),
             sky: self.welcome.skyline.sky(),
             hero: self.welcome.skyline.hero_rect(ctx),

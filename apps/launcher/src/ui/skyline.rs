@@ -1591,6 +1591,10 @@ impl super::App {
         if let (Some(pct), Some(m)) = (self.moving_percent(), &self.moving) {
             return ("Bringing your things over".into(), format!("From {}: {pct}%", m.from.display()));
         }
+        let safe = self.run_kind == super::RunKind::Safe || self.game.recovering();
+        if let Some(words) = super::glass::play::playing_words(&self.game.phase(), safe) {
+            return words;
+        }
         if self.ready() {
             return ("Ready to play".into(), self.pace_words());
         }

@@ -198,6 +198,19 @@ pub(in crate::ui) fn hero_title(words: (String, String), rows: &[ReadyRow]) -> (
     }
 }
 
+/// The hero's words while the game starts or runs (none at rest): with
+/// no bar on the Play page, the hero says it. `safe`: a safe mode start.
+pub(in crate::ui) fn playing_words(phase: &crate::run::Phase, safe: bool) -> Option<(String, String)> {
+    use crate::run::Phase;
+    let (title, detail) = match phase {
+        Phase::Preparing => ("Starting the game", "It opens in its own window".to_owned()),
+        Phase::Running { since, .. } => ("Playing", super::shell::running_line(since.elapsed().as_secs())),
+        _ => return None,
+    };
+    let detail = if safe { "Safe mode: every mod off, nothing is saved".to_owned() } else { detail };
+    Some((title.to_owned(), detail))
+}
+
 /// `text` cut in the middle to at most `max` characters, with an
 /// ellipsis where it was cut: a path keeps its drive and its last folder.
 pub fn middle(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
@@ -597,6 +610,21 @@ mod tests {
         let find = ("Let's find your game".to_owned(), "Pick the folder".to_owned());
         let rows = ready_rows(&facts(Folder::None, true, None));
         assert_eq!(hero_title(find.clone(), &rows), find);
+    }
+
+    #[test]
+    fn with_no_bar_on_play_the_hero_says_the_game_is_starting_or_running() {
+        use crate::run::Phase;
+        assert_eq!(playing_words(&Phase::Idle, false), None);
+        assert_eq!(playing_words(&Phase::Failed("x".into()), false), None);
+        let (title, detail) = playing_words(&Phase::Preparing, false).expect("starting");
+        assert_eq!((title.as_str(), detail.as_str()), ("Starting the game", "It opens in its own window"));
+        let since = std::time::Instant::now();
+        let (title, detail) = playing_words(&Phase::Running { pid: 1, since }, false).expect("running");
+        assert_eq!((title.as_str(), detail.as_str()), ("Playing", "The game has just started"));
+        // A safe mode start says so, and that it keeps nothing.
+        let (_, detail) = playing_words(&Phase::Running { pid: 1, since }, true).expect("safe");
+        assert_eq!(detail, "Safe mode: every mod off, nothing is saved");
     }
 
     #[test]

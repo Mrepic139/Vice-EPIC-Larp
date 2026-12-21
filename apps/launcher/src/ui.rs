@@ -137,6 +137,12 @@ pub struct CacheStats {
     pub files: u64,
 }
 
+/// Whether the bar at the foot is drawn on `page`: everywhere but Play,
+/// where the hero's Play is the page's one. F5 starts the game anywhere.
+fn bar_shown(page: Page) -> bool {
+    page != Page::Play
+}
+
 /// Whether loops that run for their own sake (the skyline's drift, a
 /// shimmer) may run: not while the game starts or runs, when the PC's time
 /// is the game's.
@@ -1630,15 +1636,18 @@ impl eframe::App for App {
                 )
                 .show(ui, |ui| self.top_bar(ui));
 
-            egui::Panel::bottom("play_bar")
-                .exact_size(PLAY_BAR)
-                .resizable(false)
-                .frame(
-                    egui::Frame::new()
-                        .fill(PANEL)
-                        .inner_margin(Margin::symmetric(24, 0)),
-                )
-                .show(ui, |ui| self.play_bar(ui));
+            // Not on the Play page: its hero has Play, larger.
+            if bar_shown(self.page) {
+                egui::Panel::bottom("play_bar")
+                    .exact_size(PLAY_BAR)
+                    .resizable(false)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(PANEL)
+                            .inner_margin(Margin::symmetric(24, 0)),
+                    )
+                    .show(ui, |ui| self.play_bar(ui));
+            }
 
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(BG).inner_margin(Margin::ZERO))
@@ -2008,8 +2017,6 @@ impl App {
             _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),
             _ if !self.files_seen().1 => "bin\\larp.exe is missing next to ViceLarp.exe.".into(),
             _ if away.is_some() => away.unwrap_or_default(),
-            // The Play page's own top says all this, larger.
-            _ if self.page == Page::Play => String::new(),
             _ => format!(
                 "{}  ·  {}  ·  {}",
                 short_console(&self.settings.console),
@@ -2018,9 +2025,9 @@ impl App {
             ),
         };
 
-        // Safe mode, beside Play on the Play page: secondary, and only while
-        // a start is possible.
-        let safe_button = self.page == Page::Play && matches!(launch, Launch::Ready | Launch::Stopped);
+        // Safe mode, beside Play: secondary, and only while a start is
+        // possible (the Play page's hero has its own).
+        let safe_button = matches!(launch, Launch::Ready | Launch::Stopped);
         Bar { lamp_colour, state, status, launch, detail, safe_button }
     }
 

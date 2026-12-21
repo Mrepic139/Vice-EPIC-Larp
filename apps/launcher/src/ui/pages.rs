@@ -629,6 +629,12 @@ impl App {
         let scanned = self.detect_scanned();
         let ctx = ui.ctx().clone();
         let buttons = self.hero_buttons(&ctx);
+        let phase = self.game.phase();
+        let launch = super::glass::hero::launch_of(&phase, self.ready());
+        let secs = match &phase {
+            run::Phase::Running { since, .. } => since.elapsed().as_secs(),
+            _ => 0,
+        };
         let mut act = None;
         anim::entering(ui, |ui, _| {
             let width = ui.available_width();
@@ -650,8 +656,15 @@ impl App {
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
+                use super::glass::hero::Action;
                 for (a, look) in &buttons {
-                    if button(ui, Some(look.icon), look.text, look.primary, look.enabled).on_hover_text(look.tip.as_str()).clicked() {
+                    // Play and Stop are the bar's large button, here.
+                    let clicked = match a {
+                        Action::Play => widgets::launch_button(ui, launch).clicked() && matches!(launch, widgets::Launch::Ready | widgets::Launch::Stopped),
+                        Action::Stop => widgets::running_button(ui, secs).clicked(),
+                        _ => button(ui, Some(look.icon), look.text, look.primary, look.enabled).on_hover_text(look.tip.as_str()).clicked(),
+                    };
+                    if clicked {
                         act = Some(*a);
                     }
                 }
@@ -1297,6 +1310,7 @@ mod pg_tests {
     const PAGES_RS: &str = include_str!("pages.rs");
     const GLASS_PLAY_RS: &str = include_str!("glass/play.rs");
     const QOL_RS: &str = include_str!("qol.rs");
+    const SHELL_RS: &str = include_str!("glass/shell.rs");
 
     /// The body of `fn name` in `src`, to its closing brace at the same
     /// indent.
@@ -1351,6 +1365,19 @@ mod pg_tests {
         for gone in ["\"This session\"", "\"Your system\"", "\"Your setup\"", "live_strip", "stats_row", "photos_card"] {
             assert!(!play.contains(gone), "{gone} left Play");
         }
+    }
+
+    #[test]
+    fn the_play_page_has_one_play_button_and_the_bar_steps_aside() {
+        use super::super::{Page, bar_shown};
+        assert!(!bar_shown(Page::Play), "the hero's Play is the one");
+        for page in [Page::Graphics, Page::Runs, Page::Mods, Page::Controls, Page::Tools, Page::Language, Page::About] {
+            assert!(bar_shown(page), "{page:?} keeps the bar");
+        }
+        assert!(body(UI_RS, "ui").contains("if bar_shown(self.page)"), "Classic");
+        assert!(body(SHELL_RS, "glass_frame").contains("if super::super::bar_shown(self.page)"), "Glass");
+        // F5 starts the game from any page, bar or not.
+        assert!(body(UI_RS, "shortcuts").contains("Key::F5"));
     }
 }
 

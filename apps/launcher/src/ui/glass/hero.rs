@@ -1,8 +1,10 @@
 //! The Play page's hero in Glass: the skyline (`ui::skyline`), still
 //! unless the window is in use, with the game's state over it (drawn by
-//! `play::glass_hero`) and the buttons that start it: Play, with Resume
-//! and Prepare shaders beside it when they apply. Safe mode is the bar's,
-//! the runs and the PC test are on the Runs page.
+//! `play::glass_hero`) and the buttons that start it: Play, large, with
+//! Resume and Prepare shaders beside it when they apply and Safe mode,
+//! quiet, last; Stop while the game runs. The Play page has no bar at its
+//! foot, so these are its starts. The runs and the PC test are on the Runs
+//! page.
 //!
 //! The words over the scene keep 4.5:1 against the brightest the scene can
 //! be under them, and the buttons' words on their glass (the tests below).
@@ -23,8 +25,15 @@ pub const HEIGHT: f32 = super::super::skyline::HEIGHT;
 const PAD: f32 = 24.0;
 /// How far down the words' shade stays whole (and 16 points past it).
 pub const WORDS_BOTTOM: f32 = 132.0;
-/// The buttons' row at its foot.
-const ACTIONS_H: f32 = 40.0;
+/// A button's height: Play's, the page's main action, larger.
+fn button_h(primary: bool) -> f32 {
+    if primary { 52.0 } else { 40.0 }
+}
+
+/// A button's words' size.
+fn button_font(primary: bool) -> f32 {
+    if primary { 17.0 } else { 14.5 }
+}
 
 /// Secondary words over the scene: lighter than the page's, as the shade
 /// under them is darker.
@@ -163,7 +172,7 @@ fn hero_button(ui: &mut Ui, id: Id, rect: Rect, icon: Option<Icon>, text: &str, 
         p.rect_stroke(r, corner(12.0), Stroke::new(1.0, white((8.0 + 14.0 * light) as u8)), egui::StrokeKind::Inside);
     }
     let clip = p.with_clip_rect(r.intersect(ui.clip_rect()));
-    let font = strong(14.5);
+    let font = strong(button_font(primary));
     let g = clip.layout_no_wrap(text.to_owned(), font, ink);
     let keys_g = keys.map(|k| clip.layout_no_wrap(k.to_owned(), strong(CAPTION), fade(ink, 0.6)));
     let icon_w = if icon.is_some() { 22.0 } else { 0.0 };
@@ -181,10 +190,12 @@ fn hero_button(ui: &mut Ui, id: Id, rect: Rect, icon: Option<Icon>, text: &str, 
 }
 
 /// A button's width for its words.
-fn button_w(ui: &Ui, text: &str, icon: bool, keys: bool, primary: bool) -> f32 {
-    let g = ui.painter().layout_no_wrap(text.to_owned(), strong(14.5), TEXT);
-    let w = g.size().x + if icon { 22.0 } else { 0.0 } + if keys { 30.0 } else { 0.0 } + 36.0;
-    if primary { w.max(148.0) } else { w }
+fn button_w(ui: &Ui, text: &str, icon: bool, keys: Option<&str>, primary: bool) -> f32 {
+    let p = ui.painter();
+    let g = p.layout_no_wrap(text.to_owned(), strong(button_font(primary)), TEXT);
+    let k = keys.map_or(0.0, |k| p.layout_no_wrap(k.to_owned(), strong(CAPTION), TEXT).size().x + 10.0);
+    let w = g.size().x + if icon { 22.0 } else { 0.0 } + k + 40.0;
+    if primary { w.max(188.0) } else { w }
 }
 
 /// What the hero's buttons do.
@@ -193,20 +204,30 @@ pub enum Action {
     Play,
     Resume,
     Prepare,
+    Safe,
+    Stop,
+    Cancel,
 }
 
-/// The buttons the hero shows: Play always; Resume when a start can be
-/// made and GG Extras has kept a spot (`resume`); Prepare shaders only
-/// when the shaders need it and a start can be made.
+/// The buttons the hero shows: Stop alone while the game runs; else Play,
+/// with Cancel while it starts. Once a start can be made: Resume when
+/// GG Extras has kept a spot (`resume`), Prepare shaders when the shaders
+/// need it, and Safe mode last.
 pub fn actions(launch: Launch, shaders: Option<ShaderState>, resume: bool) -> Vec<Action> {
+    match launch {
+        Launch::Running => return vec![Action::Stop],
+        Launch::Launching => return vec![Action::Play, Action::Cancel],
+        Launch::NotReady => return vec![Action::Play],
+        Launch::Ready | Launch::Stopped => {}
+    }
     let mut out = vec![Action::Play];
-    let can_start = matches!(launch, Launch::Ready | Launch::Stopped);
-    if resume && can_start {
+    if resume {
         out.push(Action::Resume);
     }
-    if shaders.is_some_and(ShaderState::wants_prep) && can_start {
+    if shaders.is_some_and(ShaderState::wants_prep) {
         out.push(Action::Prepare);
     }
+    out.push(Action::Safe);
     out
 }
 
@@ -226,7 +247,7 @@ pub fn launch_of(phase: &Phase, ready: bool) -> Launch {
 pub struct Look {
     pub icon: Icon,
     pub text: &'static str,
-    pub keys: Option<&'static str>,
+    pub keys: Option<String>,
     pub primary: bool,
     pub enabled: bool,
     pub tip: String,
@@ -278,10 +299,37 @@ impl App {
                         } else if launch == Launch::NotReady {
                             "See the Ready list below first"
                         } else {
-                            "Stop it from the bar at the foot"
+                            "The game is starting"
                         };
-                        Look { icon: Icon::Play, text, keys: live.then_some("F5"), primary: true, enabled: live, tip: tip.to_owned() }
+                        Look { icon: Icon::Play, text, keys: live.then(|| "F5".to_owned()), primary: true, enabled: live, tip: tip.to_owned() }
                     }
+                    Action::Stop => Look {
+                        icon: Icon::Stop,
+                        text: "Stop",
+                        keys: match &phase {
+                            Phase::Running { since, .. } => Some(classic::run_clock(since.elapsed().as_secs())),
+                            _ => None,
+                        },
+                        primary: false,
+                        enabled: true,
+                        tip: "Close the game now: it does not save first".to_owned(),
+                    },
+                    Action::Cancel => Look {
+                        icon: Icon::Cross,
+                        text: "Cancel",
+                        keys: None,
+                        primary: false,
+                        enabled: true,
+                        tip: "Stop starting the game".to_owned(),
+                    },
+                    Action::Safe => Look {
+                        icon: Icon::Shield,
+                        text: "Safe mode",
+                        keys: None,
+                        primary: false,
+                        enabled: true,
+                        tip: "Start once with every mod off and plain graphics. Nothing is saved: the next Play is a normal one.".to_owned(),
+                    },
                     Action::Resume => Look {
                         icon: Icon::Clock,
                         text: "Resume",
@@ -313,6 +361,8 @@ impl App {
             Action::Play => self.start_game(ctx),
             Action::Resume => self.launch_resume(ctx),
             Action::Prepare => self.prep_now(ctx),
+            Action::Safe => self.launch_safe(ctx),
+            Action::Stop | Action::Cancel => self.game.stop(),
         }
     }
 
@@ -337,15 +387,16 @@ impl App {
 
         let id = Id::unique("g-hero");
         let mut x = rect.left() + 28.0;
-        let top = rect.bottom() - PAD - ACTIONS_H;
+        let bottom = rect.bottom() - PAD;
         let mut act = None;
         for (a, look) in self.hero_buttons(&ctx) {
-            let bw = button_w(ui, look.text, true, look.keys.is_some(), look.primary);
+            let bw = button_w(ui, look.text, true, look.keys.as_deref(), look.primary);
             if x + bw > rect.right() - PAD {
                 break;
             }
-            let r = Rect::from_min_size(pos2(x, top), vec2(bw, ACTIONS_H));
-            let response = hero_button(ui, id.with(("button", a as usize)), r, Some(look.icon), look.text, look.keys, look.primary, look.enabled);
+            let h = button_h(look.primary);
+            let r = Rect::from_min_size(pos2(x, bottom - h), vec2(bw, h));
+            let response = hero_button(ui, id.with(("button", a as usize)), r, Some(look.icon), look.text, look.keys.as_deref(), look.primary, look.enabled);
             if response.on_hover_text(look.tip).clicked() {
                 act = Some(a);
             }
@@ -434,7 +485,7 @@ mod tests {
         assert_eq!(shade_at(WORDS_BOTTOM + 30.0), 0.0);
         // The words and the buttons both fit: the shade is gone before the
         // buttons' row.
-        assert!(WORDS_BOTTOM + 24.0 < HEIGHT - PAD - ACTIONS_H, "{HEIGHT}");
+        assert!(WORDS_BOTTOM + 24.0 < HEIGHT - PAD - button_h(true), "{HEIGHT}");
         let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 260.0));
         let m = rounded_grid(r, 16.0, 8, &|_| Color32::WHITE);
         assert!(m.is_valid());
@@ -443,21 +494,29 @@ mod tests {
 
     #[test]
     fn the_buttons_offer_only_what_can_be_done() {
-        // Play, Resume and Prepare shaders; the runs, the PC test and safe
-        // mode are not the hero's.
+        // Play, Resume and Prepare shaders, then Safe mode, quiet, last:
+        // with no bar on the Play page, the hero has the page's starts.
         let all = actions(Launch::Ready, Some(ShaderState::OutOfDate), true);
-        assert_eq!(all, [Action::Play, Action::Resume, Action::Prepare]);
-        assert_eq!(actions(Launch::Ready, Some(ShaderState::Ready), false), [Action::Play]);
-        assert_eq!(actions(Launch::Ready, None, false), [Action::Play]);
-        // While the game runs: Play (as its state) only; no second start,
-        // no Resume.
-        assert_eq!(actions(Launch::Running, Some(ShaderState::Never), true), [Action::Play]);
-        assert_eq!(actions(Launch::Launching, None, true), [Action::Play]);
+        assert_eq!(all, [Action::Play, Action::Resume, Action::Prepare, Action::Safe]);
+        assert_eq!(actions(Launch::Ready, Some(ShaderState::Ready), false), [Action::Play, Action::Safe]);
+        assert_eq!(actions(Launch::Ready, None, false), [Action::Play, Action::Safe]);
+        // While the game runs: Stop only; no second start, no Resume.
+        assert_eq!(actions(Launch::Running, Some(ShaderState::Never), true), [Action::Stop]);
+        // While it starts: its state, and a way to call it off.
+        assert_eq!(actions(Launch::Launching, None, true), [Action::Play, Action::Cancel]);
         assert_eq!(actions(Launch::NotReady, None, true), [Action::Play]);
-        assert_eq!(actions(Launch::Stopped, Some(ShaderState::Never), false)[1], Action::Prepare);
+        assert_eq!(actions(Launch::Stopped, Some(ShaderState::Never), false), [Action::Play, Action::Prepare, Action::Safe]);
         assert_eq!(actions(Launch::Stopped, None, true)[1], Action::Resume);
         assert_eq!(launch_of(&Phase::Preparing, true), Launch::Launching);
         assert_eq!(launch_of(&Phase::Idle, false), Launch::NotReady);
         assert_eq!(launch_of(&Phase::Failed("x".into()), true), Launch::Ready);
+    }
+
+    #[test]
+    fn play_is_the_largest_button_on_the_page() {
+        // Taller than the others and than the bar's (40), its words larger.
+        assert!(button_h(true) >= 52.0 && button_h(false) < button_h(true));
+        assert!(button_font(true) > button_font(false));
+        assert!(WORDS_BOTTOM + 24.0 < HEIGHT - PAD - button_h(true), "the words' shade ends above it");
     }
 }
