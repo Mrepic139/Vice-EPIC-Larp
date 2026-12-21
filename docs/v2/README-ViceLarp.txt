@@ -20,7 +20,7 @@ Install
 ViceLarp.exe is the launcher that was called LarpCity.exe: same settings,
 same launcher.ini. The first time it starts it moves an old LarpCity.exe
 beside it to LarpCity.exe.old, so the two never share launcher.ini; you can
-delete that file. Photos and share cards still go to Pictures\LarpCity V2.
+delete that file. Photos still go to Pictures\LarpCity V2.
 
 Updating
 --------
@@ -87,6 +87,45 @@ First start
   three of these zips are kept. If the last run did not close cleanly, Play
   first asks: Safe Mode (mods and frame generation off, windowed) or Normal
   start.
+
+The launcher
+------------
+Eight pages in the sidebar; Ctrl and the page's number, or Ctrl+K and a
+word, go there. On a wide window the settings pages stand in three parts:
+the page's sections, its options, and a panel that shows what the page is
+about and tells of the option you point at. A smaller window leaves out
+the sections first, then the panel. "Show advanced options" at the foot of
+a page brings back the rarely used rows; a row with a value of yours
+always shows. The window moves only while you use it, then rests and draws
+nothing.
+
+With an Xbox controller: the D-pad or the left stick moves, A picks, B
+goes back, LB and RB turn the page, Menu starts the game. It works while
+the launcher is in front and no game runs. Nothing to set up.
+
+Graphics: "Your picture's path" shows what the settings add up to: the
+size the game draws, the size it is scaled to, the frames a second with
+frame generation, and what your screen can show of them.
+
+Controls: your keyboard and mouse, or your controller, drawn. With keys:
+drag a word to another key, or click a key and press the new one. If that
+key was taken, the two swap. F2, F5 to F11, [ and ] belong to ViceLarp's
+own menus and are refused. Each change goes into controls.ini
+at once, your other lines stay, and the file from before the first change
+is kept as controls.ini.bak. Undo steps back; Default keys puts back
+Classic PC. With a controller: its buttons light up as you press them, the
+amber dot on a stick's dial is its dead zone and the dot on the line its
+curve, both dragged, and Fix drift measures both sticks at rest. What each
+pad button does is changed in the game's own Controller settings, not
+here. (A PlayStation controller is drawn but does not light up.)
+
+Mods: your mods, the ones ViceLarp checked and the online library as one
+list with a search; the picked mod's facts, warnings and buttons stand
+beside it. "Tested" is only on a mod that was run in the game.
+
+Runs: your last eight runs at the left, the picked one at the right: its
+figures against the run before it, its hitches over time, what changed
+and what to try next.
 
 New in this update
 ------------------
@@ -213,7 +252,7 @@ Also new:
   so the way back is one click. Mods are switched by their .off name, as
   the Mod Manager does; nothing is deleted. Graphics settings a profile
   doesn't name stay as you set them.
-- Save timeline (Tools -> Save backups): besides the backup before every
+- Save timeline (Tools -> Saves): besides the backup before every
   start, the launcher now backs up your saves while you play, each time
   the game has written a new save (once the files stop changing). Every
   backup is listed with its time and why it was made; Restore puts any of
@@ -222,9 +261,6 @@ Also new:
 - Save finder: if copying the saves in stops partway, the notice now names
   the file it stopped at, says how many files were already copied, and
   where your previous saves were backed up, so you can put them back.
-- Share card: every kept run and every benchmark result on the Runs page
-  has a Share button that makes a picture of its own figures, to save to
-  Pictures\LarpCity V2 or copy into a chat (see "Sharing a run" below).
 - Discord status (off by default): while the game runs, Discord can show
   "Playing on ViceLarp" with your card, frame rate and time played. It
   needs your own Discord Application ID once (Tools page). The Play page shows the
@@ -254,7 +290,7 @@ Also new:
   photos without V2's panels to Pictures\LarpCity V2. Esc puts it all back.
 - Benchmark: F9 > Benchmark > Run benchmark measures 60 seconds of your
   own driving (GG Extras adds a set start, clear noon and auto-drive) and
-  writes logs\benchmark-<time>.txt for the launcher's share card.
+  writes logs\benchmark-<time>.txt.
 - Tested mod: Meritline by SumoNoir (MIT), story achievements in an
   overlay (Ctrl+Shift+F8). The launcher downloads its author's release DLL,
   pinned by SHA-256, into mods\ with its licence in mods\Meritline\.
@@ -269,7 +305,7 @@ Also new:
   has Undo. If the same cause comes back, it offers the next change; when
   it has none left it says so. "Not now" is kept: that change is not
   offered again for that cause. Autopilot is off by default: turn it on
-  under Tools -> Autopilot. Off, nothing is offered or changed. The card
+  under Tools -> Automatic help. Off, nothing is offered or changed. The card
   lists the last changes and, while Autopilot is on, has a switch to make
   them without asking (off, and it warns before it turns on).
 - Arabic for V2's own menus and panels, read right to left, and a library
@@ -402,17 +438,6 @@ run compared was faster, slower or within noise. A line that maps to a
 launcher setting has a button that sets just that setting for the next
 start.
 
-Sharing a run: Share (Runs page) on a kept run or a benchmark result
-draws a 2400 x 1260 picture with its figures: the average large (with
-frame generation, the shown and the game's own rates, each named), the
-1% low, the longest freeze, the card, resolution, upscaler, frame
-generation, scene, date and build. A figure the run did not keep is left
-off rather than guessed: a kept run has no longest freeze or build, and
-its card is the one the launcher finds now. Save image writes it to
-Pictures\LarpCity V2; Copy image puts it on the clipboard; Open folder
-opens that folder. Benchmark results are the benchmark-*.txt files in
-logs\.
-
 Discord status (Tools page): Discord shows a status only for an app you
 register, once: open discord.com/developers/applications, click New
 Application, name it ViceLarp and create it, then copy its Application
@@ -515,6 +540,12 @@ next start):
   paces the frames itself and says so in play.log.
 Try one at a time and compare the runs on the launcher's Runs page.
 
+Motion blur is also a switch on the launcher's Graphics page, off until
+you turn it on: at a high frame rate, and with generated frames, the
+game's own blur only smears the picture. On is the game's own setting.
+The launcher and F10 keep the same value; F10 alone has the blur's
+strength and limit. One you had turned on in F10 stays on.
+
 Ray tracing
 -----------
 V2 ray traces on cards with DXR tier 1.1 (RX 6000 and newer, RTX 20 and
@@ -532,7 +563,7 @@ ray tracing is on and your card's DXR tier.
 Language and fonts
 ------------------
 V2's own text comes in English (the default), Arabic and the other
-languages in the list: launcher -> Language page (Ctrl+7), or F10 ->
+languages in the list: launcher -> Language page, or F10 ->
 Display -> Language. The game's own subtitles use the game's languages;
 Arabic covers V2's menus and panels (F10, the notices and the corner
 panels), not the game's text. GG Engine (F11) and GG Mod (F9) keep their
@@ -660,7 +691,7 @@ and give a loadout through Kerosene's own code; nothing changes in its menu.
 Details: mods\Kerosene\LarpCity-fixes.txt.
 
 Saves: before every start the launcher copies the game's saves into
-save-backups\ beside them (newest 10 kept). Tools > Save backups has
+save-backups\ beside them (newest 40 kept). Tools > Saves has
 "Back up now", "Open backups" and the switch.
 
 Finding your saves: when this Larp folder's data\ has no saves, the
@@ -675,7 +706,7 @@ find your saves" with "Choose the folder myself" (the data folder, a
 backs up this folder's saves into save-backups\ first, then copies the
 found ones in; the originals stay where they are and nothing is deleted.
 "Not mine" hides a place for good (launcher.ini, [saves]). A search that
-found nothing is not repeated by itself for a day; Tools > Save backups >
+found nothing is not repeated by itself for a day; Tools > Saves >
 "Find my saves" runs one whenever you like. With saves here, the launcher
 only looks beside this folder, and offers newer saves it finds there.
 
@@ -685,14 +716,14 @@ the arrow keys), the last run in large figures with its change against the
 run before in green or red, and thin bars to compare runs. It moves a little
 when something changes (a page slides in, figures count up, a notice
 unfolds) and draws nothing while nothing changes; while the game runs it
-only keeps the play time going. Tools > Launcher > "Reduce motion" turns the
+only keeps the play time going. Tools > Appearance > "Reduce motion" turns the
 animations off. It is kept in launcher.ini ([launcher], reduce_motion) and
 only changes the launcher's window, not the game.
 
 Two looks: Glass (the default) has the pages in a sidebar at the left, large
 page titles, settings in rounded grouped lists, and controls that lift a little
 under the pointer and sink when pressed. Classic is the orange-on-black look
-above, unchanged. Switch on About or on Tools > Launcher > "Look": it changes
+above, unchanged. Switch on Tools > Appearance > "Look": it changes
 at once and stays on the same page. It is kept in launcher.ini ([launcher],
 look=glass or look=classic) and only changes the launcher's window, not the
 game.
@@ -702,7 +733,7 @@ like the Play picture, soft lights and an aurora, a far city and a lit grid
 floor, all shifting a little with the pointer. It moves only while you use
 the launcher's window (the pointer moves, a key, a page picked, the window
 back in front) and rests a few seconds after; it stands still with Reduce
-motion on or with Tools > Launcher > "Moving background" off (launcher.ini,
+motion on or with Tools > Appearance > "Moving background" off (launcher.ini,
 [launcher], moving_background). While the game runs its lights are out and
 only its sky is drawn.
 

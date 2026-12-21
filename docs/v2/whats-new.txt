@@ -8,30 +8,66 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
-== 2026-12-21.1 | A tidier launcher at 2K
+== 2026-12-21.1 | A new launcher: live pages, your controller, sharp motion
+[New]
+- Controls: your keyboard and mouse, drawn. Drag a word to another key,
+  or click a key and press the new one; a taken key swaps. With a
+  controller you see it live, set each stick's dead zone and curve by
+  dragging, and Fix drift does it for you. Undo steps back, and your
+  controls.ini from before is kept as controls.ini.bak.
+- The launcher works with an Xbox controller: the D-pad moves, A picks,
+  B goes back, LB and RB turn the page, Menu starts the game.
+- Graphics shows your picture's path: what the game draws, what it is
+  scaled to, the frames with frame generation, and what your screen can
+  show of them.
+- Runs is one dashboard: pick a run at the left and see its figures
+  against the run before, its hitches over time, and what to try next.
+- Mods is one list with a search, and everything about the picked mod
+  beside it.
+- Motion blur is a switch on Graphics, and starts off: at a high frame
+  rate the game's own blur only smears the picture. If you had turned it
+  on in F10, it stays on. Turn it back on any time.
+- GG Police (off until you turn it on in Mods). Not yet tried in a real
+  game run: turn it off if anything looks wrong.
+- Mods: "Add a mod file you downloaded…" copies a mod you got from a site
+  into quarantine, looks at it, and installs it on trial. A file that
+  already loads, or is a program in disguise, is refused.
+- Language: fifteen more Arabic font families, thirty in four groups. The
+  game loads only the family you picked. The letters' weight, a stronger
+  dark edge, and speaker names above the line are new options.
+[Better]
+- Nothing changes your settings by itself any more. Autopilot has one
+  switch, off; the screen fit, frame-rate cap, first profile and shader
+  prep while away now ask first. Settings from older builds that did act
+  alone are turned off once, and the launcher says so.
+- Fewer options in sight. "Show advanced options" at the foot of a page
+  brings back the rest, and a row with a value of yours always shows.
+- Play asks before starting the game's own Safe Mode after a run that did
+  not close.
+- A mod on trial that crashes the game: the launcher offers to turn it
+  off and give your saves back, instead of doing it.
+- The launcher moves only while you use it, then rests and draws nothing.
+- Crash report zips: the newest three are kept in logs.
+[Faster]
+- After Stop, or a crash after the first five minutes, the next start kept
+  its settings but built a second list of shaders, so the start after it
+  was slow again. It now keeps the list it has.
+- A Safe start no longer writes over the shader list of normal starts.
+- Two of the game's passes asked for more GPU work groups in one go than
+  Direct3D 12 allows (the trail map always, the haze at large sizes); they
+  now run in parts. (Port of skuza-oss/vodka#4224 by @Vukolak, @CoverRat
+  and @mirjomi.)
+- A normal build no longer takes two locks for every placed texture view
+  only to count it. (From Vodka 7d50450, adapted from #3592 by
+  @Davery239.)
 [Fixed]
-- This card's title ran past its right edge when it was long. It now
-  shrinks to fit, and ends with "…" if it still does not.
-- Play: the Ready list's status chips stand in one column, with or
-  without an arrow beside them.
-- Play: Your setup's first row is now Console profile, and it goes to
-  This session, where that is set. It used to open Graphics, whose
-  Profile is the performance profile. The bar at the foot now reads
-  "Console by card · Last run …", as on the other pages.
-- Play: with three figures under Time played, the last takes the whole
-  row instead of leaving an empty box.
-- Runs: Find my best settings keeps its note clear of the Play at button.
-- Mods: a drop-in mod's chip says "Drop-in", not "Needs Drop-in"; it
-  needs nothing.
-- Language: English no longer shows as picked when no language is.
-  Until one is, the menus follow F10, then Windows, as the line under
-  the cards says.
-- Language: Font says it sets ViceLarp's own menus (the game's text has
-  its fonts under Game text), and the note's first sentence reads right.
-- Tools and Controls: the rows of a group are even (Newest zip, On
-  GitHub, Go back, Key bindings), and the two update fields are the
-  same width whichever choice is picked.
-- All but the first are the Glass look; Classic looks as it did.
+- An update of a mod that fails puts the old mod back.
+- With the launcher minimized while the game ran, closing it from the
+  taskbar was not refused, and it did not come back when the game ended.
+- Up and Down in the sidebar moved two pages at once.
+- About: words were printed over other words.
+- GG Extras: after a character switch, "Put back my weapons" gave you the
+  other one's weapons. Each character has their own now.
 
 == 2026-12-20.1 | F10 and the launcher agree, the map key, fewer driver hangs
 [Fixed]
