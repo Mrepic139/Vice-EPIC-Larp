@@ -104,6 +104,17 @@ pub struct Store {
     pub custom: Vec<Profile>,
     /// The profile last applied (empty: none).
     pub active: String,
+    /// Your own cap, render size and intro, as they were before a profile
+    /// of the launcher's took them: given back when none names them.
+    pub own: Own,
+}
+
+/// Settings of the player's own (None: not known).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Own {
+    pub frame_rate: Option<String>,
+    pub upscaler_scale: Option<String>,
+    pub skip_intro: Option<bool>,
 }
 
 impl Store {
@@ -155,11 +166,17 @@ impl Store {
             };
             let (key, value) = (key.trim(), value.trim());
             match current.as_mut() {
-                None => {
-                    if key == "active" {
-                        store.active = value.into();
+                None => match key {
+                    "active" => store.active = value.into(),
+                    "own_skip_intro" => store.own.skip_intro = flag(value),
+                    "own_frame_rate" if config_value(crate::config::FRAME_RATES, value) => {
+                        store.own.frame_rate = Some(value.into());
                     }
-                }
+                    "own_upscaler_scale" if config_value(crate::config::UPSCALER_SCALES, value) => {
+                        store.own.upscaler_scale = Some(value.into());
+                    }
+                    _ => {}
+                },
                 Some(p) => match key {
                     "about" => p.about = value.into(),
                     "mods" => {
@@ -190,6 +207,15 @@ impl Store {
     pub fn to_text(&self) -> String {
         let mut s = String::from("# ViceLarp mod profiles (the launcher writes this file).\n");
         s.push_str(&format!("active={}\n", self.active));
+        if let Some(v) = &self.own.frame_rate {
+            s.push_str(&format!("own_frame_rate={v}\n"));
+        }
+        if let Some(v) = &self.own.upscaler_scale {
+            s.push_str(&format!("own_upscaler_scale={v}\n"));
+        }
+        if let Some(v) = self.own.skip_intro {
+            s.push_str(&format!("own_skip_intro={}\n", u8::from(v)));
+        }
         for p in &self.custom {
             s.push_str(&format!("\n[{}]\n", p.name));
             if !p.about.is_empty() {
@@ -354,49 +380,60 @@ fn settle<T: Clone + PartialEq>(now: &T, new: Option<&T>, last: Option<&T>, own:
 }
 
 /// Applies `profile`: renames the mods it needs changed and sets the
-/// settings it names; a setting only the profile in use had set goes back to
-/// the player's own. When no profile in `store` describes the setup now, or
-/// a setting of the player's own is about to change, the setup is kept as
-/// [`MINE`] first. The caller saves `settings` and `store`.
+/// settings it names; a setting only the launcher's profile in use had set
+/// goes back to the player's own ([`Store::own`]). When no profile in
+/// `store` describes the setup now, or a setting of the player's own is
+/// about to change, the setup is kept as [`MINE`] first, unless a profile of
+/// the player's has it already. The caller saves `settings` and `store`.
 pub fn apply(profile: &Profile, mods: &[ModEntry], settings: &mut Settings, store: &mut Store) -> Applied {
     let mut done = Applied::default();
     let all = store.all();
-    let last = all.iter().find(|p| p.name == store.active);
-    let mine = store.custom.iter().find(|p| p.name == MINE);
+    // What a profile of the player's own holds is the player's: only the
+    // launcher's put values there that are not.
+    let last = all.iter().find(|p| p.builtin && p.name == store.active);
     let (rate, rate_yours) = settle(
         &settings.frame_rate,
         profile.frame_rate.as_ref(),
         last.and_then(|p| p.frame_rate.as_ref()),
-        mine.and_then(|p| p.frame_rate.as_ref()),
+        store.own.frame_rate.as_ref(),
     );
     let (scale, scale_yours) = settle(
         &settings.upscaler_scale,
         profile.upscaler_scale.as_ref(),
         last.and_then(|p| p.upscaler_scale.as_ref()),
-        mine.and_then(|p| p.upscaler_scale.as_ref()),
+        store.own.upscaler_scale.as_ref(),
     );
     let (skip, skip_yours) = settle(
         &settings.skip_intro,
         profile.skip_intro.as_ref(),
         last.and_then(|p| p.skip_intro.as_ref()),
-        mine.and_then(|p| p.skip_intro.as_ref()),
+        store.own.skip_intro.as_ref(),
     );
+    if rate_yours {
+        store.own.frame_rate = Some(settings.frame_rate.clone());
+    }
+    if scale_yours {
+        store.own.upscaler_scale = Some(settings.upscaler_scale.clone());
+    }
+    if skip_yours {
+        store.own.skip_intro = Some(settings.skip_intro);
+    }
     let own_goes = (rate_yours && rate != settings.frame_rate)
         || (scale_yours && scale != settings.upscaler_scale)
         || (skip_yours && skip != settings.skip_intro);
-    if own_goes || !all.iter().any(|p| matches(p, mods, settings)) {
+    let described = all.iter().any(|p| matches(p, mods, settings));
+    let saved = store.custom.iter().any(|p| matches(p, mods, settings));
+    if (own_goes || !described) && !saved {
         let mut now = capture(MINE, mods, settings);
         // What the profile in use put there is not the player's.
-        if let Some(mine) = mine {
-            if !rate_yours {
-                now.frame_rate.clone_from(&mine.frame_rate);
-            }
-            if !scale_yours {
-                now.upscaler_scale.clone_from(&mine.upscaler_scale);
-            }
-            if !skip_yours {
-                now.skip_intro = mine.skip_intro;
-            }
+        now.frame_rate.clone_from(&store.own.frame_rate);
+        now.upscaler_scale.clone_from(&store.own.upscaler_scale);
+        now.skip_intro = store.own.skip_intro;
+        // Nor are its mods: the ones kept before it stay kept.
+        let mods_its = last.is_some_and(|p| plan(p, mods).is_empty() && p.mod_menu.is_none_or(|v| settings.mod_menu == v));
+        if let Some(mine) = store.custom.iter().find(|p| p.name == MINE).filter(|_| mods_its) {
+            now.mods.clone_from(&mine.mods);
+            now.mod_menu = mine.mod_menu;
         }
         store.keep(now);
         done.kept_mine = true;
@@ -556,6 +593,7 @@ mod tests {
             frame_rate: Some("uncap".into()),
             upscaler_scale: Some(String::new()),
         });
+        store.own = Own { frame_rate: Some("144".into()), upscaler_scale: Some(String::new()), skip_intro: Some(false) };
         store.keep(Profile { name: "Bare".into(), mods: Mods::AllOff, ..store.custom[0].clone() });
         let back = Store::parse(&store.to_text());
         assert_eq!(back, store);
@@ -617,6 +655,8 @@ mod tests {
         let done = apply(&by_name("Chaos"), &t.mods(), &mut s, &mut store);
         assert_eq!((s.frame_rate.as_str(), s.skip_intro, s.upscaler_scale.as_str()), ("144", false, "balanced"));
         assert!(!done.kept_mine && done.describe("Chaos").contains("Frame-rate cap: 144"));
+        // The way back holds over a restart of the launcher.
+        store = Store::parse(&store.to_text());
         // One after the other: the first one's values never become yours.
         apply(&by_name("Speedrun"), &t.mods(), &mut s, &mut store);
         apply(&by_name("Cinematic"), &t.mods(), &mut s, &mut store);
@@ -630,5 +670,51 @@ mod tests {
         s.frame_rate = "90".into();
         apply(&by_name("Vanilla"), &t.mods(), &mut s, &mut store);
         assert_eq!(s.frame_rate, "90");
+    }
+
+    /// From one of the launcher's profiles to another, in any order: "My
+    /// setup" keeps the mods and the menu you had before the first.
+    #[test]
+    fn my_setup_keeps_your_mods_from_one_profile_to_the_next() {
+        for (first, then) in [("Vanilla", "Speedrun"), ("Vanilla", "Cinematic"), ("Speedrun", "Cinematic"), ("Speedrun", "Vanilla")] {
+            let t = Temp::new(&format!("mine-{first}-{then}"));
+            for n in ["ViceHook.dll", "Kerosene.asi", "Other.asi", "Achievements.dll.off"] {
+                t.put(n);
+            }
+            let before = on(&t.mods());
+            let mut s = Settings { frame_rate: "144".into(), upscaler_scale: "balanced".into(), mod_menu: true, ..Settings::default() };
+            let mut store = Store::default();
+            apply(&by_name(first), &t.mods(), &mut s, &mut store);
+            apply(&by_name(then), &t.mods(), &mut s, &mut store);
+            let mine = store.custom.iter().find(|p| p.name == MINE).cloned().expect("kept");
+            apply(&mine, &t.mods(), &mut s, &mut store);
+            assert_eq!(on(&t.mods()), before, "{first}, {then}");
+            assert!(s.mod_menu, "{first}, {then}");
+            assert_eq!((s.frame_rate.as_str(), s.upscaler_scale.as_str()), ("144", "balanced"), "{first}, {then}");
+        }
+    }
+
+    /// A profile of your own holds your own values: leaving it never brings
+    /// an older cap back, and "My setup" stays what it was.
+    #[test]
+    fn leaving_a_profile_of_your_own_changes_no_cap() {
+        let t = Temp::new("own-profile");
+        for n in ["Kerosene.asi", "GG-Extras.asi.off"] {
+            t.put(n);
+        }
+        let mut s = Settings { frame_rate: "60".into(), upscaler_scale: "balanced".into(), mod_menu: true, ..Settings::default() };
+        let mut store = Store::default();
+        apply(&by_name("Vanilla"), &t.mods(), &mut s, &mut store);
+        let mine = store.custom.iter().find(|p| p.name == MINE).cloned().expect("kept");
+        // Changed since, and saved as a profile of your own.
+        s.frame_rate = "144".into();
+        s.upscaler_scale = "quality".into();
+        store.keep(capture("Night", &t.mods(), &s));
+        store.active = "Night".into();
+        for then in ["Chaos", "Speedrun", "Chaos"] {
+            apply(&by_name(then), &t.mods(), &mut s, &mut store);
+        }
+        assert_eq!((s.frame_rate.as_str(), s.upscaler_scale.as_str()), ("144", "quality"));
+        assert_eq!(store.custom.iter().find(|p| p.name == MINE).map(|p| &p.mods), Some(&mine.mods));
     }
 }

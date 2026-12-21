@@ -1693,7 +1693,7 @@ impl eframe::App for App {
                     egui::ScrollArea::vertical()
                         .id_salt(("page", self.page as u8))
                         .auto_shrink(false)
-                        .show(ui, |ui| {
+                        .show(ui, |ui| padnav::follows(ui, |ui| {
                             // One column, at most COLUMN wide, in the middle of a
                             // wide window.
                             let full = ui.available_width();
@@ -1723,7 +1723,7 @@ impl eframe::App for App {
                                 );
                             });
                             ui.add_space(24.0);
-                        });
+                        }));
                 });
         }
         self.trial_sheet(&ctx);
@@ -2023,6 +2023,7 @@ impl App {
             .filter(|_| phase.busy() && self.run_kind == RunKind::Hunt);
         let test_hint = self.test_hint(phase);
         let away = self.away_line();
+        let waits = self.wait_words().map(|(what, then)| format!("{what}. {then}"));
         let pace = self.pace_words();
         let detail = match &phase {
             _ if self.close_blocked && phase.busy() => {
@@ -2043,6 +2044,7 @@ impl App {
             }
             _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),
             _ if !self.files_seen().1 => "bin\\larp.exe is missing next to ViceLarp.exe.".into(),
+            _ if waits.is_some() => waits.unwrap_or_default(),
             _ if away.is_some() => away.unwrap_or_default(),
             _ => format!(
                 "{}  ·  {}  ·  {}",

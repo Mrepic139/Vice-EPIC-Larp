@@ -98,6 +98,10 @@ pub enum Action {
     Safe,
     Stop,
     Cancel,
+    /// Play waits for the shaders: start the game now.
+    Skip,
+    /// Play waits for the shaders: do not start it.
+    StopWait,
 }
 
 /// The buttons the hero shows: Stop alone while the game runs; else Play,
@@ -121,6 +125,9 @@ pub fn actions(launch: Launch, shaders: Option<ShaderState>, resume: bool) -> Ve
     out.push(Action::Safe);
     out
 }
+
+/// The buttons while Play waits for the shaders.
+const WAITS: [Action; 2] = [Action::Skip, Action::StopWait];
 
 /// How a start stands now, for the buttons.
 pub fn launch_of(phase: &Phase, ready: bool) -> Launch {
@@ -173,8 +180,10 @@ impl App {
         let shaders = ShaderState::of(&self.shader_state());
         let launch = launch_of(&phase, self.ready());
         let now = crate::fmt::now();
-        actions(launch, shaders, resume.is_some())
-            .into_iter()
+        let waits = self.play_waits();
+        let stopping = waits && self.prep_stopping();
+        let all = if waits { WAITS.to_vec() } else { actions(launch, shaders, resume.is_some()) };
+        all.into_iter()
             .map(|a| {
                 let look = match a {
                     Action::Play => {
@@ -212,6 +221,22 @@ impl App {
                         primary: false,
                         enabled: true,
                         tip: "Stop starting the game".to_owned(),
+                    },
+                    Action::Skip => Look {
+                        icon: Icon::Play,
+                        text: "Skip this time",
+                        keys: None,
+                        primary: true,
+                        enabled: !stopping,
+                        tip: "Start the game without waiting; what was prepared is kept".to_owned(),
+                    },
+                    Action::StopWait => Look {
+                        icon: Icon::Cross,
+                        text: "Cancel",
+                        keys: None,
+                        primary: false,
+                        enabled: true,
+                        tip: "Do not start the game; every shader made so far is kept".to_owned(),
                     },
                     Action::Safe => Look {
                         icon: Icon::Shield,
@@ -254,6 +279,8 @@ impl App {
             Action::Prepare => self.prep_now(ctx),
             Action::Safe => self.launch_safe(ctx),
             Action::Stop | Action::Cancel => self.game.stop(),
+            Action::Skip => self.skip_wait(ctx),
+            Action::StopWait => self.cancel_wait(),
         }
     }
 }

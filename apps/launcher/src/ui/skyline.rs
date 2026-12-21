@@ -1597,6 +1597,9 @@ impl super::App {
         if let Some(words) = super::glass::play::playing_words(&self.game.phase(), safe) {
             return words;
         }
+        if let Some(words) = self.wait_words() {
+            return words;
+        }
         if self.ready() {
             return ("Ready to play".into(), self.pace_words());
         }

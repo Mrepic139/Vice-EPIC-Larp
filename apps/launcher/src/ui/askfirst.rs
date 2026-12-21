@@ -235,7 +235,11 @@ impl App {
             SafeStart::Ask(at) => {
                 self.askfirst.safe_ask = Some((at, mode));
                 self.go(Page::Play, ctx);
-                self.toast(ctx, Icon::Warn, WARN, "Safe Mode or a normal start? See the Play page.");
+                if super::glass::on() {
+                    // It stands at the page's top.
+                    super::glass::play::jump_to(ctx, "Play");
+                }
+                self.toast(ctx, Icon::Warn, WARN, "Safe Mode or a normal start? Pick one at the top of Play.");
                 None
             }
         }

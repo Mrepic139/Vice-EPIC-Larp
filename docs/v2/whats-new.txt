@@ -18,7 +18,8 @@
   dragging, and Fix drift does it for you. Undo steps back, and your
   controls.ini from before is kept as controls.ini.bak.
 - The launcher works with an Xbox controller: the D-pad moves, A picks,
-  B goes back, LB and RB turn the page, Menu starts the game.
+  B goes back, LB and RB turn the page, Menu starts the game. The page
+  follows what you move to.
 - Graphics shows your picture's path: what the game draws, what it is
   scaled to, the frames with frame generation, and what your screen can
   show of them.
@@ -38,21 +39,24 @@
   game loads only the family you picked. The letters' weight, a stronger
   dark edge, and speaker names above the line are new options.
 [Better]
-- Nothing changes your settings by itself any more. Autopilot has one
-  switch, off; the screen fit, frame-rate cap, first profile and shader
-  prep while away now ask first. Settings from older builds that did act
-  alone are turned off once, and the launcher says so.
+- Autopilot has one switch, off; the screen fit, frame-rate cap, first
+  profile and shader prep while away now ask first. Settings from older
+  builds that did act alone are turned off once, and the launcher says
+  so. One thing still acts alone, and says so: a render size Series S has
+  no memory for is lowered before a start, as the game would crash.
 - Fewer options in sight. "Show advanced options" at the foot of a page
   brings back the rest, and a row with a value of yours always shows.
 - Play asks before starting the game's own Safe Mode after a run that did
-  not close.
+  not close, at the top of the page.
+- While Play waits for the shaders, it says so with how far they are, and
+  Skip this time or Cancel beside it.
 - A mod on trial that crashes the game: the launcher offers to turn it
   off and give your saves back, instead of doing it.
 - The launcher moves only while you use it, then rests and draws nothing.
 - Graphics is four short sections, with one row for the profile that
   suits your PC. Hold my frame rate asks before it turns on.
-- Leaving a mod profile gives you back your own frame cap, render size and
-  intro, and the note says which settings changed.
+- Leaving one of the launcher's mod profiles gives you back your own frame
+  cap, render size and intro, and the note says which settings changed.
 - Crash report zips: the newest three are kept in logs.
 [Faster]
 - After Stop, or a crash after the first five minutes, the next start kept

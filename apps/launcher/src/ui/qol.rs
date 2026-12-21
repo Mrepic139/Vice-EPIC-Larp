@@ -1046,12 +1046,12 @@ mod setup_tests {
     }
 }
 
-/// A control the keyboard's Tab has just moved to, on a page (in a
-/// scrolling area) but out of view, or behind Glass's top bar or Play
+/// A control the keyboard's Tab or the controller has just moved to, on a
+/// page (in a scrolling area) but out of view, or behind Glass's top bar or Play
 /// bar: the page scrolls it to the middle. The sidebar and the Play bar
 /// never scroll the page.
 pub fn keep_in_view(ui: &egui::Ui, response: &egui::Response, rect: egui::Rect) {
-    if !response.gained_focus() || !ui.input(|i| i.key_pressed(egui::Key::Tab)) {
+    if !response.gained_focus() || !(ui.input(|i| i.key_pressed(egui::Key::Tab)) || super::padnav::moved(ui.ctx())) {
         return;
     }
     if !ui.stack().iter().any(|f| f.kind() == Some(egui::UiKind::ScrollArea)) {

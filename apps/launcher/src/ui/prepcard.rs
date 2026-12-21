@@ -763,6 +763,50 @@ impl App {
         }
     }
 
+    /// The prep going was told to stop.
+    pub(super) fn prep_stopping(&self) -> bool {
+        self.prepcard.prep.is_running() && self.prepcard.prep.cancelling()
+    }
+
+    /// Whether Play waits for the shaders with no game starting yet: the
+    /// top of the Play page says so and has the ways out.
+    pub(super) fn play_waits(&self) -> bool {
+        self.prepcard.waiting() && !self.game.phase().busy()
+    }
+
+    /// The Play page's words while Play waits: what for, and how far it is.
+    pub(super) fn wait_words(&self) -> Option<(String, String)> {
+        if !self.play_waits() {
+            return None;
+        }
+        let prep = &self.prepcard.prep;
+        let (title, detail) = if self.prepcard.waiting == Waiting::Check {
+            ("Checking shaders", "The game starts when this is done".to_owned())
+        } else if prep.cancelling() {
+            ("Starting soon", "The game starts as soon as the shader prep has stopped".to_owned())
+        } else {
+            let step = prep.progress().stage.map_or_else(|| "Starting".to_owned(), |s| s.label().to_owned());
+            ("Preparing shaders", format!("The game starts when this is done. {step}"))
+        };
+        Some((title.to_owned(), detail))
+    }
+
+    /// How far the prep Play waits for is in its step, in percent.
+    pub(super) fn wait_percent(&self) -> Option<u32> {
+        let p = self.prepcard.waiting_for_prep().then(|| self.prepcard.prep.progress())?;
+        (self.play_waits() && p.stage.is_some()).then(|| (p.fraction() * 100.0) as u32)
+    }
+
+    /// Cancel at the top of the Play page: Play stops waiting, and so does
+    /// the prep, as its own Cancel does.
+    pub(super) fn cancel_wait(&mut self) {
+        self.prepcard.waiting = Waiting::No;
+        self.prepcard.waiting_auto = false;
+        if self.prepcard.prep.is_running() {
+            self.prepcard.prep.cancel(&self.wake);
+        }
+    }
+
     /// Why Prepare can't be pressed now, if it can't.
     pub(super) fn prep_blocked(&self) -> Option<&'static str> {
         if !self.ready() {

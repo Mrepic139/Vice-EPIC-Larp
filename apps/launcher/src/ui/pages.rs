@@ -615,10 +615,11 @@ impl App {
         use super::glass::{playscreen, widgets as gw};
         let below = playscreen::below(ui.ctx());
         if below.notices {
+            super::glass::play::land(ui, playscreen::NOTICES);
             let top = ui.cursor().top();
             ui.scope(|ui| {
                 ui.set_max_width(playscreen::NOTICE_W);
-                self.play_notices(ui);
+                self.play_notices_rest(ui);
             });
             playscreen::notices_took(ui.ctx(), ui.cursor().top() - top);
         }

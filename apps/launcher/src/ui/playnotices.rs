@@ -78,6 +78,13 @@ fn kept_id() -> egui::Id {
     egui::Id::unique("play-notices")
 }
 
+/// The stack as it stands: what shows, and whether it is open. Another
+/// height is to be expected when it changes.
+pub(super) fn stack(ctx: &egui::Context) -> (Vec<Slot>, bool) {
+    let kept: Kept = ctx.data(|d| d.get_temp(kept_id())).unwrap_or_default();
+    (kept.showing.into_iter().map(|(s, _)| s).collect(), kept.open)
+}
+
 impl App {
     fn draw_slot(&mut self, ui: &mut Ui, slot: Slot) {
         match slot {
@@ -99,6 +106,12 @@ impl App {
     pub(super) fn play_notices(&mut self, ui: &mut Ui) {
         // Play waits on this one: always first, never folded away.
         self.askfirst_safe(ui);
+        self.play_notices_rest(ui);
+    }
+
+    /// The notices but the Safe Mode question, which Glass draws apart: it
+    /// stays on the first screen when the rest goes under it.
+    pub(super) fn play_notices_rest(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
         let mut kept: Kept = ctx.data(|d| d.get_temp(kept_id())).unwrap_or_default();

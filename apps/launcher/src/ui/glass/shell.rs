@@ -116,7 +116,7 @@ impl App {
                 let out = egui::ScrollArea::vertical()
                     .id_salt(("g-page", page as u8))
                     .auto_shrink(false)
-                    .show(ui, |ui| {
+                    .show(ui, |ui| super::super::padnav::follows(ui, |ui| {
                         let (left, width) = match play {
                             true => super::playscreen::column(panel.width(), parts.column),
                             false => parts.column,
@@ -160,7 +160,7 @@ impl App {
                             });
                         });
                         ui.add_space(GUTTER);
-                    });
+                    }));
                 let offset = out.state.clamped_offset().y;
                 let top = panel.top() + TOP_BAR_H + 10.0;
                 let at = |x: f32, w: f32| Rect::from_min_max(pos2(panel.left() + GUTTER + x, top), pos2(panel.left() + GUTTER + x + w, panel.bottom() - RHYTHM));

@@ -15,7 +15,7 @@
 
 use eframe::egui::{self, Align, Align2, Color32, Id, Label, Layout, Mesh, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
 
-use super::super::{App, Page, anim, pages, short_controls, widgets as classic};
+use super::super::{App, Page, anim, pages, playnotices, short_controls, widgets as classic};
 use super::depth::{self, Tilt};
 use super::hero::{self, Action, Look};
 use super::play::{self, Do, READY, ReadyRow};
@@ -347,13 +347,18 @@ fn ground(p: &egui::Painter, slot: egui::layers::ShapeIdx, rect: Rect, a: f32) {
 }
 
 /// What the first screen keeps from frame to frame: the heights its parts
-/// took (the next frame places them by these).
-#[derive(Clone, Copy, Debug)]
+/// took (the next frame places them by these), and the notices that took
+/// theirs.
+#[derive(Clone, Debug)]
 struct Kept {
     words_h: f32,
     panel_h: f32,
     notice_h: f32,
+    notices: (Vec<playnotices::Slot>, bool),
 }
+
+/// The notices' place in the column, when they are there.
+pub const NOTICES: &str = "Notices";
 
 /// What goes in the column under the first screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -393,6 +398,15 @@ pub fn notices_took(ctx: &egui::Context, h: f32) {
     });
 }
 
+/// The check that has its words and its button in the strip: of the wrong
+/// ones the worst, and of those the first that can be put right there.
+fn told(rows: &[ReadyRow]) -> Option<usize> {
+    [Status::Problem, Status::NeedsCheck].into_iter().find_map(|s| {
+        let wrong = |r: &ReadyRow| r.status == s;
+        rows.iter().position(|r| wrong(r) && r.button.is_some()).or_else(|| rows.iter().position(wrong))
+    })
+}
+
 /// What the panel takes before it was ever drawn: the next start, and the
 /// last run when one is kept.
 fn panel_guess(run: bool) -> f32 {
@@ -416,7 +430,7 @@ impl App {
         play::land(ui, READY);
         let kept: Option<Kept> = ctx.data(|d| d.get_temp(kept_id()));
         let runs = !self.settings.runs.is_empty();
-        let kept = kept.unwrap_or(Kept { words_h: 86.0, panel_h: panel_guess(runs), notice_h: 0.0 });
+        let kept = kept.unwrap_or(Kept { words_h: 86.0, panel_h: panel_guess(runs), notice_h: 0.0, notices: Default::default() });
         let page = Rect::from_min_size(ui.cursor().min, view);
         let w = block_w(page.width());
 
@@ -452,9 +466,19 @@ impl App {
             Some(r) => self.play_panel(ui, r),
             None => kept.panel_h,
         };
-        let fits = kept.notice_h <= screen.notice.height();
-        let notice_h = if fits { self.play_notices_over(ui, screen.notice) } else { kept.notice_h };
-        let now = Kept { words_h, panel_h, notice_h };
+        // Play waits on the Safe Mode question: over the scene whatever the
+        // room. The rest under it where they fit, else in the column; tried
+        // here again when one comes, goes, folds or opens.
+        let mut room = screen.notice;
+        room.min.y += self.over_scene(ui, room, "g-play-asks", Self::askfirst_safe);
+        let notices = playnotices::stack(&ctx);
+        let fits = notices != kept.notices || kept.notice_h <= room.height();
+        let notice_h = if fits { self.over_scene(ui, room, "g-play-notices", Self::play_notices_rest) } else { kept.notice_h };
+        if fits && notices.1 && notice_h > room.height() {
+            // Opened, and too tall for here: the page goes where they are.
+            play::jump_to(&ctx, NOTICES);
+        }
+        let now = Kept { words_h, panel_h, notice_h, notices };
         if (now.words_h - kept.words_h).abs() > 0.5 || (now.panel_h - kept.panel_h).abs() > 0.5 || (now.notice_h - kept.notice_h).abs() > 0.5 {
             ctx.request_repaint();
         }
@@ -469,7 +493,7 @@ impl App {
     /// download is). Gives their height.
     fn play_words(&mut self, ui: &mut Ui, at: Rect, rows: &[ReadyRow]) -> f32 {
         let (title, detail) = play::hero_title(self.hero_words(), rows);
-        let moving = self.moving_percent();
+        let moving = self.moving_percent().or_else(|| self.wait_percent());
         let sweeping = self.detect_busy() && !self.game_ok();
         let scanned = self.detect_scanned();
         let fetch = self.fetch_now();
@@ -543,10 +567,7 @@ impl App {
         let p = ui.painter().with_clip_rect(strip.intersect(ui.clip_rect()));
         p.rect_filled(strip, 0.0, night(STRIP_GROUND));
         p.hline(strip.x_range(), strip.top() + 0.5, Stroke::new(1.0, white(10)));
-        let first_wrong = rows
-            .iter()
-            .position(|r| r.status == Status::Problem)
-            .or_else(|| rows.iter().position(|r| r.status == Status::NeedsCheck));
+        let first_wrong = told(rows);
         let blocked = self.fix_blocked();
         let items: Vec<Item> = rows
             .iter()
@@ -779,18 +800,18 @@ impl App {
         }
     }
 
-    /// The notices over the scene at the top left, each on dark glass.
-    /// Gives their height.
-    fn play_notices_over(&mut self, ui: &mut Ui, room: Rect) -> f32 {
+    /// What `add` draws of the notices, over the scene from the top of
+    /// `room`, each on dark glass. Gives their height.
+    fn over_scene(&mut self, ui: &mut Ui, room: Rect, salt: &str, add: impl FnOnce(&mut Self, &mut Ui)) -> f32 {
         let ctx = ui.ctx().clone();
         let mut child = ui.new_child(
             UiBuilder::new()
-                .id_salt("g-play-notices")
+                .id_salt(salt)
                 .max_rect(Rect::from_min_size(room.min, vec2(room.width(), 2000.0)))
                 .layout(Layout::top_down(Align::Min)),
         );
         glass::set_over_scene(&ctx, true);
-        self.play_notices(&mut child);
+        add(self, &mut child);
         glass::set_over_scene(&ctx, false);
         child.min_rect().height().max(0.0)
     }
@@ -824,6 +845,28 @@ mod tests {
     /// `alpha` of `over` on `under`.
     fn over(under: [f32; 3], over: [f32; 3], alpha: f32) -> [f32; 3] {
         [0, 1, 2].map(|i| under[i] * (1.0 - alpha) + over[i] * alpha)
+    }
+
+    #[test]
+    fn the_strip_tells_what_can_be_put_right_first() {
+        let row = |status, button: bool| ReadyRow {
+            icon: classic::Icon::Bolt,
+            title: "Shaders",
+            detail: String::new(),
+            more: String::new(),
+            status,
+            button: button.then(|| ("Check".to_owned(), Do::Browse)),
+            click: None,
+            jump: None,
+        };
+        let (fine, check, wrong) = (Status::Ready, Status::NeedsCheck, Status::Problem);
+        assert_eq!(told(&[row(fine, false), row(fine, true)]), None);
+        // A warning nothing can be done for does not hide the button after it.
+        assert_eq!(told(&[row(fine, false), row(check, false), row(check, true)]), Some(2));
+        assert_eq!(told(&[row(check, false), row(fine, false)]), Some(0));
+        // What stops a start comes before any warning.
+        assert_eq!(told(&[row(check, true), row(wrong, false)]), Some(1));
+        assert_eq!(told(&[row(check, true), row(wrong, false), row(wrong, true)]), Some(2));
     }
 
     fn need(words_h: f32, buttons_h: f32, panel_h: f32) -> Need {

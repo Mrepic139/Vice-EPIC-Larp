@@ -399,7 +399,9 @@ impl App {
                 None => spots.first().map(|s| s.id),
             },
         };
-        self.padnav.moved = ctx.cumulative_pass_nr();
+        let pass = ctx.cumulative_pass_nr();
+        self.padnav.moved = pass;
+        ctx.data_mut(|d| d.insert_temp(moved_id(), pass));
         if let Some(id) = to {
             if page {
                 let at = spots.iter().find(|s| s.id == id).map(Spot::place);
@@ -416,6 +418,38 @@ impl App {
             ctx.memory_mut(|m| m.request_focus(glass::dock::row_id(page)));
         }
     }
+}
+
+fn moved_id() -> Id {
+    Id::unique("pad-moved-pass")
+}
+
+/// The pad has just moved the focus (in this pass, or the one it asked to
+/// have drawn again).
+pub(super) fn moved(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<u64>(moved_id())).is_some_and(|p| ctx.cumulative_pass_nr().saturating_sub(p) <= 1)
+}
+
+/// Where the thing with the focus is, once this pass has drawn it.
+fn focus_drawn(ctx: &egui::Context) -> Option<(LayerId, Rect)> {
+    let id = ctx.memory(|m| m.focused())?;
+    ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| (w.layer_id, w.rect)))
+}
+
+/// A part of the window that scrolls, all of it drawn by `add`: when the
+/// pad has moved to a thing in it that is out of view, it scrolls there.
+pub(super) fn follows<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let ctx = ui.ctx().clone();
+    let elsewhere = !moved(&ctx) || focus_drawn(&ctx).is_some();
+    let out = add(ui);
+    if !elsewhere
+        && let Some((layer, rect)) = focus_drawn(&ctx)
+        && layer == ui.layer_id()
+        && !super::qol::in_view(ui.clip_rect(), ctx.content_rect(), rect)
+    {
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+    }
+    out
 }
 
 /// The layer of the list that is open (a drop-down's), over the sheet

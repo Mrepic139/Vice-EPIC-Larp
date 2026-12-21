@@ -104,10 +104,12 @@ goes back, LB and RB turn the page, Menu starts the game. It works while
 the launcher is in front and no game runs. Nothing to set up.
 
 Play: the state in large words, Play and Safe mode at the bottom left; a
-strip along the foot with the ready checks (a green dot is fine, anything
-else says what to do and has its button); "Next start" at the right with
-the picture's path, the profile, mods and controls. The game folder, the
-phone map and the rest follow below.
+strip along the foot with the ready checks (a green dot is fine; the one
+to put right first is told, with its button, and a click on any other goes
+to it); "Next start" at the right with the picture's path, the profile,
+mods and controls. While Play waits for the shaders the words say so, with
+Skip this time and Cancel. The game folder, the phone map and the rest
+follow below.
 
 Graphics: "Your picture's path" shows what the settings add up to: the
 size the game draws, the size it is scaled to, the frames a second with

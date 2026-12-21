@@ -534,7 +534,7 @@ impl App {
         let out = ui.scope_builder(UiBuilder::new().id_salt("mods-detail").max_rect(rect.shrink(22.0)), |ui| {
             egui::ScrollArea::vertical().id_salt("mods-detail-scroll").auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                self.mod_detail(ui, &mut acts, false);
+                super::super::padnav::follows(ui, |ui| self.mod_detail(ui, &mut acts, false));
             })
         });
         let used = out.inner.content_size.y.min(out.inner.inner_rect.height()) + 44.0;
