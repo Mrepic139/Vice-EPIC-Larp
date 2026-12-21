@@ -368,7 +368,7 @@ mod tests {
     fn a_loop_that_goes_with_use_rests_when_the_window_is_left_alone() {
         let ctx = Context::default();
         let id = Id::unique("loop-under-test");
-        let mut frame = |t: f64, events: Vec<egui::Event>| {
+        let frame = |t: f64, events: Vec<egui::Event>| {
             let mut phase = 0.0;
             let input = egui::RawInput { time: Some(t), events, focused: true, ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| phase = used_phase(ui.ctx(), id, 2.4));
