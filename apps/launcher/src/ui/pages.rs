@@ -314,14 +314,14 @@ impl App {
             match kerosene {
                 Some(k) if k.enabled => ok_line(
                     ui,
-                    "Installed — F3 opens it in game (its keys are moved off LarpCity's F5–F11).",
+                    "Installed — F3 opens it in game (its keys are moved off ViceLarp's F5–F11).",
                 ),
                 Some(_) => widgets::warn_line(ui, "Installed, but switched off in the list below."),
                 None => {
                     ui.label(
                         RichText::new(
                             "God mode, vehicle and ped spawner, 1,400+ teleports, weather, wardrobe and more. \
-                             One click installs the release LarpCity checked, verified by SHA-256.",
+                             One click installs the release ViceLarp checked, verified by SHA-256.",
                         )
                         .size(12.0)
                         .color(WEAK),
@@ -347,7 +347,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("GG Extras — LarpCity's addon for Kerosene")
+                    RichText::new("GG Extras — ViceLarp's addon for Kerosene")
                         .font(semibold(14.0))
                         .color(TEXT),
                 );
@@ -2614,6 +2614,22 @@ mod op_tests {
         assert!(long.is_empty(), "{long:#?}");
     }
 
+    /// Where the words mean this launcher or its zip, they say ViceLarp;
+    /// the credits to the LarpCity project stay as they are.
+    #[test]
+    fn the_launcher_calls_itself_vicelarp() {
+        assert!(kerosene_words(Some(true)).contains("ViceLarp's F5–F11"));
+        assert!(kerosene_words(None).contains("release ViceLarp checked"));
+        let saves = include_str!("savebanner.rs");
+        assert!(saves.contains("unzipping ViceLarp?") && saves.contains("New to ViceLarp?"));
+        for old in ["unzipping LarpCity", "New to LarpCity", "LarpCity saves", "off LarpCity's", "release LarpCity"] {
+            for (name, src) in [("savebanner.rs", saves), ("pages.rs", include_str!("pages.rs").split("mod op_tests").next().unwrap_or_default())] {
+                assert!(!src.contains(old), "{name}: {old}");
+            }
+        }
+        assert!(include_str!("pages.rs").contains("\"LarpCity\","), "the credits keep the project's name");
+    }
+
     /// High performance says what it costs, and only then.
     #[test]
     fn the_power_plan_warns_only_when_high() {
@@ -3340,10 +3356,10 @@ pub(super) fn newer_for<'a>(m: &modman::ModEntry, newer: &'a [super::modtrial::N
 /// The Kerosene row's words, by whether it is in (and on).
 pub(super) fn kerosene_words(on: Option<bool>) -> &'static str {
     match on {
-        Some(true) => "Installed. F3 opens it in game; its keys are moved off LarpCity's F5–F11.",
+        Some(true) => "Installed. F3 opens it in game; its keys are moved off ViceLarp's F5–F11.",
         Some(false) => "Installed, but switched off in the list below.",
         None => "God mode, vehicle and ped spawner, 1,400+ teleports, weather, wardrobe and more. \
-                 One click installs the release LarpCity checked.",
+                 One click installs the release ViceLarp checked.",
     }
 }
 
