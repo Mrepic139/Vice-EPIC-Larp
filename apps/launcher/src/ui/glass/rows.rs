@@ -224,59 +224,6 @@ fn empty_action_w(label_w: Option<f32>) -> f32 {
     label_w.map_or(0.0, |w| (w + 32.0 + 16.0).max(180.0))
 }
 
-/// A suggestion set apart from its list: a raised glass card with no tint
-/// (only its primary button carries the accent), its icon in a quiet 40 px
-/// squircle, its title, a detail and what it does, and its buttons at the
-/// right (the first one primary). Which was pressed.
-pub fn feature_card(ui: &mut Ui, icon: Icon, title: &str, detail: &str, about: &str, buttons: &[&str]) -> Option<usize> {
-    let mut clicked = None;
-    let bg = ui.painter().add(Shape::Noop);
-    let font = strong(14.0);
-    let buttons_w: f32 = buttons
-        .iter()
-        .map(|b| ui.painter().layout_no_wrap((*b).to_owned(), font.clone(), TEXT).size().x + 32.0 + 8.0)
-        .sum();
-    let frame = egui::Frame::new()
-        .inner_margin(egui::Margin { left: 18, right: 18, top: 16, bottom: 16 })
-        .show(ui, |ui| {
-            let width = ui.available_width();
-            ui.set_width(width);
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
-                // The icon is painted once the words are laid out, centred on them.
-                let (slot, _) = ui.allocate_exact_size(vec2(40.0, 1.0), Sense::hover());
-                let text_w = (width - 54.0 - buttons_w - 20.0).max(200.0);
-                let words = ui.allocate_ui_with_layout(vec2(text_w, 0.0), Layout::top_down(Align::Min), |ui| {
-                    ui.set_width(text_w);
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.add(Label::new(RichText::new(title).font(strong(HEADLINE)).color(TEXT)).wrap());
-                    ui.add(Label::new(RichText::new(detail).font(body(FOOTNOTE)).color(TEXT_2)).wrap());
-                    ui.add_space(4.0);
-                    ui.add(Label::new(RichText::new(about).font(body(FOOTNOTE)).color(TEXT)).wrap());
-                });
-                let r = Rect::from_center_size(pos2(slot.center().x, words.response.rect.center().y), vec2(40.0, 40.0));
-                squircle(ui.painter(), r, TEXT_2);
-                classic::paint_icon(ui.painter(), icon, r.center(), 19.0, TEXT);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    // Right to left: the primary at the far right.
-                    for (i, words) in buttons.iter().enumerate() {
-                        if super::widgets::button(ui, None, words, i == 0, true, false, 0.0).clicked() {
-                            clicked = Some(i);
-                        }
-                    }
-                });
-            });
-        });
-    let rect = frame.response.rect;
-    let mut shapes = Vec::with_capacity(8);
-    super::depth::surface_shapes(&mut shapes, rect, R_GROUP, 2.0, GLASS_HI, super::depth::Tilt::NONE);
-    shapes.push(Shape::rect_stroke(rect, corner(R_GROUP), Stroke::new(1.0, white(12)), StrokeKind::Inside));
-    ui.painter().set(bg, Shape::Vec(shapes));
-    ui.add_space(8.0);
-    clicked
-}
-
 /// A 40 px squircle of `tint`, for a monogram or a large icon.
 pub fn squircle(p: &egui::Painter, rect: Rect, tint: Color32) {
     p.rect_filled(rect, corner(11.0), fade(tint, 0.16));
@@ -459,16 +406,9 @@ mod tests {
     }
 
     #[test]
-    fn a_suggestion_and_an_empty_group_are_neutral_glass_with_no_tint() {
-        // One accent in content: a suggestion card and an empty group are
-        // quiet glass; only their buttons carry the accent.
-        let ctx = egui::Context::default();
-        crate::ui::guideui::testing::install(&ctx);
-        let card = crate::ui::guideui::testing::frames(&ctx, 3, None, |ui| {
-            feature_card(ui, Icon::Play, "Try this", "A detail.", "What it does.", &["Try it", "Not now"]);
-        });
-        assert!(card.says("Try this") && card.says("Try it"));
-        assert!(!card.boxes.iter().any(|(_, fill)| tide_tinted(*fill)), "{:?}", card.boxes);
+    fn an_empty_group_is_neutral_glass_with_no_tint() {
+        // One accent in content: an empty group is quiet glass; only its
+        // button carries the accent.
         let ctx = egui::Context::default();
         let empty = crate::ui::guideui::testing::frames(&ctx, 3, None, |ui| {
             empty_state(ui, Icon::Globe, "Nothing here yet", "A footnote.", Some(("Refresh", true, true)));

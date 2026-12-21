@@ -1,25 +1,19 @@
 //! The Profile section at the top of the Graphics page (`crate::perfprofile`)
-//! and auto-tune's card in it (`crate::autotune`): a drop-down of the eight
-//! profiles with the one that suits this PC marked, the picked one's line,
-//! what a pick changed with its Undo, and "Detected: ... → Recommended: ...".
+//! and auto-tune's pick in it (`crate::autotune`): "Recommended for this
+//! PC" with its Apply, a drop-down of the eight profiles with the one that
+//! suits this PC marked, the picked one's line, and what a pick changed
+//! with its Undo.
 //!
 //! Potato is picked through Potato mode's own two clicks (its card, just
 //! below): picking it here asks, as its switch does.
 
-use std::sync::{Arc, Mutex};
-
 use eframe::egui::{self, RichText};
 
 use super::theme::*;
-use super::widgets::{self, Icon, NoticeTone, button, card_with, setting};
+use super::widgets::{self, Icon, button, card_with, setting};
 use super::App;
 use crate::autotune::{self, Offer};
-use crate::gpu::Card;
 use crate::perfprofile::{self, ALL, Applied, Machine, Profile};
-
-/// A detection the "Detect again" button asked for: the card and the
-/// display's rate, read on a thread of their own.
-type Detected = (Option<Card>, Option<u32>, bool);
 
 /// The section's state.
 #[derive(Default)]
@@ -28,12 +22,6 @@ pub struct TuneView {
     wine: std::cell::OnceCell<bool>,
     /// The latest pick, for its list of changes and its Undo.
     last: Option<Applied>,
-    /// "Detect again": its result once read, and the detection under way.
-    again: Option<Detected>,
-    detecting: Option<Arc<Mutex<Option<Detected>>>>,
-    /// The suggestion was asked for by Detect again (shown even where it
-    /// was answered before).
-    asked: bool,
 }
 
 impl App {
@@ -43,16 +31,10 @@ impl App {
         // The output fitted to the screen only where the launcher has not
         // picked Series S (`crate::fitscreen`).
         let display = self.display.filter(|_| self.settings.console != "series-s");
-        match &self.tune.again {
-            Some((card, hz, wine)) => (
-                Machine::of(card.as_ref(), *hz, *wine).on_display(display),
-                card.as_ref().map(|c| c.name.clone()),
-            ),
-            None => (
-                Machine::of(self.card.as_ref(), self.refresh_hz, wine).on_display(display),
-                self.card.as_ref().map(|c| c.name.clone()),
-            ),
-        }
+        (
+            Machine::of(self.card.as_ref(), self.refresh_hz, wine).on_display(display),
+            self.card.as_ref().map(|c| c.name.clone()),
+        )
     }
 
     /// A first start whose graphics were never picked: the profile that
@@ -80,80 +62,44 @@ impl App {
         }
     }
 
-    /// The Profile section, at the top of the Graphics page.
+    /// The Profile section, at the top of the Graphics page: the profile
+    /// that suits this PC with its Apply (with a card known), the chooser,
+    /// and what the last pick changed with its Undo.
     pub(super) fn profile_bar(&mut self, ui: &mut egui::Ui) {
-        self.poll_tune_detect(ui.ctx());
         let (m, name) = self.tune_machine();
         let recommended = autotune::recommend(&m);
         let current = perfprofile::current(&self.settings, &m);
         let print = autotune::fingerprint(&m, name.as_deref());
-        let offer = autotune::offer(
-            self.card.is_some() || self.tune.again.is_some(),
-            false,
-            self.tune.asked,
-            &self.settings.autotune_seen,
-            &print,
-            current,
-            recommended,
-        );
-        let detecting = self.tune.detecting.is_some();
+        let known = self.card.is_some();
         let mut pick: Option<Profile> = None;
-        let mut not_now = false;
-        let mut detect = false;
         let mut undo = false;
         let mut keep = false;
-        let header = |ui: &mut egui::Ui| {
-            if button(ui, None, if detecting { "Detecting…" } else { "Detect again" }, false, !detecting)
-                .on_hover_text("Reads your card, its memory, your display's rate and Wine again, and says which profile suits them")
-                .clicked()
-            {
-                detect = true;
-            }
-        };
-        let suggest = |ui: &mut egui::Ui, pick: &mut Option<Profile>, not_now: &mut bool| {
-            if let Offer::Suggest(p) = offer {
-                let about = crate::perfprofile::about_on(p, &m);
-                let body = match (m.wine, m.rdna4()) {
-                    (true, true) => format!("{about} Running under Wine/Proton: FSR 4 is left as it is there."),
-                    (true, false) => format!("{about} Running under Wine/Proton."),
-                    _ => about.into_owned(),
-                };
-                let clicked = if super::glass::on() {
-                    // Glass: a card of its own over the list, lit in Tide.
-                    super::glass::rows::feature_card(
-                        ui,
-                        Icon::Gauge,
-                        &format!("Recommended: {}", p.name()),
-                        &format!("Detected: {}", autotune::detected(&m, name.as_deref())),
-                        &body,
-                        &["Apply", "Not now"],
-                    )
-                } else {
-                    widgets::notice(
-                        ui,
-                        "autotune",
-                        NoticeTone::Neutral,
-                        &autotune::summary(&m, name.as_deref()),
-                        &body,
-                        &["Apply", "Not now"],
-                    )
-                };
-                match clicked {
-                    Some(0) => *pick = Some(p),
-                    Some(_) => *not_now = true,
-                    None => {}
-                }
-                ui.add_space(4.0);
-            }
-        };
-        let glass = super::glass::on();
-        let body = |ui: &mut egui::Ui, pick: &mut Option<Profile>, not_now: &mut bool, undo: &mut bool, keep: &mut bool| {
-            if !glass {
-                suggest(ui, pick, not_now);
+        let body = |ui: &mut egui::Ui, pick: &mut Option<Profile>, undo: &mut bool, keep: &mut bool| {
+            if known {
+                let hover = format!(
+                    "For {}: {}",
+                    autotune::detected(&m, name.as_deref()),
+                    crate::perfprofile::about_on(recommended, &m)
+                );
+                setting(ui, "Recommended for this PC", &recommended_line(recommended), |ui| {
+                    match recommended_act(current, recommended) {
+                        Rec::Apply => {
+                            if button(ui, None, "Apply", true, true)
+                                .on_hover_text(format!("{hover} What changes shows here, with Undo."))
+                                .clicked()
+                            {
+                                *pick = Some(recommended);
+                            }
+                        }
+                        Rec::InUse => {
+                            ui.label(RichText::new("In use").size(13.0).color(SOFT)).on_hover_text(hover.as_str());
+                        }
+                    }
+                });
+                widgets::divider(ui);
             }
             let line = crate::perfprofile::about_on(current, &m);
-            let about = if current == recommended { format!("{line} Recommended for this PC.") } else { line.into_owned() };
-            setting(ui, "Performance profile", &about, |ui| {
+            setting(ui, "Performance profile", &line, |ui| {
                 if let Some(p) = profile_combo(ui, current, recommended, &m) {
                     *pick = Some(p);
                 }
@@ -185,29 +131,9 @@ impl App {
                 });
             }
         };
-        if glass {
-            // Glass: the suggestion is a card of its own between the
-            // section's head and its list.
-            use super::glass::widgets as gw;
-            super::glass::play::land(ui, "Profile");
-            super::anim::entering(ui, |ui, _| {
-                gw::section_head(ui, "Profile", gw::subtitle("Profile"), header);
-                suggest(ui, &mut pick, &mut not_now);
-                gw::group(ui, |ui| body(ui, &mut pick, &mut not_now, &mut undo, &mut keep));
-            });
-            ui.add_space(gw::SECTION_GAP);
-        } else {
-            card_with(ui, Icon::Gauge, "Profile", header, |ui| body(ui, &mut pick, &mut not_now, &mut undo, &mut keep));
-        }
+        card_with(ui, Icon::Gauge, "Profile", |_| {}, |ui| body(ui, &mut pick, &mut undo, &mut keep));
 
         let ctx = ui.ctx().clone();
-        if detect {
-            self.tune_detect_again(&ctx);
-        }
-        if not_now {
-            self.settings.autotune_seen = print.clone();
-            self.tune.asked = false;
-        }
         if keep {
             self.tune.last = None;
         }
@@ -216,10 +142,8 @@ impl App {
             self.toast(&ctx, Icon::Check, GOOD, format!("{} undone: {n} settings put back", a.profile.name()));
         }
         if let Some(p) = pick {
-            if offer != Offer::Quiet {
-                self.settings.autotune_seen = print;
-                self.tune.asked = false;
-            }
+            // A pick here answers the first start's offer for this PC.
+            self.settings.autotune_seen = print;
             self.pick_profile(&ctx, p, &m);
         }
     }
@@ -248,34 +172,6 @@ impl App {
                 }
             },
         }
-    }
-
-    /// "Detect again": the card and the display read on a thread of their
-    /// own; the result is picked up by [`Self::poll_tune_detect`].
-    fn tune_detect_again(&mut self, ctx: &egui::Context) {
-        if self.tune.detecting.is_some() {
-            return;
-        }
-        let slot: Arc<Mutex<Option<Detected>>> = Arc::default();
-        let (out, ctx2) = (Arc::clone(&slot), ctx.clone());
-        let spawned = std::thread::Builder::new().name("detect-again".into()).spawn(move || {
-            let (card, hz) = crate::gpu::detect();
-            let wine = autotune::on_wine();
-            *out.lock().unwrap_or_else(|e| e.into_inner()) = Some((card, hz, wine));
-            ctx2.request_repaint();
-        });
-        if spawned.is_ok() {
-            self.tune.detecting = Some(slot);
-        }
-    }
-
-    fn poll_tune_detect(&mut self, ctx: &egui::Context) {
-        let Some(slot) = &self.tune.detecting else { return };
-        let Some(found) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
-        self.tune.detecting = None;
-        self.tune.again = Some(found);
-        self.tune.asked = true;
-        ctx.request_repaint();
     }
 }
 
@@ -310,4 +206,56 @@ fn profile_combo(ui: &mut egui::Ui, current: Profile, recommended: Profile, m: &
     widgets::field_light(ui, &inner.response);
     widgets::focus_ring(ui, &inner.response, inner.response.rect, 3.0);
     picked
+}
+
+/// The "Recommended for this PC" row's trailing: Apply until the profile
+/// is the one in use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rec {
+    Apply,
+    InUse,
+}
+
+fn recommended_act(current: Profile, recommended: Profile) -> Rec {
+    if current == recommended { Rec::InUse } else { Rec::Apply }
+}
+
+/// The row's line: the profile and what it is for, short (its whole line
+/// is on the hover).
+fn recommended_line(p: Profile) -> String {
+    let what = match p {
+        Profile::MaxQuality => "the sharpest picture",
+        Profile::Balanced => "the everyday pick",
+        Profile::HighFps => "more frames for a fast display",
+        Profile::Competitive => "the least delay from input to screen",
+        Profile::FrameGen => "smoother motion with generated frames",
+        Profile::Quiet => "less work, so the card runs cooler",
+        Profile::Potato => "smooth over sharp for a weak PC",
+        Profile::Custom => "your own values",
+    };
+    format!("{}: {what}.", p.name())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_recommended_row_offers_apply_until_it_is_in_use() {
+        assert_eq!(recommended_act(Profile::Custom, Profile::HighFps), Rec::Apply);
+        assert_eq!(recommended_act(Profile::Balanced, Profile::HighFps), Rec::Apply);
+        assert_eq!(recommended_act(Profile::HighFps, Profile::HighFps), Rec::InUse);
+        let bar = include_str!("perfprofile.rs");
+        assert!(bar.contains("setting(ui, \"Recommended for this PC\""));
+        assert!(bar.contains("\"Undo\""), "a pick shows what changed, with Undo");
+    }
+
+    #[test]
+    fn the_recommended_row_says_its_line_in_60_characters_or_fewer() {
+        for p in ALL {
+            let line = recommended_line(p);
+            assert!(line.starts_with(p.name()) && line.len() > p.name().len() + 10, "{line}");
+            assert!(line.chars().count() <= 60, "{line}");
+        }
+    }
 }
