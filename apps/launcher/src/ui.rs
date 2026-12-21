@@ -1520,49 +1520,6 @@ impl App {
         }
     }
 
-    fn apply_recommended(&mut self, ctx: &egui::Context) {
-        if self.pick_recommended(true) {
-            self.toast(ctx, Icon::Spark, ACCENT_2, "Recommended settings applied");
-        }
-    }
-
-    /// The settings for the card: the console by its memory, its upscaler,
-    /// a frame cap that fits the display. False when the card is not known.
-    /// `all` (the Recommended button) also sets the compilers and the
-    /// window; the first start's own pick leaves those as the player has
-    /// them, since it only checked that the other four were never picked.
-    fn pick_recommended(&mut self, all: bool) -> bool {
-        let Some(card) = &self.card else { return false };
-        let s = &mut self.settings;
-        // The picks replace potato mode's: the player's own values come
-        // back first, so nothing of it is left behind half on.
-        if s.potato {
-            crate::potato::undo(s);
-        }
-        s.console = String::new();
-        s.upscaler = card.recommended_upscaler().into();
-        let scale = if card.vram_mb >= gpu::SERIES_X_FROM_MB { "quality" } else { "balanced" };
-        // These sizes are for the game's own 4K output; at an output fitted
-        // to a 1440p or 1080p screen (Series X), the same rendered rows.
-        let fitted = crate::fitscreen::fits(self.display)
-            .filter(|r| *r == s.resolution && card.vram_mb >= gpu::SERIES_X_FROM_MB)
-            .and_then(|r| r.split_once('x')?.1.parse::<u32>().ok());
-        s.upscaler_scale = match fitted {
-            Some(h) => crate::fitscreen::scale_at(scale, crate::fitscreen::GAME_DEFAULT_HEIGHT, h),
-            None => scale,
-        }
-        .into();
-        s.frame_rate = match self.refresh_hz {
-            Some(hz) if hz >= 120 => "120".into(),
-            _ => "60".into(),
-        };
-        if all {
-            s.compile_threads = "high".into();
-            s.display_mode = "borderless".into();
-        }
-        true
-    }
-
     /// The window's place and size into the settings, for the next start;
     /// false when it is not known.
     fn keep_window(&mut self) -> bool {
@@ -2290,15 +2247,6 @@ mod title_bar {
 /// The card's name without its maker's: "Radeon RX 9070 XT".
 fn short_card(name: &str) -> String {
     short(&name.replace("AMD ", "").replace("NVIDIA ", ""), 24)
-}
-
-fn vendor_name(card: &Card) -> &'static str {
-    match card.vendor {
-        gpu::AMD => "AMD",
-        gpu::NVIDIA => "NVIDIA",
-        gpu::INTEL => "Intel",
-        _ => card.vendor_name(),
-    }
 }
 
 fn short(text: &str, max: usize) -> String {

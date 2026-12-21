@@ -8,14 +8,14 @@ use eframe::egui::{
 use super::theme::*;
 use super::widgets::{
     self, Icon, NoticeTone, bad_line, button, callout, card, card_with, chip, combo, divider,
-    keycap, ok_line, segmented, setting, stat, toggle,
+    keycap, ok_line, segmented, setting, toggle,
 };
-use super::{App, anim, elevated, less, pick_folder, vendor_name};
+use super::{App, anim, elevated, less, pick_folder};
 use crate::config;
 use crate::fmt;
 use crate::gpu;
 use crate::modman;
-use crate::ready::{self, Level};
+use crate::ready;
 use crate::keyref;
 use crate::readysum;
 use crate::run;
@@ -554,323 +554,269 @@ impl App {
     }
 
     pub(super) fn play_page(&mut self, ui: &mut egui::Ui) {
+        // The Safe Mode question, then the newest notice ("N more" opens
+        // the rest).
         self.play_notices(ui);
-        self.hero(ui);
+        let rows = self.ready_rows_now(ui.input(|i| i.time));
+        self.hero(ui, &rows);
         self.firstrun_card(ui);
-        self.last_run_strip(ui);
-        // Glass's hero has the play time, the sessions and today's play.
-        if !super::glass::on() {
-            self.stats_row(ui);
+        self.last_run_line(ui);
+        self.ready_list(ui, &rows);
+        // The Shaders card: while something of it is under way (a prep,
+        // Play waiting on one, older shaders coming in), when a jump asks
+        // for it, or with the rare rows.
+        let ctx = ui.ctx().clone();
+        let asked_id = egui::Id::unique("play-shaders-asked");
+        if super::glass::play::jumping_to(&ctx, "Shaders") {
+            ctx.data_mut(|d| d.insert_temp(asked_id, true));
         }
-
-        if super::glass::on() {
-            self.glass_game_folder(ui);
-        } else {
-        card(ui, Icon::Folder, "Game folder", |ui| {
-            ui.label(
-                RichText::new("The folder that holds game_scarlett_master.exe.")
-                    .size(13.0)
-                    .color(SOFT),
-            );
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let w = (ui.available_width() - 236.0).max(160.0);
-                let edit = ui.add(
-                    egui::TextEdit::singleline(&mut self.settings.game_dir)
-                        .desired_width(w)
-                        .font(mono(13.0))
-                        .margin(vec2(10.0, 7.0))
-                        .hint_text("D:\\Games\\...\\Content"),
-                );
-                if edit.lost_focus() {
-                    self.settings.game_dir =
-                        self.settings.game_dir.trim().trim_matches('"').to_owned();
-                }
-                let scanning = self.detect_busy();
-                if button(ui, None, "Auto-detect", false, !scanning)
-                    .on_hover_text("Sweep every drive for the game and pick it for you")
-                    .clicked()
-                {
-                    self.start_detect();
-                }
-                if button(ui, None, "Browse…", true, true)
-                    .on_hover_text("Pick the folder in a dialog")
-                    .clicked()
-                    && let Some(dir) = pick_folder()
-                {
-                    self.settings.game_dir = dir.to_string_lossy().into_owned();
-                }
-            });
-            ui.add_space(2.0);
-            self.detect_strip(ui);
-            match self.settings.game_exe() {
-                Some(exe) if exe.is_file() => ok_line(ui, &format!("Found {}", exe.display())),
-                Some(exe) => bad_line(ui, &format!("{} is not there", exe.display())),
-                None => bad_line(ui, "No folder picked yet"),
-            }
-            if !self.files_seen().1 {
-                bad_line(
-                    ui,
-                    &format!(
-                        "{} is missing: keep ViceLarp.exe in the Larp folder next to bin\\",
-                        self.paths.larp_exe.display()
-                    ),
-                );
-            }
-        });
+        let asked = ctx.data(|d| d.get_temp(asked_id)).unwrap_or(false);
+        let s = &self.settings;
+        let set = s.prep_before_play || !s.prep_low_priority || s.prep_when_away;
+        if self.prepcard.busy()
+            || asked
+            || less::shown(
+                &ctx,
+                &["Prepare automatically before Play", "Low priority", "Prepare after a driver update while I'm away"],
+                set,
+                s.prefs.all_options,
+            )
+        {
+            self.prep_card(ui);
         }
-
-        self.ready_card(ui);
-        self.prep_card(ui);
         // Glass has them on the Mods page, with the library.
         if !super::glass::on() {
             self.mods_card(ui);
         }
         self.phone_map_card(ui);
-
-        let ctx = ui.ctx().clone();
-        let mut apply = false;
-        card_with(
-            ui,
-            Icon::Chip,
-            "Your system",
-            |ui| {
-                if self.card.is_some()
-                    && button(ui, None, "Use recommended", false, true)
-                        .on_hover_text("Console by memory, the card's upscaler, and a frame cap that fits your display")
-                        .clicked()
-                {
-                    apply = true;
-                }
-            },
-            |ui| match &self.card {
-                Some(c) => {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&c.name).font(semibold(17.0)).color(TEXT));
-                        chip(ui, vendor_name(c), WEAK);
-                    });
-                    ui.add_space(4.0);
-                    let mut figures: Vec<(&str, String, &str)> =
-                        vec![("Video memory", ((c.vram_mb + 512) / 1024).to_string(), "GB")];
-                    if let Some(hz) = self.refresh_hz {
-                        figures.push(("Display", hz.to_string(), "Hz"));
-                    }
-                    if let Some(generation) = c.amd_generation() {
-                        figures.push(("Architecture", generation.to_owned(), ""));
-                    }
-                    let w = ((ui.available_width() - 16.0 * 2.0) / 3.0).max(120.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 16.0;
-                        for (label, value, unit) in &figures {
-                            widgets::readout(ui, w, label, value, unit, 34.0);
-                        }
-                    });
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "Recommended: {} profile, {} upscaling",
-                            config::label(config::CONSOLES, c.recommended_console())
-                                .split(' ')
-                                .take(2)
-                                .collect::<Vec<_>>()
-                                .join(" "),
-                            config::label(config::UPSCALERS, c.recommended_upscaler())
-                        ))
-                        .size(13.0)
-                        .color(SOFT),
-                    );
-                    let notes = c.notes();
-                    if !notes.is_empty() {
-                        ui.add_space(2.0);
-                        for note in notes {
-                            widgets::icon_line(ui, Icon::Info, &note, SOFT);
-                        }
-                    }
-                }
-                None => callout(
-                    ui,
-                    Icon::Warn,
-                    WARN,
-                    "No DirectX 12 card was found. The game needs one with shader model 6.6 and ray tracing.",
-                ),
-            },
-        );
-        if apply {
-            self.apply_recommended(&ctx);
-        }
-
-        card(ui, Icon::Bolt, "This session", |ui| {
-            setting(
-                ui,
-                "Console profile",
-                "Series X needs a 16 GB card; Series S fits 8 to 12 GB.",
-                |ui| {
-                    combo(
-                        ui,
-                        "session_console",
-                        &mut self.settings.console,
-                        config::CONSOLES,
-                        COMBO_W,
-                    );
-                },
-            );
-            divider(ui);
-            setting(
-                ui,
-                "Frame-rate cap",
-                "Above 60 drives ViceLarp's faster frame clock.",
-                |ui| {
-                    combo(
-                        ui,
-                        "session_fps",
-                        &mut self.settings.frame_rate,
-                        config::FRAME_RATES,
-                        COMBO_W,
-                    );
-                },
-            );
-            divider(ui);
-            setting(
-                ui,
-                "Minimize while playing",
-                "The launcher steps aside and comes back when the game closes.",
-                |ui| {
+        // Rare: with every option shown (or set).
+        let s = &self.settings;
+        let set = !s.minimize_while_playing || s.power_plan != "keep";
+        if less::shown(&ctx, &["Minimize while playing", "Power plan"], set, s.prefs.all_options) {
+            card(ui, Icon::Bolt, "While you play", |ui| {
+                setting(ui, "Minimize while playing", "The launcher steps aside until the game closes.", |ui| {
                     toggle(ui, &mut self.settings.minimize_while_playing);
-                },
-            );
-            divider(ui);
-            setting(
-                ui,
-                "Power plan",
-                "High performance keeps the processor's clocks up while the game runs, then puts your plan back. Not measured on your PC; left alone on two-die X3D Ryzens.",
-                |ui| {
-                    combo(
-                        ui,
-                        "session_power",
-                        &mut self.settings.power_plan,
-                        crate::pccheck::POWER_PLANS,
-                        COMBO_W,
-                    );
-                },
-            );
-        });
-
-        self.output_card(ui);
+                });
+                divider(ui);
+                setting(ui, "Power plan", "Keeps the processor's clocks up while the game runs.", |ui| {
+                    combo(ui, "session_power", &mut self.settings.power_plan, crate::pccheck::POWER_PLANS, COMBO_W);
+                });
+            });
+        }
+        // The game's own lines: after a run that ended badly, or with every
+        // option shown.
+        let ended_badly = matches!(self.game.phase(), run::Phase::Ended { code, .. } if code != Some(0))
+            || matches!(self.game.phase(), run::Phase::Failed(_));
+        if ended_badly || self.settings.prefs.all_options {
+            self.output_card(ui);
+        }
+        less::foot(ui, &mut self.settings.prefs.all_options);
     }
 
-    /// The top of the Play page: whether the game can start, large, with
-    /// what is not ready under it (each with its fix), and how the next run
-    /// will be set beside it; while the drives are swept or a move copies,
-    /// how far it is.
-    fn hero(&mut self, ui: &mut egui::Ui) {
+    /// The top of the Play page: whether the game can start, large, the
+    /// one line under it, and Play (with Resume or Prepare shaders when
+    /// they apply); while the drives are swept or a move copies, how far
+    /// it is.
+    fn hero(&mut self, ui: &mut egui::Ui, rows: &[super::glass::play::ReadyRow]) {
         if super::glass::on() {
-            self.glass_hero(ui);
+            self.glass_hero(ui, rows);
             return;
         }
-        let pace = self.pace_words();
-        let frame_gen = self.fg_spec();
-        let summary = (self.ready() && self.moving_percent().is_none()).then(|| self.ready_summary(ui.input(|i| i.time)));
-        let (title, sub) = if let (Some(pct), Some(m)) = (self.moving_percent(), &self.moving) {
-            (
-                "Bringing your things over",
-                format!(
-                    "Compiled shaders and mods from {}: {pct}%. Play is ready when it finishes.",
-                    m.from.display()
-                ),
-            )
-        } else if self.ready() && summary.as_ref().is_some_and(|s| s.as_ref().is_some_and(|s| s.items.first().is_some_and(|i| i.level == Level::Bad))) {
-            ("Almost ready", pace)
-        } else if self.ready() {
-            ("Ready when you are", pace)
-        } else if !self.game_ok() {
-            (
-                "Let's find your game",
-                "Point ViceLarp at the folder with game_scarlett_master.exe below.".to_owned(),
-            )
-        } else {
-            (
-                "Almost there",
-                "bin\\larp.exe is missing: keep ViceLarp.exe in the Larp folder.".to_owned(),
-            )
-        };
+        let words = self.hero_words();
+        let (title, sub) = super::glass::play::hero_title(words, rows);
         let moving = self.moving_percent();
         let sweeping = self.detect_busy() && !self.game_ok();
         let scanned = self.detect_scanned();
-        let upscaler = match self.settings.upscaler.as_str() {
-            "" => "From F10".to_owned(),
-            u => config::label(config::UPSCALERS, u),
-        };
-        // The card and display are in the top bar: here, how the run is set.
-        let spec: Vec<(&str, String)> = vec![
-            ("Profile", super::short_console(&self.settings.console).to_owned()),
-            ("Controls", super::short_controls(&self.settings.controls).to_owned()),
-            ("Upscaler", upscaler),
-            ("Frame gen", frame_gen),
-        ];
-        let blocked = self.fix_blocked();
-        let mut fix = None;
-
+        let ctx = ui.ctx().clone();
+        let buttons = self.hero_buttons(&ctx);
+        let mut act = None;
         anim::entering(ui, |ui, _| {
             let width = ui.available_width();
-            let wide = width >= 760.0;
-            let left_w = if wide { width * 0.6 } else { width };
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_ui_with_layout(
-                    vec2(left_w, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(left_w);
-                        ui.spacing_mut().item_spacing.y = 6.0;
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(title).font(display_light(46.0)).color(TEXT),
-                            )
-                            .wrap(),
-                        );
-                        ui.add(egui::Label::new(RichText::new(sub).size(14.5).color(SOFT)).wrap());
-                        if let Some(pct) = moving {
-                            ui.add_space(6.0);
-                            progress(ui, left_w.min(420.0), pct);
-                        } else if sweeping {
-                            ui.add_space(8.0);
-                            widgets::scan_line(ui, left_w.min(420.0));
-                            let text = if scanned > 0 {
-                                format!(
-                                    "Scanning your drives for the game… {} folders",
-                                    fmt::count(scanned as u64)
-                                )
-                            } else {
-                                "Scanning your drives for the game…".to_owned()
-                            };
-                            ui.label(RichText::new(text).size(12.5).color(WEAK));
-                        }
-                        if let Some(summary) = &summary {
-                            ui.add_space(12.0);
-                            fix = summary_rows(ui, summary.as_ref(), blocked);
-                        }
-                    },
-                );
-                if wide {
-                    let gap = width * 0.06;
-                    ui.add_space(gap);
-                    let spec_w = width - left_w - gap;
-                    ui.allocate_ui_with_layout(
-                        vec2(spec_w, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.set_width(spec_w);
-                            ui.add_space(4.0);
-                            spec_list(ui, &spec);
-                        },
-                    );
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.add(egui::Label::new(RichText::new(title).font(display_light(46.0)).color(TEXT)).wrap());
+            ui.add(egui::Label::new(RichText::new(sub).size(14.5).color(SOFT)).wrap());
+            if let Some(pct) = moving {
+                ui.add_space(6.0);
+                progress(ui, width.min(420.0), pct);
+            } else if sweeping {
+                ui.add_space(8.0);
+                widgets::scan_line(ui, width.min(420.0));
+                let text = if scanned > 0 {
+                    format!("Scanning your drives for the game… {} folders", fmt::count(scanned as u64))
+                } else {
+                    "Scanning your drives for the game…".to_owned()
+                };
+                ui.label(RichText::new(text).size(12.5).color(WEAK));
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                for (a, look) in &buttons {
+                    if button(ui, Some(look.icon), look.text, look.primary, look.enabled).on_hover_text(look.tip.as_str()).clicked() {
+                        act = Some(*a);
+                    }
                 }
             });
         });
-        ui.add_space(40.0);
-        if let Some(f) = fix {
-            self.apply_fix(ui.ctx(), f);
+        ui.add_space(32.0);
+        if let Some(a) = act {
+            self.hero_act(&ctx, a);
         }
+    }
+
+    /// The last run in one line, the Runs page a click away; only once a
+    /// run has been kept or read.
+    fn last_run_line(&mut self, ui: &mut egui::Ui) {
+        let text = match self.settings.runs.last() {
+            _ if !self.settings.last_report.is_empty() => self.settings.last_report.clone(),
+            Some(run) => run.report.short(),
+            None => return,
+        };
+        let mut open = false;
+        ui.horizontal(|ui| {
+            let room = (ui.available_width() - 120.0).max(120.0);
+            ui.allocate_ui_with_layout(vec2(room, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_width(room);
+                let words = RichText::new(format!("Last run: {text}")).size(13.0).color(SOFT);
+                ui.add(egui::Label::new(words).truncate()).on_hover_text(text.as_str());
+            });
+            if button(ui, Some(Icon::Gauge), "Runs", false, true).on_hover_text("Your kept runs side by side  (Ctrl+3)").clicked() {
+                open = true;
+            }
+        });
+        ui.add_space(if super::glass::on() { super::glass::widgets::SECTION_GAP } else { 24.0 });
+        if open {
+            let ctx = ui.ctx().clone();
+            self.go(super::Page::Runs, &ctx);
+        }
+    }
+
+    /// What a start needs, one row each: a lamp, its name and line, and a
+    /// button only where something is wrong. The game folder's path opens
+    /// under its row.
+    fn ready_list(&mut self, ui: &mut egui::Ui, rows: &[super::glass::play::ReadyRow]) {
+        use super::glass::play::Do;
+        use super::glass::widgets::Status;
+        if super::glass::on() {
+            self.glass_ready_list(ui, rows);
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        let blocked = self.fix_blocked();
+        let open = self.folder_open(&ctx);
+        let mut todo = None;
+        card(ui, Icon::Shield, super::glass::play::READY, |ui| {
+            for (i, r) in rows.iter().enumerate() {
+                if i > 0 {
+                    divider(ui);
+                }
+                let colour = match r.status {
+                    Status::Ready => GOOD,
+                    Status::NeedsCheck => WARN,
+                    Status::Problem => BAD,
+                };
+                let line = ui.horizontal(|ui| {
+                    ui.set_min_height(30.0);
+                    let (dot, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
+                    widgets::lamp(ui.painter(), dot.center(), colour);
+                    let room = (ui.available_width() - 150.0).max(140.0);
+                    ui.allocate_ui_with_layout(vec2(room, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.set_width(room);
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(RichText::new(r.title).font(semibold(14.0)).color(TEXT));
+                        let detail = ui.add(egui::Label::new(RichText::new(&r.detail).size(12.5).color(SOFT)).truncate());
+                        if !r.more.is_empty() {
+                            detail.on_hover_text(r.more.as_str());
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some((words, d)) = &r.button {
+                            let why = match d {
+                                Do::Fix(f) => blocked.of(*f),
+                                _ => None,
+                            };
+                            let b = button(ui, None, words, r.status == Status::Problem, why.is_none());
+                            let b = match (why, d) {
+                                (Some(why), _) => b.on_hover_text(why),
+                                (None, Do::Fix(readysum::Fix::Get(g))) => b.on_hover_text(fetch_tip(*g)),
+                                (None, _) => b,
+                            };
+                            if b.clicked() {
+                                todo = Some(*d);
+                            }
+                        }
+                    });
+                });
+                if let Some(d) = r.click.filter(|_| todo.is_none()) {
+                    let row = ui.interact(line.response.rect, egui::Id::unique(("ready-row", r.title)), Sense::click());
+                    if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        todo = Some(d);
+                    }
+                }
+                if r.title == "Game folder" && open {
+                    self.folder_path(ui);
+                }
+            }
+            self.fetch_line(ui);
+        });
+        if let Some(d) = todo {
+            self.ready_do(&ctx, d);
+        }
+    }
+
+    /// Classic's game folder under its row: the path to type, Auto-detect
+    /// and Browse, and the sweep.
+    fn folder_path(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            let w = (ui.available_width() - 236.0).max(160.0);
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.settings.game_dir)
+                    .desired_width(w)
+                    .font(mono(13.0))
+                    .margin(vec2(10.0, 7.0))
+                    .hint_text("D:\\Games\\...\\Content"),
+            );
+            if edit.lost_focus() {
+                self.settings.game_dir = self.settings.game_dir.trim().trim_matches('"').to_owned();
+            }
+            let scanning = self.detect_busy();
+            if button(ui, None, "Auto-detect", false, !scanning)
+                .on_hover_text("Sweep every drive for the game and pick it for you")
+                .clicked()
+            {
+                self.start_detect();
+            }
+            if button(ui, None, "Browse…", false, true).on_hover_text("Pick the folder in a dialog").clicked()
+                && let Some(dir) = pick_folder()
+            {
+                self.settings.game_dir = dir.to_string_lossy().into_owned();
+            }
+        });
+        self.detect_strip(ui);
+    }
+
+    /// While a download from the list runs: its spinner and its last line.
+    pub(super) fn fetch_line(&self, ui: &mut egui::Ui) {
+        let (title, output) = self.tool.snapshot();
+        if !title.starts_with("Get ") {
+            return;
+        }
+        let busy = self.tool.is_busy();
+        let last = output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().to_owned();
+        if !busy && last.is_empty() {
+            return;
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if busy {
+                let now = ui.input(|i| i.time);
+                let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                widgets::spinner(ui.painter(), r.center(), 7.0, now, ACCENT);
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            let words = if last.is_empty() { title.clone() } else { last };
+            ui.add(egui::Label::new(RichText::new(words).size(12.0).color(WEAK)).truncate());
+        });
     }
 
     /// The ready checks and the shaders, summed up for the hero; `None`
@@ -899,147 +845,6 @@ impl App {
             readysum::Fix::Prepare => self.prep_now(ctx),
             readysum::Fix::CheckShaders => self.check_shaders_now(),
             readysum::Fix::AskFsr => self.fsr_probe.again(),
-        }
-    }
-
-    /// Time played, sessions, when last, and the shader cache on disk (the
-    /// summary under the title says whether it is prepared): four readouts
-    /// in a row, each after a hairline.
-    fn stats_row(&mut self, ui: &mut egui::Ui) {
-        let gap = if super::glass::on() { super::glass::play::GRID_GUTTER } else { 12.0 };
-        let w = ((ui.available_width() - gap * 3.0) / 4.0).max(140.0);
-        let cache = self.cache_stats();
-        let (play, sessions, last) = (
-            fmt::play_time(self.settings.play_seconds),
-            fmt::count(u64::from(self.settings.sessions)),
-            fmt::ago(self.settings.last_played, fmt::now()),
-        );
-        anim::entering(ui, |ui, _| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(gap, gap);
-                stat(ui, w, Icon::Clock, ACCENT, &play, "played here");
-                let runs = if self.settings.sessions == 1 {
-                    "session"
-                } else {
-                    "sessions"
-                };
-                stat(ui, w, Icon::Play, ACCENT, &sessions, runs);
-                stat(ui, w, Icon::Spark, ACCENT, &last, "last played");
-                let (value, caption) = readysum::cache_stat(cache.map(|c| (c.bytes, c.files)));
-                stat(ui, w, Icon::Disk, GOOD, &value, &caption);
-            });
-        });
-        ui.add_space(if super::glass::on() { super::glass::widgets::SECTION_GAP } else { 40.0 });
-    }
-
-    /// What a start needs that the launcher can check first, with the
-    /// downloads that fix what is missing. Passed checks are chips; the rest
-    /// are lines saying what to do.
-    fn ready_card(&mut self, ui: &mut egui::Ui) {
-        let now = ui.input(|i| i.time);
-        self.refresh_ready(now, false);
-        let checks = self
-            .ready
-            .lock()
-            .ok()
-            .and_then(|r| r.as_ref().map(|(_, c)| c.clone()));
-        let (title, output) = self.tool.snapshot();
-        let fetching = self.tool.is_busy() && title.starts_with("Get ");
-        let busy = self.tool.is_busy() || self.game.phase().busy();
-        let mut fetch = None;
-        let fsr_asked = self.fsr_wanted();
-        let can_ask = !self.fsr_probe.busy() && !busy;
-        let mut ask_again = false;
-        card_with(
-            ui,
-            Icon::Shield,
-            "Ready check",
-            |ui| match checks.as_deref().map(ready::worst) {
-                _ if fetching => {
-                    let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                    widgets::spinner(ui.painter(), r.center(), 7.0, now, ACCENT);
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(250));
-                }
-                None => {
-                    ui.label(RichText::new("Checking...").size(12.5).color(WEAK));
-                }
-                Some(Level::Ok | Level::Note) => {
-                    chip(ui, "Ready", GOOD);
-                }
-                Some(Level::Warn) => {
-                    chip(ui, "Worth a look", WARN);
-                }
-                Some(Level::Bad) => {
-                    chip(ui, "Needs a fix", BAD);
-                }
-            },
-            |ui| {
-                let Some(checks) = &checks else { return };
-                // Passed checks are chips; the FSR versions offered are a
-                // line, as what they name is the point.
-                let line = |c: &&ready::Check| c.title == ready::FSR_VERSIONS;
-                let passed: Vec<_> = checks.iter().filter(|c| c.level == Level::Ok && !line(c)).collect();
-                if !passed.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        for c in &passed {
-                            chip(ui, c.title, GOOD).on_hover_text(c.text.as_str());
-                        }
-                    });
-                }
-                for c in checks.iter().filter(|c| c.level == Level::Ok && line(c)) {
-                    ui.add_space(6.0);
-                    ok_line(ui, &format!("{}: {}", c.title, c.text));
-                }
-                for c in checks.iter().filter(|c| c.level != Level::Ok) {
-                    ui.add_space(6.0);
-                    // A note on the FSR versions can be asked again here.
-                    let again = line(&c) && fsr_asked;
-                    ui.horizontal_top(|ui| {
-                        let room = ui.available_width() - if c.fetch.is_some() || again { 132.0 } else { 0.0 };
-                        ui.vertical(|ui| {
-                            ui.set_width(room);
-                            let text = format!("{}: {}", c.title, c.text);
-                            match c.level {
-                                Level::Bad => bad_line(ui, &text),
-                                Level::Warn => widgets::warn_line(ui, &text),
-                                _ => widgets::icon_line(ui, Icon::Info, &text, SOFT),
-                            }
-                        });
-                        if let Some(f) = c.fetch
-                            && button(ui, None, "Get it", c.level >= Level::Warn, !busy)
-                                .on_hover_text(if busy { "Wait for the game or the download under way" } else { fetch_tip(f) })
-                                .clicked()
-                        {
-                            fetch = Some(f);
-                        }
-                        if again
-                            && button(ui, None, "Check again", false, can_ask)
-                                .on_hover_text("Asks AMD's runtime again which FSR versions your card is offered")
-                                .clicked()
-                        {
-                            ask_again = true;
-                        }
-                    });
-                }
-                if !fetching && title.starts_with("Get ") {
-                    let last = output
-                        .lines()
-                        .rev()
-                        .find(|l| !l.trim().is_empty())
-                        .unwrap_or_default();
-                    if !last.is_empty() {
-                        ui.add_space(8.0);
-                        ui.label(RichText::new(last).size(12.0).color(WEAK));
-                    }
-                }
-            },
-        );
-        if let Some(f) = fetch {
-            self.fetch_runtime(f);
-        }
-        if ask_again {
-            self.fsr_probe.again();
         }
     }
 
@@ -1226,6 +1031,15 @@ impl App {
                 "Turn on if you see a tear band; leave off for VRR (FreeSync, G-Sync). Needs a restart.",
                 |ui| {
                     toggle(ui, &mut self.settings.no_tearing);
+                },
+            );
+            divider(ui);
+            setting(
+                ui,
+                "Console profile",
+                "Series X needs a 16 GB card; Series S fits 8 to 12 GB.",
+                |ui| {
+                    combo(ui, "console", &mut self.settings.console, config::CONSOLES, COMBO_W);
                 },
             );
         });
@@ -1488,7 +1302,8 @@ mod pg_tests {
     /// indent.
     fn body<'a>(src: &'a str, name: &str) -> &'a str {
         let at = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("fn {name} not found"));
-        let indent = src[..at].rsplit('\n').next().unwrap_or("");
+        let line = src[..at].rsplit('\n').next().unwrap_or("");
+        let indent = &line[..line.len() - line.trim_start().len()];
         let end = src[at..].find(&format!("\n{indent}}}\n")).map_or(src.len(), |e| at + e);
         &src[at..end]
     }
@@ -1520,6 +1335,22 @@ mod pg_tests {
         let sync = body(UI_RS, "sync_presence");
         assert!(sync.contains("&self.settings.discord_app_id, false)"), "{sync}");
         assert!(!sync.contains("Phase::Running"), "{sync}");
+    }
+
+    #[test]
+    fn the_console_profile_lives_on_graphics_and_not_on_play() {
+        use super::super::Page;
+        let on = |page: Page| {
+            super::super::cmdpal::rows()
+                .iter()
+                .any(|r| r.page == page && r.title == "Console profile")
+        };
+        assert!(on(Page::Graphics), "Graphics has the console row");
+        assert!(!on(Page::Play), "Play no longer has it");
+        let play = body(PAGES_RS, "play_page");
+        for gone in ["\"This session\"", "\"Your system\"", "\"Your setup\"", "live_strip", "stats_row", "photos_card"] {
+            assert!(!play.contains(gone), "{gone} left Play");
+        }
     }
 }
 
@@ -2764,129 +2595,6 @@ impl FixBlocked {
             readysum::Fix::AskFsr => self.ask,
         }
     }
-}
-
-/// How many of the summary's lines the hero shows; the rest are counted.
-const SUMMARY_SHOWN: usize = 3;
-
-/// The hero's ready summary: one green line when all is well, else what is
-/// not, worst first, each cut to a line (whole on hover) with its fix at
-/// the right. The first fix of a warning is the accent. Gives the fix
-/// pressed.
-fn summary_rows(ui: &mut egui::Ui, summary: Option<&readysum::Summary>, blocked: FixBlocked) -> Option<readysum::Fix> {
-    let Some(s) = summary else {
-        widgets::icon_line(ui, Icon::Clock, "Checking what a start needs…", WEAK);
-        return None;
-    };
-    if s.clear() {
-        ok_line(ui, &s.clear_line());
-        return None;
-    }
-    let mut pressed = None;
-    ui.spacing_mut().item_spacing.y = 4.0;
-    for (i, item) in s.items.iter().take(SUMMARY_SHOWN).enumerate() {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let room = ui.available_width() - if item.fix.is_some() { 128.0 } else { 0.0 };
-            ui.allocate_ui_with_layout(
-                vec2(room, 30.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.set_width(room);
-                    let (icon, colour) = match item.level {
-                        Level::Bad => (Icon::Cross, BAD),
-                        Level::Warn => (Icon::Warn, WARN),
-                        _ => (Icon::Info, SOFT),
-                    };
-                    let (r, _) = ui.allocate_exact_size(vec2(14.0, 19.0), Sense::hover());
-                    widgets::line_glyph(ui.painter(), icon, r.center(), colour);
-                    let ink = if item.level >= Level::Warn { TEXT } else { SOFT };
-                    let words = RichText::new(format!("{}: {}", item.title, item.line)).color(ink);
-                    let r = ui.add(egui::Label::new(words).truncate());
-                    if !item.detail.is_empty() {
-                        r.on_hover_text(item.detail.as_str());
-                    }
-                },
-            );
-            if let Some(fix) = item.fix {
-                let why = blocked.of(fix);
-                let accent = i == 0 && item.level >= Level::Warn;
-                let r = button(ui, None, fix.words(), accent, why.is_none());
-                let r = match (why, fix) {
-                    (Some(why), _) => r.on_hover_text(why),
-                    (None, readysum::Fix::Get(f)) => r.on_hover_text(fetch_tip(f)),
-                    (None, _) => r,
-                };
-                if r.clicked() {
-                    pressed = Some(fix);
-                }
-            }
-        });
-    }
-    let more = s.items.len().saturating_sub(SUMMARY_SHOWN);
-    let passed = match s.passed {
-        0 => String::new(),
-        1 => "1 check passes".to_owned(),
-        n => format!("{n} checks pass"),
-    };
-    let tail = match (more, passed.is_empty()) {
-        (0, true) => String::new(),
-        (0, false) => passed,
-        (m, true) => format!("{m} more under Ready check below"),
-        (m, false) => format!("{m} more under Ready check below · {passed}"),
-    };
-    if !tail.is_empty() {
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.add_space(22.0);
-            ui.label(RichText::new(tail).size(12.5).color(WEAK));
-        });
-    }
-    pressed
-}
-
-fn spec_list(ui: &mut egui::Ui, rows: &[(&str, String)]) {
-    let width = ui.available_width();
-    let label_w = 96.0;
-    for (i, (label, value)) in rows.iter().enumerate() {
-        let (rect, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
-        let t = anim::sweep(ui.ctx(), 0.08 + i as f32 * 0.03, crate::motion::MOVE);
-        let p = ui.painter();
-        theme_rule(p, rect, t);
-        widgets::paint_caps(
-            p,
-            pos2(rect.left(), rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            10.5,
-            WEAK,
-        );
-        let mut job = egui::text::LayoutJob::single_section(
-            value.clone(),
-            egui::TextFormat::simple(semibold(13.5), TEXT.gamma_multiply(t)),
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(width - label_w);
-        let galley = p.layout_job(job);
-        p.galley(
-            pos2(
-                rect.left() + label_w,
-                rect.center().y - galley.size().y / 2.0,
-            ),
-            galley,
-            TEXT,
-        );
-    }
-    let y = ui.cursor().top();
-    ui.painter().rect_filled(
-        Rect::from_min_size(pos2(ui.cursor().left(), y), vec2(width, 1.0)),
-        0.0,
-        HAIRLINE,
-    );
-}
-
-/// The hairline over a row of a list, drawn in from the left by `t`.
-fn theme_rule(p: &egui::Painter, rect: Rect, t: f32) {
-    rule(p, rect.left(), rect.right(), rect.top(), t, HAIRLINE);
 }
 
 fn is_var_name(k: &str) -> bool {

@@ -105,6 +105,16 @@ impl PrepCard {
         self.prep.is_running()
     }
 
+    /// Whether the Shaders card has something under way to show: a prep
+    /// (here or while away), Play waiting on one, or older shaders being
+    /// imported or cleared.
+    pub fn busy(&self) -> bool {
+        self.prep.is_running()
+            || self.waiting != Waiting::No
+            || self.away_run.is_some()
+            || self.prep.moving.load(Ordering::Relaxed)
+    }
+
     /// The cache was cleared or copied in: what the check read of it is old.
     pub fn cache_changed(&mut self) {
         self.prep.forget_check();
