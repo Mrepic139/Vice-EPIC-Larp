@@ -648,7 +648,9 @@ impl App {
         let pull = self.welcome.skyline.pull();
         let cam = skyline::Camera {
             frame: skyline::lerp_rect(area, target, b.settle),
-            radius: skyline::RADIUS * b.settle,
+            // Into the Play page's scene, square-cornered; else rounding
+            // as it goes.
+            radius: if hero.is_some() { 0.0 } else { skyline::RADIUS * b.settle },
             view: skyline::lerp_rect(high, target, b.settle),
             dolly: b.dolly,
             pull: [pull[0] * b.settle, pull[1] * b.settle],

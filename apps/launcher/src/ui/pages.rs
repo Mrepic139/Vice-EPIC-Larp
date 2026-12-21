@@ -554,14 +554,21 @@ impl App {
     }
 
     pub(super) fn play_page(&mut self, ui: &mut egui::Ui) {
-        // The Safe Mode question, then the newest notice ("N more" opens
-        // the rest).
-        self.play_notices(ui);
-        let rows = self.ready_rows_now(ui.input(|i| i.time));
-        self.hero(ui, &rows);
-        self.firstrun_card(ui);
-        self.last_run_line(ui);
-        self.ready_list(ui, &rows);
+        if super::glass::on() {
+            // The first screen (`glass::playscreen`) has the state, Play,
+            // the checks, the panel and the notices where they fit; the
+            // column under it has the rest.
+            self.glass_play_column(ui);
+        } else {
+            // The Safe Mode question, then the newest notice ("N more"
+            // opens the rest).
+            self.play_notices(ui);
+            let rows = self.ready_rows_now(ui.input(|i| i.time));
+            self.hero(ui, &rows);
+            self.firstrun_card(ui);
+            self.last_run_line(ui);
+            self.ready_list(ui, &rows);
+        }
         // The Shaders card: while something of it is under way (a prep,
         // Play waiting on one, older shaders coming in), when a jump asks
         // for it, or with the rare rows.
@@ -613,15 +620,36 @@ impl App {
         less::foot(ui, &mut self.settings.prefs.all_options);
     }
 
-    /// The top of the Play page: whether the game can start, large, the
-    /// one line under it, and Play (with Resume or Prepare shaders when
-    /// they apply); while the drives are swept or a move copies, how far
-    /// it is.
-    fn hero(&mut self, ui: &mut egui::Ui, rows: &[super::glass::play::ReadyRow]) {
-        if super::glass::on() {
-            self.glass_hero(ui, rows);
-            return;
+    /// The top of the Play page in Glass's column, under the first
+    /// screen: the notices and the panel's cards when they did not fit
+    /// over the scene, the game folder's path while it is open, and the
+    /// first start's card.
+    fn glass_play_column(&mut self, ui: &mut egui::Ui) {
+        use super::glass::{playscreen, widgets as gw};
+        let below = playscreen::below(ui.ctx());
+        if below.notices {
+            let top = ui.cursor().top();
+            ui.scope(|ui| {
+                ui.set_max_width(playscreen::NOTICE_W);
+                self.play_notices(ui);
+            });
+            playscreen::notices_took(ui.ctx(), ui.cursor().top() - top);
         }
+        self.glass_folder_section(ui);
+        if below.panel {
+            gw::card_with(ui, "Next start", |_| {}, |ui| self.next_start(ui, false));
+            if !self.settings.runs.is_empty() {
+                gw::card_with(ui, "Last run", |ui| self.last_run_ago(ui), |ui| self.last_run(ui, false));
+            }
+        }
+        self.firstrun_card(ui);
+    }
+
+    /// The top of the Play page in Classic: whether the game can start,
+    /// large, the one line under it, and Play (with Resume or Prepare
+    /// shaders when they apply); while the drives are swept or a move
+    /// copies, how far it is.
+    fn hero(&mut self, ui: &mut egui::Ui, rows: &[super::glass::play::ReadyRow]) {
         let words = self.hero_words();
         let (title, sub) = super::glass::play::hero_title(words, rows);
         let moving = self.moving_percent();
@@ -676,8 +704,8 @@ impl App {
         }
     }
 
-    /// The last run in one line, the Runs page a click away; only once a
-    /// run has been kept or read.
+    /// The last run in one line (Classic; Glass has it in the panel), the
+    /// Runs page a click away; only once a run has been kept or read.
     fn last_run_line(&mut self, ui: &mut egui::Ui) {
         let text = match self.settings.runs.last() {
             _ if !self.settings.last_report.is_empty() => self.settings.last_report.clone(),
@@ -696,7 +724,7 @@ impl App {
                 open = true;
             }
         });
-        ui.add_space(if super::glass::on() { super::glass::widgets::SECTION_GAP } else { 24.0 });
+        ui.add_space(24.0);
         if open {
             let ctx = ui.ctx().clone();
             self.go(super::Page::Runs, &ctx);
@@ -709,10 +737,6 @@ impl App {
     fn ready_list(&mut self, ui: &mut egui::Ui, rows: &[super::glass::play::ReadyRow]) {
         use super::glass::play::Do;
         use super::glass::widgets::Status;
-        if super::glass::on() {
-            self.glass_ready_list(ui, rows);
-            return;
-        }
         let ctx = ui.ctx().clone();
         let blocked = self.fix_blocked();
         let open = self.folder_open(&ctx);
@@ -808,17 +832,24 @@ impl App {
         self.detect_strip(ui);
     }
 
-    /// While a download from the list runs: its spinner and its last line.
-    pub(super) fn fetch_line(&self, ui: &mut egui::Ui) {
+    /// A download from the list: whether it runs, and its last line (or
+    /// its name); none when there is none to tell of.
+    pub(super) fn fetch_now(&self) -> Option<(bool, String)> {
         let (title, output) = self.tool.snapshot();
         if !title.starts_with("Get ") {
-            return;
+            return None;
         }
         let busy = self.tool.is_busy();
         let last = output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().to_owned();
         if !busy && last.is_empty() {
-            return;
+            return None;
         }
+        Some((busy, if last.is_empty() { title } else { last }))
+    }
+
+    /// While a download from the list runs: its spinner and its last line.
+    pub(super) fn fetch_line(&self, ui: &mut egui::Ui) {
+        let Some((busy, words)) = self.fetch_now() else { return };
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if busy {
@@ -827,7 +858,6 @@ impl App {
                 widgets::spinner(ui.painter(), r.center(), 7.0, now, ACCENT);
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
             }
-            let words = if last.is_empty() { title.clone() } else { last };
             ui.add(egui::Label::new(RichText::new(words).size(12.0).color(WEAK)).truncate());
         });
     }
@@ -1320,6 +1350,7 @@ mod pg_tests {
     const GLASS_PLAY_RS: &str = include_str!("glass/play.rs");
     const QOL_RS: &str = include_str!("qol.rs");
     const SHELL_RS: &str = include_str!("glass/shell.rs");
+    const GLASS_HERO_RS: &str = include_str!("glass/hero.rs");
 
     /// The body of `fn name` in `src`, to its closing brace at the same
     /// indent.
@@ -1407,6 +1438,34 @@ mod pg_tests {
         assert!(body(SHELL_RS, "glass_frame").contains("if super::super::bar_shown(self.page)"), "Glass");
         // F5 starts the game from any page, bar or not.
         assert!(body(UI_RS, "shortcuts").contains("Key::F5"));
+    }
+
+    #[test]
+    fn glass_play_is_one_screen_with_no_title_and_no_hero_card() {
+        // The scene fills the page; the title "Play" goes.
+        let frame = body(SHELL_RS, "glass_frame");
+        assert!(frame.contains("self.play_screen(ui, panel.size())"), "{frame}");
+        let titled = &frame[frame.find("if !play {").expect("the title only off Play")..];
+        assert!(titled[..titled.find('}').unwrap()].contains("large_title("));
+        // The column under it has no hero, list or last-run line of its own.
+        let column = body(PAGES_RS, "glass_play_column");
+        for gone in ["self.hero(", "ready_list", "last_run_line", "glass_hero", "hero_dashboard"] {
+            assert!(!column.contains(gone), "{gone}");
+        }
+        for gone in ["fn hero_dashboard(", "fn top_shade("] {
+            assert!(!GLASS_HERO_RS.contains(gone), "{gone}");
+        }
+        assert!(!GLASS_PLAY_RS.contains("fn glass_ready_list("));
+    }
+
+    #[test]
+    fn the_last_run_is_named_once_in_the_column() {
+        // The card's own title says "Last run"; the figures under it do not again.
+        let column = body(PAGES_RS, "glass_play_column");
+        assert!(column.contains("self.last_run(ui, false)"), "{column}");
+        let src = include_str!("glass/playscreen.rs");
+        let last = &src[src.find("fn last_run(").unwrap()..];
+        assert!(last[..last.find("\n    }\n").unwrap()].contains("if head {"));
     }
 
     #[test]

@@ -137,17 +137,19 @@ pub const TALL_H: f32 = STAGE_H * 4.0 - 16.0;
 pub fn tall(ui: &mut Ui, path: &Path) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), TALL_H), Sense::hover());
     let boxes: [Rect; 4] = std::array::from_fn(|i| Rect::from_min_size(rect.min + vec2(0.0, i as f32 * STAGE_H), GLYPH));
-    let words = |i: usize| Rect::from_min_max(pos2(rect.left() + GLYPH.x + 18.0, boxes[i].top()), pos2(rect.right(), boxes[i].bottom()));
+    // Down to the next stage, so a line that wraps shows whole.
+    let words = |i: usize| Rect::from_min_max(pos2(rect.left() + GLYPH.x + 18.0, boxes[i].top()), pos2(rect.right(), boxes[i].top() + STAGE_H - 4.0));
     draw(ui, path, &boxes, words, false);
     say(&response, path);
 }
 
 /// The four stages side by side (a window with no room for the panel).
 pub fn wide(ui: &mut Ui, path: &Path) {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), GLYPH.y + 50.0), Sense::hover());
+    // Room under each drawing for its figure and two lines of words.
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), GLYPH.y + 62.0), Sense::hover());
     let step = rect.width() / 4.0;
     let boxes: [Rect; 4] = std::array::from_fn(|i| Rect::from_min_size(rect.min + vec2(i as f32 * step, 0.0), GLYPH));
-    let words = |i: usize| Rect::from_min_size(pos2(boxes[i].left(), boxes[i].bottom() + 6.0), vec2(step - 14.0, 42.0));
+    let words = |i: usize| Rect::from_min_max(pos2(boxes[i].left(), boxes[i].bottom() + 6.0), pos2(boxes[i].left() + step - 14.0, rect.bottom()));
     draw(ui, path, &boxes, words, true);
     say(&response, path);
 }
@@ -182,7 +184,7 @@ fn draw(ui: &Ui, path: &Path, boxes: &[Rect; 4], words: impl Fn(usize) -> Rect, 
     screen(p, boxes[3], path.lost().is_some());
     for (i, s) in stages.iter().enumerate() {
         let r = words(i);
-        let y = if across { r.top() } else { r.center().y - 19.0 };
+        let y = if across { r.top() } else { r.top() + GLYPH.y / 2.0 - 19.0 };
         let clip = p.with_clip_rect(r.expand(2.0).intersect(ui.clip_rect()));
         clip.text(pos2(r.left(), y), Align2::LEFT_TOP, &s.figure, strong(HEADLINE), TEXT);
         let ink = if s.warn { SODIUM } else { TEXT_2 };
@@ -329,6 +331,26 @@ mod tests {
         }
         assert!(dots(Some(60)) < dots(Some(144)) && dots(Some(144)) < dots(Some(288)));
         assert_eq!((dots(None), dots(Some(2000))), (4, 9));
+    }
+
+    #[test]
+    fn its_words_show_whole_inside_its_room() {
+        // The longest words a stage has, wrapped on two lines, are never cut.
+        let ctx = eframe::egui::Context::default();
+        ctx.set_fonts(crate::ui::theme::classic_fonts());
+        let path = Path { output: Some((3840, 2160)), ..sample() };
+        for (across, w) in [(true, 760.0), (true, 980.0), (false, 380.0), (false, 400.0)] {
+            let room = std::cell::Cell::new(Rect::NOTHING);
+            let painted = crate::ui::guideui::testing::frames(&ctx, 2, None, |ui| {
+                ui.set_width(w);
+                if across { wide(ui, &path) } else { tall(ui, &path) }
+                room.set(ui.min_rect());
+            });
+            assert!(painted.says("squeezed"), "{:?}", painted.words);
+            for (word, r) in &painted.places {
+                assert!(r.bottom() <= room.get().bottom() + 0.5, "{across} {w}: {word:?} {r:?} past {:?}", room.get());
+            }
+        }
     }
 
     #[test]

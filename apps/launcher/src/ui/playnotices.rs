@@ -130,12 +130,22 @@ impl App {
         }
         let pinned_showing = showing.iter().filter(|(s, _)| pinned.contains(s)).count();
         if let Some(words) = more_words(showing.len(), pinned_showing, kept.open) {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Notices").size(12.5).color(super::theme::WEAK));
-                if button(ui, None, &words, false, true).clicked() {
-                    kept.open = !kept.open;
-                }
-            });
+            let ground = ui.painter().add(egui::Shape::Noop);
+            let row = ui
+                .horizontal(|ui| {
+                    ui.label(RichText::new("Notices").size(12.5).color(super::theme::WEAK));
+                    if button(ui, None, &words, false, true).clicked() {
+                        kept.open = !kept.open;
+                    }
+                })
+                .response
+                .rect;
+            // Over Glass's scene: on dark glass, as the notices are.
+            if super::glass::on() && super::glass::widgets::over_scene(&ctx) {
+                use super::glass::tokens::{BAY_NIGHT, R_CONTROL, corner, fade};
+                let night = fade(BAY_NIGHT, super::glass::playscreen::NOTICE_GROUND);
+                ui.painter().set(ground, egui::Shape::rect_filled(row.expand2(egui::vec2(12.0, 6.0)), corner(R_CONTROL), night));
+            }
             ui.add_space(8.0);
         } else {
             kept.open = false;

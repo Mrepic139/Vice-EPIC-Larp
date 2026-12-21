@@ -18,7 +18,8 @@ use crate::skyline_scene::{self as scene, FAR, FRONT, Hue, LAYERS, MID, NEAR, Ph
 mod detail;
 pub(super) mod tilt;
 
-/// The hero's corner radius, and its height on the Play page.
+/// The scene's corners where they are rounded (the welcome's, coming down
+/// with no page under it), and the height it is drawn at then.
 pub const RADIUS: f32 = 22.0;
 pub const HEIGHT: f32 = 320.0;
 
@@ -1411,11 +1412,6 @@ impl SkylineState {
         self.appeared = f64::NEG_INFINITY;
     }
 
-    /// The hero's tilt as it was last drawn (for what is drawn over it).
-    pub(super) fn warp(&self) -> tilt::Warp {
-        self.hero.warp
-    }
-
     pub(super) fn draw(p: &Painter, g: &Geometry, live: &mut Live, cam: &Camera) {
         paint(p, g, live, cam);
     }
@@ -1454,9 +1450,13 @@ fn ambient_frame(reduce_motion: bool, focused: bool, loops: bool, pointer_on: bo
     (!reduce_motion && focused && loops && pointer_on && rested < AMBIENT_FOR).then_some(AMBIENT_FRAME)
 }
 
-/// The living skyline in `rect`: the Play page's hero. Moves with the
-/// pointer (eased, deeper layers less) and drifts for two seconds after its
-/// page appears. While the pointer is on it, in a focused window, its slow
+/// How far past its place the scene is drawn at the top and the foot (and
+/// cut back to it), so its tilt never shows an edge.
+const OVERSCAN: f32 = 0.03;
+
+/// The living skyline filling `rect` edge to edge, square-cornered: the
+/// Play page's scene. Moves with the pointer (eased, deeper layers less)
+/// and drifts for two seconds after its page appears. While the pointer is on it, in a focused window, its slow
 /// life goes on at 30 frames a second, until the pointer has not moved for
 /// [`AMBIENT_FOR`] seconds; otherwise it is still and asks for no frame.
 /// With motion reduced it is always still.
@@ -1467,6 +1467,8 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     let pass = ctx.cumulative_pass_nr();
     let now = ctx.input(|i| i.time);
     state.read_clock(&ctx);
+    let place = rect;
+    let rect = rect.expand2(vec2(0.0, rect.height() * OVERSCAN));
     let g = state.geometry(rect.size(), ctx.pixels_per_point());
     // Drawn last pass too, or appearing now (the page opened).
     if state.last_pass.is_none_or(|p| p + 1 < pass) {
@@ -1474,7 +1476,7 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     }
     state.last_pass = Some(pass);
     state.rect = Some((rect, pass));
-    if !ui.is_visible() || !ui.is_rect_visible(rect) {
+    if !ui.is_visible() || !ui.is_rect_visible(place) {
         return;
     }
     let (dt, pointer, focused) = ctx.input(|i| (i.stable_dt.min(1.0 / 20.0), i.pointer.latest_pos(), i.focused));
@@ -1502,7 +1504,7 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     // The slow life: only under the pointer, a few seconds after it last
     // moved, in a focused window, and when loops may run at all (not while
     // the game runs).
-    let on = pointer.is_some_and(|p| rect.contains(p));
+    let on = pointer.is_some_and(|p| place.contains(p));
     let frame = ambient_frame(reduce_motion, focused, super::anim::ambient(&ctx), on, (now - state.moved_at) as f32);
     if moving {
         state.clock += dt;
@@ -1527,7 +1529,7 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     }
     let cam = Camera {
         frame: rect,
-        radius: RADIUS,
+        radius: 0.0,
         view: rect,
         dolly: 1.0,
         pull: [state.pull[0] + drift, state.pull[1]],
@@ -1535,7 +1537,7 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
         clock: state.clock,
         opacity: 1.0,
     };
-    paint(ui.painter(), &g, &mut state.hero, &cam);
+    paint(&ui.painter().with_clip_rect(place), &g, &mut state.hero, &cam);
     #[cfg(feature = "preview")]
     {
         let took = started.elapsed().as_micros() as u64;

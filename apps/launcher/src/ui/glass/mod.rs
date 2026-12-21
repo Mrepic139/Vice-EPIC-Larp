@@ -33,6 +33,7 @@ pub mod padview;
 pub mod fx;
 pub mod hero;
 pub mod play;
+pub mod playscreen;
 pub mod recolour;
 pub mod rows;
 pub mod sheet;

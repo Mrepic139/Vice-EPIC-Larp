@@ -17,7 +17,7 @@ fn window(w: f32, h: f32) -> Rect {
 }
 
 fn inputs(sky: Sky) -> Inputs {
-    Inputs { sidebar: 232.0, bar: 84.0, page: 0, sky, hero: None, parts: None, game_running: false, reduce_motion: false, moving: true, shown: 1.0 }
+    Inputs { sidebar: 232.0, bar: 84.0, page: 0, sky, hero: None, lights: true, scene: None, parts: None, game_running: false, reduce_motion: false, moving: true, shown: 1.0 }
 }
 
 fn tick(now: f64, touched: bool, pointer: Option<Pos2>) -> Tick {
@@ -466,6 +466,40 @@ fn it_builds_only_what_changed() {
     b.tick(tick(10.0, true, None), &hero);
     b.tick(tick(10.1, true, None), &hero);
     assert!(b.build(w, 10.1, &hero, &text));
+}
+
+#[test]
+fn a_page_with_its_own_scene_puts_the_lights_out_and_asks_no_frame() {
+    let mut b = Backdrop::default();
+    let i = Inputs { lights: false, bar: 0.0, ..inputs(Sky::default()) };
+    let w = window(1280.0, 800.0);
+    // Touched, in front, motion on: still none of it moves or is built.
+    for f in 0..20 {
+        let now = f as f64 * 0.1;
+        let pace = b.tick(tick(now, true, Some(pos2(600.0 + f as f32, 300.0))), &i);
+        assert_eq!((pace, pace.next_frame()), (Pace::Still, None), "{now}");
+        b.build(w, now, &i, &[]);
+        let shown: [bool; LAYERS] = std::array::from_fn(|k| b.shown(k).is_some());
+        assert_eq!(shown, [true, false, false, false, false, false, false], "only the field");
+    }
+    // What stands on the scene has no shade under it; what is below does.
+    let scene = Rect::from_min_size(pos2(232.0, 0.0), vec2(1048.0, 740.0));
+    let below = Cover::Surface(Rect::from_min_size(pos2(264.0, 764.0), vec2(984.0, 200.0)));
+    let mut on = vec![
+        Cover::Text(Rect::from_min_size(pos2(300.0, 600.0), vec2(100.0, 18.0))),
+        Cover::Surface(Rect::from_min_size(pos2(900.0, 300.0), vec2(380.0, 400.0))),
+        below,
+    ];
+    drop_under(Some(scene), &mut on);
+    assert_eq!(on, [below]);
+    let mut kept = vec![below];
+    drop_under(None, &mut kept);
+    assert_eq!(kept, [below]);
+    // Back on another page: its lights again, moving.
+    let other = inputs(Sky::default());
+    assert_eq!(b.tick(tick(3.0, true, None), &other), Pace::Live);
+    assert!(b.build(w, 3.0, &other, &[]));
+    assert!(b.shown(1).is_some());
 }
 
 #[test]
