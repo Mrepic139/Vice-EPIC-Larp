@@ -1,17 +1,17 @@
-//! The top of the Play page in Glass: the hero (the skyline, the game's
-//! state over it and the buttons that start it, `hero`), then the Ready
-//! list: what a start needs, one row each, with a button only where
-//! something is wrong. The rows are made here for both looks (Classic
-//! draws them in `pages`); every word is the launcher's own.
+//! The Play page's ready checks: what a start needs, one row each, with a
+//! button only where something is wrong. The rows are made here for both
+//! looks: Classic lists them in `pages`; Glass sets them in one strip
+//! along the foot of the page's first screen (`playscreen`), with the
+//! game folder's path in the column under it. Every word is the
+//! launcher's own.
 
-use eframe::egui::{self, Align, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use eframe::egui::{self, Align, Layout, Rect, RichText, Sense, Ui, pos2, vec2};
 
 use super::super::theme::mono;
 use super::super::modwatch::{Act, Row as ModsRow};
-use super::super::{App, Page, anim, pages, pick_folder, short_controls, widgets as classic};
+use super::super::{App, Page, anim, pick_folder, short_controls, widgets as classic};
 use super::tokens::*;
 use super::widgets::{self as glass, Status};
-use crate::fmt;
 use crate::ready::{FSR_VERSIONS, Level};
 use crate::readysum::{Fix, Item, Shaders, Summary};
 use classic::Icon;
@@ -266,6 +266,16 @@ fn folder_open_id() -> egui::Id {
     egui::Id::unique("play-folder-open")
 }
 
+/// The game folder's section in Glass's column.
+pub const FOLDER_SECTION: &str = "Game folder";
+
+/// Opens the game folder's path and goes to it (a click on its check in
+/// the strip).
+pub fn show_folder(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(folder_open_id(), true));
+    jump_to(ctx, FOLDER_SECTION);
+}
+
 impl App {
     /// The Ready list's rows now (both looks, and the bar's chip).
     pub(in crate::ui) fn ready_rows_now(&mut self, now: f64) -> Vec<ReadyRow> {
@@ -321,118 +331,30 @@ impl App {
         }
     }
 
-    /// The hero in Glass: the skyline, 320 high, with the game's state over
-    /// it (`rows`: the Ready list's, for "Almost ready") and the buttons at
-    /// its foot.
-    pub(in crate::ui) fn glass_hero(&mut self, ui: &mut Ui, rows: &[ReadyRow]) {
-        let moving = self.moving_percent();
-        let sweeping = self.detect_busy() && !self.game_ok();
-        let scanned = self.detect_scanned();
-        let words = self.hero_words();
-        let (title, detail) = hero_title(words, rows);
-
-        // The hero: the skyline and its buttons; over it, the state, and
-        // how far a sweep or a move is.
-        let rect = self.hero_dashboard(ui, &title, &detail);
-        // Frame generation past the display: a quiet note on its own
-        // ground, under the line, that opens the ways that fit it.
-        let past = self.past_screen().filter(|_| self.ready() && !self.game.phase().busy());
-        let inner = rect.shrink2(vec2(28.0, 24.0));
-        // A child that leaves the page's cursor under the hero.
-        let mut over = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
-        {
-            let ui = &mut over;
-            ui.spacing_mut().item_spacing.y = 8.0;
-            ui.add_space(2.0);
-            ui.label(RichText::new(&title).font(strong(TITLE)).color(TEXT));
-            ui.add_space(-6.0);
-            ui.label(RichText::new(detail.as_str()).font(body(FOOTNOTE)).color(super::hero::SOFT));
-            if let Some((made, hz)) = past {
-                let words = super::super::fgrow::past_note(made, hz);
-                let font = body(FOOTNOTE);
-                let g = ui.painter().layout_no_wrap(words, font, super::hero::NOTE_INK);
-                let (r, said) = ui.allocate_exact_size(g.size() + vec2(20.0, 8.0), Sense::click());
-                let ground = egui::Color32::from_rgba_unmultiplied(BAY_NIGHT.r(), BAY_NIGHT.g(), BAY_NIGHT.b(), (255.0 * super::hero::NOTE_ALPHA) as u8);
-                ui.painter().rect_filled(r, corner(R_CONTROL), ground);
-                ui.painter().galley(r.min + vec2(10.0, 4.0), g, super::hero::NOTE_INK);
-                if said.hovered() {
-                    ui.painter().hline(r.shrink2(vec2(10.0, 0.0)).x_range(), r.bottom() - 4.0, Stroke::new(1.0, fade(super::hero::NOTE_INK, 0.5)));
-                }
-                let said = said.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(super::super::fgrow::past_link_words(hz));
-                if said.clicked() {
-                    let ctx = ui.ctx().clone();
-                    self.go(Page::Graphics, &ctx);
-                    jump_to(&ctx, super::super::fgrow::FG_SECTION);
-                }
-            }
-            let w = inner.width().min(420.0);
-            if let Some(pct) = moving {
-                pages::progress(ui, w, pct);
-            } else if sweeping {
-                let text = if scanned > 0 {
-                    format!("Scanning your drives for the game… {} folders", fmt::count(scanned as u64))
-                } else {
-                    "Scanning your drives for the game…".to_owned()
-                };
-                classic::scan_line(ui, w);
-                ui.label(RichText::new(text).font(body(FOOTNOTE)).color(TEXT));
-            }
-        }
-        ui.add_space(glass::SECTION_GAP);
-    }
-
-    /// The Ready list in Glass: one group, a row each; the game folder's
-    /// path under it while it is open.
-    pub(in crate::ui) fn glass_ready_list(&mut self, ui: &mut Ui, rows: &[ReadyRow]) {
+    /// The game folder's section in the column under the first screen:
+    /// its path, Auto-detect and Browse, while it is open (always while
+    /// the folder is wrong).
+    pub(in crate::ui) fn glass_folder_section(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let blocked = self.fix_blocked();
-        let open = self.folder_open(&ctx);
-        let mut todo = None;
-        anim::entering(ui, |ui, _| {
-            glass::section_head(ui, READY, "", |_| {});
-            glass::group(ui, |ui| {
-                for (i, r) in rows.iter().enumerate() {
-                    if i > 0 {
-                        glass::icon_divider(ui);
-                    }
-                    let response = glass::icon_row(ui, ("ready", r.title), r.icon, r.status.colour(), r.title, &r.detail, r.click.is_some(), |ui| {
-                        if let Some((words, d)) = &r.button {
-                            let why = match d {
-                                Do::Fix(f) => blocked.of(*f),
-                                _ => None,
-                            };
-                            let b = glass::button(ui, None, words, r.status == Status::Problem, why.is_none(), false, 0.0);
-                            let b = match (why, d) {
-                                (Some(why), _) => b.on_hover_text(why),
-                                (None, Do::Fix(Fix::Get(g))) => b.on_hover_text(pages::fetch_tip(*g)),
-                                (None, _) => b,
-                            };
-                            if b.clicked() {
-                                todo = Some(*d);
-                            }
-                        }
-                    });
-                    let response = if r.more.is_empty() { response } else { response.on_hover_text(r.more.as_str()) };
-                    if response.clicked()
-                        && todo.is_none()
-                        && let Some(d) = r.click
-                    {
-                        todo = Some(d);
-                    }
-                    if r.title == "Game folder" && open {
-                        self.glass_folder_path(ui);
-                    }
-                }
-            });
-            self.fetch_line(ui);
+        if !self.folder_open(&ctx) {
+            return;
+        }
+        land(ui, FOLDER_SECTION);
+        let ok = self.game_ok();
+        let mut close = false;
+        glass::section_head(ui, FOLDER_SECTION, "", |ui| {
+            if ok && glass::button(ui, None, "Done", false, true, false, 0.0).on_hover_text("Fold the path away").clicked() {
+                close = true;
+            }
         });
+        glass::group(ui, |ui| self.glass_folder_path(ui));
         ui.add_space(glass::SECTION_GAP);
-        if let Some(d) = todo {
-            self.ready_do(&ctx, d);
+        if close {
+            ctx.data_mut(|d| d.insert_temp(folder_open_id(), false));
         }
     }
 
-    /// The game folder's path under its row: in mono, cut in the middle
+    /// The game folder's path: in mono, cut in the middle
     /// (whole on hover, a click edits it), Auto-detect and Browse at its
     /// right; the sweep under it.
     fn glass_folder_path(&mut self, ui: &mut Ui) {
@@ -441,7 +363,6 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_min_height(ROW_MIN_H);
             ui.spacing_mut().item_spacing.x = 12.0;
-            ui.add_space(40.0);
             let room = (ui.available_width() - 236.0).max(160.0);
             let font = mono(13.0);
             if editing {

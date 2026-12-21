@@ -23,10 +23,10 @@
 //! [`STILL_AFTER`] seconds), the window is in front and not minimized, the
 //! game is not running, motion is not reduced and `moving_background` is
 //! on: 30 frames a second. Otherwise it is one still picture and asks for
-//! no frame at all. While the game runs it sleeps: only the field, the
-//! hero's shade and the shade under the text are drawn, its lights are
-//! neither built nor drawn, and the shade is built again only when the
-//! page's text moves. The field is built once a size and sky; the moving
+//! no frame at all. While the game runs, and under the Play page (its own
+//! scene covers it), it sleeps: only the field, the hero's shade and the
+//! shade under the text are drawn, its lights are neither built nor drawn,
+//! and the shade is built again only when the page's text moves. The field is built once a size and sky; the moving
 //! layers are rebuilt in place, their buffers kept, only on a frame where
 //! something in them moved. Every point and particle sits in a fixed-size
 //! array made from one seed.
@@ -1307,6 +1307,14 @@ fn column(covers: &[Cover], page: Rect, parts: Option<(f32, f32)>) -> Option<Rec
     Some(Rect::from_x_y_ranges(cards.x_range(), page.top()..=foot.min(page.bottom())))
 }
 
+/// Drops from `covers` what stands on `scene` (a page's own scene, which
+/// hides the backdrop under it).
+pub fn drop_under(scene: Option<Rect>, covers: &mut Vec<Cover>) {
+    if let Some(scene) = scene {
+        covers.retain(|c| !scene.contains(rect_of(c).center()));
+    }
+}
+
 fn rect_of(c: &Cover) -> Rect {
     match *c {
         Cover::Text(r) | Cover::Surface(r) => r,
@@ -1408,6 +1416,12 @@ pub struct Inputs {
     pub sky: Sky,
     /// The Play page's hero, when it was drawn this frame.
     pub hero: Option<Rect>,
+    /// Whether the backdrop's lights are drawn: not under a page that has
+    /// its own scene (Play's, edge to edge).
+    pub lights: bool,
+    /// That page's scene, when it was drawn this frame: nothing it covers
+    /// needs a shade.
+    pub scene: Option<Rect>,
     /// From where to where a page in parts reaches (`bench`).
     pub parts: Option<(f32, f32)>,
     /// The game starting or running.
@@ -1526,7 +1540,8 @@ impl Backdrop {
         let pace = pace(Watch {
             focused: t.focused,
             minimized: t.minimized,
-            game_running: inputs.game_running,
+            // Its lights out (a page with its own scene) stand it still too.
+            game_running: inputs.game_running || !inputs.lights,
             reduce_motion: inputs.reduce_motion,
             moving: inputs.moving,
             idle: (t.now - self.touched_at) as f32,
@@ -1560,9 +1575,10 @@ impl Backdrop {
     /// round `hero` and the cover under `covers`), keeping the buffers.
     /// Gives whether anything was built.
     pub fn build(&mut self, window: Rect, now: f64, inputs: &Inputs, covers: &[Cover]) -> bool {
-        // While the game runs only the field, the hero's shade and the
-        // cover are drawn: the lights are neither built nor drawn.
-        self.asleep = inputs.game_running;
+        // While the game runs, or under a page with its own scene, only
+        // the field, the hero's shade and the cover are drawn: the lights
+        // are neither built nor drawn.
+        self.asleep = inputs.game_running || !inputs.lights;
         let accent = accent();
         if self.field_for != Some((inputs.sky, accent)) {
             self.field = field(inputs.sky, accent);
@@ -1670,6 +1686,7 @@ pub fn paint(ctx: &egui::Context, p: &Painter, slots: &Slots, inputs: Inputs) {
                 Some(list) => covers(list.all_entries().map(|c| (&c.clip_rect, &c.shape)), panel, out),
                 None => out.clear(),
             });
+            drop_under(inputs.scene, out);
             b.build(tick.window, tick.now, &inputs, out)
         });
         for (i, slot) in slots.0.iter().enumerate() {

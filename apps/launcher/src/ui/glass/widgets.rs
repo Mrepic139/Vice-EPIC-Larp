@@ -21,7 +21,7 @@ use crate::config::{self, Choice};
 use crate::motion;
 
 /// A value on the spring toward `target` (`classic::glide_with`).
-fn spring_to(ctx: &egui::Context, id: Id, target: f32, secs: f32) -> f32 {
+pub(super) fn spring_to(ctx: &egui::Context, id: Id, target: f32, secs: f32) -> f32 {
     classic::glide_with(ctx, id, target, secs, motion::spring)
 }
 
@@ -711,6 +711,27 @@ pub fn stat(ui: &mut Ui, width: f32, icon: Icon, tint: Color32, value: &str, cap
 
 // --------------------------------------------------------------- notice ---
 
+fn over_scene_id() -> Id {
+    Id::unique("g-over-scene")
+}
+
+/// What is drawn next stands over a scene (the Play page's), not the
+/// page's shade: the notices put dark glass under them.
+pub fn set_over_scene(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(over_scene_id(), on));
+}
+
+pub fn over_scene(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(over_scene_id())).unwrap_or(false)
+}
+
+/// `top` laid over `under` (both premultiplied): one colour.
+pub fn on_top(top: Color32, under: Color32) -> Color32 {
+    let k = 1.0 - f32::from(top.a()) / 255.0;
+    let add = |t: u8, u: u8| (f32::from(t) + f32::from(u) * k).round().min(255.0) as u8;
+    Color32::from_rgba_premultiplied(add(top.r(), under.r()), add(top.g(), under.g()), add(top.b(), under.b()), add(top.a(), under.a()))
+}
+
 /// A notice across the page: a glass panel with a dot in its tone, its tag
 /// and title, and what `add` puts under them; it unfolds to its height the
 /// first time it shows.
@@ -760,8 +781,10 @@ pub fn notice_with(ui: &mut Ui, id: &str, tone: NoticeTone, tag: &str, title: &s
             add(ui);
         });
     let rect = frame.response.rect;
+    // Over the scene: its glass on dark glass, so its words read.
+    let fill = if over_scene(&ctx) { on_top(GLASS_HI, fade(BAY_NIGHT, super::playscreen::NOTICE_GROUND)) } else { GLASS_HI };
     let mut shapes = Vec::with_capacity(6);
-    depth::surface_shapes(&mut shapes, rect, R_GROUP, 1.0, GLASS_HI, Tilt::NONE);
+    depth::surface_shapes(&mut shapes, rect, R_GROUP, 1.0, fill, Tilt::NONE);
     child.painter().set(bg, Shape::Vec(shapes));
     let height = rect.height();
     if (height - measured).abs() > 0.5 {
@@ -1028,93 +1051,6 @@ impl Status {
     }
 }
 
-/// A row of an icon list: an icon in its squircle, a title and a detail,
-/// and what `trailing` puts at the right, then a chevron when `more`.
-/// The row lights under the pointer and its chevron nudges; the detail is
-/// cut to one line and shown whole on hover. Gives the row's response.
-#[allow(clippy::too_many_arguments)]
-pub fn icon_row(
-    ui: &mut Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    icon: Icon,
-    tint: Color32,
-    title: &str,
-    detail: &str,
-    more: bool,
-    trailing: impl FnOnce(&mut Ui),
-) -> Response {
-    let width = ui.available_width();
-    let id = ui.make_persistent_id(("g-icon-row", salt));
-    let wash = ui.painter().add(Shape::Noop);
-    let top = ui.cursor().min;
-    // The row senses its clicks under what it holds, so a button in it
-    // keeps its own.
-    let sense = if more { Sense::click() } else { Sense::hover() };
-    let inner = ui.scope_builder(egui::UiBuilder::new().id_salt(id).sense(sense), |ui| {
-        let h = if detail.is_empty() { dense(ROW_MIN_H, 36.0) } else { dense(52.0, 44.0) };
-        ui.allocate_ui_with_layout(vec2(width, h), Layout::left_to_right(Align::Center), |ui| {
-            ui.set_min_height(h);
-            ui.spacing_mut().item_spacing.x = 12.0;
-            let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
-            icon_tile(ui.painter(), r, icon, tint);
-            let text_w = (width - 40.0 - 200.0).max(140.0);
-            // Placed by its height, so the row centres it.
-            let text_h = if detail.is_empty() { 20.0 } else { 38.0 };
-            ui.allocate_ui_with_layout(vec2(text_w, text_h), Layout::top_down(Align::Min), |ui| {
-                ui.set_height(text_h);
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).truncate());
-                if !detail.is_empty() {
-                    // Cut short, it shows whole on hover (egui's own).
-                    ui.add(Label::new(RichText::new(detail).font(body(FOOTNOTE)).color(TEXT_2)).truncate());
-                }
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if more {
-                    let (r, _) = ui.allocate_exact_size(vec2(12.0, 20.0), Sense::hover());
-                    let over = ui.rect_contains_pointer(Rect::from_min_max(top, r.right_bottom()).expand(6.0));
-                    let t = spring_to(ui.ctx(), id.with("chev"), if over { 1.0 } else { 0.0 }, HOVER);
-                    let nudge = if anim::reduced(ui.ctx()) { 0.0 } else { 2.0 * t };
-                    let c = r.center() + vec2(nudge, 0.0);
-                    ui.painter().line(
-                        vec![c + vec2(-2.5, -5.0), c + vec2(2.5, 0.0), c + vec2(-2.5, 5.0)],
-                        Stroke::new(1.6, mix(TEXT_3, TEXT_2, t)),
-                    );
-                } else {
-                    // The chevron's room kept, so what follows lines up with
-                    // the rows that have one.
-                    ui.add_space(12.0 + ui.spacing().item_spacing.x);
-                }
-                trailing(ui);
-            });
-        });
-    });
-    let rect = inner.response.rect;
-    let lit = rect.expand2(vec2(GROUP_PAD - 6.0, 4.0));
-    let over = ui.rect_contains_pointer(lit);
-    let t = spring_to(ui.ctx(), id.with("wash"), if over { 1.0 } else { 0.0 }, HOVER);
-    if t > 0.01 {
-        ui.painter().set(wash, fx::row_wash(lit, t));
-    }
-    if !more {
-        return inner.response;
-    }
-    let response = inner.response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    focus_ring(ui, &response, lit, R_CONTROL);
-    response
-}
-
-/// A hairline between icon rows, inset to where the text starts.
-pub fn icon_divider(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(
-        Rect::from_min_max(pos2(rect.left() + 40.0, rect.top()), pos2(rect.right() + GROUP_PAD, rect.bottom())),
-        0.0,
-        SEPARATOR,
-    );
-}
-
 /// Where a small graph's points fall in `rect`: `values` oldest first,
 /// spread across it, the newest at its right edge, scaled to their own
 /// range but never less than `span` (a value that barely moves stays a
@@ -1363,24 +1299,5 @@ mod tests {
         assert!(painted.boxes.iter().any(|(_, fill)| *fill == GLASS_HI), "{:?}", painted.boxes);
         assert!(painted.boxes.iter().any(|(r, fill)| (r.width() - 2.0).abs() < 0.01 && *fill == ALERT), "{:?}", painted.boxes);
         assert!(!painted.boxes.iter().any(|(r, fill)| r.width() > 2.5 && fill.r() > fill.g() + 20), "{:?}", painted.boxes);
-    }
-
-    #[test]
-    fn a_rows_status_sits_in_one_column_with_or_without_a_chevron() {
-        let ctx = egui::Context::default();
-        ctx.set_fonts(crate::ui::theme::classic_fonts());
-        let mut rights = Vec::new();
-        let mut pass = ctx.run_ui(egui::RawInput::default(), |ui| {
-            ui.set_width(500.0);
-            for (i, more) in [true, false].into_iter().enumerate() {
-                icon_row(ui, ("t", i), Icon::Check, TIDE, "Row", "Its detail", more, |ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(60.0, 20.0), Sense::hover());
-                    rights.push(r.right());
-                });
-            }
-        });
-        pass.textures_delta.clear();
-        assert_eq!(rights.len(), 2);
-        assert!((rights[0] - rights[1]).abs() < 0.5, "chip right edges {rights:?}");
     }
 }

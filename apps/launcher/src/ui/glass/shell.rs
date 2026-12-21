@@ -100,14 +100,25 @@ impl App {
                 let from = panel.left() + GUTTER;
                 self.parts_at = parts.panel.map(|x| (from + parts.nav.unwrap_or(parts.column.0), from + x + bench::PANEL_W));
                 let path = (page == Page::Graphics).then(|| self.frame_path());
+                // Play's first screen: its scene edge to edge, no title.
+                let play = page == Page::Play;
                 let out = egui::ScrollArea::vertical()
                     .id_salt(("g-page", page as u8))
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        let (left, width) = parts.column;
-                        // A page picked in the sidebar comes in from the side
-                        // of the sidebar it was picked on: from below or above.
-                        ui.add_space((TOP_BAR_H - 6.0 + slide).max(0.0));
+                        let (left, width) = match play {
+                            true => super::playscreen::column(panel.width(), parts.column),
+                            false => parts.column,
+                        };
+                        if play {
+                            self.play_screen(ui, panel.size());
+                            ui.add_space(RHYTHM);
+                        } else {
+                            // A page picked in the sidebar comes in from the
+                            // side of the sidebar it was picked on: from
+                            // below or above.
+                            ui.add_space((TOP_BAR_H - 6.0 + slide).max(0.0));
+                        }
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 0.0;
                             // In the middle of a window wider than its parts.
@@ -115,11 +126,13 @@ impl App {
                             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
                                 ui.set_width(width);
                                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                                // The page's top, when the bar's chip asks for it.
-                                super::play::land(ui, title(page));
                                 bench::from_here(ui.ctx());
-                                large_title(ui, title(page));
-                                ui.add_space(RHYTHM - 8.0);
+                                if !play {
+                                    // The page's top, when the bar's chip asks for it.
+                                    super::play::land(ui, title(page));
+                                    large_title(ui, title(page));
+                                    ui.add_space(RHYTHM - 8.0);
+                                }
                                 if let (Some(path), None) = (&path, parts.panel) {
                                     glass::card_with(ui, "Your picture's path", |_| {}, |ui| framepath::wide(ui, path));
                                 }
@@ -147,7 +160,13 @@ impl App {
                 if let Some(x) = parts.panel {
                     bench::panel(ui, at(x, bench::PANEL_W), path.as_ref());
                 }
-                self.top_bar_glass(ui, panel, offset, title(page));
+                // On Play the bar stays clear over the scene, and turns to
+                // glass as the scene's foot passes under it.
+                let (offset, over) = match play {
+                    true => (offset - (panel.height() - super::playscreen::PEEK - TOP_BAR_H - 46.0).max(0.0), offset < panel.height() - super::playscreen::PEEK - TOP_BAR_H),
+                    false => (offset, false),
+                };
+                self.top_bar_glass(ui, panel, offset, title(page), over);
             });
         self.paint_backdrop(ui, &back);
         super::dock::cast_shadow(ui);
@@ -155,7 +174,7 @@ impl App {
 
     /// What the next start draws and shows (`framepath`): the launcher's
     /// rows, F10's where they are left to it.
-    fn frame_path(&mut self) -> framepath::Path {
+    pub(in crate::ui) fn frame_path(&mut self) -> framepath::Path {
         let fg = self.fg_runs();
         let word = |own: &str, key: &str| {
             let seen = self.f10_seen.switch(key);
@@ -195,7 +214,11 @@ impl App {
             bar: if super::super::bar_shown(self.page) { PLAY_BAR_H } else { 0.0 },
             page: PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0),
             sky: self.welcome.skyline.sky(),
-            hero: self.welcome.skyline.hero_rect(ctx),
+            // Play's scene is edge to edge: no hero in a column to shade
+            // round, and nothing of the backdrop's lights would show.
+            hero: None,
+            lights: self.page != Page::Play,
+            scene: super::playscreen::scene_rect(ctx),
             parts: self.parts_at,
             game_running: self.game.phase().busy(),
             reduce_motion: self.settings.reduce_motion,
@@ -214,7 +237,7 @@ impl App {
     /// The bar over the page: clear at the top of the page, glass once the
     /// page scrolls under it, the large title shrinking into it; whether
     /// the settings are saved at its right.
-    fn top_bar_glass(&mut self, ui: &mut Ui, panel: Rect, offset: f32, title: &str) {
+    fn top_bar_glass(&mut self, ui: &mut Ui, panel: Rect, offset: f32, title: &str, over_scene: bool) {
         let ctx = ui.ctx().clone();
         let bar = Rect::from_min_size(panel.min, vec2(panel.width(), TOP_BAR_H));
         let p = ui.painter().with_clip_rect(bar);
@@ -250,12 +273,14 @@ impl App {
             Some(_) => ("Not saved", ALERT),
             None => ("Saved", mix(TEXT_3, SIGNAL, fresh)),
         };
+        // Over Play's sky, a little lighter: it reads on the scene's shade.
+        let rest = if over_scene { TEXT_2 } else { TEXT_3 };
         let at = p.text(
             pos2(bar.right() - GUTTER, bar.center().y),
             Align2::RIGHT_CENTER,
             word,
             body(FOOTNOTE),
-            mix(TEXT_3, TEXT, fresh),
+            mix(rest, TEXT, fresh),
         );
         p.circle_filled(pos2(at.left() - 9.0, bar.center().y), 3.0 + fresh, dot);
         ui.interact(at.expand2(vec2(16.0, 8.0)), Id::unique("g-saved"), Sense::hover())
