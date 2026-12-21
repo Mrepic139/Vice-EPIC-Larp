@@ -1481,7 +1481,37 @@ impl App {
         self.undo_end(ui);
         super::cmdpal::clear_filter(ui.ctx());
     }
+}
 
+/// The Play and Graphics pages' own tests.
+#[cfg(test)]
+mod pg_tests {
+    use crate::run::Phase;
+
+    const UI_RS: &str = include_str!("../ui.rs");
+
+    /// The body of `fn name` in `src`, to its closing brace at the same
+    /// indent.
+    fn body<'a>(src: &'a str, name: &str) -> &'a str {
+        let at = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("fn {name} not found"));
+        let indent = src[..at].rsplit('\n').next().unwrap_or("");
+        let end = src[at..].find(&format!("\n{indent}}}\n")).map_or(src.len(), |e| at + e);
+        &src[at..end]
+    }
+
+    #[test]
+    fn nothing_loops_for_its_own_sake_while_the_game_starts_or_runs() {
+        use super::super::loops_may_run;
+        assert!(loops_may_run(&Phase::Idle));
+        assert!(loops_may_run(&Phase::Failed("no".into())));
+        assert!(!loops_may_run(&Phase::Preparing), "starting");
+        let since = std::time::Instant::now();
+        assert!(!loops_may_run(&Phase::Running { pid: 1, since }), "running");
+        assert!(body(UI_RS, "ui").contains("anim::configure(&ctx, self.settings.reduce_motion, loops_may_run(&self.game.phase()))"));
+    }
+}
+
+impl App {
     pub(super) fn controls_page(&mut self, ui: &mut egui::Ui) {
         header(
             ui,

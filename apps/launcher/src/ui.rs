@@ -137,6 +137,13 @@ pub struct CacheStats {
     pub files: u64,
 }
 
+/// Whether loops that run for their own sake (the skyline's drift, a
+/// shimmer) may run: not while the game starts or runs, when the PC's time
+/// is the game's.
+fn loops_may_run(phase: &Phase) -> bool {
+    !phase.busy()
+}
+
 /// The game's exe and larp.exe, as last looked at ([`App::files_seen`]).
 struct FilesSeen {
     at: std::time::Instant,
@@ -1596,9 +1603,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         #[cfg(feature = "preview")]
         preview::frame(&ctx, _frame);
-        // Motion: none with "Reduce motion"; no loops while the game runs.
-        let playing = matches!(self.game.phase(), Phase::Running { .. });
-        anim::configure(&ctx, self.settings.reduce_motion, !playing);
+        // Motion: none with "Reduce motion"; no loops while the game starts
+        // or runs.
+        anim::configure(&ctx, self.settings.reduce_motion, loops_may_run(&self.game.phase()));
         if self.settings.look != self.look_shown {
             // A switch of look: at once, on the same page.
             self.look_shown = self.settings.look;
