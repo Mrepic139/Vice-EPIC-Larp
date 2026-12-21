@@ -5,7 +5,7 @@ spawner, 1,400+ teleport locations, weather, wardrobe...); GG Extras adds its ow
 and (from 1.1.0) fills LarpCity's own **GG Mod** menu (**F9**, or **RB + D-pad Down** on a controller). 1.2.0 adds
 [Photo mode](#photo-mode) and a [Benchmark](#benchmark) run; 1.3.0 a mouse [aim assist](#aim-assist-and-realism), recoil
 and a Realism page; 1.4.0 [live tuning sliders for the aim assist](#tuning-the-aim-assist). 1.5.0 takes the aim test
-range 1.4.0 added out again.
+range 1.4.0 added out again. 1.6.0 fixes two rows: [Into the nearest vehicle and Give weapon set](#160-two-rows-fixed).
 
 Everything here is new code, and none of it has been checked in game yet. Rows marked **EXP** work in theory and use
 natives Kerosene already uses. Rows marked **N/A** explain why the game doesn't allow it yet. No button pretends.
@@ -21,7 +21,7 @@ GG Mod is LarpCity's game mod menu, separate from GG Engine (F11, the performanc
 |---|---|
 | Player | God mode, Heal and restore vitals, Never wanted, Clear wanted level, Wanted level + Set wanted level, Police ignore you, Everyone ignores you, No ragdoll, Invisible, Unlimited stamina, Fast run + Run speed |
 | Vehicle | Repair and clean, Indestructible, Auto repair, Engine power, Speed boost, Stop, Flip upright, Fix tyres, Engine on, Seatbelt, Into the nearest vehicle |
-| Weapons | Infinite ammo, Weapon set + Give weapon set, Aim assist: slow near targets, Aim assist: soft pull, Aim slowdown strength, Aim pull strength, Aim assist cone, Aim assist range. See [Aim assist and Realism](#aim-assist-and-realism) and [Tuning](#tuning-the-aim-assist) |
+| Weapons | Infinite ammo, Weapon set + Give weapon set + Put back my weapons (only with the Kerosene that comes with ViceLarp, see [1.6.0](#160-two-rows-fixed)), Aim assist: slow near targets, Aim assist: soft pull, Aim slowdown strength, Aim pull strength, Aim assist cone, Aim assist range. See [Aim assist and Realism](#aim-assist-and-realism) and [Tuning](#tuning-the-aim-assist) |
 | Teleport | Resume where you left off (Yes, resume / No, start here; see below), Teleport to waypoint, Auto teleport to waypoint (the same switch as in F3), Blink forward, Sky drop, Drop to ground, Back to where I died, Teleport to last vehicle, Save this spot, Go to saved spot, Go back |
 | World | Hour +1 / -1, Morning, Noon, Evening, Midnight, Freeze clock, Follow PC clock, Weather + Apply / Keep / Normal, Traffic, Pedestrians, No random police, Clear the area |
 | Fun | Super jump, Launch, Gravity, Slow motion, Pedestrians flee |
@@ -38,6 +38,20 @@ ones off too.
 
 GG Mod's rows run through Kerosene: if GG Extras is switched off in Kerosene's Addon Settings, pressing a row only says
 so. Blink distance and sky drop height are set in F3 (Addons > GG Extras > Teleport+).
+
+#### 1.6.0: two rows fixed
+
+- **Into the nearest vehicle** used the game's "closest vehicle" call, which can crash the game while the world is
+  still loading. It now reads the game's own list of the vehicles around you, the way Kerosene's nearby scan does (64
+  at most, every one checked), and only in plain play: during a fade, a loading screen or a character switch it says
+  *wait until you can play* and does nothing, then or later. A game build without that list greys the row out.
+- **Give weapon set** asked the game for its weapon collections, which give the story characters nothing. It now
+  gives one of Kerosene's own preset loadouts (Assault, Close Quarters, Marksman, Heavy) through Kerosene's Loadouts
+  path, as Kerosene's **Weapons > Loadouts** does: what you carry of those kinds is swapped, nothing is dropped.
+  **Put back my weapons** gives back what you carried before the first set (once). This needs the Kerosene that comes
+  with ViceLarp (patch 0003, the LarpCity bridge); with stock Kerosene the three rows aren't there. A kept *Weapon set*
+  choice now names the preset in the same place (Basic is Assault, Gunslinger is Close Quarters, Heavy is Marksman,
+  Stealth is Heavy).
 
 ### In Kerosene (F3)
 
@@ -234,7 +248,9 @@ not on what is in `mods\`.
   on a slider never does less), and `test/host.cpp` loads `GG-Extras.asi` with a fake Kerosene, a fake ViceHook and a
   fake GG Engine table and drives those rows through a made-up world (no player, dead, cutscene, menu, no nearby-peds
   list, a target behind a wall, a larp without `look_assist`, the sliders moved mid-play, 1.4.0's range spot taken out
-  of `gg-extras.ini`...).
+  of `gg-extras.ini`, the nearest vehicle with a broken or oversized list, a fade or a loading screen...). It runs
+  three times: GG Engine version 4 with stock Kerosene, version 3, and with the LarpCity bridge (`test/fakekerosene.cpp`
+  loaded as `Kerosene.asi`) for the weapon set rows.
 
 Both build from this folder inside the LarpCity source tree: they read LarpCity's `include/gg_engine.h` (the GG Mod
 interface). GG Extras checks the table's version and `GG_HAS` before each entry, so it still loads in a LarpCity with
@@ -285,5 +301,7 @@ All of them are described in `include/gg_engine.h` and `docs/gg-engine.md`. The 
   a wall is let go of within that time.
 - Damage affects driving: the game may start a cut engine again as soon as you accelerate; the cut is put back every
   half second until its time is up.
+- Put back my weapons uses the same Loadouts path, so it swaps only the kinds you carried: a kind the set gave you and
+  you had none of before (a rocket launcher, say) stays. Thrown weapons are added, never taken away.
 
 Credits and licences: [NOTICE.md](NOTICE.md).

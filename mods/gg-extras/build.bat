@@ -34,9 +34,11 @@ mkdir "%T%"
 cl /nologo /std:c++17 /O2 /EHsc /MT /utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS test\feel_math_test.cpp /Fo:"%T%\\" /Fe:"%T%\feel_math_test.exe" /link /NOLOGO || goto fail
 "%T%\feel_math_test.exe" || goto fail
 cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 test\fakehook.cpp /Fo:"%T%\\" /Fe:"%T%\ViceHook.dll" /link /NOLOGO || goto fail
+cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /I. /Ithird_party test\fakekerosene.cpp /Fo:"%T%\\" /Fe:"%T%\Kerosene.asi" /link /NOLOGO || goto fail
 cl /nologo /std:c++17 /O2 /EHsc /MT /utf-8 /D_CRT_SECURE_NO_WARNINGS /Ithird_party /I..\..\include test\host.cpp /Fo:"%T%\\" /Fe:"%T%\host.exe" /link /NOLOGO || goto fail
 "%T%\host.exe" "%T%" "%OUT%\GG-Extras.asi" || goto fail
 "%T%\host.exe" "%T%" "%OUT%\GG-Extras.asi" v3 || goto fail
+"%T%\host.exe" "%T%" "%OUT%\GG-Extras.asi" bridge || goto fail
 echo GG Extras tests passed.
 goto done
 :fail

@@ -29,6 +29,11 @@
 // 1.5.0: the aim test range taken out (its teleport, targets and corner read-out); the spot it kept in gg-extras.ini
 // goes from the file at the next start.
 //
+// 1.6.0: Into the nearest vehicle reads the game's own nearby-vehicles list, only in plain play (GET_CLOSEST_VEHICLE
+// faulted while the world loaded). Give weapon set gives Kerosene's preset loadouts through the LarpCity bridge
+// (larp_bridge.h), with Put back my weapons; the game's weapon collections gave the story characters nothing, so with
+// stock Kerosene those rows aren't offered.
+//
 // Needs Kerosene 0.10.0 or later (addon API 1.1) and ViceHook. Build with build.bat; copy GG-Extras.asi next to
 // Kerosene.asi in the mods folder.
 #define NOMINMAX
@@ -36,6 +41,7 @@
 #include "gg_natives.h"
 #include "gg_engine.h"
 #include "gg_feel_math.h"
+#include "larp_bridge.h"
 
 #include <algorithm>
 #include <atomic>
@@ -90,6 +96,52 @@ Entity mover() {
 bool exists(const Entity& e) { return e.valid() && n::DOES_ENTITY_EXIST(e); }
 bool usable(const Entity& e) { return exists(e) && !n::IS_ENTITY_DEAD(e); }
 bool isPed(const Entity& e) { return exists(e) && n::IS_ENTITY_A_PED(e); }
+// Plain play: the screen faded in, no loading screen, no character switch.
+bool inPlay() {
+    return n::IS_SCREEN_FADED_IN() && !n::GET_IS_LOADING_SCREEN_ACTIVE() && !n::IS_PLAYER_SWITCH_IN_PROGRESS();
+}
+const char* const kWhyNative = "A native this needs is missing in this game build.";
+
+// Memory the game says is there to read (its nearby arrays are read in place, as Kerosene's scan does).
+bool readable(uint64_t at, size_t len) {
+    if (at < 0x10000 || at + len < at) return false;
+    MEMORY_BASIC_INFORMATION mi;
+    for (uint64_t q = at & ~uint64_t(0xFFF); q < at + len; q += 0x1000) {
+        if (!VirtualQuery(reinterpret_cast<const void*>(q), &mi, sizeof mi) || mi.State != MEM_COMMIT ||
+            (mi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) || !(mi.Protect & 0xEE))
+            return false;
+    }
+    return true;
+}
+// The nearest vehicle within `reach` of p that isn't a wreck, from the game's own list of the vehicles near p (its
+// count in the third cell, 16-byte references from the sixth: Kerosene's layout, 64 read at most). None: an invalid
+// Entity. Never GET_CLOSEST_VEHICLE: it faults while the world loads.
+Entity nearestVehicle(const Entity& p, float reach) {
+    alignas(16) uint64_t buf[8] = {};
+    n::GET_PED_NEARBY_VEHICLES(p, buf);
+    const uint64_t arr = buf[0];
+    Entity best;
+    if (!readable(arr, 0x30)) return best;
+    const uint64_t* q = reinterpret_cast<const uint64_t*>(arr);
+    uint64_t count = q[2];
+    if (count > 64) count = 64;
+    if (!count || !readable(arr + 0x28, size_t(count) * 16)) return best;
+    const Vec3 at = n::GET_ENTITY_COORDS(p);
+    float bestD = reach;
+    for (uint64_t i = 0; i < count; ++i) {
+        Entity e;
+        e.a = q[5 + i * 2];
+        e.b = q[6 + i * 2];
+        if (!e.valid() || !exists(e) || !n::IS_ENTITY_A_VEHICLE(e) || n::IS_ENTITY_DEAD(e)) continue;
+        const Vec3 v = n::GET_ENTITY_COORDS(e);
+        const float d = std::sqrt((v.x - at.x) * (v.x - at.x) + (v.y - at.y) * (v.y - at.y) + (v.z - at.z) * (v.z - at.z));
+        if (std::isfinite(d) && d <= bestD) {
+            bestD = d;
+            best = e;
+        }
+    }
+    return best;
+}
 void place(const Entity& e, Vec3 p) { n::SET_ENTITY_COORDS(e, p); }
 
 struct Spot {
@@ -664,7 +716,7 @@ enum Flag : int {
 enum Pick : int { kRunRate, kWanted, kLoadout, kPower, kTimeScale, kGravity, kWeather, kTraffic, kPeds, kRegen, kPickCount };
 enum Slide : int { sAimSlow, sAimPull, sAimCone, sAimRange, sRecoil, kSlideCount };  // realism.inl
 enum Cmd : int {
-    cHeal, cClearWanted, cSetWanted, cLaunch, cGiveWeapons,
+    cHeal, cClearWanted, cSetWanted, cLaunch, cGiveWeapons, cPutBackWeapons,
     cRepair, cFixTyres, cBoost, cStop, cFlip, cEngineOn, cNearestVehicle,
     cWaypoint, cBlink, cSky, cDrop, cDeathSpot, cLastVehicle, cSaveSpot, cSavedSpot, cGoBack,
     cHourUp, cHourDown, cMorning, cNoon, cEvening, cMidnight, cApplyWeather, cNormalWeather, cClearArea,
@@ -676,9 +728,24 @@ static_assert(kCmdCount <= 64, "one bit per button");
 const float kRates[] = {1.25f, 1.5f, 2.0f, 2.5f, 3.0f};
 const char* const kRateNames[] = {"x1.25", "x1.5", "x2", "x2.5", "x3"};
 const char* const kWantedNames[] = {"0", "1", "2", "3", "4", "5"};
-const char* const kLoadouts[] = {"LOADOUT_CHEAT_BASIC_WEAPONS", "LOADOUT_CHEAT_GUNSLINGER_WEAPONS",
-                                 "LOADOUT_CHEAT_HEAVY_WEAPONS", "LOADOUT_CHEAT_STEALTH_WEAPONS"};
-const char* const kLoadoutNames[] = {"Basic", "Gunslinger", "Heavy", "Stealth"};
+// The weapon sets: Kerosene's own presets (Weapons > Loadouts, its weapons.cpp), given through its Loadouts path by the
+// LarpCity bridge (larp_bridge.h). The game's weapon collections (GIVE_WEAPON_COLLECTION_TO_PED) give the story
+// characters nothing, so without the bridge there is no weapon set row.
+struct WeaponSet {
+    const char* name;
+    uint32_t w[6];  // 0: none
+};
+const WeaponSet kSets[] = {
+    {"Assault", {0x5DD5E66Du /*Kozlov KZ-59*/, 0x298D4E30u /*Duke 556*/, 0x5875B5DCu /*Klose K17*/,
+                 0xA96D4140u /*Scorpio Akulus*/, 0x4969611Cu /*Combat Knife*/, 0xC24E18BFu /*Frag Grenade*/}},
+    {"Close Quarters", {0x2E40179Cu /*Girardi AZ1200*/, 0x9B877501u /*Vom Feuer VF5*/, 0x5875B5DCu /*Klose K17*/,
+                        0xED6E6008u /*Machete*/, 0x517AB3F0u /*Molotov*/, 0}},
+    {"Marksman", {0xF6F083A9u /*Fairview FF-50*/, 0xACBF3E81u /*Hillinger M306*/, 0x5875B5DCu /*Klose K17*/,
+                  0xA96D4140u /*Scorpio Akulus*/, 0x6B992EEEu /*Hunting Knife*/, 0x82ACE2D4u /*Flash Grenade*/}},
+    {"Heavy", {0xD1882243u /*AdB M350 Combat MG*/, 0x1FEF3CBDu /*Hauners H-AT RPG*/, 0x5875B5DCu /*Klose K17*/,
+               0x40C2BFB8u /*Wortham WCR1*/, 0x027DF103u /*Sledgehammer*/, 0x25EAE03Cu /*Sticky Bomb*/}},
+};
+const char* const kLoadoutNames[] = {"Assault", "Close Quarters", "Marksman", "Heavy"};
 const float kPowers[] = {1.f, 2.f, 5.f, 10.f, 25.f, 50.f};
 const char* const kPowerNames[] = {"Normal", "x2", "x5", "x10", "x25", "x50"};
 const float kScales[] = {1.0f, 0.75f, 0.5f, 0.25f};
@@ -698,7 +765,8 @@ const float kSlideDefault[kSlideCount] = {ggfeel::kTuneStrengthDefault, ggfeel::
                                           ggfeel::kTuneReachDefault, 1.f};
 template <typename T, size_t N>
 constexpr int count(const T (&)[N]) { return int(N); }
-const int kPickSize[kPickCount] = {count(kRates), count(kWantedNames), count(kLoadouts), count(kPowers),
+static_assert(sizeof(kSets) / sizeof(kSets[0]) == sizeof(kLoadoutNames) / sizeof(kLoadoutNames[0]), "a name per set");
+const int kPickSize[kPickCount] = {count(kRates), count(kWantedNames), count(kLoadoutNames), count(kPowers),
                                      count(kScales), count(kGravityNames), count(kWeathers), count(kDensity),
                                      count(kDensity), count(kRegenNames)};
 const int kPickDefault[kPickCount] = {2, 0, 0, 0, 0, 0, 0, kDensityNormal, kDensityNormal, 0};
@@ -721,6 +789,12 @@ int g_savedWanted = -1;
 bool g_jumped = false;
 double g_lastSlow = 0;
 Entity g_godCar;                         // the vehicle Indestructible was put on
+KeroLarpBridgeV1 g_bridge{};             // the LarpCity bridge, when this Kerosene has it
+bool g_haveBridge = false;
+const char* g_whyNearest = nullptr;      // why Into the nearest vehicle can't work here (null: it can)
+uint32_t g_snap[larpbridge::kMaxLoadout];  // what you carried before the first weapon set
+uint32_t g_snapCount = 0;
+bool g_snapHave = false;
 bool g_haveSpot = false;
 Spot g_spot;
 
@@ -976,6 +1050,48 @@ namespace resume {
 void answer(bool yes);
 }
 
+// Kerosene's answer when it didn't take a request.
+const char* refused(int32_t r) {
+    if (r == KEROSENE_QUEUE_FULL) return "Kerosene is busy, try again in a moment";
+    if (r == KEROSENE_NOT_ACTIVE) return "Kerosene isn't ready for that now";
+    return "Kerosene refused it";
+}
+// The weapon set chosen, through Kerosene's Loadouts path: what you carry of those kinds is swapped, nothing dropped.
+// What you carried before the first set is noted once, for Put back my weapons.
+void giveSet(const Entity& p) {
+    if (!g_haveBridge) return;  // no row without the bridge
+    if (!usable(p) || !inPlay()) return notify("GG Extras: wait until you can play");
+    const WeaponSet& set = kSets[g_picked[kLoadout]];
+    const bool tookNote = !g_snapHave;
+    if (tookNote) {
+        uint32_t got = 0;
+        const int32_t r = g_bridge.carried_weapons(g_snap, larpbridge::kMaxLoadout, &got);
+        if (r != KEROSENE_OK) return notify("GG Extras: %s", refused(r));
+        g_snapCount = std::min<uint32_t>(got, larpbridge::kMaxLoadout);
+        g_snapHave = true;
+    }
+    uint32_t w[6];
+    uint32_t k = 0;
+    for (const uint32_t h : set.w)
+        if (h) w[k++] = h;
+    const int32_t r = g_bridge.apply_loadout(w, k, set.name);
+    if (r == KEROSENE_OK) return;  // Kerosene says what it gave
+    if (tookNote) g_snapHave = false;  // nothing changed: nothing to put back
+    notify("GG Extras: %s", refused(r));
+}
+void putBackWeapons(const Entity& p) {
+    if (!g_haveBridge) return;
+    if (!g_snapHave) return notify("GG Extras: nothing to put back");
+    if (!usable(p) || !inPlay()) return notify("GG Extras: wait until you can play");
+    if (!g_snapCount) {
+        g_snapHave = false;
+        return notify("GG Extras: you carried nothing before: nothing to put back");
+    }
+    const int32_t r = g_bridge.apply_loadout(g_snap, g_snapCount, "Your weapons");
+    if (r != KEROSENE_OK) return notify("GG Extras: %s", refused(r));
+    g_snapHave = false;
+}
+
 void button(int c, const Entity& p) {
     const Entity car = vehicleOf(p);
     const bool needsCar = c >= cRepair && c <= cEngineOn;
@@ -990,9 +1106,8 @@ void button(int c, const Entity& p) {
         return notify("GG Extras: wanted level %d", n::GET_PLAYER_WANTED_LEVEL(p));
     }
     case cLaunch: return launch(mover(), 6.f, 22.f);
-    case cGiveWeapons:
-        n::GIVE_WEAPON_COLLECTION_TO_PED(p, n::joaat(kLoadouts[g_picked[kLoadout]]), n::joaat("loadout"));
-        return notify("GG Extras: gave the %s weapon set", kLoadoutNames[g_picked[kLoadout]]);
+    case cGiveWeapons: return giveSet(p);
+    case cPutBackWeapons: return putBackWeapons(p);
     case cRepair: repairCar(car); return notify("GG Extras: vehicle repaired");
     case cFixTyres:
         for (int t = 0; t < 8; ++t) n::SET_VEHICLE_TYRE_FIXED(car, t);
@@ -1005,9 +1120,11 @@ void button(int c, const Entity& p) {
     }
     case cEngineOn: return n::SET_VEHICLE_ENGINE_ON(car, true);
     case cNearestVehicle: {
+        if (g_whyNearest) return notify("GG Extras: %s", g_whyNearest);
+        if (!usable(p) || !inPlay()) return notify("GG Extras: wait until you can play");
         if (car.valid()) return notify("GG Extras: you're already in one");
-        const Entity closest = n::GET_CLOSEST_VEHICLE(n::GET_ENTITY_COORDS(p), 50.f);
-        if (!usable(closest)) return notify("GG Extras: no vehicle within 50 m");
+        const Entity closest = nearestVehicle(p, 50.f);
+        if (!closest.valid()) return notify("GG Extras: no vehicle within 50 m");
         if (!enterSeat(p, closest)) return notify("GG Extras: every seat of the nearest vehicle is taken");
         return;
     }
@@ -1123,6 +1240,8 @@ void pickRow(int k, const char* label, const char* about, const char* const* nam
     if (g_pickCtl[k] >= 0) g_pick[k].store(int(std::lround(g_gg->get_value(g_pickCtl[k]))));
 }
 void buttonRow(int c, const char* label, const char* about) { g_gg->add_button(g_mod, label, about, onGgButton, tag(c)); }
+bool canGrey() { return g_gg->version >= 3 && GG_HAS(g_gg, set_disabled) && g_gg->set_disabled; }
+bool feelHas(std::initializer_list<uint64_t> ids);  // realism.inl
 
 void ggRegister() {
     g_gg = g_gg ? g_gg : findGg();
@@ -1148,7 +1267,7 @@ void ggRegister() {
     g_cmds.store(0);
     g_ggAuto = false;
     g_godCar = Entity{};
-    g_mod = g_gg->register_mod("GG Extras", "1.5.0", "LarpCity",
+    g_mod = g_gg->register_mod("GG Extras", "1.6.0", "LarpCity",
                                "Player, vehicle, weapon, teleport, world, fun and realism rows, photo mode and a benchmark "
                                "run, run through Kerosene.");
     if (g_mod < 0) return;
@@ -1182,12 +1301,27 @@ void ggRegister() {
     buttonRow(cFixTyres, "Fix tyres", "EXP");
     buttonRow(cEngineOn, "Engine on", "EXP");
     flagRow(kSeatbelt, "Seatbelt", "EXP: never thrown off a bike or out of a crash.");
-    buttonRow(cNearestVehicle, "Into the nearest vehicle", "EXP: within 50 m, driver's seat first.");
+    {
+        namespace id = gg::n::id;
+        g_whyNearest = feelHas({id::GET_PED_NEARBY_VEHICLES, id::IS_ENTITY_A_VEHICLE, id::IS_SCREEN_FADED_IN,
+                                id::GET_IS_LOADING_SCREEN_ACTIVE, id::IS_PLAYER_SWITCH_IN_PROGRESS, id::IS_VEHICLE_SEAT_FREE,
+                                id::SET_PED_INTO_VEHICLE})
+                           ? nullptr
+                           : kWhyNative;
+        if (!g_whyNearest || canGrey()) {  // an older larp that can't grey a row out gets no row
+            const int32_t row = g_gg->add_button(g_mod, "Into the nearest vehicle", "EXP: within 50 m, driver's seat first.",
+                                                 onGgButton, tag(cNearestVehicle));
+            if (row >= 0 && g_whyNearest) g_gg->set_disabled(row, g_whyNearest);
+        }
+    }
 
     page("Weapons");
     flagRow(kInfAmmo, "Infinite ammo", "EXP: no reloads.");
-    pickRow(kLoadout, "Weapon set", "The set Give weapon set hands you.", kLoadoutNames);
-    buttonRow(cGiveWeapons, "Give weapon set", "EXP: the set chosen above.");
+    if (g_haveBridge) {  // Kerosene's own presets; stock Kerosene has no way to give them
+        pickRow(kLoadout, "Weapon set", "One of Kerosene's preset loadouts.", kLoadoutNames);
+        buttonRow(cGiveWeapons, "Give weapon set", "EXP: swaps what you carry of those kinds.");
+        buttonRow(cPutBackWeapons, "Put back my weapons", "What you carried before the first set.");
+    }
     feelWeaponRows();
 
     page("Teleport");
@@ -1299,7 +1433,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* o
     out->abi_minor = 1;
     snprintf(out->id, sizeof out->id, "io.github.larpcity.gg-extras");
     snprintf(out->name, sizeof out->name, "GG Extras");
-    snprintf(out->version, sizeof out->version, "1.5.0");
+    snprintf(out->version, sizeof out->version, "1.6.0");
     return KEROSENE_OK;
 }
 
@@ -1314,6 +1448,9 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     g_blinkPressed = false;
     g_back.clear();
     g_benchOn = false;
+    g_snapHave = false;
+    g_snapCount = 0;
+    g_haveBridge = larpbridge::find(api, &g_bridge);
     g_gg = g_gg ? g_gg : findGg();
     shotsInit();  // after findGg: what larp offers decides which rows work
     dropOldRangeSpot();
