@@ -364,7 +364,8 @@ pub fn start_as(game: Arc<Game>, layout: Layout, settings: Settings, mode: Mode,
 fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake: &Wake) -> Result<(), String> {
     let safe = mode == Mode::Safe;
     let mut env = if safe { settings.safe_environment(layout) } else { settings.environment(layout) };
-    env.extend(crate::saferun::variable(&env, &layout.root.join("cache"), &settings.mod_runs, mode == Mode::Hunt));
+    let refuse = mode == Mode::Hunt || settings.safe_mode_refused;
+    env.extend(crate::saferun::variable(&env, &layout.root.join("cache"), &settings.mod_runs, refuse));
     let plain;
     let settings = if safe {
         plain = settings.safe_mode();

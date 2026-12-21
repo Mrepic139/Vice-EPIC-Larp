@@ -403,6 +403,10 @@ pub struct Settings {
     /// What that turned off in the file read, for the one notice that says
     /// so. Never written.
     pub migrated: Vec<SwitchedOff>,
+    /// The player answered "Normal start" to the Safe Mode question for
+    /// this start: larp.exe's own Safe Mode is refused (`saferun`). Set on
+    /// the start's copy only; never read or written.
+    pub safe_mode_refused: bool,
 }
 
 /// The round of defaults where nothing acts by itself: every launcher.ini
@@ -564,6 +568,7 @@ impl Default for Settings {
             unknown: Vec::new(),
             asks_first: ASKS_FIRST,
             migrated: Vec::new(),
+            safe_mode_refused: false,
         }
     }
 }
@@ -2695,6 +2700,16 @@ mod tests {
         let old = Settings::parse("[launcher]\nreduce_motion=1\n");
         assert!(!old.discord_status && old.discord_app_id.is_empty());
         assert_eq!(s.environment(&layout()), d.environment(&layout()));
+    }
+
+    #[test]
+    fn a_normal_start_past_safe_mode_is_for_that_start_only() {
+        let s = Settings { safe_mode_refused: true, ..Settings::default() };
+        let ini = s.to_ini();
+        assert!(!ini.contains("safe_mode_refused"), "{ini}");
+        assert!(!Settings::parse(&ini).safe_mode_refused);
+        assert!(!Settings::parse("[launcher]\nsafe_mode_refused=1\n").safe_mode_refused);
+        assert_eq!(s.environment(&layout()), Settings::default().environment(&layout()));
     }
 
     #[test]

@@ -1107,6 +1107,11 @@ impl App {
         {
             return;
         }
+        // The last run did not close cleanly: Safe Mode or a normal start,
+        // asked first (`askfirst`).
+        let Some(refuse_safe) = self.safe_start_answer(ctx, mode) else {
+            return;
+        };
         // What F10 changed in a run not read back (a mod hunt's round, a
         // start without the launcher) is taken before anything here reads
         // or writes the rows, not written over at this start.
@@ -1139,6 +1144,7 @@ impl App {
         // them during the run; as variables (fixed for the run) only where
         // the file could not be written.
         let mut settings = self.settings.clone();
+        settings.safe_mode_refused = refuse_safe;
         let rows = crate::f10rows::write_at_start(&self.settings, &self.paths);
         match &rows {
             Ok(done) if done.holds => self.settings.f10_synced = crate::f10rows::synced_at_start(&self.settings),

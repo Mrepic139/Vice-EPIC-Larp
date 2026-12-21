@@ -9,8 +9,8 @@
 
 use eframe::egui::{self, RichText};
 
-use super::App;
 use super::theme::*;
+use super::{App, Page};
 use super::widgets::{self, Icon, NoticeTone, button, notice_with};
 use crate::config::{self, Settings, SwitchedOff};
 use crate::fitscreen::Fitted;
@@ -32,6 +32,34 @@ pub(super) struct AskFirstView {
     /// What the Series S guard changed by itself (`fitscreen::follow`),
     /// said until OK.
     pub(super) guard: Option<String>,
+    /// The start waiting on the Safe Mode question: the marker's time and
+    /// how it was to start.
+    safe_ask: Option<(u64, crate::run::Mode)>,
+    /// The answer for the marker of that time: true for "Normal start".
+    safe_answer: Option<(u64, bool)>,
+}
+
+/// The Safe Mode question, before Play.
+pub(super) const SAFE_WORDS: &str = "The last run did not close cleanly. Start in Safe Mode this \
+                                     time? (mods off, frame generation off, windowed)";
+
+/// What a start does about larp.exe's own Safe Mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SafeStart {
+    /// Ask first: the marker written at this time stands.
+    Ask(u64),
+    /// Start; `refuse`: the player said "Normal start" to this marker.
+    Go { refuse: bool },
+}
+
+/// [`SafeStart`] for the marker that `stands` (`saferun::stands`) and the
+/// last answer (the marker's time, and true for "Normal start").
+pub(super) fn safe_start(stands: Option<u64>, answered: Option<(u64, bool)>) -> SafeStart {
+    match (stands, answered) {
+        (None, _) => SafeStart::Go { refuse: false },
+        (Some(at), Some((was, refuse))) if was == at => SafeStart::Go { refuse },
+        (Some(at), _) => SafeStart::Ask(at),
+    }
 }
 
 /// The screen fit as an offer: worked out on a copy of the settings by
@@ -238,8 +266,49 @@ impl App {
         self.askfirst.said = rows(switched_off, self.settings.autopilot);
     }
 
+    /// Before a start in `mode`: whether larp.exe's own Safe Mode would
+    /// start, unasked. If so the question goes on the Play page and the
+    /// start waits (None); else whether "Normal start" refuses it.
+    pub(super) fn safe_start_answer(
+        &mut self,
+        ctx: &egui::Context,
+        mode: crate::run::Mode,
+    ) -> Option<bool> {
+        let env = self.settings.environment(&self.paths);
+        let marker = crate::saferun::marker_at(&self.paths.root.join("cache"));
+        let stands = crate::saferun::stands(&env, marker, &self.settings.mod_runs);
+        match safe_start(stands, self.askfirst.safe_answer) {
+            SafeStart::Go { refuse } => Some(refuse),
+            SafeStart::Ask(at) => {
+                self.askfirst.safe_ask = Some((at, mode));
+                self.go(Page::Play, ctx);
+                self.toast(ctx, Icon::Warn, WARN, "Safe Mode or a normal start? See the Play page.");
+                None
+            }
+        }
+    }
+
+    /// The Safe Mode question, until answered: the answer holds for that
+    /// run's marker, and the start goes on.
+    fn askfirst_safe(&mut self, ui: &mut egui::Ui) {
+        let Some((at, mode)) = self.askfirst.safe_ask else {
+            return;
+        };
+        let title = "Start in Safe Mode?";
+        let buttons = ["Safe Mode", "Normal start"];
+        let Some(i) = widgets::notice(ui, "asks-first-safe", NoticeTone::Warn, title, SAFE_WORDS, &buttons)
+        else {
+            return;
+        };
+        self.askfirst.safe_ask = None;
+        self.askfirst.safe_answer = Some((at, i != 0));
+        let ctx = ui.ctx().clone();
+        self.launch_game_as(&ctx, mode);
+    }
+
     /// The Play page's notices of things that now ask first.
     pub(super) fn askfirst_notices(&mut self, ui: &mut egui::Ui) {
+        self.askfirst_safe(ui);
         self.askfirst_said(ui);
         self.askfirst_guard(ui);
         self.askfirst_fit(ui);
@@ -511,6 +580,35 @@ mod tests {
         s.autopilot_apply = true;
         Row::Autopilot.set(&mut s, false);
         assert!(!s.autopilot_apply);
+    }
+
+    #[test]
+    fn a_start_after_a_run_that_did_not_close_asks_once_for_that_run() {
+        // Nothing stands: the start goes as saferun decides.
+        assert_eq!(safe_start(None, None), SafeStart::Go { refuse: false });
+        assert_eq!(safe_start(None, Some((5, true))), SafeStart::Go { refuse: false });
+        // A marker stands: asked, then the answer holds for that marker.
+        assert_eq!(safe_start(Some(5), None), SafeStart::Ask(5));
+        assert_eq!(safe_start(Some(5), Some((5, true))), SafeStart::Go { refuse: true });
+        assert_eq!(safe_start(Some(5), Some((5, false))), SafeStart::Go { refuse: false });
+        // Another run that did not close: asked again.
+        assert_eq!(safe_start(Some(6), Some((5, true))), SafeStart::Ask(6));
+        assert!(SAFE_WORDS.len() <= 120, "{}", SAFE_WORDS.len());
+        assert!(SAFE_WORDS.contains("mods off, frame generation off, windowed"));
+    }
+
+    /// Play asks before it reads or writes anything, and the answer goes
+    /// with that start only.
+    #[test]
+    fn the_safe_mode_question_comes_before_play_changes_anything() {
+        let ui = include_str!("../ui.rs");
+        let launch = ui.split("fn launch_game_as(").nth(1).expect("launch_game_as");
+        let launch = launch.split("\n    fn ").next().unwrap_or(launch);
+        let asked = launch.find("self.safe_start_answer(ctx, mode)").expect("asked");
+        let first = launch.find("crate::f10rows::take_changes(").expect("F10's changes taken");
+        assert!(asked < first, "asked first");
+        assert!(launch.contains("settings.safe_mode_refused = refuse_safe;"));
+        assert!(!launch.contains("self.settings.safe_mode_refused"));
     }
 
     const QHD: Option<(u32, u32)> = Some((2560, 1440));
