@@ -183,6 +183,8 @@ pub struct App {
     padnav: padnav::PadNav,
     /// Potato mode's two-click switch (`crate::potato::Confirm`).
     potato_confirm: crate::potato::Confirm,
+    /// "Hold my frame rate": its first click asked, "Turn on" not yet.
+    hold_confirm: crate::potato::Confirm,
     /// Tools' fixes that need Administrator: which one asks first.
     fix_asks: pages::FixAsks,
     close_blocked: bool,
@@ -467,6 +469,7 @@ impl App {
                 }
                 c
             },
+            hold_confirm: crate::potato::Confirm::default(),
             close_blocked: false,
             show_output: false,
             save_error: ini_unreadable.as_ref().map(|e| {
@@ -1299,6 +1302,7 @@ impl App {
             self.page_since = ctx.input(|i| i.time);
             self.confirm_clear = false;
             self.potato_confirm.cancel();
+            self.hold_confirm.cancel();
             self.fix_asks.cancel();
             if page == Page::Runs {
                 // A play.log put in place by hand (or another launcher's run).
@@ -1503,6 +1507,7 @@ impl App {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.confirm_clear = false;
             self.potato_confirm.cancel();
+            self.hold_confirm.cancel();
             self.fix_asks.cancel();
         }
         // While a box takes typing, keys are the box's: no page change and
