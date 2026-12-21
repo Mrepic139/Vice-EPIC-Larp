@@ -1413,13 +1413,16 @@ impl App {
         header(
             ui,
             "Controls",
-            "Keyboard and mouse, or a controller with matching button prompts.",
+            "What you play with, and what each key and stick does.",
         );
-        card(ui, Icon::Pad, "Play with", |ui| {
-            if super::glass::on() {
-                self.glass_play_with(ui);
-                return;
-            }
+        // Glass draws the keyboard or the pad, and changes them there.
+        let glass = super::glass::on();
+        if glass {
+            self.glass_controls(ui);
+            self.glass_play_switches(ui);
+        }
+        if !glass {
+            card(ui, Icon::Pad, "Play with", |ui| {
             segmented(
                 ui,
                 "controls",
@@ -1496,15 +1499,13 @@ impl App {
             {
                 run::edit(&ini);
             }
-        });
+            });
+        }
         let (controls_ini, kerosene_ini) = self.key_files(ui.ctx());
         let launcher_driving = (self.settings.controls == "kbm").then_some(self.settings.keyboard_driving);
         let reference = keyref::reference(controls_ini.as_deref(), launcher_driving);
-        card(ui, Icon::Keyboard, "Playing", |ui| {
-            if super::glass::on() {
-                glass_playing_keys(ui, &reference);
-                return;
-            }
+        if !glass {
+            card(ui, Icon::Keyboard, "Playing", |ui| {
             let source = if reference.from_file {
                 format!("{} keys from controls.ini, as the game reads it at start.", reference.layout.name())
             } else {
@@ -1539,7 +1540,8 @@ impl App {
                     });
                 }
             });
-        });
+            });
+        }
         // Kerosene's menu, when it loads.
         if self.settings.mod_menu && !self.mods_scanned {
             self.refresh_mods();
@@ -1594,92 +1596,48 @@ impl App {
         });
     }
 
-    /// Glass's Play with group: the choice as a row with what it means, the
-    /// choice's own switches, and the key bindings' file.
-    fn glass_play_with(&mut self, ui: &mut egui::Ui) {
-        let mode = match self.settings.controls.as_str() {
-            "kbm" => "Mouse look and driving keys, set below.",
-            "playstation" => "DualSense or DualShock 4, its triggers set below.",
-            "xbox" => "Pure controller mode: the mouse cursor stays free.",
-            _ => "F10 → Controls decides; keyboard and mouse until a controller is used.",
-        };
-        let controls = &mut self.settings.controls;
-        setting(ui, "Device", mode, |ui| {
-            segmented(
-                ui,
-                "controls",
-                controls,
-                &[
-                    ("", "F10 decides", None),
-                    ("kbm", "Keyboard + mouse", Some(Icon::Keyboard)),
-                    ("xbox", "Xbox", Some(Icon::Pad)),
-                    ("playstation", "PlayStation", Some(Icon::Pad)),
-                ],
-            );
-        });
-        match self.settings.controls.as_str() {
-            "kbm" => {
-                divider(ui);
-                setting(ui, "Direct mouse camera", "1:1 mouse look, no stick emulation.", |ui| {
-                    toggle(ui, &mut self.settings.direct_mouse);
-                });
-                divider(ui);
-                setting(ui, "Keyboard driving", "W/S gas and brake, A/D steer.", |ui| {
-                    toggle(ui, &mut self.settings.keyboard_driving);
-                });
-                divider(ui);
-                setting(
-                    ui,
-                    "Vehicle camera re-centers",
-                    "The camera swings back behind the car by itself (F8 cycles in game).",
-                    |ui| {
+    /// Glass: the picked device's own switches, and the file for a hand edit.
+    fn glass_play_switches(&mut self, ui: &mut egui::Ui) {
+        let mode = self.settings.controls.clone();
+        let all = self.settings.prefs.all_options;
+        let file = less::shown(ui.ctx(), &["controls.ini"], false, all);
+        if mode != "kbm" && mode != "playstation" && !file {
+            return;
+        }
+        card(ui, Icon::Pad, "While you play", |ui| {
+            match mode.as_str() {
+                "kbm" => {
+                    setting(ui, "Direct mouse camera", "1:1 mouse look, no stick emulation.", |ui| {
+                        toggle(ui, &mut self.settings.direct_mouse);
+                    });
+                    divider(ui);
+                    setting(ui, "Keyboard driving", "W/S gas and brake, A/D steer.", |ui| {
+                        toggle(ui, &mut self.settings.keyboard_driving);
+                    });
+                    divider(ui);
+                    setting(ui, "Vehicle camera re-centers", "The camera swings back behind the car (F8 in game).", |ui| {
                         toggle(ui, &mut self.settings.vehicle_auto_center);
-                    },
-                );
-            }
-            "playstation" => {
-                divider(ui);
-                setting(
-                    ui,
-                    "Adaptive triggers and light bar",
-                    "DualSense and DualShock 4 over USB or Bluetooth; no DS4Windows needed.",
-                    |ui| {
+                    });
+                }
+                "playstation" => {
+                    setting(ui, "Adaptive triggers and light bar", "DualSense and DualShock 4, USB or Bluetooth.", |ui| {
                         toggle(ui, &mut self.settings.adaptive_triggers);
-                    },
-                );
+                    });
+                }
+                _ => {}
             }
-            _ => {}
-        }
-        if self.settings.controls != "kbm" {
-            divider(ui);
-            self.sticks_rows(ui);
-        }
-        divider(ui);
-        let ini = self.paths.root.join("controls.ini");
-        let mut edit = false;
-        // An option row like the stick settings above it, so the rows are even.
-        setting(
-            ui,
-            "Key bindings",
-            "controls.ini, as the game reads it at start.",
-            |ui| {
-                if button(ui, None, "Edit", false, true)
-                    .on_hover_text("Press a key to bind it, here in the launcher")
-                    .clicked()
-                {
-                    edit = true;
+            if file {
+                if mode == "kbm" || mode == "playstation" {
+                    divider(ui);
                 }
-                if button(ui, Some(Icon::Log), "Open file", false, true)
-                    .on_hover_text(ini.display().to_string())
-                    .clicked()
-                {
-                    run::edit(&ini);
-                }
-            },
-        );
-        if edit {
-            self.keys_sheet_open();
-        }
+                let ini = self.paths.root.join("controls.ini");
+                setting(ui, "controls.ini", "Where the keys and sticks are kept.", |ui| {
+                    if button(ui, Some(Icon::Log), "Open file", false, true).on_hover_text(ini.display().to_string()).clicked() {
+                        run::edit(&ini);
+                    }
+                });
+            }
+        });
     }
 
     /// `controls.ini` and Kerosene's `settings.ini` as they are now, read
@@ -2564,54 +2522,6 @@ fn glass_key_row(
         ui.painter().set(wash, egui::Shape::rect_filled(lit, corner(R_CONTROL), white((5.0 * t).round() as u8)));
     }
     ui.interact(rect, id.with("hover"), Sense::hover())
-}
-
-/// Glass's Playing group: where the keys come from as a row, then on foot
-/// and at the wheel side by side, each row lit under the pointer and
-/// parted by hairlines.
-fn glass_playing_keys(ui: &mut egui::Ui, reference: &keyref::Reference) {
-    use super::glass::{rows, tokens};
-    let (title, detail) = if reference.from_file {
-        (
-            format!("{} keys", reference.layout.name()),
-            "From controls.ini, as the game reads it at start. F10 → Controls changes them.",
-        )
-    } else {
-        (
-            "Classic PC keys".to_owned(),
-            "The defaults: there is no controls.ini yet. F10 → Controls changes them.",
-        )
-    };
-    rows::list_row(ui, "keys-source", Icon::Keyboard, tokens::TIDE, &title, detail, false, |_| {});
-    rows::hairline(ui, 0.0);
-    ui.add_space(10.0);
-    let width = ui.available_width();
-    let gap = 32.0;
-    let col = ((width - gap) / 2.0).max(240.0);
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for (i, (title, lines)) in [("On foot", &reference.on_foot), ("At the wheel", &reference.driving)]
-            .into_iter()
-            .enumerate()
-        {
-            if i > 0 {
-                ui.add_space(gap);
-            }
-            ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(col);
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new(title).font(tokens::strong(tokens::FOOTNOTE)).color(tokens::TEXT_2));
-                ui.add_space(6.0);
-                for (n, line) in lines.iter().enumerate() {
-                    if n > 0 {
-                        let (r, _) = ui.allocate_exact_size(vec2(col, 1.0), Sense::hover());
-                        ui.painter().rect_filled(r, 0.0, tokens::SEPARATOR);
-                    }
-                    glass_key_row(ui, &line.keys, line.sep, line.action, 128.0, Some(i));
-                }
-            });
-        }
-    });
 }
 
 /// What a Get it button downloads, for its hover.

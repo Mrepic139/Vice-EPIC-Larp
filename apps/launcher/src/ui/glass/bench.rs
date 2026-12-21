@@ -224,6 +224,32 @@ pub fn panel(ui: &mut Ui, rect: Rect, path: Option<&framepath::Path>) {
 
 const PAD: f32 = 20.0;
 
+/// A surface at the top of `rect` as tall as what `add` puts in it (as it
+/// was last frame; it scrolls when that is more than there is); gives where
+/// the next one starts.
+pub fn boxed(ui: &mut Ui, rect: Rect, salt: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui)) -> f32 {
+    let id = id().with(("boxed", salt));
+    let h = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(240.0).min(rect.height());
+    surface(ui, Rect::from_min_size(rect.min, vec2(rect.width(), h)));
+    let mut inner = ui.new_child(UiBuilder::new().id_salt(id).max_rect(rect.shrink(PAD)));
+    let took = egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, true])
+        .max_height(rect.height() - 2.0 * PAD)
+        .show(&mut inner, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            add(ui);
+            ui.min_rect().height()
+        })
+        .inner;
+    let used = took + 2.0 * PAD;
+    if (used - h).abs() > 0.5 && (h < rect.height() || used < h) {
+        ui.ctx().data_mut(|d| d.insert_temp(id, used));
+        ui.ctx().request_repaint();
+    }
+    rect.top() + h + 16.0
+}
+
 fn surface(ui: &Ui, r: Rect) {
     ui.painter().rect_filled(r, corner(R_GROUP), GLASS);
     ui.painter().rect_stroke(r, corner(R_GROUP), Stroke::new(1.0, white(8)), egui::StrokeKind::Inside);

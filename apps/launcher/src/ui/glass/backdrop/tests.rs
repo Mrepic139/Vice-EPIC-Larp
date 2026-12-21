@@ -584,6 +584,13 @@ fn a_pages_text_and_cards_stand_on_one_even_column_not_a_patch_each() {
     for x in [640.0, 1400.0, 2260.0] {
         assert!(dark_at(&m, pos2(x, 300.0)) >= TEXT_COVER[0] - 0.01, "{x}");
     }
+    // And to its foot, with none of its cards among the pieces looked at (a
+    // drawn keyboard alone has more than are).
+    let key = Cover::Surface(Rect::from_min_size(pos2(700.0, 300.0), vec2(46.0, 46.0)));
+    build_cover(&mut m, &[key], zone, page, Some((620.0, 2280.0)), 1.0);
+    for y in [300.0, zone + 2.0, page.bottom() - 2.0] {
+        assert!(dark_at(&m, pos2(1400.0, y)) >= TEXT_COVER[0] - 0.01, "{y}");
+    }
     // It comes in with the page.
     build_cover(&mut m, &[title, card(180.0, 260.0)], zone, page, None, 0.0);
     assert_eq!(dark_at(&m, pos2(1400.0, 300.0)), 0.0);
