@@ -1,7 +1,9 @@
-//! The Language page: V2's own text in English (the default) or Arabic,
-//! the font library with an example drawn in each family, and how Arabic
-//! text looks in game (its size, digits and shadow) with an example that
-//! follows them.
+//! The Language page, two cards: the game's own text (English, or Arabic
+//! from Tetn_5's pack, fetched only when asked), and ViceLarp's menus (their
+//! language, the font library and the text's size, digits and shadow). The
+//! font library is one large example, drawn in the family picked or the one
+//! under the pointer only, over the names in four groups. The less used
+//! text options are folded under "More text options".
 //!
 //! The window's own text cannot join Arabic letters, so every Arabic line
 //! here is drawn as the game draws it (`larp_core::textdraw`: GDI, in the
@@ -10,7 +12,8 @@
 //! beforehand from the same files where it is given them, else says where
 //! they would be.
 //!
-//! What is picked here goes where the F10 menu keeps it (`crate::textstyle`).
+//! What is picked here goes where the F10 menu keeps it (`crate::textstyle`,
+//! `crate::gametext`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -21,27 +24,37 @@ use eframe::egui::{
 };
 use larp_core::i18n::{self, Numerals};
 use larp_core::textdraw::{self, Line};
-use larp_core::uifont::{self, Family};
+use larp_core::uifont::{self, Family, More, Shadow, Weight};
 
 use super::pages::header;
 use super::theme::*;
-use super::widgets::{self, Icon, button, card, card_with, combo, divider, segmented, setting, toggle};
+use super::widgets::{self, Icon, NoticeTone, button, card, combo, divider, segmented, setting, toggle};
 use super::{App, anim};
 use crate::config;
+use crate::gametext::Names;
 use crate::motion;
 use crate::textstyle;
 
-/// The example every family is shown with.
-const WELCOME: &str = "مرحبًا بك في لارب سيتي — اضغط F10";
-/// The Latin under it, in the same family.
-const LATIN: &str = "ViceLarp · 120 fps";
 /// Arabic, in Arabic.
 const ARABIC: &str = "العربية";
-/// What Arabic covers, in both languages: one line each.
-const NOTE: &str = "This is ViceLarp's menus and panels. The game's own subtitles and menus are under Game text.";
-/// Glass's [`NOTE`], its first sentence whole (Classic keeps its words).
-const NOTE_GLASS: &str = "This is for ViceLarp's menus and panels. The game's own subtitles and menus are under Game text.";
+/// What the menus' card covers, in English and (for an Arabic reader) in
+/// Arabic.
+const NOTE: &str = "These are ViceLarp's menus and panels. The game's own subtitles are under Game text.";
 const NOTE_AR: &str = "هذه لقوائم ViceLarp ولوحاته. أما ترجمة اللعبة نفسها وقوائمها ففي «نص اللعبة».";
+/// The Font row's line: a family picked (or Arabic shown), or none.
+const FONT_ABOUT: &str = "Used in every language. Each has Arabic and Latin.";
+const FONT_ABOUT_NONE: &str = "None picked: Arabic in Cairo, English in ViceLarp's look.";
+/// The rows under "More text options".
+const WEIGHT_ABOUT: &str = "Bold reads better over a busy picture.";
+const SHADOW_ABOUT: &str = "Strong: a darker edge, for bright pictures.";
+const NAMES_ABOUT: &str = "Arabic subtitles: after the first line, above, or off.";
+/// Why the weight and the shadow's strength cannot be set yet: they are
+/// kept only in the F10 menu's file, which the first start makes.
+const MORE_NEEDS_START: &str = "Start the game once first: F10's file keeps these.";
+/// Asked when Arabic is picked for the game's text without its pack: the
+/// pack is fetched only on the first answer.
+const PACK_QUESTION: &str = "Arabic subtitles need a 19 MB pack from Tetn_5's release.";
+const PACK_ANSWERS: [&str; 2] = ["Get it", "Not now"];
 /// The live example: rows of the F10 menu as they read in Arabic.
 const ROWS: [(&str, &str); 3] =
     [("حد معدل الإطارات", "120 fps"), ("توليد الإطارات", "FSR 3.1 · 2x"), ("الدقة", "2560x1440")];
@@ -63,40 +76,20 @@ const GAP: f32 = 12.0;
 impl App {
     pub(super) fn language_page(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        self.follow_menu_file(&ctx);
+        let more = self.follow_menu_file(&ctx);
         let before = self.settings.text;
-        header(
-            ui,
-            "Language",
-            "The game's text in Arabic, and the language and font of ViceLarp's menus. From the next start; F10 changes them at once.",
-        );
+        header(ui, "Language", "The game's text, and the language and font of ViceLarp's menus.");
         card(ui, Icon::Display, "Game text", |ui| self.game_text_card(ui));
-        card(ui, Icon::Globe, "Language", |ui| self.language_choice(ui));
-        let mut back_to_default = false;
-        let picked = self.settings.text.family.is_some();
-        card_with(
-            ui,
-            Icon::Display,
-            "Font",
-            |ui| {
-                if picked && button(ui, None, "Back to default", false, true).clicked() {
-                    back_to_default = true;
-                }
-            },
-            |ui| self.font_library(ui),
-        );
-        if back_to_default {
-            self.settings.text.family = None;
-        }
-        card(ui, Icon::Spark, "Arabic text", |ui| self.text_options(ui));
+        card(ui, Icon::Globe, "ViceLarp's menus", |ui| self.language_choice(ui, more));
         if self.settings.text != before {
             self.text_changed(&ctx);
         }
     }
 
-    /// The two languages as big choices, the others in a list, and what
-    /// Arabic covers.
-    fn language_choice(&mut self, ui: &mut egui::Ui) {
+    /// ViceLarp's menus: the two languages as big choices and the others in
+    /// a list, the font, the text's size, digits and shadow, and the less
+    /// used options folded under them.
+    fn language_choice(&mut self, ui: &mut egui::Ui, more: Option<More>) {
         let lang = self.settings.language.clone();
         let family = self.settings.text.family_for(true).unwrap_or(uifont::DEFAULT_ARABIC);
         let half = ((ui.available_width() - GAP) / 2.0).floor();
@@ -122,64 +115,114 @@ impl App {
         if lang.is_empty() {
             ui.add(
                 Label::new(
-                    RichText::new("Until one is picked here, ViceLarp follows the F10 menu's language, then Windows' (never Arabic unless picked).")
+                    RichText::new("None picked: ViceLarp follows F10's language, then Windows' (never Arabic unless picked).")
                         .size(12.5)
                         .color(WEAK),
                 )
                 .wrap(),
             );
         }
+        ui.add_space(4.0);
+        anim::entering(ui, |ui, _| note(ui, family, lang == "ar"));
         divider(ui);
         setting(ui, "More languages", "The other languages ViceLarp's menus come in.", |ui| {
             combo(ui, "language-more", &mut self.settings.language, config::LANGUAGES, COMBO_W);
         });
         divider(ui);
-        anim::entering(ui, |ui, _| note(ui, family));
-    }
-
-    /// The fifteen families: the default across the top, the others two to
-    /// a row, each with the example drawn in it.
-    fn font_library(&mut self, ui: &mut egui::Ui) {
-        let arabic = self.settings.language == "ar";
-        let picked = self.settings.text.family.map(|f| f.name);
-        let chosen = |f: &Family| picked == Some(f.name) || (picked.is_none() && arabic && f.name == uifont::DEFAULT_ARABIC);
-        ui.add(
-            Label::new(
-                RichText::new(if picked.is_none() && !arabic {
-                    "Each family has Arabic and Latin letters. None is picked: Arabic is drawn in Cairo, and English keeps ViceLarp's own look."
-                } else {
-                    "Each family has Arabic and Latin letters. The one picked is used in every language."
-                })
-                .size(12.5)
-                .color(WEAK),
-            )
-            .wrap(),
-        );
-        ui.add_space(6.0);
-        let mut pick = None;
-        let full = ui.available_width();
-        let first = &uifont::LIBRARY[0];
-        anim::entering(ui, |ui, _| {
-            if tile(ui, full, first, true, chosen(first)).clicked() {
-                pick = Some(first);
+        let picked = self.settings.text.family.is_some();
+        let about = if picked || self.settings.language == "ar" { FONT_ABOUT } else { FONT_ABOUT_NONE };
+        let mut back_to_default = false;
+        setting(ui, "Font", about, |ui| {
+            if picked && button(ui, None, "Back to default", false, true).clicked() {
+                back_to_default = true;
             }
         });
-        let half = ((full - GAP) / 2.0).floor();
-        for pair in uifont::LIBRARY[1..].chunks(2) {
-            ui.add_space(GAP - 8.0);
-            anim::entering(ui, |ui, _| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    for (i, f) in pair.iter().enumerate() {
-                        if i > 0 {
-                            ui.add_space(GAP);
-                        }
-                        if tile(ui, half, f, false, chosen(f)).clicked() {
-                            pick = Some(f);
-                        }
-                    }
-                });
+        if back_to_default {
+            self.settings.text.family = None;
+        }
+        ui.add_space(6.0);
+        self.font_picker(ui, more.unwrap_or_default());
+        divider(ui);
+        setting(ui, "Text size", "In Arabic, and in English once a font is picked.", |ui| {
+            let mut size = self.settings.text.size.to_string();
+            if combo(ui, "text-size", &mut size, SIZES, COMBO_W).changed()
+                && let Some(n) = uifont::parse_size(&size)
+            {
+                self.settings.text.size = n;
+            }
+        });
+        // Figures in Arabic text: only for a language read right to left
+        // (and while picked, so it can be put back).
+        if shows_digits(&self.settings.language) || self.settings.text.numerals != Numerals::Western {
+            divider(ui);
+            setting(ui, "Digits", "Figures in Arabic text; names like F10 keep theirs.", |ui| {
+                let mut digits = self.settings.text.numerals.key().to_owned();
+                if segmented(
+                    ui,
+                    "text-digits",
+                    &mut digits,
+                    &[("western", "Western", None), ("arabic", "Arabic-Indic", None)],
+                )
+                .changed()
+                    && let Some(n) = Numerals::parse(&digits)
+                {
+                    self.settings.text.numerals = n;
+                }
             });
+        }
+        divider(ui);
+        setting(ui, "Text shadow", "A dark edge, for reading over a bright picture.", |ui| {
+            toggle(ui, &mut self.settings.text.shadow);
+        });
+        ui.add_space(10.0);
+        self.text_options(ui, more);
+    }
+
+    /// The font library: one large example in the family under the pointer
+    /// (else the one picked, else the default), then every family's name in
+    /// its group. Only that one family is drawn (and its files loaded).
+    fn font_picker(&mut self, ui: &mut egui::Ui, more: More) {
+        let arabic = self.settings.language == "ar";
+        let picked = self.settings.text.family;
+        let chosen = |f: &Family| match picked {
+            Some(p) => p.name == f.name,
+            None => arabic && f.name == uifont::DEFAULT_ARABIC,
+        };
+        let pointed_id = Id::unique("language-font-pointed");
+        let pointed = ui.ctx().data(|d| d.get_temp::<Option<usize>>(pointed_id)).flatten();
+        let shown = pointed
+            .and_then(|i| uifont::LIBRARY.get(i))
+            .or(picked)
+            .or_else(|| uifont::family(uifont::DEFAULT_ARABIC))
+            .unwrap_or(&uifont::LIBRARY[0]);
+        anim::entering(ui, |ui, _| preview(ui, shown, &self.settings.text, more));
+        ui.add_space(10.0);
+        let mut pick = None;
+        let mut over = None;
+        anim::entering(ui, |ui, _| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for (group, families) in font_groups() {
+                ui.horizontal_top(|ui| {
+                    let (head, _) = ui.allocate_exact_size(vec2(GROUP_W, 28.0), Sense::hover());
+                    widgets::paint_caps(ui.painter(), head.left_center(), Align2::LEFT_CENTER, group, 10.5, WEAK);
+                    ui.horizontal_wrapped(|ui| {
+                        for f in families {
+                            let r = name_chip(ui, f, chosen(f));
+                            if r.hovered() {
+                                over = uifont::LIBRARY.iter().position(|l| l.name == f.name);
+                            }
+                            if r.clicked() && !chosen(f) {
+                                pick = Some(f);
+                            }
+                        }
+                    });
+                });
+            }
+        });
+        if over != pointed {
+            ui.ctx().data_mut(|d| d.insert_temp(pointed_id, over));
+            // The example follows the pointer at once.
+            ui.ctx().request_repaint();
         }
         if let Some(f) = pick {
             self.settings.text.family = Some(f);
@@ -187,7 +230,8 @@ impl App {
     }
 
     /// The game's own text: English, or Arabic from Tetn_5's pack in one of
-    /// its fonts (the F10 menu's `game_text`), and the pack itself.
+    /// its fonts (the F10 menu's `game_text`), and the pack itself. Picking
+    /// Arabic without the pack asks before anything is fetched.
     fn game_text_card(&mut self, ui: &mut egui::Ui) {
         self.game_text.refresh(&self.settings, &self.paths);
         let dir = crate::ready::arabic_dir(&self.paths.root);
@@ -196,16 +240,16 @@ impl App {
         let fetching = self.tool.is_busy();
         let about = match (self.game_text.error(), self.game_text.file()) {
             (Some(error), _) => error.to_owned(),
-            (None, None) => "Start the game once first: this is kept in its F10 settings, which the first start makes.".to_owned(),
-            (None, Some(_)) if running => "While the game runs, pick it in F10 (Display, Language). It takes effect at the next start.".to_owned(),
+            (None, None) => "Start the game once first: F10 keeps this.".to_owned(),
+            (None, Some(_)) if running => "While the game runs, pick it in F10 (Display, Language).".to_owned(),
             (None, Some(_)) if crate::gametext::larp_reads_pack_seen(&self.paths.larp_exe) == Some(false) => {
-                "This larp.exe was built before Arabic game text: the game stays in English until a ViceLarp build that has it. Your choice is kept for it.".to_owned()
+                "This larp.exe predates Arabic game text; your pick is kept.".to_owned()
             }
-            (None, Some(_)) => "The story's subtitles, the menus and the phone. From the next start; game build 1.0.2.1.".to_owned(),
+            (None, Some(_)) => "Subtitles, menus and phone. From the next start.".to_owned(),
         };
         let can = self.game_text.file().is_some() && !running;
         let choice = self.game_text.choice();
-        let mut get = false;
+        let mut clicked = None;
         setting(ui, "Subtitles and menus", &about, |ui| {
             let mut value = if choice == 0 { "english" } else { "arabic" }.to_owned();
             ui.add_enabled_ui(can, |ui| {
@@ -217,41 +261,61 @@ impl App {
                 )
                 .changed()
                 {
-                    let i = if value == "arabic" { self.game_text.last_arabic() } else { 0 };
-                    self.game_text.set(i);
-                    // Arabic picked without its pack: get the pack too.
-                    get = i > 0 && !have;
+                    clicked = Some(if value == "arabic" { self.game_text.last_arabic() } else { 0 });
                 }
             });
         });
-        ui.add_space(12.0);
-        let samples = self.font_samples.get(ui.ctx(), &dir, &self.wake);
-        if let Some(i) = font_list(ui, choice, can, &samples) {
-            self.game_text.set(i);
-            get = !have;
+        // The pack's fonts, with their samples, only while Arabic is picked.
+        if choice > 0 {
+            let samples = self.font_samples.get(ui.ctx(), &dir, &self.wake);
+            ui.add_space(12.0);
+            if let Some(i) = font_list(ui, choice, can, &samples) {
+                clicked = Some(i);
+            }
         }
-        ui.add_space(6.0);
-        setting(
-            ui,
-            "Speaker names",
-            "On: an Arabic subtitle names who speaks, on the right after its first line. Off: the line alone. Also in F10, where it changes at once.",
-            |ui| {
-                let mut on = self.game_text.names();
-                ui.add_enabled_ui(can, |ui| {
-                    if toggle(ui, &mut on).changed() {
-                        self.game_text.set_names(on);
-                    }
-                });
-            },
-        );
+        if let Some(i) = clicked {
+            self.game_text.set(i);
+        }
+        // The pack: asked for when Arabic is picked without it, fetched
+        // only on "Get it".
+        let asking_id = Id::unique("arabic-pack-asking");
+        let asking = !have && ui.ctx().data(|d| d.get_temp::<bool>(asking_id)).unwrap_or(false);
+        let mut answer = None;
+        if asking {
+            ui.add_space(8.0);
+            answer = widgets::notice(
+                ui,
+                "arabic-pack-ask",
+                NoticeTone::Neutral,
+                PACK_QUESTION,
+                "Every file is checked by SHA-256. Your pick is kept either way.",
+                &PACK_ANSWERS,
+            );
+        }
+        let step = pack_step(clicked, have, answer);
+        let mut get = step == PackStep::Get;
+        let still_asking = match step {
+            PackStep::Ask => true,
+            // Another download under way: the question stays until it ends.
+            PackStep::Get => fetching,
+            PackStep::Close => false,
+            PackStep::Stay => asking,
+        };
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(asking_id, still_asking);
+        });
+        if still_asking {
+            // The question stands in for the pack's row.
+            return;
+        }
         divider(ui);
         let pack_about = if have {
-            "Installed in arabic\\. Translation, shaping, fonts and the samples above by Tetn_5 (github.com/Tetn5/GTA6-Arabic); larp reads it as the game streams its text."
+            "In arabic\\. Made by Tetn_5 (github.com/Tetn5/GTA6-Arabic)."
         } else {
-            "Tetn_5's Arabic localization, v0.5: about 19 MB from its GitHub release, every file checked by SHA-256, into arabic\\. Only its text, fonts and font samples; never its scripts."
+            "Tetn_5's pack, about 19 MB, every file checked by SHA-256."
         };
         setting(ui, "Arabic pack", pack_about, |ui| {
-            if have && samples.is_empty() && !dir.join(crate::fontpreview::FILE).is_file() {
+            if have && !dir.join(crate::fontpreview::FILE).is_file() {
                 // A pack fetched before the samples were part of it.
                 if button(ui, None, if fetching { "Getting it…" } else { "Get the font samples" }, false, !fetching).clicked() {
                     get = true;
@@ -268,70 +332,118 @@ impl App {
         }
     }
 
-    /// Size, digits and shadow, and an example that follows them.
-    fn text_options(&mut self, ui: &mut egui::Ui) {
-        setting(ui, "Text size", "In Arabic, and in English once a font is picked.", |ui| {
-            let mut size = self.settings.text.size.to_string();
-            if combo(ui, "text-size", &mut size, SIZES, COMBO_W).changed()
-                && let Some(n) = uifont::parse_size(&size)
-            {
-                self.settings.text.size = n;
-            }
+    /// "More text options", folded until opened (open from the start while
+    /// one of them is set): the letters' weight and the shadow's strength
+    /// (kept only in the F10 menu's file), and where Arabic subtitles name
+    /// who speaks (the title's `settings.ini`).
+    fn text_options(&mut self, ui: &mut egui::Ui, more: Option<More>) {
+        let open_id = Id::unique("language-more-text");
+        let names = self.game_text.names();
+        let set = more.is_some_and(|m| m.weight != Weight::default() || m.shadow == Shadow::Strong)
+            || names != Names::default();
+        if set {
+            ui.ctx().data_mut(|d| {
+                if d.get_temp::<bool>(open_id).is_none() {
+                    d.insert_temp(open_id, true);
+                }
+            });
+        }
+        if !widgets::disclosure(ui, open_id, "More text options") {
+            return;
+        }
+        ui.add_space(6.0);
+        let path = textstyle::menu_file(&self.settings, &self.paths);
+        let mut changed = more;
+        if more.is_none() {
+            ui.add(Label::new(RichText::new(MORE_NEEDS_START).size(12.5).color(WEAK)).wrap());
+            ui.add_space(4.0);
+        }
+        let shown = more.unwrap_or_default();
+        setting(ui, "Text weight", WEIGHT_ABOUT, |ui| {
+            let mut value = shown.weight.key().to_owned();
+            ui.add_enabled_ui(more.is_some(), |ui| {
+                if segmented(ui, "text-weight", &mut value, &[("regular", "Regular", None), ("bold", "Bold", None)])
+                    .changed()
+                    && let (Some(m), Some(w)) = (changed.as_mut(), Weight::parse(&value))
+                {
+                    m.weight = w;
+                }
+            });
         });
         divider(ui);
-        setting(
-            ui,
-            "Digits",
-            "Figures in Arabic text. Names such as F10, DX12 or 2560x1440 keep their own.",
-            |ui| {
-                let mut digits = self.settings.text.numerals.key().to_owned();
+        setting(ui, "Shadow strength", SHADOW_ABOUT, |ui| {
+            let on = self.settings.text.shadow;
+            let strength = if shown.shadow == Shadow::Strong { "strong" } else { "soft" };
+            let mut value = strength.to_owned();
+            ui.add_enabled_ui(more.is_some() && on, |ui| {
+                if segmented(ui, "text-shadow-strength", &mut value, &[("soft", "Soft", None), ("strong", "Strong", None)])
+                    .changed()
+                    && let (Some(m), Some(s)) = (changed.as_mut(), Shadow::parse(&value))
+                {
+                    m.shadow = s;
+                }
+            });
+        });
+        divider(ui);
+        let can_names = self.game_text.file().is_some() && !self.game.phase().busy();
+        setting(ui, "Speaker names", NAMES_ABOUT, |ui| {
+            let mut value = names.word().to_owned();
+            ui.add_enabled_ui(can_names, |ui| {
                 if segmented(
                     ui,
-                    "text-digits",
-                    &mut digits,
-                    &[("western", "Western", None), ("arabic", "Arabic-Indic", None)],
+                    "game-text-names",
+                    &mut value,
+                    &[("on", "After", None), ("above", "Above", None), ("off", "Off", None)],
                 )
                 .changed()
-                    && let Some(n) = Numerals::parse(&digits)
                 {
-                    self.settings.text.numerals = n;
+                    self.game_text.set_names(crate::gametext::names_of(Some(&value)));
                 }
-            },
-        );
-        divider(ui);
-        setting(ui, "Text shadow", "A dark edge around the letters, for reading over a bright picture.", |ui| {
-            toggle(ui, &mut self.settings.text.shadow);
+            });
         });
-        ui.add_space(14.0);
-        anim::entering(ui, |ui, _| example(ui, &self.settings.text));
+        if changed != more
+            && let (Some(path), Some(m)) = (path, changed)
+        {
+            match textstyle::write_more(&path, &self.settings.text, &m, false) {
+                Ok(_) => remember_more(ui.ctx(), Some(m)),
+                Err(e) => {
+                    let ctx = ui.ctx().clone();
+                    self.toast(&ctx, Icon::Warn, WARN, format!("Not written to the F10 menu's file: {e}"));
+                }
+            }
+        }
     }
 
     /// Shows what the F10 menu's file holds when it changes (a choice made
-    /// in game included), looking at most once a second.
-    fn follow_menu_file(&mut self, ctx: &egui::Context) {
-        #[derive(Clone, Default)]
-        struct Seen {
-            at: Option<f64>,
-            file: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
-        }
-        let id = Id::unique("language-menu-file");
+    /// in game included), looking at most once a second and reading it only
+    /// when it changed. The weight and the shadow's strength it holds (the
+    /// defaults while the folder is there without the file); none while
+    /// there is no folder for the file yet.
+    fn follow_menu_file(&mut self, ctx: &egui::Context) -> Option<More> {
+        let mut seen: Seen = ctx.data(|d| d.get_temp(seen_id())).unwrap_or_default();
         let now = ctx.input(|i| i.time);
-        let mut seen: Seen = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
         if seen.at.is_some_and(|at| now - at < 1.0) {
-            return;
+            return seen.more();
         }
         seen.at = Some(now);
-        let file = textstyle::menu_file(&self.settings, &self.paths).map(|path| {
+        let path = textstyle::menu_file(&self.settings, &self.paths);
+        let file = path.as_ref().map(|path| {
             let stamp = path.metadata().and_then(|m| m.modified()).ok();
-            (path, stamp)
+            (path.clone(), stamp)
         });
         if file != seen.file {
-            if let Some(kept) = file.as_ref().and_then(|(path, _)| textstyle::read(path)) {
-                self.settings.text = kept;
-            }
+            seen.read = file.as_ref().and_then(|(path, _)| {
+                if let Some(kept) = textstyle::read(path) {
+                    self.settings.text = kept;
+                }
+                textstyle::read_more(path)
+            });
             seen.file = file;
         }
-        ctx.data_mut(|d| d.insert_temp(id, seen));
+        seen.folder = path.as_deref().and_then(std::path::Path::parent).is_some_and(std::path::Path::is_dir);
+        let more = seen.more();
+        ctx.data_mut(|d| d.insert_temp(seen_id(), seen));
+        more
     }
 
     /// A change on the page, written into the F10 menu's file when the
@@ -343,6 +455,77 @@ impl App {
         if let Err(e) = textstyle::write(&path, &self.settings.text, false) {
             self.toast(ctx, Icon::Warn, WARN, format!("Not written to the F10 menu's file: {e}"));
         }
+    }
+}
+
+/// What the page last read of the F10 menu's file.
+#[derive(Clone, Default)]
+struct Seen {
+    at: Option<f64>,
+    file: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    /// The weight and the shadow's strength the file held (none: no file).
+    read: Option<More>,
+    /// Whether the file's folder is there.
+    folder: bool,
+}
+
+impl Seen {
+    /// The options to show: the file's, the defaults where only its folder
+    /// is there, none without the folder (nothing could be written).
+    fn more(&self) -> Option<More> {
+        self.read.or_else(|| self.folder.then(More::default))
+    }
+}
+
+fn seen_id() -> Id {
+    Id::unique("language-menu-file")
+}
+
+/// The options just written, shown at once (the file is read again within
+/// a second anyway).
+fn remember_more(ctx: &egui::Context, more: Option<More>) {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Seen>(seen_id()).read = more);
+}
+
+/// The width of a group's name beside its families.
+const GROUP_W: f32 = 74.0;
+
+/// The library's families in their groups, in the order the page lists
+/// them, each family once.
+fn font_groups() -> impl Iterator<Item = (&'static str, Vec<&'static Family>)> {
+    uifont::GROUPS.into_iter().map(|g| (g.name(), uifont::in_group(g).collect()))
+}
+
+/// Whether the Digits row is offered for the menus' language `lang`: only
+/// for one read right to left.
+fn shows_digits(lang: &str) -> bool {
+    i18n::is_rtl_tag(lang)
+}
+
+/// What the Arabic pack's question does this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PackStep {
+    /// As it was: shown or not.
+    Stay,
+    /// Shown: Arabic was picked without the pack.
+    Ask,
+    /// Put away: English picked, or "Not now".
+    Close,
+    /// Put away and the pack fetched: "Get it".
+    Get,
+}
+
+/// The question's step for `picked`, the Game text choice clicked this
+/// frame (0 English, else Arabic in one of the pack's fonts), `have`,
+/// whether the pack is in, and `answer`, the question's button clicked
+/// ([`PACK_ANSWERS`]). Only "Get it" fetches; picking never does.
+fn pack_step(picked: Option<usize>, have: bool, answer: Option<usize>) -> PackStep {
+    match (answer, picked) {
+        (Some(0), _) => PackStep::Get,
+        (Some(_), _) => PackStep::Close,
+        (None, Some(0)) => PackStep::Close,
+        (None, Some(_)) if !have => PackStep::Ask,
+        _ => PackStep::Stay,
     }
 }
 
@@ -375,7 +558,7 @@ fn big_choice(ui: &mut egui::Ui, width: f32, word: Word, caption: &str, on: bool
                 );
             }
             Word::Arabic(text, family) => {
-                let ask = Ask::new(ui.ctx(), text, family, 32.0, 400, TEXT, false);
+                let ask = Ask::new(ui.ctx(), text, family, 32.0, 400, TEXT, Shadow::Off);
                 if !paint_line(ui, ask, inner.right(), baseline - 6.0, true, inner.width()) {
                     not_drawn(ui, pos2(inner.right(), baseline - 14.0), true);
                 }
@@ -395,60 +578,21 @@ fn big_choice(ui: &mut egui::Ui, width: f32, word: Word, caption: &str, on: bool
     response
 }
 
-/// A family of the library: its name and look, the example in it, and the
-/// Latin under it. The default, `wide`, across a whole row with why.
-fn tile(ui: &mut egui::Ui, width: f32, f: &'static Family, wide: bool, on: bool) -> egui::Response {
-    let height = if wide { 150.0 } else { 118.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+/// A family's name to pick it by, in the window's own letters (nothing is
+/// drawn in the family itself here): raised and edged in the accent when
+/// it is the one picked.
+fn name_chip(ui: &mut egui::Ui, f: &'static Family, on: bool) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(f.name.to_owned(), regular(13.0), TEXT);
+    let size = vec2(galley.size().x + 24.0, 28.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hover = anim::toward(ui.ctx(), response.id.with("hover"), response.hovered() && !on, motion::FAST);
     let lit = anim::toward(ui.ctx(), response.id.with("lit"), on, motion::QUICK);
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         frame(p, rect, hover, lit);
-        let inner = rect.shrink2(vec2(16.0, 14.0));
-        let name = p.text(inner.left_top(), Align2::LEFT_TOP, f.name, semibold(14.0), TEXT);
-        p.text(
-            pos2(name.right() + 10.0, name.bottom() - 1.0),
-            Align2::LEFT_BOTTOM,
-            f.style,
-            regular(12.0),
-            WEAK,
-        );
-        let mut right = inner.right();
-        if on {
-            widgets::lamp(p, pos2(right - 3.0, name.center().y), ACCENT);
-            right -= 16.0;
-        }
-        if f.name == uifont::DEFAULT_ARABIC {
-            widgets::paint_caps(p, pos2(right, name.center().y), Align2::RIGHT_CENTER, "Default", 10.5, ACCENT);
-        }
-        if wide {
-            p.text(
-                pos2(inner.left(), name.bottom() + 5.0),
-                Align2::LEFT_TOP,
-                "Picked as the default: clear down to small sizes, with Latin letters that sit evenly beside the Arabic.",
-                regular(12.5),
-                SOFT,
-            );
-        }
-        let (size, latin) = if wide { (28.0, 15.0) } else { (20.0, 13.0) };
-        let latin_base = inner.bottom() - 2.0;
-        let arabic_base = latin_base - if wide { 34.0 } else { 26.0 };
-        // On Windows a family whose files are not there would come out in
-        // Windows' own face: said so, rather than shown under its name.
-        let there = !cfg!(windows) || textdraw::available(f.name);
-        let ask = Ask::new(ui.ctx(), WELCOME, f.name, size, 400, TEXT, false);
-        if !there {
-            let words = "Not in the fonts folder: Arabic in it is drawn in Segoe UI";
-            ui.painter().text(pos2(inner.right(), arabic_base - 8.0), Align2::RIGHT_CENTER, words, regular(12.0), FAINT);
-        } else if !paint_line(ui, ask, inner.right(), arabic_base, true, inner.width()) {
-            not_drawn(ui, pos2(inner.right(), arabic_base - 8.0), true);
-        }
-        let ask = Ask::new(ui.ctx(), LATIN, f.name, latin, 400, SOFT, false);
-        if !there || !paint_line(ui, ask, inner.left(), latin_base, false, inner.width()) {
-            ui.painter().text(pos2(inner.left(), latin_base), Align2::LEFT_BOTTOM, LATIN, regular(latin), SOFT);
-        }
+        let ink = lerp_colour(SOFT, TEXT, hover.max(lit));
+        p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
     }
     widgets::focus_ring(ui, &response, rect, 3.0);
     response
@@ -462,51 +606,69 @@ fn frame(p: &egui::Painter, rect: Rect, hover: f32, lit: f32) {
     p.rect_stroke(rect, 3.0, Stroke::new(1.0 + 0.5 * lit, edge), StrokeKind::Inside);
 }
 
-/// What Arabic covers, in English and in Arabic, set apart as a note.
-fn note(ui: &mut egui::Ui, family: &'static str) {
+/// What the menus' card covers, set apart as a note: in English, and in
+/// Arabic too for an Arabic reader (`arabic`).
+fn note(ui: &mut egui::Ui, family: &'static str, arabic: bool) {
     let shown = egui::Frame::new()
         .fill(PANEL)
         .corner_radius(2)
-        .inner_margin(Margin { left: 14, right: 14, top: 10, bottom: 8 })
+        .inner_margin(Margin { left: 14, right: 14, top: 8, bottom: 8 })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add(Label::new(RichText::new(note_words(super::glass::on())).size(13.0).color(SOFT)).wrap());
-            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-            let ask = Ask::new(ui.ctx(), NOTE_AR, family, 15.0, 400, SOFT, false);
-            if !paint_line(ui, ask, row.right(), row.top() + 20.0, true, row.width()) {
-                not_drawn(ui, pos2(row.right(), row.top() + 14.0), true);
+            ui.add(Label::new(RichText::new(NOTE).size(12.5).color(SOFT)).wrap());
+            if arabic {
+                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+                let ask = Ask::new(ui.ctx(), NOTE_AR, family, 14.0, 400, SOFT, Shadow::Off);
+                if !paint_line(ui, ask, row.right(), row.top() + 19.0, true, row.width()) {
+                    not_drawn(ui, pos2(row.right(), row.top() + 13.0), true);
+                }
             }
         });
     let r = shown.response.rect;
     ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(2.0, r.height())), 0.0, EDGE_HI);
 }
 
-/// Rows of the F10 menu in Arabic, over a bright picture, drawn as the game
-/// draws them with the size, digits and shadow chosen.
-fn example(ui: &mut egui::Ui, text: &uifont::Choice) {
-    ui.label(widgets::caps_job("Example", display_strong(10.5), WEAK));
-    let family = text.family_for(true).unwrap_or(uifont::DEFAULT_ARABIC);
+/// The font library's one example: family `f`'s name and look, then rows
+/// of the F10 menu in Arabic in it over a bright picture, drawn as the game
+/// draws them with the size, digits, weight and shadow chosen.
+fn preview(ui: &mut egui::Ui, f: &'static Family, text: &uifont::Choice, more: More) {
     let scale = f32::from(text.size) / 100.0;
     let em = 17.0 * scale;
     let step = (em * 2.0).round();
     let pad = 18.0;
+    let head = 30.0;
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, pad * 2.0 + step * ROWS.len() as f32), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, head + pad * 2.0 + step * ROWS.len() as f32), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;
     }
+    let p = ui.painter();
+    let name = p.text(rect.left_top() + vec2(0.0, 4.0), Align2::LEFT_TOP, f.name, semibold(15.0), TEXT);
+    p.text(pos2(name.right() + 10.0, name.bottom() - 1.0), Align2::LEFT_BOTTOM, f.style, regular(12.5), WEAK);
+    // On Windows a family whose files are not there would come out in
+    // Windows' own face: said so, rather than shown under its name.
+    let there = !cfg!(windows) || textdraw::available(f.name);
+    let side = pos2(rect.right(), name.center().y);
+    if !there {
+        p.text(side, Align2::RIGHT_CENTER, "Not in the fonts folder: drawn in Segoe UI", regular(12.0), FAINT);
+    } else if f.name == uifont::DEFAULT_ARABIC {
+        widgets::paint_caps(p, side, Align2::RIGHT_CENTER, "Default", 10.5, ACCENT);
+    }
     // A daylight picture's tone: where a light letter needs its edge.
-    ui.painter().rect_filled(rect, 3.0, Color32::from_rgb(0xA8, 0xA2, 0x96));
-    let inner = rect.shrink(pad + 4.0);
+    let picture = Rect::from_min_max(pos2(rect.left(), rect.top() + head), rect.max);
+    p.rect_filled(picture, 3.0, Color32::from_rgb(0xA8, 0xA2, 0x96));
+    let inner = picture.shrink(pad + 4.0);
+    let shadow = Shadow::from_parts(text.shadow, more.shadow);
+    let weight = more.weight.apply(400);
     for (i, (label, value)) in ROWS.iter().enumerate() {
-        let baseline = rect.top() + pad + step * (i as f32 + 0.5) + em * 0.33;
+        let baseline = picture.top() + pad + step * (i as f32 + 0.5) + em * 0.33;
         let value = if text.arabic_digits(true) { i18n::arabic_digits(value) } else { (*value).into() };
-        let ask = Ask::new(ui.ctx(), label, family, em, 400, TEXT, text.shadow);
+        let ask = Ask::new(ui.ctx(), label, f.name, em, weight, TEXT, shadow);
         if !paint_line(ui, ask, inner.right(), baseline, true, inner.width() * 0.6) {
             not_drawn(ui, pos2(inner.right(), baseline - em * 0.3), true);
         }
-        let ask = Ask::new(ui.ctx(), &value, family, em, 400, TEXT, text.shadow);
+        let ask = Ask::new(ui.ctx(), &value, f.name, em, weight, TEXT, shadow);
         if !paint_line(ui, ask, inner.left(), baseline, false, inner.width() * 0.35) {
             not_drawn(ui, pos2(inner.left(), baseline - em * 0.3), false);
         }
@@ -524,7 +686,8 @@ fn not_drawn(ui: &egui::Ui, at: egui::Pos2, right: bool) {
 // ---------------------------------------------------------- drawn lines ---
 
 /// A line to draw: its text in a family of the library at `px` pixels (the
-/// window's scale taken in), in `colour`, with or without the dark edge.
+/// window's scale taken in), in `colour`, at `weight`, over the dark edge
+/// of strength `shadow`.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Ask {
     text: String,
@@ -532,11 +695,12 @@ struct Ask {
     px: u32,
     weight: u16,
     colour: Color32,
-    shadow: bool,
+    shadow: Shadow,
 }
 
 impl Ask {
-    fn new(ctx: &egui::Context, text: &str, family: &'static str, points: f32, weight: u16, colour: Color32, shadow: bool) -> Ask {
+    #[allow(clippy::too_many_arguments)]
+    fn new(ctx: &egui::Context, text: &str, family: &'static str, points: f32, weight: u16, colour: Color32, shadow: Shadow) -> Ask {
         let px = (points * ctx.pixels_per_point()).round().max(1.0) as u32;
         Ask { text: text.to_owned(), family, px, weight, colour, shadow }
     }
@@ -587,17 +751,20 @@ fn draw(ask: &Ask) -> Option<Line> {
     textdraw::draw(&ask.text, &face, ask.px, ask.weight).or_else(|| stand_in(ask))
 }
 
-/// The line's cover in its colour, over its dark edge (as the game lays
-/// it: black at 70 %) when the shadow is on.
+/// The line's cover in its colour, over its dark edge for the shadow's
+/// strength (`textdraw::edge`; a soft one as the corner panels lay it:
+/// black at 70 %).
 fn picture(ask: &Ask, line: &Line) -> ColorImage {
     let [r, g, b, _] = ask.colour.to_array();
+    let edge = textdraw::edge(line, ask.shadow);
+    let dark = ask.shadow.alpha(0.7);
     let pixels = line
         .cover
         .iter()
-        .zip(&line.halo)
-        .map(|(&cover, &halo)| {
+        .enumerate()
+        .map(|(i, &cover)| {
             let ink = f32::from(cover) / 255.0;
-            let edge = if ask.shadow { 0.7 * f32::from(halo) / 255.0 } else { 0.0 };
+            let edge = edge.get(i).map_or(0.0, |&e| dark * f32::from(e) / 255.0);
             let alpha = ink + edge * (1.0 - ink);
             let c = |v: u8| (f32::from(v) * ink).round() as u8;
             Color32::from_rgba_premultiplied(c(r), c(g), c(b), (alpha * 255.0).round() as u8)
@@ -869,11 +1036,6 @@ fn english_lit(lang: &str, glass: bool) -> bool {
     lang == "en" || (lang.is_empty() && !glass)
 }
 
-/// The note's words in the look in use.
-fn note_words(glass: bool) -> &'static str {
-    if glass { NOTE_GLASS } else { NOTE }
-}
-
 #[cfg(test)]
 mod words_tests {
     use super::*;
@@ -889,9 +1051,81 @@ mod words_tests {
     }
 
     #[test]
-    fn the_note_reads_as_a_sentence_in_glass() {
-        assert!(note_words(true).starts_with("This is for ViceLarp's menus and panels."));
-        // Classic keeps its words exactly.
-        assert_eq!(note_words(false), NOTE);
+    fn picking_arabic_does_not_fetch_it_asks() {
+        // Arabic, in any of the pack's fonts, picked without the pack: a
+        // question, never the download.
+        for i in 1..crate::gametext::CHOICES.len() {
+            assert_eq!(pack_step(Some(i), false, None), PackStep::Ask, "choice {i}");
+        }
+        // With the pack in, or English picked: nothing to ask.
+        assert_eq!(pack_step(Some(2), true, None), PackStep::Stay);
+        assert_eq!(pack_step(Some(0), false, None), PackStep::Close);
+        assert_eq!(pack_step(None, false, None), PackStep::Stay);
+        // Only "Get it" gets it; "Not now" puts the question away.
+        assert_eq!(pack_step(None, false, Some(0)), PackStep::Get);
+        assert_eq!(pack_step(None, false, Some(1)), PackStep::Close);
+        // The question's words: the size and whose release, in one line.
+        assert!(PACK_QUESTION.contains("19 MB") && PACK_QUESTION.contains("Tetn_5"));
+        assert_eq!(PACK_ANSWERS, ["Get it", "Not now"]);
+    }
+
+    #[test]
+    fn digits_are_offered_only_for_a_language_read_right_to_left() {
+        assert!(shows_digits("ar"));
+        assert!(!shows_digits("en") && !shows_digits("") && !shows_digits("de"));
+    }
+
+    #[test]
+    fn the_font_list_has_every_family_once_in_its_group() {
+        let listed: Vec<&str> = font_groups().flat_map(|(_, families)| families.into_iter().map(|f| f.name)).collect();
+        assert_eq!(listed.len(), uifont::LIBRARY.len());
+        for f in &uifont::LIBRARY {
+            assert_eq!(listed.iter().filter(|n| **n == f.name).count(), 1, "{}", f.name);
+        }
+        let names: Vec<&str> = font_groups().map(|(g, _)| g).collect();
+        assert_eq!(names, ["Sans", "Kufi", "Naskh", "Display"]);
+    }
+
+    #[test]
+    fn the_example_draws_the_shadow_strength_picked() {
+        // One covered pixel in the middle of a 7 x 7 line, its edge a pixel around it.
+        let mut cover = vec![0u8; 49];
+        cover[3 * 7 + 3] = 255;
+        let line = Line::from_cover(cover, (7, 7), 0, 5, 7, 12);
+        let ask = |shadow| Ask { text: "x".into(), family: "Cairo", px: 12, weight: 400, colour: TEXT, shadow };
+        let alpha = |shadow, x: usize, y: usize| picture(&ask(shadow), &line).pixels()[y * 7 + x].a();
+        // The letter itself, whatever the edge.
+        for s in [Shadow::Off, Shadow::Soft, Shadow::Strong] {
+            assert_eq!(alpha(s, 3, 3), 255, "{s:?}");
+        }
+        // Beside it: nothing without the edge, the edge of before (70 %) when soft,
+        // darker when strong.
+        assert_eq!(alpha(Shadow::Off, 2, 3), 0);
+        assert_eq!(alpha(Shadow::Soft, 2, 3), (0.7_f32 * 255.0).round() as u8);
+        assert!(alpha(Shadow::Strong, 2, 3) > alpha(Shadow::Soft, 2, 3));
+        // Strong also drops a pixel down and right, past the soft edge's reach.
+        assert_eq!(alpha(Shadow::Soft, 5, 5), 0);
+        assert!(alpha(Shadow::Strong, 5, 5) > 0);
+        assert_eq!(alpha(Shadow::Strong, 1, 1), 0, "nothing up and left");
+    }
+
+    #[test]
+    fn the_more_options_can_be_set_only_where_the_menu_file_can_be_written() {
+        let bold = More { weight: Weight::Bold, shadow: Shadow::Strong };
+        let seen = |read, folder| Seen { read, folder, ..Seen::default() };
+        assert_eq!(seen(Some(bold), true).more(), Some(bold), "the file's own");
+        assert_eq!(seen(None, true).more(), Some(More::default()), "a folder, no file yet");
+        assert_eq!(seen(None, false).more(), None, "no folder: nothing to write into");
+    }
+
+    #[test]
+    fn the_page_words_are_short() {
+        for about in [NOTE, FONT_ABOUT, FONT_ABOUT_NONE, SHADOW_ABOUT, WEIGHT_ABOUT, MORE_NEEDS_START, NAMES_ABOUT] {
+            assert!(about.chars().count() <= 120, "{about}");
+        }
+        for row in [FONT_ABOUT, FONT_ABOUT_NONE, SHADOW_ABOUT, WEIGHT_ABOUT, MORE_NEEDS_START, NAMES_ABOUT] {
+            assert!(row.chars().count() <= 60, "{row}");
+        }
+        assert!(PACK_QUESTION.chars().count() <= 120);
     }
 }
