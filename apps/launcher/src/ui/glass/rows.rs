@@ -117,7 +117,7 @@ pub fn list_row(
 
     let lit = rect.expand2(vec2(GROUP_PAD - 6.0, 4.0));
     if t > 0.01 {
-        ui.painter().set(wash, super::fx::row_wash(ui, id, lit, t));
+        ui.painter().set(wash, super::fx::row_wash(lit, t));
     }
     if !more {
         return response;
@@ -176,7 +176,7 @@ pub fn wrap_row(
     let over = ui.rect_contains_pointer(lit) && ui.is_enabled();
     let t = spring_to(ui.ctx(), id.with("wash"), if over { 1.0 } else { 0.0 }, HOVER);
     if t > 0.01 {
-        ui.painter().set(wash, super::fx::row_wash(ui, id, lit, t));
+        ui.painter().set(wash, super::fx::row_wash(lit, t));
     }
     ui.interact(rect, id, Sense::hover())
 }

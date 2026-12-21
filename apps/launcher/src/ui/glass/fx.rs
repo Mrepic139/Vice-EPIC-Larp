@@ -829,13 +829,10 @@ pub fn chip(ui: &Ui, p: &Painter, response: &Response, rect: Rect, t: f32, tint:
     p.add(Shape::mesh(over(rect, rect.height() / 2.0, t, &live, tint, 0.8)));
 }
 
-/// A row's wash under the pointer, `t` of it, with a soft light following
-/// the pointer along it (no sheen: it would flicker down a list).
-pub fn row_wash(ui: &Ui, id: Id, rect: Rect, t: f32) -> Shape {
-    let wash = Shape::rect_filled(rect, corner(tokens::R_CONTROL), tokens::white((5.0 * t).round() as u8));
-    let mut live = follow(ui, id, rect, t);
-    live.spot *= 0.8;
-    Shape::Vec(vec![wash, Shape::mesh(spotlight(rect, tokens::R_CONTROL, &live, Color32::WHITE))])
+/// A row's wash under the pointer, `t` of it: one even tone (a light
+/// following the pointer was cut off at a row's edges and read as a smudge).
+pub fn row_wash(rect: Rect, t: f32) -> Shape {
+    Shape::rect_filled(rect, corner(tokens::R_CONTROL), tokens::white((6.0 * t).round() as u8))
 }
 
 // ---------------------------------------------------------------- glides ---

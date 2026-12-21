@@ -69,15 +69,18 @@ impl App {
             .frame(egui::Frame::new().fill(BAY_NIGHT))
             .show(ui, |ui| self.sidebar(ui));
 
-        egui::Panel::bottom("g-play-bar")
-            .exact_size(PLAY_BAR_H)
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(backdrop::glass(BAY_NIGHT, backdrop::BAR_SHOWS))
-                    .inner_margin(Margin::symmetric(GUTTER as i8, 0)),
-            )
-            .show(ui, |ui| self.glass_play_bar(ui));
+        // Not on the Play page: its hero has Play, larger.
+        if super::super::bar_shown(self.page) {
+            egui::Panel::bottom("g-play-bar")
+                .exact_size(PLAY_BAR_H)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(backdrop::glass(BAY_NIGHT, backdrop::BAR_SHOWS))
+                        .inner_margin(Margin::symmetric(GUTTER as i8, 0)),
+                )
+                .show(ui, |ui| self.glass_play_bar(ui));
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(Margin::ZERO))
@@ -187,7 +190,7 @@ impl App {
         self.welcome.skyline.read_clock(ctx);
         let inputs = backdrop::Inputs {
             sidebar: SIDEBAR_W,
-            bar: PLAY_BAR_H,
+            bar: if super::super::bar_shown(self.page) { PLAY_BAR_H } else { 0.0 },
             page: PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0),
             sky: self.welcome.skyline.sky(),
             hero: self.welcome.skyline.hero_rect(ctx),
@@ -292,15 +295,12 @@ impl App {
                 &crate::fmt::ago(self.settings.last_played, crate::fmt::now()),
             ),
         };
-        // Frame generation past the display: the line says so in amber and
-        // opens the Graphics section with the ways that fit it.
-        let past_hz = self.past_screen_hz();
-        let past_hz = past_hz.filter(|_| !detail_empty && line.ends_with(&self.pace_words()));
         let mut start_safe = false;
         // The bar's words and buttons line up with the page's column.
-        let side = beyond_column(bar.width());
+        let (left, column) = bench::arrange(self.page, bar.width()).column;
+        let side = (bar.width() - left - column).max(0.0);
         ui.horizontal_centered(|ui| {
-            ui.add_space(side);
+            ui.add_space(left);
             let beside = if safe_button { 140.0 } else { 0.0 };
             let text_w = (ui.available_width() - side - 208.0 - 40.0 - beside).max(160.0);
             ui.allocate_ui_with_layout(vec2(text_w, 32.0), Layout::left_to_right(Align::Center), |ui| {
@@ -335,28 +335,13 @@ impl App {
                 // cut in half. All of it on hover when some are left out.
                 let font = body(FOOTNOTE + 0.5);
                 let room = ui.available_width();
-                let shown = bar_words(&line, past_hz, |s| {
+                let shown = fit_pieces(&line, |s| {
                     p.layout_no_wrap(s.to_owned(), font.clone(), TEXT_2).size().x <= room
                 });
-                let colour = if past_hz.is_some() { SODIUM } else { TEXT_2 };
-                let label = egui::Label::new(RichText::new(shown.as_str()).font(font).color(colour)).truncate();
-                if let Some(hz) = past_hz {
-                    let said = ui.add(label.sense(Sense::click()));
-                    if said.hovered() {
-                        p.hline(said.rect.x_range(), said.rect.bottom() + 1.0, Stroke::new(1.0, fade(SODIUM, 0.6)));
-                    }
-                    let said = said
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(super::super::fgrow::past_link_words(&line, hz));
-                    if said.clicked() {
-                        self.go(Page::Graphics, &ctx);
-                        super::play::jump_to(&ctx, super::super::fgrow::FG_SECTION);
-                    }
-                } else {
-                    let said = ui.add(label);
-                    if shown != line {
-                        said.on_hover_text(line.as_str());
-                    }
+                let label = egui::Label::new(RichText::new(shown.as_str()).font(font).color(TEXT_2)).truncate();
+                let said = ui.add(label);
+                if shown != line {
+                    said.on_hover_text(line.as_str());
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -411,29 +396,10 @@ impl App {
     }
 }
 
-/// How far the page's column starts in from its margin, in `room` (the
-/// width inside the margins): half of what is left over past [`COLUMN`].
-pub fn beyond_column(room: f32) -> f32 {
-    ((room - COLUMN) / 2.0).max(0.0)
-}
-
 /// A line of pieces ("a · b · c") cut to what `fits`, a whole piece at a
 /// time: the middle ones go first, right to left (the first is who, the
 /// last what it comes to), then the first. One piece left that still does
 /// not fit is handed back as it is, for the label to cut.
-/// The bar's line as it fits ([`fit_pieces`]); where frame generation
-/// passes a display of `past_hz` and even the pace (the last piece) is cut,
-/// the warning in short. The whole line is on hover either way.
-pub fn bar_words(line: &str, past_hz: Option<u32>, fits: impl Fn(&str) -> bool) -> String {
-    let shown = fit_pieces(line, &fits);
-    match past_hz {
-        Some(hz) if !line.rsplit('·').next().is_some_and(|pace| fits(pace.trim())) => {
-            Some(format!("Past your {hz} Hz screen")).filter(|short| fits(short)).unwrap_or(shown)
-        }
-        _ => shown,
-    }
-}
-
 pub fn fit_pieces(line: &str, fits: impl Fn(&str) -> bool) -> String {
     if fits(line) {
         return line.to_owned();
@@ -488,13 +454,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_wide_window_puts_the_column_in_the_middle() {
-        assert_eq!(beyond_column(COLUMN - 200.0), 0.0);
-        assert_eq!(beyond_column(COLUMN), 0.0);
-        assert_eq!(beyond_column(COLUMN + 300.0), 150.0);
-    }
-
-    #[test]
     fn the_running_line_says_how_long_in_words() {
         assert_eq!(running_line(59), "The game has just started");
         assert_eq!(running_line(1517), "In game for 25 min");
@@ -519,19 +478,6 @@ mod tests {
         assert_eq!(fit_pieces("bin\\larp.exe is missing", under(5)), "bin\\larp.exe is missing");
         // Four pieces: the middle ones from the right.
         assert_eq!(fit_pieces("a · b · c · d", under(9)), "a · b · d");
-    }
-
-    #[test]
-    fn a_cut_past_the_screen_line_says_so_in_short() {
-        let line = "Console by card  ·  Xbox controller  ·  144 fps cap × 2x FSR = 288, but your screen shows 165";
-        let under = |n: usize| move |s: &str| s.chars().count() <= n;
-        // The pace fits: whole pieces, as any line.
-        assert_eq!(bar_words(line, Some(165), under(60)), "144 fps cap × 2x FSR = 288, but your screen shows 165");
-        // It does not: the warning in short, where that fits.
-        assert_eq!(bar_words(line, Some(165), under(30)), "Past your 165 Hz screen");
-        assert_eq!(bar_words(line, Some(165), under(10)), "144 fps cap × 2x FSR = 288, but your screen shows 165");
-        // Not past the screen: as before.
-        assert_eq!(bar_words(line, None, under(30)), fit_pieces(line, under(30)));
     }
 
     #[test]

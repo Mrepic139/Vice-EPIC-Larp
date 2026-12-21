@@ -69,7 +69,9 @@ pub fn folder() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Where [`folder`] is, without making it (the Play page's photos).
+/// Where [`folder`] is, without making it (the Tools page's Photos
+/// folder button, which comes with the Tools page's own changes).
+#[allow(dead_code)]
 pub fn where_kept() -> Result<PathBuf, String> {
     pictures().map(|p| p.join(FOLDER))
 }

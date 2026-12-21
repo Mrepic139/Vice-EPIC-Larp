@@ -34,8 +34,8 @@ impl App {
     /// The cap and what frame generation makes of it, for the status line
     /// and the Play page's headline: "60 fps cap × 2x (6x asked) = 120 on
     /// screen".
-    /// Glass also says where frame generation makes more than the display
-    /// shows: "= 288, but your screen shows 165".
+    /// Where frame generation makes more than the display shows (Glass),
+    /// the line stops at the multiplier: [`past_note`] says the rest.
     pub(super) fn pace_words(&mut self) -> String {
         let runs = self.fg_runs();
         let cap = self.fg_cap();
@@ -52,13 +52,14 @@ impl App {
         }
     }
 
-    /// The display's rate where the next start's frame generation makes
-    /// more than it shows (Glass only): the bar's line then opens
-    /// [`FG_SECTION`], the ways that fit it.
-    pub(super) fn past_screen_hz(&mut self) -> Option<u32> {
+    /// What the next start's frame generation makes a second and the
+    /// display's rate, where it makes more than the display shows (Glass
+    /// only): the hero's note then opens [`FG_SECTION`], the ways that fit.
+    pub(super) fn past_screen(&mut self) -> Option<(u32, u32)> {
         let runs = self.fg_runs();
         let cap = self.fg_cap();
-        self.past_display(&cap, runs)
+        let hz = self.past_display(&cap, runs)?;
+        Some((fgtruth::on_screen(fgtruth::cap_at_start(&cap), runs)?, hz))
     }
 
     /// [`fgtruth::past_display`], in the Glass look only; with no cap asked
@@ -171,19 +172,21 @@ fn keep_words(aim: Aim) -> String {
     )
 }
 
-/// The Glass bar's words on hover where its line says frame generation
-/// passes a display of `hz`.
-pub(super) fn past_link_words(line: &str, hz: u32) -> String {
-    format!("{line}\n\nYour screen shows {hz} a second. Click for the caps and multipliers that fit it, in Graphics.")
+/// The hero's quiet note where frame generation makes `made` a second on
+/// a display of `hz` (Glass).
+pub(super) fn past_note(made: u32, hz: u32) -> String {
+    format!("That makes {made} a second; your screen shows {hz}")
+}
+
+/// The note's hover: where a click takes it.
+pub(super) fn past_link_words(hz: u32) -> String {
+    format!("The caps and multipliers that fit your {hz} Hz screen, in Graphics")
 }
 
 /// The Graphics page's warning where frame generation makes `made` a
 /// second on a display of `hz`.
 fn past_words(made: u32, hz: u32) -> String {
-    format!(
-        "That makes {made} frames a second, past your {hz} Hz screen: it shows {hz}, and the rest tear, or are \
-         dropped with No tearing on, while your card still makes them. Pick a way below that fits your screen."
-    )
+    format!("That makes {made} frames a second, past your {hz} Hz screen: the rest tear or are dropped. Pick a way below.")
 }
 
 /// [`App::pace_words`] of a cap word (`60`, `uncap`, empty: F10's), what
@@ -194,15 +197,12 @@ fn pace_words(cap: &str, runs: Runs, past: Option<u32>) -> String {
         "uncap" => "uncapped".to_owned(),
         r => format!("{r} fps cap"),
     };
-    // Past the screen (Glass) is measured from the cap the start runs: with
-    // none asked, the game's own 60 ([`fgtruth::cap_at_start`]).
-    let at = if past.is_some() { fgtruth::cap_at_start(cap) } else { cap };
-    let shown = fgtruth::on_screen(at, runs)
-        .map(|n| match past {
-            Some(hz) => format!(" = {n}, but your screen shows {hz}"),
-            None => format!(" = {n} on screen"),
-        })
-        .unwrap_or_default();
+    // Past the screen (Glass), the line leaves out what reaches it: the
+    // hero's note and the Graphics page say that, once.
+    let shown = match past {
+        Some(_) => String::new(),
+        None => fgtruth::on_screen(cap, runs).map(|n| format!(" = {n} on screen")).unwrap_or_default(),
+    };
     match runs {
         Runs::Off => cap_words,
         Runs::Times { asked, runs: made, generator } if asked > made => {
@@ -216,7 +216,7 @@ fn pace_words(cap: &str, runs: Runs, past: Option<u32>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_words, pace_words, past_link_words, past_words};
+    use super::{keep_words, pace_words, past_link_words, past_note, past_words};
     use crate::fgtruth::runs;
     use crate::gpu;
 
@@ -243,32 +243,22 @@ mod tests {
     #[test]
     fn glass_says_when_frame_generation_passes_the_screen() {
         let amd = Some(gpu::AMD);
-        assert_eq!(
-            pace_words("144", runs("2x", "", amd), Some(165)),
-            "144 fps cap × 2x FSR = 288, but your screen shows 165"
-        );
-        assert_eq!(
-            pace_words("144", runs("6x", "", amd), Some(165)),
-            "144 fps cap × 2x FSR (6x asked) = 288, but your screen shows 165"
-        );
-        // Nothing to compare with: the words stay as they were.
+        // The pace line never says it (the bar's, the hero's): only what
+        // the cap and the multiplier are.
+        assert_eq!(pace_words("144", runs("2x", "", amd), Some(165)), "144 fps cap × 2x FSR");
+        assert_eq!(pace_words("144", runs("6x", "", amd), Some(165)), "144 fps cap × 2x FSR (6x asked)");
         assert_eq!(pace_words("uncap", runs("2x", "", amd), Some(165)), "uncapped × 2x FSR");
-        // No cap anywhere runs the game's own 60, and the amber line says so.
-        assert_eq!(
-            pace_words("", runs("2x", "", amd), Some(100)),
-            "frame rate from F10 × 2x FSR = 120, but your screen shows 100"
-        );
+        assert_eq!(pace_words("", runs("2x", "", amd), Some(100)), "frame rate from F10 × 2x FSR");
         assert_eq!(pace_words("144", runs("off", "", amd), Some(165)), "144 fps cap");
+        // The hero's quiet note says it, short, and where to change it.
+        assert_eq!(past_note(288, 165), "That makes 288 a second; your screen shows 165");
+        assert!(past_note(288, 165).chars().count() <= 60);
+        assert_eq!(past_link_words(165), "The caps and multipliers that fit your 165 Hz screen, in Graphics");
+        // Graphics says it once, by the setting, in a callout's length.
         let warn = past_words(288, 165);
-        assert!(warn.starts_with("That makes 288 frames a second, past your 165 Hz screen: it shows 165"));
-        assert!(warn.ends_with("Pick a way below that fits your screen."));
+        assert!(warn.starts_with("That makes 288 frames a second, past your 165 Hz screen"), "{warn}");
+        assert!(warn.chars().count() <= 120, "{}", warn.chars().count());
         let keep = keep_words(crate::fgtruth::Aim { cap: 80, times: 2, on_screen: 160 });
         assert_eq!(keep, "Keeps your 2x frame generation: only the cap changes, to 80, and 160 reach the screen.");
-        // The bar's line, whole, then where a click takes it.
-        let line = "144 fps cap × 2x FSR = 288, but your screen shows 165";
-        assert_eq!(
-            past_link_words(line, 165),
-            format!("{line}\n\nYour screen shows 165 a second. Click for the caps and multipliers that fit it, in Graphics.")
-        );
     }
 }

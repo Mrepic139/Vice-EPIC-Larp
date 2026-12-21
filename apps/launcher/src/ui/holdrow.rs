@@ -7,16 +7,22 @@ use eframe::egui;
 use super::App;
 use super::widgets::{setting, toggle};
 
+/// The row's line: what goes wrong, that a first start makes the
+/// switch's file, that F10 has it while the game runs, or what it does.
+fn hold_about(error: Option<&str>, file: bool, running: bool) -> String {
+    match (error, file) {
+        (Some(error), _) => error.to_owned(),
+        (None, false) => "Start the game once first: F10's settings keep it.".to_owned(),
+        (None, true) if running => "While the game runs, switch it in F10 (Display).".to_owned(),
+        (None, true) => "Lowers detail a step when frames fall short. Experimental.".to_owned(),
+    }
+}
+
 impl App {
     pub(super) fn hold_row(&mut self, ui: &mut egui::Ui) {
         self.hold.refresh(&self.settings, &self.paths);
         let running = self.game.phase().busy();
-        let about = match (self.hold.error(), self.hold.file()) {
-            (Some(error), _) => error.to_owned(),
-            (None, None) => "Start the game once first: this switch is kept in its F10 settings, which the first start makes.".to_owned(),
-            (None, Some(_)) if running => "While the game runs, switch it in the F10 menu (Display).".to_owned(),
-            (None, Some(_)) => "Experimental. When frames come slower than the cap, a few in-game detail options go down a step at a time, and back up when there is room; never above your own. Not yet measured on any card. Also in F10.".to_owned(),
-        };
+        let about = hold_about(self.hold.error(), self.hold.file().is_some(), running);
         let can = self.hold.file().is_some() && !running;
         setting(ui, "Hold my frame rate", &about, |ui| {
             let mut on = self.hold.on();
@@ -26,5 +32,19 @@ impl App {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hold_about;
+
+    #[test]
+    fn the_hold_row_says_its_line_in_60_characters_or_fewer() {
+        for (file, running) in [(false, false), (true, true), (true, false)] {
+            let about = hold_about(None, file, running);
+            assert!(about.chars().count() <= 60, "{about}");
+        }
+        assert_eq!(hold_about(Some("settings.ini could not be read"), true, false), "settings.ini could not be read");
     }
 }

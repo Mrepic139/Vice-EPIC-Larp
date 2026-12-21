@@ -493,27 +493,91 @@ pub fn fsr_files_identity(dir: &Path) -> Option<String> {
 /// starting together read a file once, not once each.
 static FSR_READING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Where the FSR files' sums are kept between starts ([`keep_fsr_sums_in`]).
+static FSR_SUMS_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keeps the FSR files' sums in `path` between starts, by each file's name,
+/// size and time, so a start does not read the files (about 87 MB) again
+/// when they are the same. Set once, at start.
+pub fn keep_fsr_sums_in(path: PathBuf) {
+    let _ = FSR_SUMS_FILE.set(path);
+}
+
 /// The SHA-256 of each of `names` in `dir` (none for one that cannot be read
 /// now), read again only when a file's size or time changed; `None` when one
 /// is missing.
 fn digests(dir: &Path, names: &[&str]) -> Option<Vec<Option<Digest>>> {
+    digests_kept(dir, names, FSR_SUMS_FILE.get().map(PathBuf::as_path))
+}
+
+/// A kept sum's key: the file's name, size and time (in nanoseconds since
+/// 1970).
+type KeptKey = (String, u64, u128);
+
+fn kept_key(name: &str, meta: &std::fs::Metadata) -> Option<KeptKey> {
+    let time = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some((name.to_owned(), meta.len(), time))
+}
+
+/// The sums kept in `path`: one line a file, its name, size, time and sum
+/// between tabs. A line that makes no sense is passed over.
+fn read_kept(path: &Path) -> Vec<(KeptKey, Digest)> {
+    let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= 64 * 1024);
+    let Some(text) = small.then(|| std::fs::read_to_string(path).ok()).flatten() else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|line| {
+            let mut f = line.split('\t');
+            let name = f.next().filter(|n| !n.is_empty())?;
+            let size = f.next()?.parse().ok()?;
+            let time = f.next()?.parse().ok()?;
+            let sum = crate::update::sha256::parse_hex(f.next()?)?;
+            f.next().is_none().then(|| ((name.to_owned(), size, time), sum))
+        })
+        .collect()
+}
+
+/// [`digests`], with the sums kept on disk in `kept` (none: in memory only).
+fn digests_kept(dir: &Path, names: &[&str], kept: Option<&Path>) -> Option<Vec<Option<Digest>>> {
     let _reading = FSR_READING.lock().unwrap_or_else(|e| e.into_inner());
+    // Read from the disk once, and only if a sum is not known in memory.
+    let mut on_disk: Option<Vec<(KeptKey, Digest)>> = None;
+    let mut changed = false;
     let mut out = Vec::with_capacity(names.len());
     for name in names {
         let path = dir.join(name);
         let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
         let key = (path, meta.len(), meta.modified().ok());
         let lock = || FSR_SEEN.lock().unwrap_or_else(|e| e.into_inner());
-        let known = lock().iter().find(|(k, _)| *k == key).map(|(_, d)| *d);
-        out.push(match known {
-            Some(d) => Some(d),
-            // Read without the lock held: the upscaler takes a moment.
-            None => file_digest(&key.0).inspect(|d| {
-                let mut seen = lock();
-                seen.retain(|(k, _)| k.0 != key.0);
-                seen.push((key.clone(), *d));
-            }),
-        });
+        if let Some(d) = lock().iter().find(|(k, _)| *k == key).map(|(_, d)| *d) {
+            out.push(Some(d));
+            continue;
+        }
+        let by_name = kept.and(kept_key(name, &meta));
+        let disk = on_disk.get_or_insert_with(|| kept.map(read_kept).unwrap_or_default());
+        let from_disk = by_name.as_ref().and_then(|k| disk.iter().find(|(kk, _)| kk == k)).map(|(_, d)| *d);
+        // Read without the lock held: the upscaler takes a moment.
+        let digest = from_disk.or_else(|| file_digest(&key.0));
+        if let Some(d) = digest {
+            let mut seen = lock();
+            seen.retain(|(k, _)| k.0 != key.0);
+            seen.push((key.clone(), d));
+            if let Some(k) = by_name.filter(|_| from_disk.is_none()) {
+                disk.retain(|(kk, _)| kk.0 != k.0);
+                disk.push((k, d));
+                changed = true;
+            }
+        }
+        out.push(digest);
+    }
+    if changed && let (Some(path), Some(disk)) = (kept, &on_disk) {
+        let text: String = disk
+            .iter()
+            .map(|((name, size, time), d)| format!("{name}\t{size}\t{time}\t{}\n", crate::update::sha256::hex(d)))
+            .collect();
+        // Not kept: read again at the next start, as before.
+        let _ = crate::config::write_replacing(path, text);
     }
     Some(out)
 }
@@ -1431,6 +1495,41 @@ mod tests {
         assert_ne!(second, first);
         std::fs::remove_file(dir.join(FSR_FILES[2])).unwrap();
         assert_eq!(fsr_files_identity(&dir), None, "one missing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_fsr_sums_are_kept_between_starts_by_name_size_and_time() {
+        let dir = std::env::temp_dir().join(format!("larp-fsr-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let kept = dir.join("fsr-sums.txt");
+        let file = dir.join("a.dll");
+        // What a new start finds: nothing read yet in this run.
+        let new_start = || FSR_SEEN.lock().unwrap().retain(|(k, _)| !k.0.starts_with(&dir));
+        std::fs::write(&file, "first").unwrap();
+        let read = digests_kept(&dir, &["a.dll"], Some(&kept)).unwrap()[0].unwrap();
+        assert_eq!(Some(read), file_digest(&file));
+        let text = std::fs::read_to_string(&kept).expect("kept on disk");
+        assert!(text.starts_with("a.dll\t5\t"), "{text}");
+        // The next start takes the kept sum and does not read the file:
+        // a sum put in its place by hand comes back as it is.
+        let real = crate::update::sha256::hex(&read);
+        std::fs::write(&kept, text.replace(&real, &"07".repeat(32))).unwrap();
+        new_start();
+        assert_eq!(digests_kept(&dir, &["a.dll"], Some(&kept)).unwrap()[0], Some([7u8; 32]));
+        // Another file under the same name (another size): read again.
+        std::fs::write(&file, "second file").unwrap();
+        new_start();
+        let again = digests_kept(&dir, &["a.dll"], Some(&kept)).unwrap()[0];
+        assert_eq!(again, file_digest(&file));
+        let text = std::fs::read_to_string(&kept).unwrap();
+        assert_eq!(text.lines().count(), 1, "one line a name: {text}");
+        assert!(text.starts_with("a.dll\t11\t"), "{text}");
+        // A kept file that makes no sense is passed over, never trusted.
+        std::fs::write(&kept, "a.dll\tbig\tnow\tzz\n\u{0}\n").unwrap();
+        new_start();
+        assert_eq!(digests_kept(&dir, &["a.dll"], Some(&kept)).unwrap()[0], file_digest(&file));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

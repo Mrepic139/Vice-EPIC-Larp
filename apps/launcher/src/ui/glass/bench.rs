@@ -166,7 +166,7 @@ pub fn nav(ui: &mut Ui, rect: Rect, line: f32, at_end: bool) {
     for (i, (title, _)) in sections.iter().enumerate() {
         let row = Rect::from_min_size(pos2(rect.left() + 6.0, top + i as f32 * ROW), vec2(rect.width() - 12.0, ROW));
         let response = ui.interact(row, id().with(("go", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, i == here, title.as_ref()));
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, i == here, title.as_ref()));
         super::widgets::focus_ring(ui, &response, row, R_CONTROL);
         let ink = if i == here { TEXT } else if response.hovered() { mix(TEXT_2, TEXT, 0.6) } else { TEXT_2 };
         let font = if i == here { strong(FOOTNOTE + 1.0) } else { body(FOOTNOTE + 1.0) };

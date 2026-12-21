@@ -155,7 +155,7 @@ pub fn wide(ui: &mut Ui, path: &Path) {
 /// The drawing said in words, for a screen reader.
 fn say(response: &eframe::egui::Response, path: &Path) {
     let words = path.stages().map(|s| format!("{}: {}", s.figure, s.what)).join(". ");
-    response.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Label, true, words.as_str()));
+    response.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Label, true, words.as_str()));
 }
 
 fn draw(ui: &Ui, path: &Path, boxes: &[Rect; 4], words: impl Fn(usize) -> Rect, across: bool) {

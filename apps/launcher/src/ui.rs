@@ -27,7 +27,7 @@ mod holdrow;
 mod hunt;
 mod keysheet;
 mod sticks;
-mod photostrip;
+mod playnotices;
 mod modwatch;
 mod pages;
 mod perfprofile;
@@ -137,12 +137,24 @@ pub struct CacheStats {
     pub files: u64,
 }
 
-/// The game's exe and larp.exe, as last looked at ([`App::files_seen`]).
+/// Whether the bar at the foot is drawn on `page`: everywhere but Play,
+/// where the hero's Play is the page's one. F5 starts the game anywhere.
+fn bar_shown(page: Page) -> bool {
+    page != Page::Play
+}
+
+/// Whether loops that run for their own sake (the skyline's drift, a
+/// shimmer) may run: not while the game starts or runs, when the PC's time
+/// is the game's.
+fn loops_may_run(phase: &Phase) -> bool {
+    !phase.busy()
+}
+
+/// The game's exe, as last looked at ([`App::files_seen`]).
 struct FilesSeen {
     at: std::time::Instant,
     game_dir: String,
     game: bool,
-    larp: bool,
 }
 
 pub struct App {
@@ -252,6 +264,9 @@ pub struct App {
     font_samples: language::FontSamples,
     /// Mod profiles (`crate::profiles`) and their row on the Mods card.
     files_seen: std::cell::RefCell<Option<FilesSeen>>,
+    /// Whether larp.exe is in place, looked at on the ready check's timer
+    /// ([`App::look_for_larp`]), not every frame.
+    larp_there: bool,
     profiles: crate::profiles::Store,
     /// profiles.ini was there at start but could not be read: it is not
     /// written over.
@@ -287,8 +302,6 @@ pub struct App {
     keysheet: keysheet::KeySheet,
     /// Glass's stick dead zone and curve rows (`sticks`).
     sticks: sticks::SticksEdit,
-    /// Glass's "Your photos" on the Play page (`photostrip`).
-    photos: photostrip::PhotoStrip,
     /// Autopilot for mods: the mods of each run, and its card (`modwatch`).
     modwatch: modwatch::ModWatchView,
     /// The Mods page's Mod keys card (`ui/modkeys.rs`).
@@ -498,6 +511,7 @@ impl App {
             pc_check: Default::default(),
             font_samples: Default::default(),
             files_seen: std::cell::RefCell::new(None),
+            larp_there: false,
             profiles,
             profiles_unreadable,
             profiles_view: profiles::ProfilesView::default(),
@@ -516,7 +530,6 @@ impl App {
             this_pc: thispc::ThisPcView::default(),
             keysheet: keysheet::KeySheet::default(),
             sticks: sticks::SticksEdit::default(),
-            photos: photostrip::PhotoStrip::default(),
             modwatch: modwatch::ModWatchView::default(),
             modkeys: modkeys::ModKeysView::default(),
             best: bestset::BestView::default(),
@@ -524,6 +537,9 @@ impl App {
             problems: problems::ProblemsView::default(),
         };
         // The page the last start ended on.
+        app.look_for_larp();
+        // The FSR files' sums, kept so a start does not read them again.
+        ready::keep_fsr_sums_in(app.paths.root.join("fsr-sums.txt"));
         app.qol_at_start();
         // No thread until it is wanted (`sync_presence`).
         app.presence = Some(crate::presence::Presence::new(
@@ -843,6 +859,7 @@ impl App {
             return;
         }
         self.ready_at = now;
+        self.look_for_larp();
         // The FSR files may have changed too: the pre-check looks again
         // (their sums are read again only if they did).
         self.fsr_probe.want();
@@ -963,9 +980,16 @@ impl App {
         game && larp
     }
 
-    /// Whether the game's exe and larp.exe are there, looked at no more
-    /// than twice a second (the frame asks many times) and again at once
-    /// when the game folder changes.
+    /// Whether larp.exe is in place: looked at when the ready check runs
+    /// (every 20 s on the Play page, and at once after a download), never
+    /// every frame.
+    fn look_for_larp(&mut self) {
+        self.larp_there = self.paths.larp_exe.is_file();
+    }
+
+    /// Whether the game's exe and larp.exe are there: the game's looked at
+    /// no more than twice a second (the frame asks many times) and again at
+    /// once when the game folder changes; larp.exe on the ready timer.
     fn files_seen(&self) -> (bool, bool) {
         let mut seen = self.files_seen.borrow_mut();
         let fresh = seen.as_ref().is_some_and(|s| {
@@ -976,10 +1000,9 @@ impl App {
                 at: std::time::Instant::now(),
                 game_dir: self.settings.game_dir.clone(),
                 game: self.settings.game_exe().is_some_and(|p| p.is_file()),
-                larp: self.paths.larp_exe.is_file(),
             });
         }
-        seen.as_ref().map_or((false, false), |s| (s.game, s.larp))
+        (seen.as_ref().is_some_and(|s| s.game), self.larp_there)
     }
 
     /// Announces the first part of a move and copies the rest (shaders, mods)
@@ -1096,13 +1119,12 @@ impl App {
         true
     }
 
-    /// Hands the Discord choice and whether a running game's frame rate is
-    /// shown (the Play page's live strip) to the status thread, which runs
-    /// only while one of them wants it (cheap: every frame).
+    /// Hands the Discord choice to the status thread, which runs only while
+    /// it is on (cheap: every frame). Nothing on the pages shows a running
+    /// game's frame rate live, so it never runs for that.
     fn sync_presence(&self) {
         if let Some(p) = &self.presence {
-            let live = matches!(self.game.phase(), run::Phase::Running { .. });
-            p.configure(self.settings.discord_status, &self.settings.discord_app_id, live);
+            p.configure(self.settings.discord_status, &self.settings.discord_app_id, false);
         }
     }
 
@@ -1506,49 +1528,6 @@ impl App {
         }
     }
 
-    fn apply_recommended(&mut self, ctx: &egui::Context) {
-        if self.pick_recommended(true) {
-            self.toast(ctx, Icon::Spark, ACCENT_2, "Recommended settings applied");
-        }
-    }
-
-    /// The settings for the card: the console by its memory, its upscaler,
-    /// a frame cap that fits the display. False when the card is not known.
-    /// `all` (the Recommended button) also sets the compilers and the
-    /// window; the first start's own pick leaves those as the player has
-    /// them, since it only checked that the other four were never picked.
-    fn pick_recommended(&mut self, all: bool) -> bool {
-        let Some(card) = &self.card else { return false };
-        let s = &mut self.settings;
-        // The picks replace potato mode's: the player's own values come
-        // back first, so nothing of it is left behind half on.
-        if s.potato {
-            crate::potato::undo(s);
-        }
-        s.console = String::new();
-        s.upscaler = card.recommended_upscaler().into();
-        let scale = if card.vram_mb >= gpu::SERIES_X_FROM_MB { "quality" } else { "balanced" };
-        // These sizes are for the game's own 4K output; at an output fitted
-        // to a 1440p or 1080p screen (Series X), the same rendered rows.
-        let fitted = crate::fitscreen::fits(self.display)
-            .filter(|r| *r == s.resolution && card.vram_mb >= gpu::SERIES_X_FROM_MB)
-            .and_then(|r| r.split_once('x')?.1.parse::<u32>().ok());
-        s.upscaler_scale = match fitted {
-            Some(h) => crate::fitscreen::scale_at(scale, crate::fitscreen::GAME_DEFAULT_HEIGHT, h),
-            None => scale,
-        }
-        .into();
-        s.frame_rate = match self.refresh_hz {
-            Some(hz) if hz >= 120 => "120".into(),
-            _ => "60".into(),
-        };
-        if all {
-            s.compile_threads = "high".into();
-            s.display_mode = "borderless".into();
-        }
-        true
-    }
-
     /// The window's place and size into the settings, for the next start;
     /// false when it is not known.
     fn keep_window(&mut self) -> bool {
@@ -1598,9 +1577,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         #[cfg(feature = "preview")]
         preview::frame(&ctx, _frame);
-        // Motion: none with "Reduce motion"; no loops while the game runs.
-        let playing = matches!(self.game.phase(), Phase::Running { .. });
-        anim::configure(&ctx, self.settings.reduce_motion, !playing);
+        // Motion: none with "Reduce motion"; no loops while the game starts
+        // or runs.
+        anim::configure(&ctx, self.settings.reduce_motion, loops_may_run(&self.game.phase()));
         if self.settings.look != self.look_shown {
             // A switch of look: at once, on the same page.
             self.look_shown = self.settings.look;
@@ -1659,15 +1638,18 @@ impl eframe::App for App {
                 )
                 .show(ui, |ui| self.top_bar(ui));
 
-            egui::Panel::bottom("play_bar")
-                .exact_size(PLAY_BAR)
-                .resizable(false)
-                .frame(
-                    egui::Frame::new()
-                        .fill(PANEL)
-                        .inner_margin(Margin::symmetric(24, 0)),
-                )
-                .show(ui, |ui| self.play_bar(ui));
+            // Not on the Play page: its hero has Play, larger.
+            if bar_shown(self.page) {
+                egui::Panel::bottom("play_bar")
+                    .exact_size(PLAY_BAR)
+                    .resizable(false)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(PANEL)
+                            .inner_margin(Margin::symmetric(24, 0)),
+                    )
+                    .show(ui, |ui| self.play_bar(ui));
+            }
 
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(BG).inner_margin(Margin::ZERO))
@@ -2035,10 +2017,8 @@ impl App {
                 "That was safe mode: the next Play is a normal one, with your mods and settings.".into()
             }
             _ if !self.game_ok() => "Pick the game folder on the Play page.".into(),
-            _ if !self.paths.larp_exe.is_file() => "bin\\larp.exe is missing next to ViceLarp.exe.".into(),
+            _ if !self.files_seen().1 => "bin\\larp.exe is missing next to ViceLarp.exe.".into(),
             _ if away.is_some() => away.unwrap_or_default(),
-            // The Play page's own top says all this, larger.
-            _ if self.page == Page::Play => String::new(),
             _ => format!(
                 "{}  ·  {}  ·  {}",
                 short_console(&self.settings.console),
@@ -2047,9 +2027,9 @@ impl App {
             ),
         };
 
-        // Safe mode, beside Play on the Play page: secondary, and only while
-        // a start is possible.
-        let safe_button = self.page == Page::Play && matches!(launch, Launch::Ready | Launch::Stopped);
+        // Safe mode, beside Play: secondary, and only while a start is
+        // possible (the Play page's hero has its own).
+        let safe_button = matches!(launch, Launch::Ready | Launch::Stopped);
         Bar { lamp_colour, state, status, launch, detail, safe_button }
     }
 
@@ -2276,15 +2256,6 @@ mod title_bar {
 /// The card's name without its maker's: "Radeon RX 9070 XT".
 fn short_card(name: &str) -> String {
     short(&name.replace("AMD ", "").replace("NVIDIA ", ""), 24)
-}
-
-fn vendor_name(card: &Card) -> &'static str {
-    match card.vendor {
-        gpu::AMD => "AMD",
-        gpu::NVIDIA => "NVIDIA",
-        gpu::INTEL => "Intel",
-        _ => card.vendor_name(),
-    }
 }
 
 fn short(text: &str, max: usize) -> String {

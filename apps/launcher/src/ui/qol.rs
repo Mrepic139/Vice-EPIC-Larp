@@ -1172,7 +1172,7 @@ mod esc_tests {
 /// is told), or `None` while nothing needs the player. A bad end comes
 /// first, then the Ready list's first problem, then its first thing to
 /// check; nothing while the game starts or runs.
-pub fn chip_goes(busy: bool, ended_badly: bool, rows: &[glass::play::ReadyRow]) -> Option<(&'static str, String)> {
+pub(super) fn chip_goes(busy: bool, ended_badly: bool, rows: &[glass::play::ReadyRow]) -> Option<(&'static str, String)> {
     use glass::widgets::Status;
     if busy {
         return None;
@@ -1209,38 +1209,30 @@ impl App {
             glass::play::jump_to(&ctx, title);
         }
     }
-
-    /// The Play page's Ready list, as its hero has it now.
-    fn ready_rows_now(&mut self, now: f64) -> Vec<glass::play::ReadyRow> {
-        use glass::play::Folder;
-        let summary = (self.ready() && self.moving_percent().is_none()).then(|| self.ready_summary(now)).flatten();
-        let folder = match self.settings.game_exe() {
-            Some(exe) if exe.is_file() => Folder::Found,
-            Some(_) => Folder::Missing,
-            None => Folder::None,
-        };
-        glass::play::ready_rows(folder, self.paths.larp_exe.is_file(), summary.as_ref())
-    }
 }
 
 #[cfg(test)]
 mod chip_tests {
     use super::*;
-    use glass::play::{Folder, ready_rows};
+    use glass::play::{Folder, ReadyFacts, ready_rows};
     use glass::widgets::Status;
+
+    fn rows(folder: Folder, larp_ok: bool) -> Vec<glass::play::ReadyRow> {
+        ready_rows(&ReadyFacts { folder, larp_ok, card: true, summary: None, mods: None, mods_words: "", controls: "" })
+    }
 
     #[test]
     fn the_chip_leads_to_what_needs_the_player_first() {
-        // No game folder: its card.
-        let rows = ready_rows(Folder::None, true, None);
-        let (to, words) = chip_goes(false, false, &rows).unwrap();
-        assert_eq!(to, "Game folder");
+        // No game folder: the Ready list, where its row is.
+        let rows_now = rows(Folder::None, true);
+        let (to, words) = chip_goes(false, false, &rows_now).unwrap();
+        assert_eq!(to, "Ready");
         assert!(words.starts_with("Game folder: No folder picked yet"), "{words}");
-        // larp.exe missing has no section of its own: the page's top.
-        let rows = ready_rows(Folder::Found, false, None);
-        assert_eq!(chip_goes(false, false, &rows).unwrap().0, "Play");
+        // larp.exe missing: its row on the list too.
+        let rows_now = rows(Folder::Found, false);
+        assert_eq!(chip_goes(false, false, &rows_now).unwrap().0, "Ready");
         // A bad end is told at the top of the page, before the rest.
-        let rows = ready_rows(Folder::None, true, None);
+        let rows = rows(Folder::None, true);
         assert_eq!(chip_goes(false, true, &rows).unwrap().0, "Play");
         // Nothing while the game starts or runs.
         assert_eq!(chip_goes(true, true, &rows), None);
@@ -1254,7 +1246,8 @@ mod chip_tests {
             detail: "words".into(),
             more: String::new(),
             status,
-            fix: None,
+            button: None,
+            click: None,
             jump,
         };
         let rows = vec![

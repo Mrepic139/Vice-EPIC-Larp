@@ -34,20 +34,6 @@ impl Card {
         }
     }
 
-    /// The console `larp setup` would pick for this card.
-    pub fn recommended_console(&self) -> &'static str {
-        if self.vram_mb >= SERIES_X_FROM_MB {
-            "series-x"
-        } else {
-            "series-s"
-        }
-    }
-
-    /// The upscaler and frame generator that suit the card.
-    pub fn recommended_upscaler(&self) -> &'static str {
-        if self.vendor == NVIDIA { "dlss" } else { "fsr" }
-    }
-
     /// The driver's version as Windows shows it (`32.0.21001.9024`), as
     /// the Shaders card names it (`crate::prep::protocol::Card`).
     pub fn driver_text(&self) -> Option<String> {
@@ -76,46 +62,6 @@ impl Card {
         )
     }
 
-    /// Advice for this card, shown under its name.
-    pub fn notes(&self) -> Vec<String> {
-        let mut notes = Vec::new();
-        match self.vendor {
-            AMD => {
-                if self.amd_generation() == Some("RDNA 4") {
-                    notes.push(
-                        "RX 9000 series: ViceLarp carries the larp-amd fixes for this card (split joins, tile maps after copies, released render targets). FSR 4 upscaling and FSR frame generation are the best fit."
-                            .into(),
-                    );
-                } else {
-                    notes.push(
-                        "AMD card: FSR upscaling and FSR frame generation are the best fit.".into(),
-                    );
-                }
-                notes.push("Keep the Adrenalin driver current: older drivers lack the byte-offset views larp uses.".into());
-            }
-            NVIDIA => {
-                notes.push("NVIDIA card: run the shader heap fix once (Tools) to prevent 0x887A0005 device-lost crashes.".into());
-            }
-            INTEL => {
-                notes.push(
-                    "Intel graphics: start with Series S, 1080p and a 30 or 60 fps cap.".into(),
-                );
-            }
-            _ => {}
-        }
-        if crate::potato::suits(self.vram_mb) {
-            notes.push(
-                "6 GB of card memory or less: Potato mode (Graphics page) is made for this card; it asks before it changes anything."
-                    .into(),
-            );
-        } else if self.vram_mb < 8 * 1024 {
-            notes.push(
-                "Less than 8 GB of card memory: Series S at 1080p or lower is the safe choice."
-                    .into(),
-            );
-        }
-        notes
-    }
 }
 
 /// The AMD generation of a PCI device id; `None` for ids outside the known
@@ -327,26 +273,10 @@ mod tests {
     }
 
     #[test]
-    fn the_rx_9070_is_rdna4_and_gets_series_x() {
+    fn the_rx_9070_is_rdna4() {
         // RX 9070 / 9070 XT: Navi 48, 16 GB (reported a little under 16,384 MB).
         let c = card(AMD, 0x7550, 16_304);
         assert_eq!(c.amd_generation(), Some("RDNA 4"));
-        assert_eq!(c.recommended_console(), "series-x");
-        assert_eq!(c.recommended_upscaler(), "fsr");
-        assert!(c.notes()[0].starts_with("RX 9000"));
-    }
-
-    #[test]
-    fn consoles_follow_larp_setup() {
-        for (mb, want) in [
-            (24_560, "series-x"),
-            (15_872, "series-x"),
-            (12_272, "series-s"),
-            (8_188, "series-s"),
-            (0, "series-s"),
-        ] {
-            assert_eq!(card(NVIDIA, 0x2684, mb).recommended_console(), want, "{mb}");
-        }
     }
 
     #[test]

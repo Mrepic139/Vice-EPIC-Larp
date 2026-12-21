@@ -243,7 +243,7 @@ impl App {
 
     /// The Safe Mode question, until answered: the answer holds for that
     /// run's marker, and the start goes on.
-    fn askfirst_safe(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn askfirst_safe(&mut self, ui: &mut egui::Ui) {
         let Some((at, mode)) = self.askfirst.safe_ask else {
             return;
         };
@@ -259,17 +259,8 @@ impl App {
         self.launch_game_as(&ctx, mode);
     }
 
-    /// The Play page's notices of things that now ask first.
-    pub(super) fn askfirst_notices(&mut self, ui: &mut egui::Ui) {
-        self.askfirst_safe(ui);
-        self.askfirst_said(ui);
-        self.askfirst_guard(ui);
-        self.askfirst_fit(ui);
-        self.askfirst_cap(ui);
-    }
-
     /// What the Series S guard changed by itself, until OK.
-    fn askfirst_guard(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn askfirst_guard(&mut self, ui: &mut egui::Ui) {
         let Some(note) = &self.askfirst.guard else {
             return;
         };
@@ -288,7 +279,7 @@ impl App {
     }
 
     /// The screen fit: offered, or made with its Undo.
-    fn askfirst_fit(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn askfirst_fit(&mut self, ui: &mut egui::Ui) {
         let vram_mb = self.card.as_ref().map(|c| c.vram_mb);
         if let Some((fitted, before)) = &self.askfirst.fit_made {
             let body = crate::fitscreen::words(fitted);
@@ -351,7 +342,7 @@ impl App {
     }
 
     /// The frame-rate cap: offered, or set with its Undo.
-    fn askfirst_cap(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn askfirst_cap(&mut self, ui: &mut egui::Ui) {
         let vram_mb = self.card.as_ref().map(|c| c.vram_mb);
         if let Some((cap, before)) = &self.askfirst.cap_made {
             let body =
@@ -417,7 +408,7 @@ impl App {
     }
 
     /// Once after an older file: what is off now, each with a way back.
-    fn askfirst_said(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn askfirst_said(&mut self, ui: &mut egui::Ui) {
         if self.askfirst.said.is_empty() {
             return;
         }
