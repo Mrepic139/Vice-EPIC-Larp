@@ -246,7 +246,9 @@ pub fn panel(ui: &mut Ui, rect: Rect, path: Option<&framepath::Path>) {
         ui.add_space((1.0 - t) * 6.0);
         tell(ui, &look);
     });
-    if (used - h).abs() > 0.5 {
+    // More than there is room for stays as it is, cut at the foot: asked for
+    // again it would be asked for ever.
+    if (used - h).abs() > 0.5 && (h < room.height() || used < h) {
         ctx.data_mut(|d| d.insert_temp(h_id, used));
         ctx.request_repaint();
     }

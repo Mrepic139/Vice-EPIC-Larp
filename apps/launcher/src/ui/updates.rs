@@ -570,6 +570,9 @@ impl App {
         if self.repairing() {
             return Some("Wait for the files being put back.");
         }
+        if self.installing_mod() {
+            return Some("Wait for the mod being installed.");
+        }
         None
     }
 

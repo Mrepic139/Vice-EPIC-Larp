@@ -104,6 +104,7 @@ impl App {
                 // its own scene, and with no run yet there is nothing to
                 // read below the first card.
                 let bare = page == Page::Play || (page == Page::Runs && self.settings.runs.is_empty());
+                self.detail_beside = parts.panel.is_some();
                 self.parts_at = (!bare).then(|| (from + parts.nav.unwrap_or(parts.column.0), from + right));
                 let path = (page == Page::Graphics).then(|| self.frame_path());
                 // Play's first screen: its scene edge to edge, no title.

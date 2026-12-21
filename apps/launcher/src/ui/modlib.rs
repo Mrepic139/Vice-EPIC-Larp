@@ -391,7 +391,7 @@ impl App {
                         if super::glass::on() {
                             "Mods are off: Mod Menu (GG Engine) under Your mods is the switch that loads them."
                         } else {
-                            "Mods are off: Mod Menu (GG Engine) on the Play page is the switch that loads them."
+                            "Mods are off: Mod Menu (GG Engine) on the Mods card is the switch that loads them."
                         },
                     );
                     ui.add_space(8.0);

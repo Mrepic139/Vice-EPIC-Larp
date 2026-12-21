@@ -218,7 +218,7 @@ impl App {
                 NoticeTone::Warn,
                 "The mod hunt cannot start",
                 format!(
-                    "Mods are off (the Mod Menu switch {}, or LARP_NO_MODS under Tools > Advanced), so no mod can \
+                    "Mods are off (the Mod Menu switch {}, or LARP_NO_MODS under Tools > Game variables), so no mod can \
                      be the one.",
                     mods_card_place()
                 ),
@@ -261,7 +261,7 @@ impl App {
                 NoticeTone::Warn,
                 "The round did not start",
                 format!(
-                    "Mods are off (the Mod Menu switch {}, or LARP_NO_MODS under Tools > Advanced), so the round \
+                    "Mods are off (the Mod Menu switch {}, or LARP_NO_MODS under Tools > Game variables), so the round \
                      would tell nothing. Turn them on, or stop the hunt.",
                     mods_card_place()
                 ),

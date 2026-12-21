@@ -269,8 +269,8 @@ Also new:
   where your previous saves were backed up, so you can put them back.
 - Discord status (off by default): while the game runs, Discord can show
   "Playing on ViceLarp" with your card, frame rate and time played. It
-  needs your own Discord Application ID once (Tools page). The Play page shows the
-  frame rate now while the game runs.
+  needs your own Discord Application ID once (Tools, "Show advanced
+  options").
 - Shaders card (Play page): prepares the shaders before you play after an
   update or a driver change, so the first start does not make them
   mid-game. Press Prepare after an update; with "Prepare automatically

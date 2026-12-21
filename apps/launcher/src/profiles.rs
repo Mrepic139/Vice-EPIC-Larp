@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use crate::config::Settings;
+use crate::config::{self, Settings};
 use crate::modman::{self, ModEntry};
 
 /// The file beside `launcher.ini` that keeps the player's profiles and the
@@ -311,6 +311,8 @@ pub struct Applied {
     pub turned_off: Vec<String>,
     /// Mods that could not be renamed (in use?): name and why.
     pub failed: Vec<(String, String)>,
+    /// The settings changed with them, in words.
+    pub settings: Vec<String>,
     /// The setup kept as [`MINE`] first, when no profile described it.
     pub kept_mine: bool,
 }
@@ -324,6 +326,9 @@ impl Applied {
         if !self.turned_off.is_empty() {
             s.push_str(&format!(" Off: {}.", self.turned_off.join(", ")));
         }
+        if !self.settings.is_empty() {
+            s.push_str(&format!(" {}.", self.settings.join(", ")));
+        }
         if self.kept_mine {
             s.push_str(&format!(" Your setup before it is kept as \"{MINE}\"."));
         }
@@ -334,13 +339,66 @@ impl Applied {
     }
 }
 
+/// What a setting is once a profile is applied, and whether the value `now`
+/// is the player's own (not one the profile in use, which names `last`, put
+/// there): the new profile's word; else, where the last one's still stands,
+/// the player's again (`own`); else as it is.
+fn settle<T: Clone + PartialEq>(now: &T, new: Option<&T>, last: Option<&T>, own: Option<&T>) -> (T, bool) {
+    let yours = last != Some(now);
+    let to = match (new, yours, own) {
+        (Some(v), ..) => v,
+        (None, false, Some(v)) => v,
+        _ => now,
+    };
+    (to.clone(), yours)
+}
+
 /// Applies `profile`: renames the mods it needs changed and sets the
-/// settings it names. When no profile in `store` describes the setup now,
-/// it is kept as [`MINE`] first. The caller saves `settings` and `store`.
+/// settings it names; a setting only the profile in use had set goes back to
+/// the player's own. When no profile in `store` describes the setup now, or
+/// a setting of the player's own is about to change, the setup is kept as
+/// [`MINE`] first. The caller saves `settings` and `store`.
 pub fn apply(profile: &Profile, mods: &[ModEntry], settings: &mut Settings, store: &mut Store) -> Applied {
     let mut done = Applied::default();
-    if !store.all().iter().any(|p| matches(p, mods, settings)) {
-        store.keep(capture(MINE, mods, settings));
+    let all = store.all();
+    let last = all.iter().find(|p| p.name == store.active);
+    let mine = store.custom.iter().find(|p| p.name == MINE);
+    let (rate, rate_yours) = settle(
+        &settings.frame_rate,
+        profile.frame_rate.as_ref(),
+        last.and_then(|p| p.frame_rate.as_ref()),
+        mine.and_then(|p| p.frame_rate.as_ref()),
+    );
+    let (scale, scale_yours) = settle(
+        &settings.upscaler_scale,
+        profile.upscaler_scale.as_ref(),
+        last.and_then(|p| p.upscaler_scale.as_ref()),
+        mine.and_then(|p| p.upscaler_scale.as_ref()),
+    );
+    let (skip, skip_yours) = settle(
+        &settings.skip_intro,
+        profile.skip_intro.as_ref(),
+        last.and_then(|p| p.skip_intro.as_ref()),
+        mine.and_then(|p| p.skip_intro.as_ref()),
+    );
+    let own_goes = (rate_yours && rate != settings.frame_rate)
+        || (scale_yours && scale != settings.upscaler_scale)
+        || (skip_yours && skip != settings.skip_intro);
+    if own_goes || !all.iter().any(|p| matches(p, mods, settings)) {
+        let mut now = capture(MINE, mods, settings);
+        // What the profile in use put there is not the player's.
+        if let Some(mine) = mine {
+            if !rate_yours {
+                now.frame_rate.clone_from(&mine.frame_rate);
+            }
+            if !scale_yours {
+                now.upscaler_scale.clone_from(&mine.upscaler_scale);
+            }
+            if !skip_yours {
+                now.skip_intro = mine.skip_intro;
+            }
+        }
+        store.keep(now);
         done.kept_mine = true;
     }
     for (entry, on) in plan(profile, mods) {
@@ -353,14 +411,17 @@ pub fn apply(profile: &Profile, mods: &[ModEntry], settings: &mut Settings, stor
     if let Some(v) = profile.mod_menu {
         settings.mod_menu = v;
     }
-    if let Some(v) = profile.skip_intro {
-        settings.skip_intro = v;
+    if settings.frame_rate != rate {
+        done.settings.push(format!("Frame-rate cap: {}", config::label(config::FRAME_RATES, &rate)));
+        settings.frame_rate = rate;
     }
-    if let Some(v) = &profile.frame_rate {
-        settings.frame_rate.clone_from(v);
+    if settings.upscaler_scale != scale {
+        done.settings.push(format!("Render size: {}", config::label(config::UPSCALER_SCALES, &scale)));
+        settings.upscaler_scale = scale;
     }
-    if let Some(v) = &profile.upscaler_scale {
-        settings.upscaler_scale.clone_from(v);
+    if settings.skip_intro != skip {
+        done.settings.push(if skip { "Intro skipped" } else { "Intro plays" }.to_owned());
+        settings.skip_intro = skip;
     }
     store.active.clone_from(&profile.name);
     done
@@ -531,5 +592,43 @@ mod tests {
         let done = apply(&by_name("Vanilla"), &mods, &mut Settings::default(), &mut store);
         assert_eq!(done.failed.len(), 1);
         assert!(done.describe("Vanilla").contains("could not be changed"));
+    }
+
+    /// A profile's cap, render size and intro hold while it is on: your own
+    /// are kept before it takes them, and come back when the next one says
+    /// nothing of them.
+    #[test]
+    fn your_own_cap_comes_back_when_a_profile_that_set_it_is_left() {
+        let t = Temp::new("own-cap");
+        for n in ["Kerosene.asi", "GG-Extras.asi"] {
+            t.put(n);
+        }
+        let mut s = Settings { frame_rate: "144".into(), upscaler_scale: "balanced".into(), skip_intro: false, ..Settings::default() };
+        s.mod_menu = true;
+        let mut store = Store::default();
+        // Every mod on: "Chaos" describes the mods, and says nothing of a cap.
+        assert!(matches(&by_name("Chaos"), &t.mods(), &s));
+        let done = apply(&by_name("Speedrun"), &t.mods(), &mut s, &mut store);
+        assert_eq!((s.frame_rate.as_str(), s.skip_intro), ("60", true));
+        assert!(done.kept_mine, "your setup is kept before its cap is taken");
+        let said = done.describe("Speedrun");
+        assert!(said.contains("Frame-rate cap: 60") && said.contains("Intro skipped"), "{said}");
+        // On to one that names neither: yours again.
+        let done = apply(&by_name("Chaos"), &t.mods(), &mut s, &mut store);
+        assert_eq!((s.frame_rate.as_str(), s.skip_intro, s.upscaler_scale.as_str()), ("144", false, "balanced"));
+        assert!(!done.kept_mine && done.describe("Chaos").contains("Frame-rate cap: 144"));
+        // One after the other: the first one's values never become yours.
+        apply(&by_name("Speedrun"), &t.mods(), &mut s, &mut store);
+        apply(&by_name("Cinematic"), &t.mods(), &mut s, &mut store);
+        assert_eq!((s.frame_rate.as_str(), s.upscaler_scale.as_str()), ("144", "quality"));
+        let mine = store.custom.iter().find(|p| p.name == MINE).cloned().expect("kept");
+        assert_eq!((mine.frame_rate.as_deref(), mine.upscaler_scale.as_deref(), mine.skip_intro), (Some("144"), Some("balanced"), Some(false)));
+        apply(&mine, &t.mods(), &mut s, &mut store);
+        assert_eq!((s.frame_rate.as_str(), s.upscaler_scale.as_str(), s.skip_intro), ("144", "balanced", false));
+        // A cap changed by hand while a profile is on is yours.
+        apply(&by_name("Speedrun"), &t.mods(), &mut s, &mut store);
+        s.frame_rate = "90".into();
+        apply(&by_name("Vanilla"), &t.mods(), &mut s, &mut store);
+        assert_eq!(s.frame_rate, "90");
     }
 }

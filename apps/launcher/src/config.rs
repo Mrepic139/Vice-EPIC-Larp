@@ -795,6 +795,10 @@ impl Settings {
         self.saves_found = now.saves_found.clone();
         self.saves_not_mine = now.saves_not_mine.clone();
         self.fsr_probe = now.fsr_probe.clone();
+        // What F10's files hold is as it was seen last: they are not in the
+        // backup. The older note would take their values for newer changes of
+        // F10's, and the next Play would undo what was just put back.
+        self.f10_synced = now.f10_synced.clone();
         // "Not now" to Autopilot is an answer, as "Never" is to the fit.
         self.autopilot_declined = now.autopilot_declined.clone();
         // "Time the next run" is for one run: one asked for now stays, one

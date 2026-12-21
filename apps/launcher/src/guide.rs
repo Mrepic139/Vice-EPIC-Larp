@@ -378,7 +378,7 @@ pub fn advice(opt: Opt, pc: &Pc) -> Advice {
         ),
         Opt::PowerPlan => (
             Depends,
-            "On your processor: a Ryzen X3D with two dies needs Balanced. The Windows check on this page says which fits yours.".into(),
+            "On your processor: a Ryzen X3D with two dies needs Balanced. The Windows check (\"Show advanced options\") says which fits yours.".into(),
             "The Windows power plan while the game runs; your own is put back after.",
             Picture::Share,
         ),

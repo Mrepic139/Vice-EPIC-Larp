@@ -327,13 +327,16 @@ struct Flag {
     /// What the game does while the file does not say (`default`, no line
     /// or another word).
     unsaid: bool,
+    /// F10's own word for the game's (`default`) is taken as a change too,
+    /// once a value has been seen: from off, one step back in F10 says it.
+    default_counts: bool,
     get: fn(&Settings) -> bool,
     set: fn(&mut Settings, bool),
 }
 
 const FLAGS: [Flag; 2] = [
-    Flag { key: "hdr", unsaid: false, get: |s| s.hdr, set: |s, on| s.hdr = on },
-    Flag { key: "motion_blur", unsaid: true, get: |s| s.motion_blur, set: |s, on| s.motion_blur = on },
+    Flag { key: "hdr", unsaid: false, default_counts: false, get: |s| s.hdr, set: |s, on| s.hdr = on },
+    Flag { key: "motion_blur", unsaid: true, default_counts: true, get: |s| s.motion_blur, set: |s, on| s.motion_blur = on },
 ];
 
 fn flag_word(on: bool) -> &'static str {
@@ -441,7 +444,10 @@ pub fn read_back(settings: &mut Settings, texts: Texts<'_>) -> Vec<&'static str>
     // nothing keeps what was seen.
     for flag in &FLAGS {
         let seen = was.iter().find(|(k, _)| *k == flag.key).map(|(_, v)| *v);
-        let said = texts.settings.and_then(|t| flag.said(t));
+        let said = texts.settings.and_then(|t| {
+            let default = || value_of(t, flag.key).is_some_and(|v| v.trim().eq_ignore_ascii_case("default"));
+            flag.said(t).or_else(|| (flag.default_counts && seen.is_some() && default()).then_some(flag.unsaid))
+        });
         if let Some(on) = said
             && on != (flag.get)(settings)
             && seen.map_or(on, |w| w != flag_word(on))
@@ -1079,6 +1085,20 @@ mod tests {
         assert!(back(&mut s, "[picture]\nmotion_blur = off\n").is_empty());
         assert_eq!(back(&mut s, "[picture]\nmotion_blur = on\n"), ["motion_blur"]);
         assert!(s.motion_blur);
+        // One step back in F10 writes `default`, the game's own on: taken.
+        s.motion_blur = false;
+        s.f10_synced = synced_at_start(&s);
+        assert_eq!(back(&mut s, "[picture]\nmotion_blur = default\n"), ["motion_blur"]);
+        assert!(s.motion_blur);
+        assert_eq!(put("[picture]\nmotion_blur = default\n", &s), None);
+        // A settings backup put back is not undone by what F10's file holds.
+        let now = Settings { motion_blur: false, frame_rate: "uncap".into(), f10_synced: "frame_rate=uncap|motion_blur=off".into(), ..Settings::default() };
+        let mut kept = Settings { motion_blur: true, frame_rate: "120".into(), f10_synced: "frame_rate=120|motion_blur=on".into(), ..Settings::default() };
+        kept.keep_records_of(&now);
+        let file = "[picture]\nframe_rate = uncap\nmotion_blur = off\n";
+        assert!(back(&mut kept, file).is_empty());
+        assert_eq!((kept.motion_blur, kept.frame_rate.as_str()), (true, "120"));
+        assert_eq!(put(file, &kept).as_deref(), Some("[picture]\nframe_rate = 120\nmotion_blur = on\n"));
         // The rest of the blur (its limit, its strength) is F10's alone.
         s.motion_blur = false;
         let own = "[picture]\nmotion_blur = on\nmotion_blur_scale = 0.5\n";

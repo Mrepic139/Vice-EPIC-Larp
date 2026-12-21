@@ -214,7 +214,13 @@ impl App {
         // Its hitches across the page, when this run left a map of them.
         let read = freezes::cached_all(&self.paths.logs());
         if let Some(map) = read.map.as_ref().filter(|m| shows_map(stuttermap::run_of(m.written, kept).map(key), key(run), newest)) {
+            let stray = stuttermap::run_of(map.written, kept).is_none();
             gw::card_with(ui, "Hitches", |_| {}, |ui| {
+                if stray {
+                    // A run that crashed leaves its map and no figures.
+                    ui.label(RichText::new(if map.written > 0 { format!("From a run that was not kept, {}.", fmt::ago(map.written, now)) } else { "From a run that was not kept.".to_owned() }).font(g::body(g::FOOTNOTE)).color(g::SODIUM));
+                    ui.add_space(4.0);
+                }
                 if map.marks.is_empty() {
                     rows::empty_state(ui, Icon::Check, "No hitches", "Not one frame of 50 ms or more stood out from the frames around it.", None);
                 } else if let Some(fix) = stuttermap::map_body(ui, map, read.summary.as_ref()) {

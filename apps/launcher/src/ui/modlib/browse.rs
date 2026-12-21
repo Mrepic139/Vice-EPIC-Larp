@@ -182,7 +182,10 @@ impl App {
     /// the rest with "Show advanced options".
     pub(super) fn browse(&mut self, ui: &mut egui::Ui, todo: &mut Option<Do>) {
         let ctx = ui.ctx().clone();
-        let wide = self.parts_at.is_some();
+        let wide = self.detail_beside;
+        if !self.mods_scanned {
+            self.refresh_mods();
+        }
         if !self.modlib.started {
             self.modlib.started = true;
             if self.mods.is_empty() {

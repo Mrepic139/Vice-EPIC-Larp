@@ -20,6 +20,17 @@ pub(super) enum Way {
     Right,
 }
 
+impl Way {
+    fn key(self) -> Key {
+        match self {
+            Way::Up => Key::ArrowUp,
+            Way::Down => Key::ArrowDown,
+            Way::Left => Key::ArrowLeft,
+            Way::Right => Key::ArrowRight,
+        }
+    }
+}
+
 /// What the window is asked to do, done in its next frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Act {
@@ -47,6 +58,10 @@ const WAYS: [(u16, Way); 4] = [(pad::UP, Way::Up), (pad::DOWN, Way::Down), (pad:
 /// A direction held: how long before it goes on by itself, and how often.
 const FIRST: f64 = 0.42;
 const AGAIN: f64 = 0.11;
+/// One press of the pad that also comes as a key (Steam's desktop layout)
+/// comes within this; and the keys it comes as.
+const TWICE: f64 = 0.12;
+const KEYS: [Key; 6] = [Key::Enter, Key::Escape, Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight];
 /// How long B is held to leave the page that draws the pad.
 const LEAVE: f64 = 0.7;
 
@@ -180,12 +195,44 @@ pub(super) struct PadNav {
     acts: Vec<Act>,
     /// The window's pass the pad last moved the focus in.
     moved: u64,
+    /// The keys the keyboard (or a tool that turns the pad into one) and the
+    /// pad pressed last, and when: one press seen both ways is one.
+    typed: Vec<(Key, f64)>,
+    sent: Vec<(Key, f64)>,
     /// Where the pad last was on a page: a list closed over it, or a thing
     /// that went away, leaves the focus nowhere, and it goes on from there.
     was: Option<(Page, Rect)>,
 }
 
 impl PadNav {
+    /// Takes out of `raw` a key the pad has just pressed itself, and keeps
+    /// what else was typed.
+    fn twice(&mut self, now: f64, raw: &mut egui::RawInput) {
+        self.sent.retain(|(_, at)| now - at < TWICE);
+        self.typed.retain(|(_, at)| now - at < TWICE);
+        let (sent, typed) = (&self.sent, &mut self.typed);
+        raw.events.retain(|e| match e {
+            egui::Event::Key { key, pressed: true, repeat: false, .. } if KEYS.contains(key) => {
+                let ours = sent.iter().any(|(k, _)| k == key);
+                if !ours {
+                    typed.push((*key, now));
+                }
+                !ours
+            }
+            _ => true,
+        });
+    }
+
+    /// `key` was just typed as well: the pad's press of it is the same one.
+    /// Kept as sent when not.
+    fn is_double(&mut self, now: f64, key: Key) -> bool {
+        if self.typed.iter().any(|(k, _)| *k == key) {
+            return true;
+        }
+        self.sent.push((key, now));
+        false
+    }
+
     /// The pad as it is held now, for the page that draws it.
     pub(super) fn pad(&self) -> Option<pad::Pad> {
         self.reader.as_ref().and_then(pad::Reader::pad)
@@ -247,7 +294,9 @@ impl App {
         }
         let drawn = self.pad_drawn();
         // An open list, a sheet or a text box takes B for itself.
-        let over = ctx.any_popup_open() || ctx.text_edit_focused() || ctx.memory(|m| m.top_modal_layer()).is_some();
+        // (`Popup::is_any_open`: the context's own asks about a frame that has
+        // not begun, and never sees the list.)
+        let over = egui::Popup::is_any_open(ctx) || ctx.text_edit_focused() || ctx.memory(|m| m.top_modal_layer()).is_some();
         let nav = &mut self.padnav;
         if raw.events.iter().any(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. })) {
             nav.leads = false;
@@ -266,15 +315,16 @@ impl App {
         }
         // While a key is being picked the pad's are none: B gives up on it.
         let picking = self.controls.waits();
+        nav.twice(now, raw);
         for what in asked {
             match what {
                 Do::Key(Key::Escape) if picking => raw.events.extend(tap(Key::Escape)),
                 _ if picking => {}
-                Do::Act(Act::Home) if over => {}
+                // Nor does the page turn, or the game start, behind them.
+                Do::Act(Act::Home | Act::Play | Act::Turn(_)) if over => {}
+                Do::Act(Act::Move(way)) if nav.is_double(now, way.key()) => {}
                 Do::Act(a) => nav.acts.push(a),
-                // A key the keyboard (or a tool that turns the pad into one)
-                // sent in the same frame is not sent twice.
-                Do::Key(key) if raw.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, .. } if *k == key)) => {}
+                Do::Key(key) if nav.is_double(now, key) => {}
                 Do::Key(key) => raw.events.extend(tap(key)),
             }
         }
@@ -322,7 +372,7 @@ impl App {
         let modal = ctx.memory(|m| m.top_modal_layer());
         let focus = ctx.memory(|m| m.focused());
         let base = LayerId::background();
-        let listing = ctx.any_popup_open();
+        let listing = egui::Popup::is_any_open(ctx);
         let (spots, from) = ctx.viewport(|v| {
             let w = &v.prev_pass.widgets;
             let stops = |l: LayerId| w.get_layer(l).filter(|w| w.enabled && w.sense.is_focusable() && w.rect.is_positive());
@@ -482,5 +532,31 @@ mod tests {
         assert_eq!(go(3, Way::Right), Some(11));
         assert_eq!(go(20, Way::Right), None);
         assert_eq!(go(2, Way::Left), None);
+    }
+
+    /// Steam's desktop layout sends Enter for A as well: one press is one,
+    /// whichever comes first; a real second press is not lost.
+    #[test]
+    fn a_press_that_also_comes_as_a_key_counts_once() {
+        let typed = |keys: &[Key]| egui::RawInput { events: keys.iter().flat_map(|k| tap(*k)).collect(), ..Default::default() };
+        let presses = |raw: &egui::RawInput| raw.events.iter().filter(|e| matches!(e, egui::Event::Key { pressed: true, .. })).count();
+        // The pad first, its key a few frames later.
+        let mut n = PadNav::default();
+        assert!(!n.is_double(1.0, Key::Enter));
+        let mut raw = typed(&[Key::Enter]);
+        n.twice(1.05, &mut raw);
+        assert_eq!(presses(&raw), 0);
+        // The key first.
+        let mut n = PadNav::default();
+        let mut raw = typed(&[Key::Enter, Key::A]);
+        n.twice(1.0, &mut raw);
+        assert_eq!(presses(&raw), 2);
+        assert!(n.is_double(1.04, Key::Enter));
+        // Later ones are presses of their own.
+        n.twice(1.5, &mut egui::RawInput::default());
+        assert!(!n.is_double(1.5, Key::Enter));
+        let mut raw = typed(&[Key::Enter]);
+        n.twice(1.9, &mut raw);
+        assert_eq!(presses(&raw), 1);
     }
 }

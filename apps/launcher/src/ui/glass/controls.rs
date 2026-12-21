@@ -13,14 +13,44 @@ use eframe::egui::{self, CursorIcon, Id, Key as Pressed, Label, Modifiers, Point
 use super::super::{App, anim, pages};
 use super::tokens::*;
 use super::{bench, keyboard, padview, widgets as glass};
-use crate::keybind::{self, Group, Keys, Sticks};
+use crate::keybind::{self, Group, Keys, Saved, Sticks};
 use crate::motion;
 use crate::pad;
 
-/// A change that can be taken back: the keys or the sticks as they were.
+/// A change that can be taken back: the keys or the sticks as they were,
+/// and the file.
 enum Past {
-    Keys(Keys),
-    Sticks(Sticks),
+    Keys(Keys, Saved),
+    Sticks(Sticks, Saved),
+}
+
+/// A modifier pressed while an action waits for its key: it is the key only
+/// if it is let go with nothing pressed beside it, so Alt+Tab puts nothing
+/// on Alt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Lone {
+    /// The modifier down, and whether it still stands alone.
+    down: Option<(u8, bool)>,
+}
+
+impl Lone {
+    fn press(&mut self, vk: u8) {
+        self.down.get_or_insert((vk, true));
+    }
+
+    /// Another key goes down beside it.
+    fn spoil(&mut self) {
+        if let Some((_, alone)) = &mut self.down {
+            *alone = false;
+        }
+    }
+
+    /// The modifier it is, once `held` says it was let go alone.
+    fn settle(&mut self, held: impl Fn(u8) -> bool) -> Option<u8> {
+        let (vk, alone) = self.down.filter(|(vk, _)| !held(*vk))?;
+        self.down = None;
+        alone.then_some(vk)
+    }
 }
 
 /// A word on its way between two keys.
@@ -45,6 +75,7 @@ pub(in crate::ui) struct ControlsView {
     /// The action waiting for its new key, the key it gives up, and the
     /// modifiers held as it began.
     waiting: Option<(&'static str, Option<u8>, Modifiers)>,
+    lone: Lone,
     /// The word being dragged, and the key it is dragged from.
     drag: Option<(&'static str, u8)>,
     past: Vec<Past>,
@@ -144,19 +175,17 @@ impl App {
     }
 
     /// The keys now on the page, written; the ones before kept for Undo.
-    fn controls_write_keys(&mut self, new: Keys, keep: bool) -> bool {
+    fn controls_write_keys(&mut self, new: Keys) -> bool {
         if let Some(why) = self.controls_held() {
             self.controls.said = Some((why, true));
             return false;
         }
         match keybind::save(&self.controls_path(), &new, !self.controls.backed_up) {
-            Ok(_) => {
+            Ok(saved) => {
                 let c = &mut self.controls;
                 c.backed_up = true;
                 let before = std::mem::replace(&mut c.keys, new);
-                if keep {
-                    c.past.push(Past::Keys(before));
-                }
+                c.past.extend(saved.map(|s| Past::Keys(before, s)));
                 true
             }
             Err(e) => {
@@ -166,37 +195,45 @@ impl App {
         }
     }
 
-    fn controls_write_sticks(&mut self, before: Sticks, keep: bool) -> bool {
-        let failed = match self.controls_held() {
-            Some(why) => Some(why),
-            None => keybind::save_sticks(&self.controls_path(), &self.controls.sticks, !self.controls.backed_up).err(),
+    fn controls_write_sticks(&mut self, before: Sticks) -> bool {
+        let done = match self.controls_held() {
+            Some(why) => Err(why),
+            None => keybind::save_sticks(&self.controls_path(), &self.controls.sticks, !self.controls.backed_up),
         };
         let c = &mut self.controls;
-        if let Some(why) = failed {
-            c.said = Some((why, true));
-            c.sticks = before;
-            return false;
+        match done {
+            Ok(saved) => {
+                c.backed_up = true;
+                c.said = None;
+                c.past.extend(saved.map(|s| Past::Sticks(before, s)));
+                true
+            }
+            Err(why) => {
+                c.said = Some((why, true));
+                c.sticks = before;
+                false
+            }
         }
-        c.backed_up = true;
-        c.said = None;
-        if keep {
-            c.past.push(Past::Sticks(before));
-        }
-        true
     }
 
+    /// One step back: the file as it was before the last change, byte for
+    /// byte. One that cannot be taken back now can be tried again.
     fn controls_undo(&mut self) {
-        let Some(past) = self.controls.past.pop() else { return };
-        let done = match past {
-            Past::Keys(k) => self.controls_write_keys(k, false),
-            Past::Sticks(s) => {
-                let now = std::mem::replace(&mut self.controls.sticks, s);
-                self.controls_write_sticks(now, false)
-            }
-        };
-        if done {
-            self.controls.said = Some(("Taken back.".into(), false));
+        let held = self.controls_held();
+        let path = self.controls_path();
+        let c = &mut self.controls;
+        let Some(past) = c.past.pop() else { return };
+        let (Past::Keys(_, saved) | Past::Sticks(_, saved)) = &past;
+        if let Some(why) = held.or_else(|| keybind::undo(&path, saved).err()) {
+            c.said = Some((why, true));
+            c.past.push(past);
+            return;
         }
+        match past {
+            Past::Keys(keys, _) => c.keys = keys,
+            Past::Sticks(sticks, _) => c.sticks = sticks,
+        }
+        c.said = Some(("Taken back.".into(), false));
     }
 
     /// `name` onto the key `to`, in place of `from`: written, with the words
@@ -214,7 +251,7 @@ impl App {
                     .filter(|a| a.name != name && keybind::shown(&self.controls.keys, a.name).contains(&to) && !keybind::shown(&done.keys, a.name).contains(&to))
                     .map(|a| keybind::short(a.name, group))
                     .collect();
-                if !self.controls_write_keys(done.keys, true) {
+                if !self.controls_write_keys(done.keys) {
                     self.controls.refused = Some((to, now));
                     return;
                 }
@@ -245,23 +282,41 @@ impl App {
     /// While an action waits for its key, the frame's keys and buttons are
     /// the page's: called before any shortcut reads them.
     pub(in crate::ui) fn controls_capture(&mut self, ctx: &egui::Context) {
-        let Some((name, from, held)) = self.controls.waiting else { return };
+        let Some((name, from, held)) = self.controls.waiting else {
+            self.controls.lone = Lone::default();
+            return;
+        };
+        // Another window came to the front: nothing is waited for.
+        if !ctx.input(|i| i.focused) {
+            self.controls.waiting = None;
+            return;
+        }
         #[derive(Clone, Copy)]
         enum Got {
             Key(u8),
             Default,
             Stop,
         }
+        const MODIFIERS: [u8; 3] = [0x10, 0x11, 0x12];
         let mut got: Option<Got> = None;
+        let lone = &mut self.controls.lone;
         ctx.input_mut(|i| {
+            let m = i.modifiers;
             i.events.retain(|e| match e {
-                egui::Event::Key { key, pressed, .. } => {
+                egui::Event::Key { key, pressed, modifiers, .. } => {
                     if *pressed && got.is_none() {
-                        got = match key {
-                            Pressed::Escape => Some(Got::Stop),
-                            Pressed::Backspace => Some(Got::Default),
-                            k => keyboard::key_vk(*k).map(Got::Key),
-                        };
+                        match (key, keyboard::key_vk(*key)) {
+                            (Pressed::Escape, _) => got = Some(Got::Stop),
+                            (Pressed::Backspace, _) => got = Some(Got::Default),
+                            (_, Some(vk)) if MODIFIERS.contains(&vk) => lone.press(vk),
+                            // With Alt it is the window's own (Alt+Tab,
+                            // Alt+Enter), not a key for the game.
+                            _ if modifiers.alt => lone.spoil(),
+                            (_, vk) => {
+                                lone.spoil();
+                                got = vk.map(Got::Key);
+                            }
+                        }
                     }
                     false
                 }
@@ -272,12 +327,17 @@ impl App {
                 egui::Event::Text(_) => false,
                 _ => true,
             });
-            let m = i.modifiers;
             if got.is_none() {
-                got = [(m.shift && !held.shift, 0x10), (m.ctrl && !held.ctrl, 0x11), (m.alt && !held.alt, 0x12)]
-                    .into_iter()
-                    .find(|(now, _)| *now)
-                    .map(|(_, vk)| Got::Key(vk));
+                for (now, before, vk) in [(m.shift, held.shift, 0x10), (m.ctrl, held.ctrl, 0x11), (m.alt, held.alt, 0x12)] {
+                    if now && !before {
+                        lone.press(vk);
+                    }
+                }
+                got = lone.settle(|vk| match vk {
+                    0x10 => m.shift,
+                    0x11 => m.ctrl,
+                    _ => m.alt,
+                }).map(Got::Key);
             }
         });
         match got {
@@ -289,9 +349,17 @@ impl App {
             }
             Some(Got::Default) => {
                 self.controls.waiting = None;
-                let own = keybind::default_of(keybind::Layout::Classic, name);
-                if let Some(first) = own.first() {
-                    self.controls_bind(ctx, name, None, *first);
+                match keybind::put_back(&self.controls.keys, name) {
+                    Ok(done) => {
+                        if self.controls_write_keys(done.keys) {
+                            let mut words = format!("{} has its own keys again.", keybind::action(name).map_or("It", |a| a.label));
+                            if !done.bare.is_empty() {
+                                words.push_str(&format!(" {} has no key: give it one.", done.bare.join(" and ")));
+                            }
+                            self.controls.said = Some((words, !done.bare.is_empty()));
+                        }
+                    }
+                    Err(why) => self.controls.said = Some((why, true)),
                 }
             }
         }
@@ -376,7 +444,7 @@ impl App {
             if glass::button(ui, None, "Default keys", false, self.controls.keys != classic && !held, false, 0.0)
                 .on_hover_text("Every key back to Classic PC. Undo takes it back.")
                 .clicked()
-                && self.controls_write_keys(classic, true)
+                && self.controls_write_keys(classic)
             {
                 self.controls.said = Some(("Every key is the default again.".into(), false));
             }
@@ -694,7 +762,7 @@ impl App {
             let straight = self.controls.sticks.straight();
             if glass::button(ui, None, "Plain sticks", false, !straight, false, 0.0).on_hover_text("No dead zone, a straight curve. Undo takes it back.").clicked() {
                 let before = std::mem::take(&mut self.controls.sticks);
-                self.controls_write_sticks(before, true);
+                self.controls_write_sticks(before);
             }
             if live.is_some()
                 && glass::button(ui, None, if measuring { "Hands off…" } else { "Fix drift" }, false, !measuring, false, 0.0)
@@ -749,7 +817,7 @@ impl App {
                     let v = self.controls.number(i) + step as f32 * if i < 2 { 0.01 } else { 0.05 };
                     let v = if i < 2 { v.clamp(0.0, pad::MOST_DEAD) } else { v.clamp(pad::CURVES.0, pad::CURVES.1) };
                     self.controls.set_number(i, v);
-                    self.controls_write_sticks(before, true);
+                    self.controls_write_sticks(before);
                 }
             }
         }
@@ -767,7 +835,7 @@ impl App {
             && let Some((_, before)) = self.controls.pulling.take()
             && before != self.controls.sticks
         {
-            self.controls_write_sticks(before, true);
+            self.controls_write_sticks(before);
         }
         let (dead, curve) = (self.controls.number(side), self.controls.number(side + 2));
         let grab = |r: &egui::Response, pulled: bool, k: &str| anim::toward(&ctx, r.id.with(k), pulled || r.hovered(), 0.15);
@@ -823,7 +891,7 @@ impl App {
         let words = format!("Left drifts {:.1}%, right {:.1}%.", most[0] * 100.0, most[1] * 100.0);
         if before == self.controls.sticks {
             self.controls.said = Some((format!("{words} Your dead zones hide it already."), false));
-        } else if self.controls_write_sticks(before, true) {
+        } else if self.controls_write_sticks(before) {
             let of = |i: usize| self.controls.number(i) * 100.0;
             self.controls.said = Some((format!("{words} Dead zones are {:.0}% and {:.0}% now.", of(0), of(1)), false));
         }
@@ -885,5 +953,33 @@ fn device_glyph(p: &egui::Painter, r: Rect, key: &str, ink: egui::Color32) {
                 p.circle_filled(c + vec2(15.0, -3.0) + d, 1.6, ink);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_modifier_is_a_key_only_when_let_go_alone() {
+        const ALT: u8 = 0x12;
+        const CTRL: u8 = 0x11;
+        let (none, alt, ctrl) = (|_: u8| false, |vk: u8| vk == ALT, |vk: u8| vk == CTRL);
+        // Ctrl pressed and let go: that is the key.
+        let mut l = Lone::default();
+        l.press(CTRL);
+        assert_eq!(l.settle(ctrl), None, "still held");
+        assert_eq!(l.settle(none), Some(CTRL));
+        assert_eq!(l.settle(none), None, "once");
+        // Alt+Tab: Tab went down beside it.
+        l.press(ALT);
+        l.spoil();
+        assert_eq!(l.settle(alt), None);
+        l.press(ALT);
+        assert_eq!(l.settle(none), None, "nothing is put on Alt");
+        assert_eq!(l, Lone::default());
+        // A tap within one frame.
+        l.press(ALT);
+        assert_eq!(l.settle(none), Some(ALT));
     }
 }

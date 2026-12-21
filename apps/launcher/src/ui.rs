@@ -177,6 +177,8 @@ pub struct App {
     confirm_clear: bool,
     /// From where to where Glass's page of options reached (`glass::bench`).
     parts_at: Option<(f32, f32)>,
+    /// The picked mod's detail has its place beside the list (`modlib`).
+    detail_beside: bool,
     /// Glass's Controls page (`glass::controls`).
     controls: glass::controls::ControlsView,
     /// The launcher moved about with a controller (`padnav`).
@@ -455,6 +457,7 @@ impl App {
             confirm_clear: false,
             fix_asks: pages::FixAsks::default(),
             parts_at: None,
+            detail_beside: false,
             controls: glass::controls::ControlsView::default(),
             padnav: padnav::PadNav::default(),
             potato_confirm: {
@@ -1300,6 +1303,10 @@ impl App {
             self.confirm_clear = false;
             self.potato_confirm.cancel();
             self.fix_asks.cancel();
+            if page == Page::Mods {
+                // Files put into mods\ by hand since are there at once.
+                self.mods_scanned = false;
+            }
             if page == Page::Runs {
                 // A play.log put in place by hand (or another launcher's run).
                 self.read_card_times();
@@ -1416,7 +1423,7 @@ impl App {
                     };
                     // Glass: the way back from a change that crashes it.
                     if glass::on() && crate::setbackup::last_good(&self.paths.root).is_some() {
-                        text.push_str(". Tools, Settings backups can put back the settings of your last good run.");
+                        text.push_str(". Settings backups, on Tools, can put back the settings of your last good run.");
                     }
                     self.toast(ctx, Icon::Warn, WARN, text);
                 }

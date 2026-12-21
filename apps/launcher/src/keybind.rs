@@ -611,7 +611,7 @@ pub fn write(text: &str, want: &Keys) -> Result<Option<String>, WriteError> {
         for (k, v) in CLASSIC_PRESET {
             out = upsert(&out, k, &[], v);
         }
-        upsert(&out, "profile", &[], "classic")
+        upsert(&remove(&out, &["pad_layout"]), "profile", &[], "classic")
     } else {
         let built_in = modern();
         let in_file = resolve(&entries);
@@ -625,6 +625,19 @@ pub fn write(text: &str, want: &Keys) -> Result<Option<String>, WriteError> {
             }
             let others: Vec<&str> = b.lookup.iter().copied().filter(|n| *n != b.name).collect();
             out = upsert(&out, b.name, &others, &value_text(keys));
+        }
+        // A layout of its own names the pad scheme the preset stood for, as
+        // larp does when a key is changed in F10: without it larp guesses
+        // the scheme from a few keys, and Headlights may send the other
+        // button.
+        let scheme = match layout(&entries) {
+            Layout::Classic => Some("default"),
+            Layout::Modern => Some("classic"),
+            Layout::Custom => None,
+        };
+        let said = entries.get("pad_layout").is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "default" | "classic"));
+        if let Some(scheme) = scheme.filter(|_| !said) {
+            out = upsert(&out, "pad_layout", &[], scheme);
         }
         upsert(&out, "profile", &[], "custom")
     };
@@ -990,6 +1003,28 @@ pub fn bind(keys: &Keys, name: &'static str, from: Option<u8>, to: u8) -> Result
     Ok(Bound { keys: new, swapped, bare })
 }
 
+/// `name` with every key of its own in Classic PC again; what else is on
+/// one of them and would get in the way gives it up.
+pub fn put_back(keys: &Keys, name: &'static str) -> Result<Bound, String> {
+    let me = action(name).ok_or("That action has no key of its own.")?;
+    let own = default_of(Layout::Classic, name);
+    let mut new = keys.clone();
+    new.insert(name, own.clone());
+    let mut bare = Vec::new();
+    for other in ACTIONS {
+        let theirs = shown(&new, other.name);
+        if other.name == name || !clash(me, other) || !theirs.iter().any(|k| own.contains(k)) {
+            continue;
+        }
+        let left: Vec<u8> = theirs.into_iter().filter(|k| !own.contains(k)).collect();
+        if left.is_empty() {
+            bare.push(other.label);
+        }
+        new.insert(other.name, left);
+    }
+    Ok(Bound { keys: new, swapped: Vec::new(), bare })
+}
+
 // ------------------------------------------------------------- disk ---
 
 /// The backup kept beside `controls.ini` before a save.
@@ -1009,17 +1044,38 @@ pub fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
+/// What a save did, for its Undo: the file as it was (none: there was no
+/// file) and as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    before: Option<Vec<u8>>,
+    written: String,
+}
+
+/// Puts `controls.ini` back as it was before `saved`, byte for byte, while
+/// the file is still what that save wrote.
+pub fn undo(path: &Path, saved: &Saved) -> Result<(), String> {
+    if read(path)?.as_deref() != Some(saved.written.as_bytes()) {
+        return Err("controls.ini changed since: nothing was taken back.".to_owned());
+    }
+    match &saved.before {
+        Some(bytes) => crate::config::write_replacing(path, bytes),
+        None => std::fs::remove_file(path),
+    }
+    .map_err(|e| format!("controls.ini could not be put back ({e})."))
+}
+
 /// Saves `want` into the `controls.ini` at `path` as it is on the disk now:
 /// a copy of it first as `controls.ini.bak`, then the new file written
-/// whole beside it and renamed over it. Whether anything changed. With no
+/// whole beside it and renamed over it. None when nothing changes. With no
 /// `backup`, the one kept already stays (the second and later changes of a
 /// sitting: it holds the file from before the first).
-pub fn save(path: &Path, want: &Keys, backup: bool) -> Result<bool, String> {
+pub fn save(path: &Path, want: &Keys, backup: bool) -> Result<Option<Saved>, String> {
     let before = read(path)?;
     let text = before.as_deref().map(decode).unwrap_or_default();
     let written = match write(&text, want) {
         Ok(Some(t)) => t,
-        Ok(None) => return Ok(false),
+        Ok(None) => return Ok(None),
         Err(WriteError::ReadsBack(which)) => {
             return Err(format!("Nothing was saved: the file would not read back as set ({which})."));
         }
@@ -1030,7 +1086,7 @@ pub fn save(path: &Path, want: &Keys, backup: bool) -> Result<bool, String> {
     }
     crate::config::write_replacing(path, written.as_bytes())
         .map_err(|e| format!("controls.ini could not be written ({e}). It is as it was."))?;
-    Ok(true)
+    Ok(Some(Saved { before, written }))
 }
 
 // ----------------------------------------------------------- sticks ---
@@ -1081,12 +1137,12 @@ pub fn write_sticks(text: &str, want: &Sticks) -> String {
 
 /// Saves the sticks into the `controls.ini` at `path` as it is on the disk
 /// now, as [`save`] saves keys: a backup first, then the whole file.
-pub fn save_sticks(path: &Path, want: &Sticks, backup: bool) -> Result<bool, String> {
+pub fn save_sticks(path: &Path, want: &Sticks, backup: bool) -> Result<Option<Saved>, String> {
     let before = read(path)?;
     let text = before.as_deref().map(decode).unwrap_or_default();
     let written = write_sticks(&text, want);
     if written == text {
-        return Ok(false);
+        return Ok(None);
     }
     let back = sticks(&written);
     for (i, v) in want.0.iter().enumerate() {
@@ -1101,7 +1157,7 @@ pub fn save_sticks(path: &Path, want: &Sticks, backup: bool) -> Result<bool, Str
     }
     crate::config::write_replacing(path, written.as_bytes())
         .map_err(|e| format!("controls.ini could not be written ({e}). It is as it was."))?;
-    Ok(true)
+    Ok(Some(Saved { before, written }))
 }
 
 #[cfg(test)]
@@ -1150,19 +1206,17 @@ mod stick_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("controls.ini");
         // No file and nothing set: no file made.
-        assert_eq!(save_sticks(&path, &Sticks::default(), true), Ok(false));
+        assert_eq!(save_sticks(&path, &Sticks::default(), true), Ok(None));
         assert!(!path.exists());
         std::fs::write(&path, "jump = space\n").unwrap();
         let want = set(["15", "", "", "2"]);
-        assert_eq!(save_sticks(&path, &want, true), Ok(true));
+        let saved = save_sticks(&path, &want, true).unwrap().expect("written");
         assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), "jump = space\n");
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(sticks(&text), want);
         assert!(text.starts_with("jump = space\n"), "{text}");
-        assert_eq!(save_sticks(&path, &want, true), Ok(false));
-        // Back to nothing set: the lines go again. With no backup asked for,
-        // the one kept stays.
-        assert_eq!(save_sticks(&path, &Sticks::default(), false), Ok(true));
+        assert_eq!(save_sticks(&path, &want, true), Ok(None));
+        undo(&path, &saved).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "jump = space\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1278,9 +1332,9 @@ mod tests {
         let path = dir.join("controls.ini");
         std::fs::write(&path, "; mine\nsensitivity = 3\n").unwrap();
         let first = bind(&classic(), "jump", None, b'N').unwrap().keys;
-        assert_eq!(save(&path, &first, true), Ok(true));
+        assert!(save(&path, &first, true).unwrap().is_some());
         let second = bind(&first, "horn", None, b'K').unwrap().keys;
-        assert_eq!(save(&path, &second, false), Ok(true));
+        assert!(save(&path, &second, false).unwrap().is_some());
         assert_eq!(std::fs::read(backup_path(&path)).unwrap(), b"; mine\nsensitivity = 3\n");
         let text = decode(&std::fs::read(&path).unwrap());
         assert!(text.contains("; mine") && text.contains("sensitivity = 3"));
@@ -1487,7 +1541,7 @@ mod tests {
         let text = "profile = modern\nsensitivity = 3\n";
         let want = with(modern(), "enter_vehicle", b"G");
         let out = write(text, &want).unwrap().unwrap();
-        assert_eq!(out, "profile = custom\nsensitivity = 3\nenter_vehicle = G\n");
+        assert_eq!(out, "profile = custom\nsensitivity = 3\nenter_vehicle = G\npad_layout = classic\n");
         assert_eq!(keys_of(&out), want);
     }
 
@@ -1569,17 +1623,74 @@ mod tests {
         let old = "; mine\nsensitivity = 1.4\n";
         std::fs::write(&path, old).unwrap();
         let want = with(classic(), "jump", b"V");
-        assert_eq!(save(&path, &want, true), Ok(true));
+        let first = save(&path, &want, true).unwrap().expect("written");
         assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), old);
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(keys_of(&text), want);
         assert!(!dir.join("controls.ini.new").exists());
         // Saving the same again changes nothing.
-        assert_eq!(save(&path, &want, true), Ok(false));
+        assert_eq!(save(&path, &want, true), Ok(None));
         // A later change of the same sitting leaves the first backup.
-        assert_eq!(save(&path, &with(classic(), "jump", b"N"), false), Ok(true));
+        let again = save(&path, &with(classic(), "jump", b"N"), false).unwrap().expect("written");
         assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), old);
+        // Undo steps back, byte for byte, unless the file changed since.
+        undo(&path, &again).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        undo(&path, &first).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        assert!(undo(&path, &first).unwrap_err().contains("changed since"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Changing a key of a preset keeps the pad scheme it stood for, as larp
+    /// itself does; Classic PC again needs no word of it.
+    #[test]
+    fn a_preset_changed_says_which_pad_scheme_it_was() {
+        let moved = bind(&classic(), "jump", None, 0x20).unwrap().keys;
+        let out = write("sensitivity = 2\n", &moved).unwrap().expect("written");
+        assert!(out.contains("pad_layout = default\n") && out.contains("profile = custom\n"), "{out}");
+        let modern_file = "profile = modern\n";
+        let out2 = write(modern_file, &bind(&modern(), "jump", None, b'M').unwrap().keys).unwrap().expect("written");
+        assert!(out2.contains("pad_layout = classic\n"), "{out2}");
+        // One said already is left; a custom file without one is not guessed at.
+        let own = "profile = custom\npad_layout = classic\njump = V\n";
+        let (_, now) = current(Some(own));
+        let out3 = write(own, &bind(&now, "jump", None, b'N').unwrap().keys).unwrap().expect("written");
+        assert!(out3.contains("pad_layout = classic\n"), "{out3}");
+        let bare = "profile = custom\njump = V\n";
+        let (_, now) = current(Some(bare));
+        assert!(!write(bare, &bind(&now, "jump", None, b'N').unwrap().keys).unwrap().expect("written").contains("pad_layout"));
+        assert!(!write(&out, &classic()).unwrap().expect("written").contains("pad_layout"));
+        // The words are larp's.
+        let game = include_str!("../../../crates/larp-hle/src/modules/gameinput/mouse.rs");
+        assert!(game.contains("Profile::Classic => Some(PadLayout::Default)") && game.contains("Profile::Modern => Some(PadLayout::Classic)"));
+        assert!(game.contains("entries.get(\"pad_layout\")"));
+    }
+
+    /// In the Modern layout Undo has a map key to put back that no file can
+    /// name (the built-in M): the file's own bytes come back instead.
+    #[test]
+    fn undo_works_in_the_modern_layout_too() {
+        let dir = temp("modern-undo");
+        let path = dir.join("controls.ini");
+        std::fs::write(&path, "profile = modern\r\nsensitivity = 3\r\n").unwrap();
+        let moved = bind(&modern(), "jump", None, b'M').unwrap().keys;
+        let saved = save(&path, &moved, true).unwrap().expect("written");
+        undo(&path, &saved).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"profile = modern\r\nsensitivity = 3\r\n");
+        assert_eq!(current(Some(&decode(&std::fs::read(&path).unwrap()))).1, modern());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_action_put_back_has_every_key_of_its_own_again() {
+        let own = default_of(Layout::Classic, "enter_vehicle");
+        assert!(own.len() > 1, "{own:?}");
+        let moved = bind(&classic(), "enter_vehicle", None, b'N').unwrap().keys;
+        let back = put_back(&moved, "enter_vehicle").unwrap();
+        assert_eq!(shown(&back.keys, "enter_vehicle"), own);
+        assert!(conflicts(&back.keys).is_empty(), "{:?}", conflicts(&back.keys));
     }
 
     #[test]
@@ -1587,7 +1698,7 @@ mod tests {
         let dir = temp("new");
         let path = dir.join("controls.ini");
         let want = with(classic(), "horn", b"N");
-        assert_eq!(save(&path, &want, true), Ok(true));
+        assert!(save(&path, &want, true).unwrap().is_some());
         assert!(!backup_path(&path).exists(), "nothing to back up");
         assert_eq!(keys_of(&std::fs::read_to_string(&path).unwrap()), want);
         let _ = std::fs::remove_dir_all(&dir);

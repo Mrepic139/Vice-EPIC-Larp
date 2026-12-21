@@ -334,8 +334,8 @@ pub fn checks(f: &Facts) -> Vec<Check> {
                     "No saves in {data}, but {} has saves: this launcher is not in the folder you \
                      played from. Close it, copy everything in this folder into {} (Replace), and \
                      start ViceLarp.exe there: your saves and compiled shaders are picked up as they \
-                     are. Nothing is deleted either way. Or press \"Find my saves\" (Tools > Save \
-                     backups): it copies them into this folder for you, after a backup.",
+                     are. Nothing is deleted either way. Or press \"Find my saves\" (Tools > \
+                     Saves): it copies them into this folder for you, after a backup.",
                     folder.join("data").display(),
                     folder.display()
                 ),
@@ -348,7 +348,7 @@ pub fn checks(f: &Facts) -> Vec<Check> {
                     "No saves in {data}, but {} has saves (larp.exe keeps them there when it is \
                      started without the launchers). Close the game and copy the folders in it \
                      (8 letters and numbers, each with saves\\ inside) into {data}. Copy, don't \
-                     move: the originals stay as a backup. \"Find my saves\" (Tools > Save backups) \
+                     move: the originals stay as a backup. \"Find my saves\" (Tools > Saves) \
                      does that for you.",
                     dir.display()
                 ),

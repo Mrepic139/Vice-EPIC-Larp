@@ -407,10 +407,15 @@ impl App {
         self.trial_queue();
     }
 
+    /// A mod's files are going in now.
+    pub(super) fn installing_mod(&self) -> bool {
+        matches!(self.trial.flow, Flow::Installing { .. }) || self.modfile.installing()
+    }
+
     /// A mod is being installed: Play waits, so the game never starts on
     /// half of its files, nor a run's end writes over its record.
     pub(super) fn install_holds_play(&mut self, ctx: &egui::Context) -> bool {
-        if !matches!(self.trial.flow, Flow::Installing { .. }) && !self.modfile.installing() {
+        if !self.installing_mod() {
             return false;
         }
         self.toast(ctx, Icon::Clock, ACCENT, "One moment: a mod is being installed");

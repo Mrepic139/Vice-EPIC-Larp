@@ -458,7 +458,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake:
         }
         if setup.timed_out {
             return Err(format!(
-                "Picking the console took over {} s and was stopped: the graphics driver may be stuck. Choose Series X or Series S on the Play page, or restart the PC.",
+                "Picking the console took over {} s and was stopped: the graphics driver may be stuck. Choose Series X or Series S on the Graphics page, or restart the PC.",
                 TOOL_LIMIT.as_secs()
             ));
         }
@@ -467,7 +467,7 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake:
             // larp says why it stopped (a folder that is not the install, an
             // unreadable config); only with no reason is the card the guess.
             return Err(setup_error(&out).unwrap_or_else(|| {
-                "The console could not be picked by the card. Choose Series X or Series S on the Play page.".into()
+                "The console could not be picked by the card. Choose Series X or Series S on the Graphics page.".into()
             }));
         }
     }

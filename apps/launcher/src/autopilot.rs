@@ -247,7 +247,7 @@ impl Cause {
         match self {
             Cause::DeviceRemoved if pc.vendor == Some(gpu::NVIDIA) => {
                 "On NVIDIA cards this is almost always the driver's shader heap filling up: set it on the \
-                 Tools page, under Fixes (needs Administrator)."
+                 Tools page, under Fixes, with \"Show advanced options\" on (needs Administrator)."
             }
             Cause::DeviceRemoved | Cause::OutOfMemory | Cause::DriverCrash => {
                 "Update the graphics driver, close other programs that use the card, and send the zipped \
@@ -257,14 +257,14 @@ impl Cause {
                 "Use the newest AMD build of LarpCity: it avoids the shaders known to crash this compiler."
             }
             Cause::Cache => {
-                "If it keeps crashing after an update, clear the cache on the Tools page and send the zipped \
+                "If it keeps crashing after an update, clear the shader cache (Tools, \"Show advanced options\") and send the zipped \
                  logs with a report."
             }
             Cause::MissingFile => {
                 "Install the Microsoft Visual C++ 2015-2022 Redistributable (x64), then start again."
             }
             Cause::StartFailed => {
-                "Run Check folders on the Tools page: it says what larp.exe could not find."
+                "Run Check folders (Tools, \"Show advanced options\"): it says what larp.exe could not find."
             }
             Cause::Hang => {
                 "Next time, wait about 30 seconds before closing it: the game's own watchdog then ends it \
@@ -276,7 +276,7 @@ impl Cause {
             }
             Cause::CompileHitches => {
                 "If every run compiles this much, the cache is not kept between runs: start from the same \
-                 folder each time, and add the Defender exclusion on the Tools page."
+                 folder each time, and add the Defender exclusion (Tools, \"Show advanced options\")."
             }
             Cause::CardLimit => {
                 "What is left costs much of the picture: ray tracing off, or F10 > Shadows a level lower."

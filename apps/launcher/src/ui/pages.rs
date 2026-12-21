@@ -1738,7 +1738,10 @@ impl App {
                 if i > 0 {
                     divider(ui);
                 }
-                setting(ui, item.name, &item.about, |ui| {
+                // Apart from the page's other rows: one is named the same
+                // ("Power plan"), and the two would share what is kept of a
+                // row between frames.
+                ui.push_id("windows-check", |ui| setting(ui, item.name, &item.about, |ui| {
                     if button(ui, None, "Open", false, true)
                         .on_hover_text(if item.open.starts_with("https:") {
                             "Opens the card maker's driver page in your browser"
@@ -1755,7 +1758,7 @@ impl App {
                         crate::pccheck::Verdict::Unknown => WEAK,
                     };
                     chip(ui, &item.state, colour);
-                });
+                }));
             }
             divider(ui);
             ui.horizontal(|ui| {
@@ -1989,7 +1992,9 @@ impl App {
         if less::shown(&ctx, &["Shader cache"], self.confirm_clear, all) {
             self.tools_folders(ui);
         }
-        if less::shown(&ctx, &["Your last good run", "Back up my settings"], false, all) {
+        // In sight after a run that ended badly: the note then leads here.
+        let ended_badly = matches!(self.game.phase(), run::Phase::Ended { code, .. } if code != Some(0));
+        if less::shown(&ctx, &["Your last good run", "Back up my settings"], ended_badly, all) {
             self.settings_backups_card(ui);
         }
         if less::shown(&ctx, &["NVIDIA shader heap", "Windows Defender exclusion"], self.fix_asks.any(), all) {
