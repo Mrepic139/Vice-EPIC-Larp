@@ -202,14 +202,14 @@ const SETUP_GOES: [(&str, Goes); 4] = [
     ("Frame gen", Goes::Page(Page::Graphics)),
 ];
 
-pub fn jump_to(ctx: &egui::Context, title: &'static str) {
-    ctx.data_mut(|d| d.insert_temp(jump_id(), title));
+pub fn jump_to(ctx: &egui::Context, title: &str) {
+    ctx.data_mut(|d| d.insert_temp(jump_id(), std::sync::Arc::<str>::from(title)));
     ctx.request_repaint();
 }
 
 /// Whether the section titled `title` is being jumped to.
 pub fn jumping_to(ctx: &egui::Context, title: &str) -> bool {
-    ctx.data(|d| d.get_temp::<&'static str>(jump_id())) == Some(title)
+    ctx.data(|d| d.get_temp::<std::sync::Arc<str>>(jump_id())).as_deref() == Some(title)
 }
 
 fn jump_id() -> egui::Id {
@@ -219,11 +219,11 @@ fn jump_id() -> egui::Id {
 /// Called where a section titled `title` starts: scrolls it under the top
 /// bar if it was asked for.
 pub fn land(ui: &Ui, title: &str) {
-    let asked: Option<&'static str> = ui.ctx().data(|d| d.get_temp(jump_id()));
-    if asked != Some(title) {
+    super::bench::section(ui.ctx(), title, ui.cursor().top());
+    if !jumping_to(ui.ctx(), title) {
         return;
     }
-    ui.ctx().data_mut(|d| d.remove::<&'static str>(jump_id()));
+    ui.ctx().data_mut(|d| d.remove::<std::sync::Arc<str>>(jump_id()));
     let at = ui.cursor().min;
     let rect = Rect::from_min_size(pos2(at.x, at.y - TOP_BAR_H - 12.0), vec2(1.0, 1.0));
     let animation = if anim::reduced(ui.ctx()) {

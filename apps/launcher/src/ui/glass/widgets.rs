@@ -407,7 +407,10 @@ pub fn hover_row<R>(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, a
 /// guidance (`guideui`) shows its sign for this PC while the pointer rests
 /// on its title.
 pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut Ui)) {
-    let guidance = super::super::guideui::find(ui.ctx(), title);
+    // With the workbench's panel on show, the panel tells it (`bench`).
+    let guidance = if super::bench::panel_on(ui.ctx()) { None } else { super::super::guideui::find(ui.ctx(), title) };
+    let from = ui.cursor().min;
+    let wide = ui.available_width();
     hover_row(ui, title, |ui| {
         anim::entering(ui, |ui, _| {
             let width = ui.available_width();
@@ -474,6 +477,7 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             }
         })
     });
+    super::bench::option(ui, title, about, Rect::from_min_size(from, vec2(wide, ui.cursor().top() - from.y)));
 }
 
 /// The room an option row keeps at its right for its control: the usual

@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 
 use super::super::{App, Bar, PAGES, Page, anim, widgets as classic};
-use super::backdrop;
+use super::{backdrop, bench, framepath};
 use super::tokens::*;
 use super::widgets as glass;
 use crate::motion;
@@ -92,26 +92,32 @@ impl App {
                 let slide = anim::page_slide(ui.ctx());
                 ui.multiply_opacity(anim::page_fade(ui.ctx()));
                 let page = self.page;
+                let parts = bench::arrange(page, panel.width() - 2.0 * GUTTER);
+                bench::begin(ui.ctx(), page, parts.panel.is_some());
+                let path = (page == Page::Graphics).then(|| self.frame_path());
                 let out = egui::ScrollArea::vertical()
                     .id_salt(("g-page", page as u8))
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        let full = ui.available_width();
-                        let width = (full - 2.0 * GUTTER).clamp(320.0, COLUMN);
+                        let (left, width) = parts.column;
                         // A page picked in the sidebar comes in from the side
                         // of the sidebar it was picked on: from below or above.
                         ui.add_space((TOP_BAR_H - 6.0 + slide).max(0.0));
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            // In the middle of a window wider than the column.
-                            ui.add_space(GUTTER + beyond_column(full - 2.0 * GUTTER));
+                            // In the middle of a window wider than its parts.
+                            ui.add_space(GUTTER + left);
                             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
                                 ui.set_width(width);
                                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                                 // The page's top, when the bar's chip asks for it.
                                 super::play::land(ui, title(page));
+                                bench::from_here(ui.ctx());
                                 large_title(ui, title(page));
                                 ui.add_space(RHYTHM - 8.0);
+                                if let (Some(path), None) = (&path, parts.panel) {
+                                    glass::card_with(ui, "Your picture's path", |_| {}, |ui| framepath::wide(ui, path));
+                                }
                                 match page {
                                     Page::Play => self.play_page(ui),
                                     Page::Mods => self.mods_page(ui),
@@ -126,10 +132,52 @@ impl App {
                         });
                         ui.add_space(GUTTER);
                     });
-                self.top_bar_glass(ui, panel, out.state.clamped_offset().y, title(page));
+                let offset = out.state.clamped_offset().y;
+                let top = panel.top() + TOP_BAR_H + 10.0;
+                let at = |x: f32, w: f32| Rect::from_min_max(pos2(panel.left() + GUTTER + x, top), pos2(panel.left() + GUTTER + x + w, panel.bottom() - RHYTHM));
+                if let Some(x) = parts.nav {
+                    let at_end = offset > 1.0 && offset + out.inner_rect.height() >= out.content_size.y - 2.0;
+                    bench::nav(ui, at(x, bench::NAV_W), top + 90.0, at_end);
+                }
+                if let Some(x) = parts.panel {
+                    bench::panel(ui, at(x, bench::PANEL_W), path.as_ref());
+                }
+                self.top_bar_glass(ui, panel, offset, title(page));
             });
         self.paint_backdrop(ui, &back);
         super::dock::cast_shadow(ui);
+    }
+
+    /// What the next start draws and shows (`framepath`): the launcher's
+    /// rows, F10's where they are left to it.
+    fn frame_path(&mut self) -> framepath::Path {
+        let fg = self.fg_runs();
+        let word = |own: &str, key: &str| {
+            let seen = self.f10_seen.switch(key);
+            if own.is_empty() && seen != "default" { seen.to_owned() } else { own.to_owned() }
+        };
+        let resolution = word(&self.settings.resolution, "resolution");
+        let upscaler = word(&self.settings.upscaler, "upscaler");
+        let scale = word(&self.settings.upscaler_scale, "upscaler_scale");
+        let vram_mb = self.card.as_ref().map(|c| c.vram_mb);
+        // Left to the game: 4K on Series X; Series S's own is not known here.
+        let output = framepath::size_of(&resolution)
+            .or_else(|| (super::super::screen_files(&self.settings, &self.paths).series_x(&self.settings, vram_mb)).then_some((3840, 2160)));
+        let off = upscaler == "off";
+        framepath::Path {
+            render: output.map(|o| if off { o } else { framepath::rendered(o, &scale) }),
+            output,
+            upscaler: match upscaler.as_str() {
+                "off" => None,
+                "dlss" => Some("DLSS"),
+                "dittosr" => Some("DittoSR"),
+                _ => Some("FSR"),
+            },
+            cap: framepath::cap_of(&self.fg_cap()),
+            fg,
+            screen: self.display,
+            hz: self.refresh_hz,
+        }
     }
 
     /// The backdrop into its places: under the sky the skyline shows, round

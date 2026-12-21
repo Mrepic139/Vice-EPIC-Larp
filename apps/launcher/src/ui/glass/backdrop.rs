@@ -1289,7 +1289,7 @@ const SURFACE_FADE: [(f32, f32); 3] = [(10.0, 0.5), (26.0, 0.16), (44.0, 0.0)];
 const COLUMN_OUT: f32 = 220.0;
 const COLUMN_FADE: [(f32, f32); 5] = [(24.0, 1.0), (64.0, 0.82), (116.0, 0.46), (168.0, 0.16), (COLUMN_OUT, 0.0)];
 /// A surface at least this wide is one of the page's cards.
-const CARD_MIN_W: f32 = 240.0;
+const CARD_MIN_W: f32 = 180.0;
 
 /// The page's column: from the left of its cards to their right, and from
 /// the page's top to the foot of the last thing standing in it. None on a

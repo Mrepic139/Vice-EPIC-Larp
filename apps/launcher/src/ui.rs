@@ -2498,6 +2498,11 @@ impl ScreenFiles {
         crate::fitscreen::fit(s, display, self.around(vram_mb))
     }
 
+    /// The next start runs as Series X (its own output is 4K).
+    fn series_x(&self, s: &Settings, vram_mb: Option<u64>) -> bool {
+        crate::fitscreen::series_x(s, self.around(vram_mb))
+    }
+
     fn follow(&self, s: &mut Settings, vram_mb: Option<u64>) -> Option<String> {
         crate::fitscreen::follow(s, self.around(vram_mb))
     }

@@ -45,7 +45,7 @@ impl App {
 
     /// The cap the next start runs: F10's where it set one, else the
     /// launcher's.
-    fn fg_cap(&self) -> String {
+    pub(super) fn fg_cap(&self) -> String {
         match self.f10_seen.switch("frame_rate") {
             "" | "default" => self.settings.frame_rate.clone(),
             seen => seen.to_owned(),
