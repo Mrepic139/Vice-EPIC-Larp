@@ -101,7 +101,8 @@ impl Presence {
     }
 
     /// Whether the thread runs.
-    pub fn running(&self) -> bool {
+    #[cfg(test)]
+    fn running(&self) -> bool {
         self.shared.running.load(Ordering::SeqCst)
     }
 

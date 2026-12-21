@@ -18,7 +18,7 @@ use super::widgets::{
     toggle,
 };
 use super::askfirst;
-use crate::autopilot::{self, AfterRun, Cause, Ended, Fix, Knob, Outcome, Pc, Reading, Step};
+use crate::autopilot::{self, AfterRun, Cause, Ended, Fix, Knob, Outcome, Pc, Reading};
 use crate::fmt;
 use crate::gpu;
 use crate::run::Phase;
@@ -745,6 +745,7 @@ impl App {
         if std::mem::replace(&mut self.autopilot.previewed, true) {
             return;
         }
+        use crate::autopilot::Step;
         let Ok(kind) = std::env::var("LARPCITY_PREVIEW_AUTOPILOT") else {
             return;
         };

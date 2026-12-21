@@ -726,7 +726,7 @@ fn prune_report_zips(dir: &Path, made: &Path) -> Vec<PathBuf> {
             Some((order, e.path()))
         })
         .collect();
-    zips.sort_by(|a, b| b.0.cmp(&a.0));
+    zips.sort_by_key(|z| std::cmp::Reverse(z.0));
     zips.into_iter()
         .skip(REPORT_ZIPS_KEPT)
         .filter_map(|(_, path)| std::fs::remove_file(&path).is_ok().then_some(path))
