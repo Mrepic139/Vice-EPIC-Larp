@@ -6,9 +6,11 @@
 //! On Windows, GDI draws the line: Windows joins Arabic letters and lays a
 //! line that holds them out from the right (Uniscribe, through
 //! `ExtTextOutW` with right-to-left reading), so Latin words and figures in
-//! it keep their own order. The library's files are loaded for the process
-//! alone (`FR_PRIVATE`) from the package's `fonts` folder. A line is drawn
-//! at twice its size and averaged down. Elsewhere nothing is drawn.
+//! it keep their own order. A family's files are loaded for the process
+//! alone (`FR_PRIVATE`) from the package's `fonts` folder the first time the
+//! family is asked for, and only that family's: the game draws in one, so it
+//! maps one family's files, not the library's thirty. A line is drawn at
+//! twice its size and averaged down. Elsewhere nothing is drawn.
 
 /// A line drawn: how much of each pixel its letters cover (0 to 255),
 /// `width` x `height`, rows top to bottom.
@@ -33,10 +35,25 @@ impl Line {
     /// A line from its cover, `width` x `height`, with the halo grown for
     /// an em of `px` pixels.
     /// A cover of another size is cut or filled to `width` x `height`.
-    pub fn from_cover(mut cover: Vec<u8>, (width, height): (u32, u32), origin: u32, baseline: u32, advance: u32, px: u32) -> Line {
+    pub fn from_cover(
+        mut cover: Vec<u8>,
+        (width, height): (u32, u32),
+        origin: u32,
+        baseline: u32,
+        advance: u32,
+        px: u32,
+    ) -> Line {
         cover.resize(width as usize * height as usize, 0);
         let halo = grow(&cover, width as usize, height as usize, reach(px));
-        Line { width, height, origin, baseline, advance, cover, halo }
+        Line {
+            width,
+            height,
+            origin,
+            baseline,
+            advance,
+            cover,
+            halo,
+        }
     }
 
     /// The text's middle, from the mask's top: a third of the size above
@@ -82,7 +99,9 @@ pub fn works() -> bool {
     #[cfg(windows)]
     {
         static WORKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *WORKS.get_or_init(|| gdi::draw("Aa", gdi::FALLBACK, 16, 400).is_some_and(|l| l.cover.iter().any(|&c| c > 0)))
+        *WORKS.get_or_init(|| {
+            gdi::draw("Aa", gdi::FALLBACK, 16, 400).is_some_and(|l| l.cover.iter().any(|&c| c > 0))
+        })
     }
     #[cfg(not(windows))]
     {
@@ -132,14 +151,20 @@ fn grow(cover: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
     for y in 0..h {
         let row = &cover[y * w..(y + 1) * w];
         for x in 0..w {
-            across[y * w + x] = row[x.saturating_sub(r)..(x + r + 1).min(w)].iter().copied().max().unwrap_or(0);
+            across[y * w + x] = row[x.saturating_sub(r)..(x + r + 1).min(w)]
+                .iter()
+                .copied()
+                .max()
+                .unwrap_or(0);
         }
     }
     let mut out = vec![0u8; cover.len()];
     for y in 0..h {
         for x in 0..w {
-            out[y * w + x] =
-                (y.saturating_sub(r)..(y + r + 1).min(h)).map(|yy| across[yy * w + x]).max().unwrap_or(0);
+            out[y * w + x] = (y.saturating_sub(r)..(y + r + 1).min(h))
+                .map(|yy| across[yy * w + x])
+                .max()
+                .unwrap_or(0);
         }
     }
     out
@@ -149,6 +174,46 @@ fn grow(cover: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
 /// sizes, more only for large text.
 fn reach(px: u32) -> usize {
     (px as usize).div_ceil(20).clamp(1, 3)
+}
+
+/// The families whose files were asked for, each once ([`Loaded::family`]).
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct Loaded {
+    tried: Vec<&'static str>,
+}
+
+#[cfg(any(windows, test))]
+impl Loaded {
+    /// Loads `family`'s files the first time it is asked for, by `register` (whether Windows
+    /// took the file), from the first of `folders` that holds any of them; how many were taken
+    /// now. A family not of the library (one of Windows' own faces) loads nothing.
+    fn family(
+        &mut self,
+        family: &str,
+        folders: &[std::path::PathBuf],
+        mut register: impl FnMut(&std::path::Path) -> bool,
+    ) -> usize {
+        let Some(f) = crate::uifont::family(family) else {
+            return 0;
+        };
+        if self.tried.contains(&f.name) {
+            return 0;
+        }
+        self.tried.push(f.name);
+        for folder in folders {
+            let there: Vec<std::path::PathBuf> = f
+                .files
+                .iter()
+                .map(|n| folder.join(n))
+                .filter(|p| p.is_file())
+                .collect();
+            if !there.is_empty() {
+                return there.iter().filter(|p| register(p)).count();
+            }
+        }
+        0
+    }
 }
 
 /// A mask drawn at `up` times its size, averaged down: `big` is
@@ -188,49 +253,37 @@ mod gdi {
     /// What is drawn where a family is not there.
     pub(super) const FALLBACK: &str = "Segoe UI";
 
-    /// Loads the library's files for this process only (`FR_PRIVATE`), once:
-    /// from the package's `fonts` folder beside the program or one up.
-    fn load() -> usize {
-        static LOADED: OnceLock<usize> = OnceLock::new();
-        *LOADED.get_or_init(|| {
-            let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else {
-                return 0;
-            };
-            let mut loaded = 0;
-            for folder in crate::uifont::folders(&dir) {
-                if !folder.is_dir() {
-                    continue;
-                }
-                for family in &crate::uifont::LIBRARY {
-                    for file in family.files {
-                        let path = folder.join(file);
-                        if !path.is_file() {
-                            continue;
-                        }
-                        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-                        // SAFETY: a NUL-ended path of our own; the fonts stay loaded for the
-                        // process's life.
-                        if unsafe { AddFontResourceExW(wide.as_ptr(), FR_PRIVATE, std::ptr::null()) } > 0 {
-                            loaded += 1;
-                        }
-                    }
-                }
-                if loaded > 0 {
-                    tracing::info!("fonts: {loaded} files of the library loaded from {}", folder.display());
-                    break;
-                }
-            }
-            loaded
-        })
+    /// Loads `family`'s files for this process only (`FR_PRIVATE`), the first time it is asked
+    /// for: from the package's `fonts` folder beside the program or one up.
+    fn load(family: &str) {
+        static LOADED: Mutex<Option<super::Loaded>> = Mutex::new(None);
+        let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+        else {
+            return;
+        };
+        let folders = crate::uifont::folders(&dir);
+        let mut held = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+        let loaded = held
+            .get_or_insert_with(Default::default)
+            .family(family, &folders, |path| {
+                let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+                // SAFETY: a NUL-ended path of our own; the font stays loaded for the process's life.
+                unsafe { AddFontResourceExW(wide.as_ptr(), FR_PRIVATE, std::ptr::null()) > 0 }
+            });
+        if loaded > 0 {
+            tracing::info!("fonts: {family} loaded ({loaded} files of the library)");
+        }
     }
 
     pub(super) fn face(family: &str) -> String {
         static FOUND: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-        load();
         let found = FOUND.get_or_init(|| Mutex::new(HashMap::new()));
         if let Some(face) = found.lock().unwrap_or_else(|e| e.into_inner()).get(family) {
             return face.clone();
         }
+        load(family);
         let face = if has(family) {
             family.to_owned()
         } else {
@@ -239,7 +292,10 @@ mod gdi {
             );
             FALLBACK.to_owned()
         };
-        found.lock().unwrap_or_else(|e| e.into_inner()).insert(family.to_owned(), face.clone());
+        found
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(family.to_owned(), face.clone());
         face
     }
 
@@ -252,7 +308,22 @@ mod gdi {
             if dc.is_null() {
                 return false;
             }
-            let font = CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, u32::from(DEFAULT_CHARSET), 0, 0, 0, 0, name.as_ptr());
+            let font = CreateFontW(
+                -16,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                u32::from(DEFAULT_CHARSET),
+                0,
+                0,
+                0,
+                0,
+                name.as_ptr(),
+            );
             if font.is_null() {
                 DeleteDC(dc);
                 return false;
@@ -264,7 +335,9 @@ mod gdi {
             DeleteObject(font);
             DeleteDC(dc);
             let len = usize::try_from(len).unwrap_or(0).min(got.len());
-            String::from_utf16_lossy(&got[..len]).trim_end_matches('\0').eq_ignore_ascii_case(family)
+            String::from_utf16_lossy(&got[..len])
+                .trim_end_matches('\0')
+                .eq_ignore_ascii_case(family)
         }
     }
 
@@ -349,7 +422,14 @@ mod gdi {
             info.bmiHeader.biPlanes = 1;
             info.bmiHeader.biBitCount = 32;
             let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            let bitmap = CreateDIBSection(
+                dc,
+                &info,
+                DIB_RGB_COLORS,
+                &mut bits,
+                std::ptr::null_mut(),
+                0,
+            );
             if bitmap.is_null() || bits.is_null() {
                 if !bitmap.is_null() {
                     DeleteObject(bitmap);
@@ -413,7 +493,10 @@ mod tests {
                 assert_eq!(halo[y * 5 + x], if near { 200 } else { 0 }, "{x},{y}");
             }
         }
-        assert_eq!(down(&[255, 255, 0, 0, 255, 255, 0, 0], 2, 1, 2), vec![255, 0]);
+        assert_eq!(
+            down(&[255, 255, 0, 0, 255, 255, 0, 0], 2, 1, 2),
+            vec![255, 0]
+        );
         assert_eq!(reach(14), 1);
         assert_eq!(reach(20), 1);
         assert_eq!(reach(40), 2);
@@ -424,6 +507,64 @@ mod tests {
         let short = Line::from_cover(vec![255; 3], (2, 3), 0, 2, 2, 14);
         assert_eq!(short.cover, vec![255, 255, 255, 0, 0, 0]);
         assert_eq!(short.halo.len(), 6);
+    }
+
+    /// Only the family asked for is loaded, once, from the first folder that has it: the game
+    /// draws in one family, so it maps that one's files and not the whole library's.
+    #[test]
+    fn only_the_family_asked_for_is_loaded_and_only_once() {
+        let root = std::env::temp_dir().join(format!("larp-textdraw-load-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (beside, up) = (root.join("bin").join("fonts"), root.join("fonts"));
+        std::fs::create_dir_all(&beside).unwrap();
+        std::fs::create_dir_all(&up).unwrap();
+        // Every file of the library one folder up (the package's), Amiri's beside the program too.
+        for f in &crate::uifont::LIBRARY {
+            for n in f.files {
+                std::fs::write(up.join(n), b"ttf").unwrap();
+            }
+        }
+        for n in ["Amiri-Regular.ttf", "Amiri-Bold.ttf"] {
+            std::fs::write(beside.join(n), b"ttf").unwrap();
+        }
+        let folders = [beside.clone(), up.clone()];
+        let mut loaded = Loaded::default();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let register = |p: &std::path::Path| {
+            seen.borrow_mut().push(p.to_path_buf());
+            true
+        };
+        assert_eq!(loaded.family("amiri", &folders, register), 2);
+        assert_eq!(
+            *seen.borrow(),
+            [
+                beside.join("Amiri-Regular.ttf"),
+                beside.join("Amiri-Bold.ttf")
+            ]
+        );
+        assert_eq!(loaded.family("Amiri", &folders, register), 0, "once only");
+        assert_eq!(
+            loaded.family("Segoe UI", &folders, register),
+            0,
+            "not of the library: Windows has it"
+        );
+        assert_eq!(seen.borrow().len(), 2);
+        assert_eq!(loaded.family("Cairo", &folders, register), 1);
+        assert_eq!(
+            seen.borrow()[2],
+            up.join("Cairo[slnt,wght].ttf"),
+            "from the first folder that has it"
+        );
+        // A family whose files are in no folder loads nothing, and is not asked for again.
+        std::fs::remove_file(up.join("Rakkas-Regular.ttf")).unwrap();
+        assert_eq!(loaded.family("Rakkas", &folders, register), 0);
+        assert_eq!(seen.borrow().len(), 3);
+        // A file Windows refuses is not counted.
+        assert_eq!(
+            loaded.family("Tajawal", &folders, &mut |_: &std::path::Path| false),
+            0
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
