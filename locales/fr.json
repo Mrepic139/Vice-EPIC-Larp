@@ -813,6 +813,8 @@
         "look.weight.bold": "Gras",
         "look.shadow.soft": "léger",
         "look.shadow.strong": "fort",
-        "menu.choice.above": "au-dessus"
+        "menu.choice.above": "au-dessus",
+        "look.all.about": "Désactivé : les options dont la plupart des joueurs ont besoin, et toute autre que vous avez changée. Activé : aussi celles non testées et celles pour un problème ou une comparaison. Rien n'est perdu dans les deux cas.",
+        "look.all.label": "Afficher toutes les options"
     }
 }

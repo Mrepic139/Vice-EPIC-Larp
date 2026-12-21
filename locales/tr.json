@@ -810,6 +810,8 @@
         "look.weight.bold": "Kalın",
         "look.shadow.soft": "hafif",
         "look.shadow.strong": "güçlü",
-        "menu.choice.above": "üstte"
+        "menu.choice.above": "üstte",
+        "look.all.about": "Kapalı: çoğu oyuncunun ihtiyaç duyduğu seçenekler ve değiştirdiğiniz diğerleri. Açık: test edilmemiş olanlar ve tek bir sorun ya da karşılaştırma için olanlar da. Her iki durumda da hiçbir şey kaybolmaz.",
+        "look.all.label": "Tüm seçenekleri göster"
     }
 }

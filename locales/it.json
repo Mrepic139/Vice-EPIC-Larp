@@ -810,6 +810,8 @@
         "look.weight.bold": "Grassetto",
         "look.shadow.soft": "leggera",
         "look.shadow.strong": "forte",
-        "menu.choice.above": "sopra"
+        "menu.choice.above": "sopra",
+        "look.all.about": "Disattivato: le opzioni che servono alla maggior parte dei giocatori e qualsiasi altra che hai cambiato. Attivato: anche quelle non testate e quelle per un singolo problema o un confronto. In ogni caso non si perde nulla.",
+        "look.all.label": "Mostra tutte le opzioni"
     }
 }

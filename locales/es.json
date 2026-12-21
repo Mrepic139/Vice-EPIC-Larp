@@ -811,6 +811,8 @@
         "look.weight.bold": "Negrita",
         "look.shadow.soft": "suave",
         "look.shadow.strong": "fuerte",
-        "menu.choice.above": "encima"
+        "menu.choice.above": "encima",
+        "look.all.about": "Desactivado: las opciones que necesitan la mayoría de los jugadores y cualquier otra que hayas cambiado. Activado: también las no probadas y las de un problema o una comparación concretos. No se pierde nada en ningún caso.",
+        "look.all.label": "Mostrar todas las opciones"
     }
 }

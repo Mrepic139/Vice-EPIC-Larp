@@ -813,6 +813,8 @@
         "look.weight.bold": "Fett",
         "look.shadow.soft": "weich",
         "look.shadow.strong": "stark",
-        "menu.choice.above": "darüber"
+        "menu.choice.above": "darüber",
+        "look.all.about": "Aus: die Optionen, die die meisten Spieler brauchen, und jede andere, die du geändert hast. An: auch die ungetesteten und die für ein einzelnes Problem oder einen Vergleich. So oder so geht nichts verloren.",
+        "look.all.label": "Alle Optionen zeigen"
     }
 }

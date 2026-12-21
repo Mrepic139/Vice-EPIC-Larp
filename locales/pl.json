@@ -809,6 +809,8 @@
         "look.weight.bold": "Pogrubiona",
         "look.shadow.soft": "delikatny",
         "look.shadow.strong": "mocny",
-        "menu.choice.above": "powyżej"
+        "menu.choice.above": "powyżej",
+        "look.all.about": "Wył.: opcje potrzebne większości graczy i każda inna, którą zmieniłeś. Wł.: także nieprzetestowane oraz te do jednego problemu lub porównania. W żadnym wypadku nic nie ginie.",
+        "look.all.label": "Pokaż wszystkie opcje"
     }
 }

@@ -809,6 +809,8 @@
         "look.weight.bold": "Negrito",
         "look.shadow.soft": "suave",
         "look.shadow.strong": "forte",
-        "menu.choice.above": "acima"
+        "menu.choice.above": "acima",
+        "look.all.about": "Desligado: as opções de que a maioria dos jogadores precisa e qualquer outra que você mudou. Ligado: também as não testadas e as de um problema ou comparação. Nada se perde em nenhum caso.",
+        "look.all.label": "Mostrar todas as opções"
     }
 }

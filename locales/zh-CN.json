@@ -813,6 +813,8 @@
         "look.weight.bold": "粗体",
         "look.shadow.soft": "柔和",
         "look.shadow.strong": "强烈",
-        "menu.choice.above": "上方"
+        "menu.choice.above": "上方",
+        "look.all.about": "关闭：大多数玩家需要的选项，以及你改过的其他选项。开启：还包括未经测试的选项和只针对某个问题或对比的选项。两种情况下都不会丢失任何设置。",
+        "look.all.label": "显示所有选项"
     }
 }
