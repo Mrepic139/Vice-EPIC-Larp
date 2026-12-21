@@ -1292,6 +1292,17 @@ pub fn declined(list: &[(Cause, Step)], fix: &Fix) -> bool {
     list.contains(&(fix.cause, fix.step))
 }
 
+/// "Not now" to `fix`: kept once, and the list bounded ([`DECLINED_KEPT`],
+/// the oldest going first).
+pub fn decline(list: &mut Vec<(Cause, Step)>, fix: &Fix) {
+    let offer = (fix.cause, fix.step);
+    if !list.contains(&offer) {
+        list.push(offer);
+    }
+    let over = list.len().saturating_sub(DECLINED_KEPT);
+    list.drain(..over);
+}
+
 /// What Autopilot does when a normal run ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AfterRun {
@@ -1816,6 +1827,16 @@ mod tests {
         // Another change for the same cause, or the same change for another, is offered.
         assert!(!declined(&list, &fix(Cause::Pacing, Step::FrameGeneration)));
         assert!(!declined(&list, &fix(Cause::CardLimit, Step::EvenPacing)));
+        // "Not now" keeps it once, a crash's offer too; the list stays bounded,
+        // the oldest going first.
+        let mut kept = Vec::new();
+        decline(&mut kept, &fix(Cause::DeviceRemoved, Step::SeriesS));
+        decline(&mut kept, &fix(Cause::DeviceRemoved, Step::SeriesS));
+        assert_eq!(kept, [(Cause::DeviceRemoved, Step::SeriesS)]);
+        let mut full = vec![(Cause::Hang, Step::CacheAside); DECLINED_KEPT];
+        decline(&mut full, &fix(Cause::Pacing, Step::EvenPacing));
+        assert_eq!(full.len(), DECLINED_KEPT);
+        assert_eq!(full.last(), Some(&(Cause::Pacing, Step::EvenPacing)));
     }
     use crate::run::COMPILE_RUN;
 

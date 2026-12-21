@@ -241,8 +241,8 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "autopilot",
-        "After a crash or a slow run, Autopilot offers one change for the next start, with Undo.",
-        Some(Row("tools", "Make changes without asking")),
+        "Turn on Autopilot under Tools: after a crash or a slow run it offers one change, with Undo.",
+        Some(Row("tools", "Autopilot")),
         Nothing,
     ),
     tip(
