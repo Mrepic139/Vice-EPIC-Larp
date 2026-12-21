@@ -51,7 +51,8 @@ natives every row is greyed out and GG Police does nothing. A larp too old to gr
 Spawning the patrol vehicle and the police loadout go through Kerosene's own tested code: its vehicle spawner (with the
 police preset from Kerosene's vehicle list) and its Loadouts. GG Police reaches them through a small bridge that only
 the Kerosene that comes with ViceLarp has (`mods/kerosene-larpcity`, patch `0003-larp-bridge.patch`, version
-`LarpCity.3`). With stock Kerosene, those three rows are greyed out with the reason ("Needs the Kerosene that comes with
+`LarpCity.3`). With stock Kerosene, those five rows (the two, their two choices and *Put back my
+weapons*) are greyed out with the reason ("Needs the Kerosene that comes with
 ViceLarp") and GG Police never calls them. Everything else works the same with either Kerosene.
 
 ## Turning it off
@@ -62,11 +63,14 @@ Every change has a way back:
   hold is let go and the callout ends.
 - **F3 > Addons > GG Police > End Duty** does the same at once.
 - Kerosene's **Turn Everything Off** does the same and also switches **On duty** off in F9.
-- Unloading GG Police (or switching it off in Kerosene's Addon Settings) does the same.
-- **Put back my weapons** undoes the police loadout, as far as Kerosene's Loadouts can: it swaps only the kinds you
+- Switching GG Police off in Kerosene's Addon Settings does the same. After ViceHook's reload (**Insert**), which takes
+  the addon away with no word, the fresh copy puts the wanted limit, the police and the markers back as soon as you can
+  play.
+- **Put back my weapons** undoes the police loadout for the character who took it (going off duty does not). Each
+  character has their own note, kept until the game closes, and never gets another one's weapons. It goes as far as Kerosene's Loadouts can: it swaps only the kinds you
   carried before. A kind the police set gave you and you had none of (a long gun, say) stays, and thrown weapons are
   never taken away.
-- A patrol vehicle stays in the world like any vehicle Kerosene spawns. Kerosene's own vehicle tools remove it.
+- A patrol vehicle already on its way still comes if you go off duty meanwhile. It stays in the world like any vehicle Kerosene spawns. Kerosene's own vehicle tools remove it.
 
 ## Safety
 
@@ -79,7 +83,7 @@ Every change has a way back:
   each frame.
 - People are read from the game's own list of people near you, checked before it is read, at most 64 at a time.
   GG Police never uses the "closest ped / closest vehicle" natives, which can crash while the world loads.
-- Detain leaves alone players, the dead, people in vehicles and anyone a story mission or scene owns.
+- Detain and callouts leave alone animals, players, the dead, people in vehicles and anyone a story mission or scene owns.
 - Off duty, with no one held and no row pressed, GG Police calls no native at all.
 - If GG Police is switched off in Kerosene, pressing its rows only says so.
 

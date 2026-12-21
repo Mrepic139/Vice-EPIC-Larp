@@ -30,7 +30,9 @@
 #include "kerosene_addon.h"
 #include "gg_natives.h"
 #include "gg_engine.h"
+#include "keep_loaded.h"
 #include "larp_bridge.h"
+#include "weapon_notes.h"
 
 #include <algorithm>
 #include <atomic>
@@ -65,6 +67,7 @@ inline bool GET_ENTITY_PLAYER_IS_FREE_AIMING_AT(int player, Entity* out) {
 }
 inline uint32_t GET_ENTITY_POPULATION_TYPE(Entity e) { return call<uint32_t>(0x492847A4521D779Dull, e); }  // game.cpp
 inline bool IS_PED_IN_ANY_VEHICLE(Entity p) { return call<bool>(0xE2DA35F466854298ull, p, false, false, false); }  // game.cpp
+inline bool IS_PED_HUMAN(Entity p) { return call<bool>(0x566D8862467FF9E2ull, p); }  // Play as NPC
 }  // namespace pn
 
 // The id of every native GG Police calls, for the nativeExists check when it starts: a row whose natives this game
@@ -98,6 +101,7 @@ constexpr uint64_t SET_PED_KEEP_TASK = 0xF043FD1068E2C789ull;
 constexpr uint64_t GET_ENTITY_PLAYER_IS_FREE_AIMING_AT = 0xF47CF152597E83EEull;
 constexpr uint64_t GET_ENTITY_POPULATION_TYPE = 0x492847A4521D779Dull;
 constexpr uint64_t IS_PED_IN_ANY_VEHICLE = 0xE2DA35F466854298ull;
+constexpr uint64_t IS_PED_HUMAN = 0x566D8862467FF9E2ull;  // ViceHook's natives.h; Kerosene's Play as NPC asks it too
 // GET_PLAYER_INDEX, IS_PED_A_PLAYER, GET_PED_NEARBY_PEDS, CLEAR_PED_TASKS, the seat natives, IS_ENTITY_A_VEHICLE and the
 // three plain-play checks, as gg_natives.h has them
 using namespace gg::n::id;
@@ -169,7 +173,8 @@ bool readable(uint64_t at, size_t len) {
     }
     return true;
 }
-constexpr int kNearbyMax = 64;  // read no further than this, whatever count the array claims
+constexpr int kNearbyMax = 64;  // read no further than this
+constexpr uint64_t kNearbyReal = 512;  // a count over this is something else's memory
 // The people the game lists around `p`, into out (at most kNearbyMax); how many. A list that can't be read is empty.
 int nearby(const Entity& p, Entity* out) {
     alignas(16) uint64_t buf[8] = {};
@@ -178,6 +183,7 @@ int nearby(const Entity& p, Entity* out) {
     if (!readable(arr, 0x30)) return 0;
     const uint64_t* q = reinterpret_cast<const uint64_t*>(arr);
     uint64_t count = q[2];
+    if (count > kNearbyReal) return 0;  // not the array (Kerosene's own limit): nothing in it is a person
     if (count > uint64_t(kNearbyMax)) count = uint64_t(kNearbyMax);
     if (!count || !readable(arr + 0x28, size_t(count) * 16)) return 0;
     int k = 0;
@@ -195,6 +201,7 @@ int nearby(const Entity& p, Entity* out) {
 const char* cantDetain(const Entity& e, const Entity& p) {
     if (!e.valid() || e == p || !n::DOES_ENTITY_EXIST(e) || !n::IS_ENTITY_A_PED(e)) return "that's not a person";
     if (n::IS_PED_A_PLAYER(e)) return "that's a player";
+    if (!pn::IS_PED_HUMAN(e)) return "that's an animal";  // animals are peds too
     if (n::IS_ENTITY_DEAD(e)) return "they're dead";
     const uint32_t pop = pn::GET_ENTITY_POPULATION_TYPE(e);
     if (pop < 1 || pop > 5) return "they're part of a mission or scene: left alone";
@@ -291,13 +298,11 @@ struct Callout {
     double until = 0.0;
     float dist = 0.f;
 } g_call;
-uint32_t g_snap[larpbridge::kMaxLoadout];  // what you carried before the police loadout
-uint32_t g_snapCount = 0;
-bool g_snapHave = false;
+WeaponNotes g_notes;  // what each character carried before the police loadout
 char g_status[96] = "Off duty";
 char g_shown[96] = "";
 
-constexpr double kHoldSecs = 120.0, kHoldRenew = 9.0, kPendingSecs = 20.0, kCalloutSecs = 180.0;
+constexpr double kHoldSecs = 120.0, kHoldRenew = 9.0, kPendingSecs = 20.0, kPendingBlocks = 6.0, kCalloutSecs = 180.0;
 constexpr int kHandsUpMs = 10000;
 constexpr float kDetainReach = 8.f, kAimReach = 25.f, kLetGo = 30.f, kCalloutNear = 25.f, kCalloutFar = 60.f,
                 kSuspectRuns = 15.f, kSuspectReach = 6.f, kSuspectGone = 250.f, kGetInReach = 50.f;
@@ -456,6 +461,54 @@ void startCallout(const Entity& p) {
 }
 
 // ---- duty -----------------------------------------------------------------------------------------------------
+// What duty has changed in the game, kept where a fresh copy of this addon finds it: ViceHook's reload (Insert) and
+// Kerosene's switching off a faulty addon take it away without kerosene_addon_shutdown, and the copy that starts next
+// knows nothing of it. An environment variable of the game's process: gone with it, never on disk.
+constexpr char kLeftName[] = "GG_POLICE_LEFT";
+struct Left {
+    int max = -1;  // the wanted limit before duty; -1: not changed
+    int ignore = 0, car = 0, suspect = 0;  // police told to look away, the two markers
+    bool any() const { return max >= 0 || ignore || car || suspect; }
+    bool operator==(const Left& o) const { return max == o.max && ignore == o.ignore && car == o.car && suspect == o.suspect; }
+    static Left read() {
+        char buf[80] = "";
+        Left l;
+        const DWORD k = GetEnvironmentVariableA(kLeftName, buf, sizeof buf);
+        if (!k || k >= sizeof buf || sscanf(buf, "%d %d %d %d", &l.max, &l.ignore, &l.car, &l.suspect) != 4) return Left{};
+        return l;
+    }
+    void write() const {
+        char buf[80];
+        snprintf(buf, sizeof buf, "%d %d %d %d", max, ignore, car, suspect);
+        SetEnvironmentVariableA(kLeftName, any() ? buf : nullptr);
+    }
+};
+Left g_left;       // what an earlier copy left behind, still to undo
+Left g_noted;      // what is written there now
+void noteLeft() {  // after anything duty changes; written only when it differs
+    if (g_left.any()) return;
+    Left now;
+    if (g_noWantedOn) now.max = g_savedMax > 0 ? std::min(g_savedMax, 5) : 5;
+    now.ignore = g_ignoreOn;
+    now.car = g_carBlip;
+    now.suspect = g_call.on ? g_call.blip : 0;
+    if (now == g_noted) return;
+    now.write();
+    g_noted = now;
+}
+// An earlier copy's changes undone, once, as soon as there is a player to undo them for.
+void undoLeft(const Entity& p) {
+    if (g_left.max >= 0) {
+        n::SET_DISABLE_PLAYER_WANTED_LEVEL(p, false);
+        n::SET_MAX_WANTED_LEVEL(g_left.max > 0 ? std::min(g_left.max, 5) : 5);
+    }
+    if (g_left.ignore) n::SET_POLICE_IGNORE_PLAYER(p, false);
+    removeBlip(&g_left.car);
+    removeBlip(&g_left.suspect);
+    g_left = Left{};
+    g_noted = Left{};
+    g_noted.write();
+}
 // Take back what duty applied, now. Kerosene's fiber; works with no player too (the player's own settings then wait
 // for nothing: the game makes them anew with the next player).
 void undoDuty() {
@@ -483,6 +536,7 @@ void undoDuty() {
     release(false);
     g_pendingKey = 0;
     g_duty = false;
+    noteLeft();
     showStatus();
 }
 // Duty off at once, its switch too: Turn Everything Off, F3's End Duty, unloading.
@@ -554,7 +608,9 @@ const char* refused(int32_t r) {
 
 void spawnPatrol() {
     if (!needBridge() || !needDuty()) return;
-    if (g_pendingKey && g_clock < g_pendingUntil) return notify("still bringing your patrol vehicle");
+    // Kerosene may refuse the spot later without a word to us: the row is free again after a few seconds, while one
+    // that takes its time still counts as the patrol vehicle when it comes.
+    if (g_pendingKey && g_clock < g_pendingUntil - kPendingSecs + kPendingBlocks) return notify("still bringing your patrol vehicle");
     const PatrolCar& car = kCars[picked(pCar)];
     const int32_t r = g_bridge.spawn_vehicle(car.key, car.setup, car.name);
     if (r == KEROSENE_OK) {  // Kerosene tells you when it is there
@@ -598,35 +654,40 @@ void repair() {
     n::SET_VEHICLE_DIRT_LEVEL(g_car, 0.f);
     notify("patrol vehicle repaired");
 }
-void loadout() {
+void loadout(const Entity& p) {
     if (!needBridge() || !needDuty()) return;
-    const bool tookNote = !g_snapHave;
-    if (tookNote) {  // what you carry, once: Put back my weapons gives it back
+    const uint64_t who = n::GET_ENTITY_MODEL(p);
+    WeaponNotes::Note* note = g_notes.of(who);
+    const bool tookNote = !note;
+    if (tookNote) {  // what this character carries, once: Put back my weapons gives it back
+        note = who ? g_notes.free() : nullptr;
+        if (!note) return notify("can't note what you carry, so your weapons are left alone");
         uint32_t got = 0;
-        const int32_t r = g_bridge.carried_weapons(g_snap, larpbridge::kMaxLoadout, &got);
+        const int32_t r = g_bridge.carried_weapons(note->w, larpbridge::kMaxLoadout, &got);
         if (r != KEROSENE_OK) return notify("%s", refused(r));
-        g_snapCount = std::min<uint32_t>(got, larpbridge::kMaxLoadout);
-        g_snapHave = true;
+        note->n = std::min<uint32_t>(got, larpbridge::kMaxLoadout);
+        note->who = who;
     }
     uint32_t set[kSetSize];
     for (int i = 0; i + 1 < kSetSize; ++i) set[i] = kPoliceSet[i];
     set[kSetSize - 1] = kMelee[picked(pMelee)];
     const int32_t r = g_bridge.apply_loadout(set, uint32_t(kSetSize), "Police");
     if (r != KEROSENE_OK) {
-        if (tookNote) g_snapHave = false;  // nothing changed: nothing to put back
+        if (tookNote) WeaponNotes::forget(note);  // nothing changed: nothing to put back
         return notify("%s", refused(r));
     }
 }
-void putBack() {
+void putBack(const Entity& p) {
     if (!needBridge()) return;
-    if (!g_snapHave) return notify("nothing to put back");
-    if (!g_snapCount) {
-        g_snapHave = false;
+    WeaponNotes::Note* note = g_notes.of(n::GET_ENTITY_MODEL(p));
+    if (!note) return notify(g_notes.any() ? "nothing to put back here: the weapons kept are another character's" : "nothing to put back");
+    if (!note->n) {
+        WeaponNotes::forget(note);
         return notify("you carried nothing before: nothing to put back");
     }
-    const int32_t r = g_bridge.apply_loadout(g_snap, g_snapCount, "Your weapons");
+    const int32_t r = g_bridge.apply_loadout(note->w, note->n, "Your weapons");
     if (r != KEROSENE_OK) return notify("%s", refused(r));
-    g_snapHave = false;
+    WeaponNotes::forget(note);
 }
 // Kerosene made a vehicle (its fiber, between frames): the one asked for is the patrol vehicle.
 void KEROSENE_CALL onSpawned(void*, const KeroEventV1* e) {
@@ -650,8 +711,8 @@ void button(int c, const Entity& p) {
     case cSpawn: return spawnPatrol();
     case cGetIn: return getIn(p);
     case cRepair: return repair();
-    case cLoadout: return loadout();
-    case cPutBack: return putBack();
+    case cLoadout: return loadout(p);
+    case cPutBack: return putBack(p);
     case cDetain:
         if (needDuty()) detain(p);
         return;
@@ -735,7 +796,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
     if (!g_gg || g_mod < 0 || !g_live.load() || !g_haveCore) return;
     if (g_fixDutyRow.exchange(false) && g_flagCtl[fDuty] >= 0) g_gg->set_value(g_flagCtl[fDuty], 0.f);
     const uint32_t cmds = g_cmds.exchange(0);
-    if (!cmds && !g_duty && !g_want[fDuty].load() && !g_held.valid() && !g_call.on && !g_carBlip) return;
+    if (!cmds && !g_duty && !g_want[fDuty].load() && !g_held.valid() && !g_call.on && !g_carBlip && !g_left.any()) return;
     const bool due = g_lastSlow < 0.0 || g_clock - g_lastSlow >= 0.5;
     if (!cmds && !due && (g_waiting || !dutyChanged())) {
         if (g_noWantedOn && !g_waiting) {  // not while the last check found no plain play
@@ -761,6 +822,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
         return;
     }
     g_waiting = false;
+    if (g_left.any()) undoLeft(p);
     g_sayInGg = true;  // duty and the presses were F9's
     syncDuty(p);
     for (int c = 0; c < kCmdCount; ++c)
@@ -771,6 +833,7 @@ void KEROSENE_CALL onTick(void*, double dt) {
         g_lastSlow = g_clock;
         halfSecond(p);
     }
+    noteLeft();
 }
 
 // ---- rows -----------------------------------------------------------------------------------------------------
@@ -802,7 +865,7 @@ void checkNatives() {
     g_haveCore = have({PLAYER_PED_ID, DOES_ENTITY_EXIST, IS_ENTITY_DEAD, GET_ENTITY_COORDS, IS_SCREEN_FADED_IN,
                        GET_IS_LOADING_SCREEN_ACTIVE, IS_PLAYER_SWITCH_IN_PROGRESS});
     const bool core = g_haveCore;
-    const bool people = core && have({IS_ENTITY_A_PED, IS_PED_A_PLAYER, GET_ENTITY_POPULATION_TYPE, IS_PED_IN_ANY_VEHICLE,
+    const bool people = core && have({IS_ENTITY_A_PED, IS_PED_A_PLAYER, IS_PED_HUMAN, GET_ENTITY_POPULATION_TYPE, IS_PED_IN_ANY_VEHICLE,
                                       GET_PED_NEARBY_PEDS, SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, SET_PED_KEEP_TASK,
                                       CLEAR_PED_TASKS});
     const bool detainOk = people && have({TASK_HANDS_UP});
@@ -824,8 +887,9 @@ void checkNatives() {
     g_cmdWhy[cGetIn] = why(car && have({IS_PED_IN_ANY_VEHICLE, GET_VEHICLE_PED_IS_USING, IS_VEHICLE_SEAT_FREE, SET_PED_INTO_VEHICLE}));
     g_cmdWhy[cRepair] = why(car && have({SET_VEHICLE_FIXED, SET_VEHICLE_ENGINE_HEALTH, SET_VEHICLE_BODY_HEALTH,
                                          SET_VEHICLE_PETROL_TANK_HEALTH, SET_VEHICLE_DIRT_LEVEL}));
-    g_cmdWhy[cLoadout] = bridged;
-    g_cmdWhy[cPutBack] = bridged;
+    const char* weapons = bridged ? bridged : why(have({GET_ENTITY_MODEL}));  // whose weapons they are
+    g_cmdWhy[cLoadout] = weapons;
+    g_cmdWhy[cPutBack] = weapons;
     g_cmdWhy[cDetain] = why(detainOk);
     g_cmdWhy[cOrderAway] = why(detainOk && flee);
     g_cmdWhy[cRelease] = why(people);
@@ -932,6 +996,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     if (api->size < sizeof(KeroseneApiV1) || !KEROSENE_API_HAS(api, item_set_saved)) return KEROSENE_UNSUPPORTED_ABI;
     g_api = api;
     void* c = api->context;
+    keepLoaded();
     // init runs again when the addon is switched back on: start clean, off duty.
     g_duty = g_noWantedOn = g_ignoreOn = false;
     g_savedMax = -1;
@@ -939,14 +1004,13 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     g_carBlip = 0;
     g_call = Callout{};
     g_pendingKey = 0;
-    g_snapHave = false;
-    g_snapCount = 0;
-    g_lastSlow = -1.0;
+    g_lastSlow = -1.0;  // (g_notes stay: your weapons can still be put back)
     g_waiting = false;
     g_carKey = 0;
     snprintf(g_status, sizeof g_status, "Off duty");
     g_haveBridge = larpbridge::find(api, &g_bridge);
     checkNatives();
+    g_left = Left::read();
     api->register_tick(c, onTick, nullptr);
     api->subscribe(c, KEROSENE_EVENT_EFFECTS_OFF, onEffectsOff, nullptr);
     api->subscribe(c, KEROSENE_EVENT_ENTITY_SPAWNED, onSpawned, nullptr);
@@ -954,7 +1018,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     const KeroMenu page = api->menu_create(c, "GG Police");
     api->add_header(c, page, "LarpCity V2");
     api->add_info(c, page, "Duty", "Go on duty in GG Mod (F9) > Addons > Police.", infoDuty, nullptr);
-    api->add_action(c, page, "End Duty", "Off duty at once: everything duty changed is undone.", onEndDuty, nullptr);
+    api->add_action(c, page, "End Duty", "Off duty at once: all undone but your weapons (F9).", onEndDuty, nullptr);
     ggRegister();
     return KEROSENE_OK;
 }

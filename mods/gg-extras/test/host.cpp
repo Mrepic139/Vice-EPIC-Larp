@@ -54,6 +54,7 @@ enum : uint64_t {
     GET_CLOSEST_VEHICLE = 0xC9BAE7E4AD0BA2FCull, GIVE_WEAPON_COLLECTION_TO_PED = 0x338DA2FB7665FB50ull,
 };
 constexpr uint64_t kPlayerModel = 0x5EED00000000ABCDull;
+uint64_t g_who = kPlayerModel;  // the character played
 constexpr uint32_t kPistolGroup = 0x18D5FA97u;  // any number: the world says which group it means
 
 // ---- the world ------------------------------------------------------------------------------------------------
@@ -196,7 +197,7 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
     case GET_OFFSET_IN_WORLD:  // the player faces +y (heading 0) in every scene that asks
         retV(ret, W.x + fl(a[2]), W.y + hi(a[2]), W.z + fl(a[3]));
         break;
-    case GET_ENTITY_MODEL: ret[0] = a[0] == kPlayer ? kPlayerModel : 0; break;
+    case GET_ENTITY_MODEL: ret[0] = a[0] == kPlayer ? g_who : 0; break;
     case HAS_MODEL_LOADED: ret[0] = a[0] == kPlayerModel; break;
     case GET_VEHICLE_PED_IS_USING:
         if (W.inCar) {
@@ -1049,10 +1050,8 @@ int main(int argc, char** argv) {
         if (mode == 1) ck(W.seatedIn == 0, "no nearby-vehicles array (null): nothing, no crash");
         if (mode == 2) ck(W.seatedIn == 0, "a nearby-vehicles pointer to nowhere: nothing, no crash");
         if (mode == 3) {
-            char what[160];
-            std::snprintf(what, sizeof what, "a count too large to be true: 64 entries are read at most (%d checked)",
-                          W.calls[IS_ENTITY_A_VEHICLE]);
-            ck(W.seatedIn == kCarBase && W.calls[IS_ENTITY_A_VEHICLE] <= 64, what);
+            ck(W.seatedIn == 0 && W.calls[IS_ENTITY_A_VEHICLE] == 0 && said("no vehicle"),
+               "a count too large to be true: not the array, nothing read from it");
         }
     }
     {
@@ -1122,6 +1121,28 @@ int main(int argc, char** argv) {
         press("Put back my weapons");
         ticks(1);
         ck(busy && said("nothing to put back"), "Kerosene busy: says so, and keeps no note of your weapons");
+        {
+            // Two characters: each has their own note, and gets back only what they carried.
+            const std::vector<uint32_t> first = B.carrying, second = {0x5EF9FEC4u};
+            press("Give weapon set");
+            ticks(1);
+            g_who = 0x5EED00000000DCBAull;
+            B.carrying = second;
+            const int gave = B.loadouts;
+            g_note.clear();
+            press("Put back my weapons");
+            ticks(1);
+            ck(B.loadouts == gave && said("another character"), "after a character switch, Put back never gives you the other one's weapons");
+            press("Give weapon set");
+            ticks(1);
+            press("Put back my weapons");
+            ticks(1);
+            ck(B.weapons == second && B.name == "Your weapons", "the second character's own weapons are noted and given back");
+            g_who = kPlayerModel;
+            press("Put back my weapons");
+            ticks(1);
+            ck(B.weapons == first && B.name == "Your weapons", "and the first one's when you are back");
+        }
         calm();
         W.faded = false;
         const int before = B.loadouts + B.carried;

@@ -43,7 +43,7 @@ enum : uint64_t {
     TASK_HANDS_UP = 0x865806EF0D154CE6ull, TASK_FLEE_PED = 0x9202831602BAE8A5ull,
     GET_ENTITY_PLAYER_IS_FREE_AIMING_AT = 0xF47CF152597E83EEull, GET_ENTITY_POPULATION_TYPE = 0x492847A4521D779Dull,
     IS_PED_IN_ANY_VEHICLE = 0xE2DA35F466854298ull, IS_ENTITY_A_VEHICLE = 0xA03313B33C26950Bull,
-    GET_ENTITY_MODEL = 0x6DEF2C9A2589560Cull,
+    GET_ENTITY_MODEL = 0x6DEF2C9A2589560Cull, IS_PED_HUMAN = 0x566D8862467FF9E2ull,
     GET_CLOSEST_VEHICLE = 0xC9BAE7E4AD0BA2FCull, GET_CLOSEST_PED = 0x58807E9B3CC54789ull,
 };
 // What the addon changes in the game: none of these may run while there is no player, it is dead or loading.
@@ -71,6 +71,7 @@ uint32_t joaat(const char* s) {
 struct Ped {
     float x = 0, y = 0, z = 1;
     bool exists = true, dead = false, player = false, inCar = false;
+    bool human = true;  // false: a dog, a bird
     bool ped = true;  // false: the game reused the handle for something that isn't a person
     uint32_t pop = 4;  // the street's own people
     bool blocking = false, keep = false;
@@ -80,11 +81,13 @@ struct Blip {
     uint32_t style;
     float x, y;
 };
+constexpr uint64_t kJason = 0x5EED00000000ABCDull, kLucia = 0x5EED00000000DCBAull;  // made up: two characters
 constexpr uint64_t kPlayer = 0x10, kCar = 0x20, kOtherCar = 0x30, kPedBase = 0x100;
 struct World {
     bool player = true, dead = false, faded = true, loading = false, switching = false;
     float x = 0.f, y = 0.f, z = 1.f;
     bool inCar = false, carExists = false, carDead = false, driverFree = true;
+    uint64_t who = kJason;  // the character played
     uint64_t carModel = 0;  // the model of the vehicle behind the handle kCar
     float cx = 10.f, cy = 0.f;
     int wanted = 0, maxWanted = 5, seat = 99;
@@ -129,7 +132,8 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
     case DOES_ENTITY_EXIST: ret[0] = (a[0] == kPlayer && W.player) || (a[0] == kCar && W.carExists) || (p && p->exists); break;
     case IS_ENTITY_A_PED: ret[0] = a[0] == kPlayer || (p && p->ped); break;
     case IS_ENTITY_A_VEHICLE: ret[0] = a[0] == kCar && W.carExists; break;
-    case GET_ENTITY_MODEL: ret[0] = a[0] == kCar && W.carExists ? W.carModel : 0; break;
+    case GET_ENTITY_MODEL: ret[0] = a[0] == kPlayer ? W.who : a[0] == kCar && W.carExists ? W.carModel : 0; break;
+    case IS_PED_HUMAN: ret[0] = a[0] == kPlayer || (p && p->human); break;
     case IS_ENTITY_DEAD: ret[0] = a[0] == kPlayer ? W.dead : a[0] == kCar ? W.carDead : (p && p->dead); break;
     case IS_PED_A_PLAYER: ret[0] = a[0] == kPlayer || (p && p->player); break;
     case GET_ENTITY_COORDS:
@@ -746,16 +750,35 @@ int main(int argc, char** argv) {
         g_note.clear();
         press("Detain");
         ticks(1);
-        const bool ok = mode == 3 ? W.peds.back().handsUp == 1 : (W.peds.back().handsUp == 0 && said("no one"));
+        const bool ok = W.peds.back().handsUp == 0 && said("no one");
         W.peds.back().handsUp = 0;
         press("Release");
         ticks(1);
         W.peds.pop_back();
         ck(ok, mode == 1   ? "a null nearby-peds array: no crash, no one"
                : mode == 2 ? "a nearby-peds array that can't be read: no crash, no one"
-                           : "a count far too large: read no further than 64, no crash");
+                           : "a count far too large to be true: not the array, nothing read from it");
     }
     W.nearbyMode = 0;
+    {
+        // Animals are peds too: never detained, never a callout's suspect.
+        Ped dog = pedAt(2, 2), bird = pedAt(40, 0);
+        dog.human = bird.human = false;
+        W.peds.push_back(dog);
+        W.peds.push_back(bird);
+        g_note.clear();
+        press("Detain");
+        ticks(1);
+        const bool left = said("no one");
+        g_note.clear();
+        press("Request a callout");
+        ticks(1);
+        const size_t n = W.peds.size();
+        ck(left && said("no one around") && W.blips.empty() && !W.peds[n - 1].handsUp && !W.peds[n - 2].handsUp && !W.peds[n - 2].blocking,
+           "a dog and a bird near: neither detained nor called a suspect");
+        W.peds.pop_back();
+        W.peds.pop_back();
+    }
 
     // ---- Detain, hold, Order away, Release
     calm();
@@ -978,6 +1001,44 @@ int main(int argc, char** argv) {
         press("Put back my weapons");
         ticks(1);
         ck(said("nothing to put back"), "a loadout Kerosene refused (busy) keeps no note of your weapons");
+
+        // Two characters: each has their own note, and gets back only what they carried.
+        const std::vector<uint32_t> jasons = {0x1B06D571u, 0x99AEEB3Bu}, lucias = {0x5EF9FEC4u};
+        W.who = kJason;
+        B.carrying = jasons;
+        press("Police loadout");
+        ticks(1);
+        W.who = kLucia;
+        B.carrying = lucias;
+        int gave = B.loadouts;
+        g_note.clear();
+        press("Put back my weapons");
+        ticks(1);
+        ck(B.loadouts == gave && said("another character"), "after a character switch, Put back never gives you the other one's weapons");
+        press("Police loadout");
+        ticks(1);
+        press("Put back my weapons");
+        ticks(1);
+        ck(B.weapons == lucias && B.name == "Your weapons", "the second character's own weapons are noted and given back");
+        // Switched off and on in Kerosene: the note is still there.
+        shutdown();
+        ck(init(&a) == 0, "off and on again");
+        W.who = kJason;
+        set("On duty", 1.f);
+        ticks(1);
+        press("Put back my weapons");
+        ticks(1);
+        ck(B.weapons == jasons && B.name == "Your weapons", "and the first one's come back too, even after the addon was off");
+
+        // Kerosene refused the spot: the row is free again soon, and a slow one still counts when it comes.
+        W.carExists = false;
+        press("Spawn patrol vehicle");
+        ticks(1);
+        seconds(7);
+        const int asked = B.spawns;
+        press("Spawn patrol vehicle");
+        ticks(1);
+        ck(B.spawns == asked + 1, "a spawn that never came blocks the row for a few seconds, not twenty");
     }
 
     // ---- no player, dead, loading: nothing is called
@@ -1090,6 +1151,47 @@ int main(int argc, char** argv) {
     ck(W.ignored, "and duty works again");
     shutdown();
     ck(!W.ignored, "shutdown undoes it again");
+
+    // ---- ViceHook's reload (Insert): the addon goes with no word and a fresh copy starts: what duty left is undone
+    {
+        calm();
+        W.maxWanted = 4;
+        ck(init(&a) == 0, "on again");
+        W.peds = {pedAt(40, 0)};
+        set("On duty", 1.f);
+        set("No wanted level on duty", 1.f);
+        set("Police ignore you on duty", 1.f);
+        press("Request a callout");
+        seconds(1);
+        const bool applied = W.maxWanted == 0 && W.wantedOff && W.ignored && !W.blips.empty();
+        const std::string copy = dir + "GG-Police-reloaded.asi";
+        CopyFileA(argv[2], copy.c_str(), FALSE);
+        const HMODULE fresh = LoadLibraryA(copy.c_str());
+        const auto init2 = fresh ? reinterpret_cast<KeroseneAddonInitFn>(reinterpret_cast<void*>(GetProcAddress(fresh, "kerosene_addon_init"))) : nullptr;
+        const auto shutdown2 = fresh ? reinterpret_cast<KeroseneAddonShutdownFn>(reinterpret_cast<void*>(GetProcAddress(fresh, "kerosene_addon_shutdown"))) : nullptr;
+        g_controls.clear();
+        W.badRemoves = 0;
+        const bool up = init2 && init2(&a) == 0;
+        W.faded = false;
+        ticks(40);
+        const bool waits = W.maxWanted == 0;
+        W.faded = true;
+        ticks(40);
+        ck(applied && up && waits && W.maxWanted == 4 && !W.wantedOff && !W.ignored && W.blips.empty() && W.badRemoves == 0,
+           "a reload while on duty: the fresh copy puts the wanted limit, the police and the markers back, once you can play");
+        resetCalls();
+        ticks(60);
+        ck(totalCalls() == 0, "once, and never again");
+        if (shutdown2) shutdown2();
+        // The first copy stays in memory, so a row larp still holds from it runs code that is there.
+        FreeLibrary(addon);
+        FreeLibrary(addon);
+        HMODULE still = nullptr;
+        ck(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                              reinterpret_cast<const char*>(init), &still) && still == addon,
+           "the addon's file stays loaded when ViceHook lets go of it");
+        g_controls.clear();
+    }
 
     // ---- a game build without some natives: their rows are greyed with why, and never called
     g_missing = {TASK_HANDS_UP, SET_POLICE_IGNORE_PLAYER, BLIP_ADD_FOR_COORDS};

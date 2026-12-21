@@ -41,7 +41,9 @@
 #include "gg_natives.h"
 #include "gg_engine.h"
 #include "gg_feel_math.h"
+#include "keep_loaded.h"
 #include "larp_bridge.h"
+#include "weapon_notes.h"
 
 #include <algorithm>
 #include <atomic>
@@ -124,6 +126,7 @@ Entity nearestVehicle(const Entity& p, float reach) {
     if (!readable(arr, 0x30)) return best;
     const uint64_t* q = reinterpret_cast<const uint64_t*>(arr);
     uint64_t count = q[2];
+    if (count > 512) return best;  // not the array (Kerosene's own limit): nothing in it is a vehicle
     if (count > 64) count = 64;
     if (!count || !readable(arr + 0x28, size_t(count) * 16)) return best;
     const Vec3 at = n::GET_ENTITY_COORDS(p);
@@ -704,7 +707,7 @@ void KEROSENE_CALL onForceSave(void*) {
 // on is applied again: every frame for what the game resets each frame, every 0.5 s for what its scripts set back now
 // and then. The features, natives and timings follow ViceHook's sample menu (sdk/vicehook/menu, MIT).
 //
-// The .asi stays loaded for the whole run (the plugin host never unloads it), so larp may keep the callbacks. While
+// The .asi stays loaded for the whole run (keepLoaded: ViceHook's reload would unload it), so larp may keep the callbacks. While
 // GG Extras is switched off in Kerosene the rows only say so.
 enum Flag : int {
     kGod, kNeverWanted, kPoliceIgnore, kEveryoneIgnore, kNoRagdoll, kInvisible, kStamina, kFastRun, kSuperJump,
@@ -792,9 +795,7 @@ Entity g_godCar;                         // the vehicle Indestructible was put o
 KeroLarpBridgeV1 g_bridge{};             // the LarpCity bridge, when this Kerosene has it
 bool g_haveBridge = false;
 const char* g_whyNearest = nullptr;      // why Into the nearest vehicle can't work here (null: it can)
-uint32_t g_snap[larpbridge::kMaxLoadout];  // what you carried before the first weapon set
-uint32_t g_snapCount = 0;
-bool g_snapHave = false;
+WeaponNotes g_notes;                     // what each character carried before the first weapon set
 bool g_haveSpot = false;
 Spot g_spot;
 
@@ -1062,13 +1063,17 @@ void giveSet(const Entity& p) {
     if (!g_haveBridge) return;  // no row without the bridge
     if (!usable(p) || !inPlay()) return notify("GG Extras: wait until you can play");
     const WeaponSet& set = kSets[g_picked[kLoadout]];
-    const bool tookNote = !g_snapHave;
+    const uint64_t who = n::GET_ENTITY_MODEL(p);
+    WeaponNotes::Note* note = g_notes.of(who);
+    const bool tookNote = !note;
     if (tookNote) {
+        note = who ? g_notes.free() : nullptr;
+        if (!note) return notify("GG Extras: can't note what you carry, so your weapons are left alone");
         uint32_t got = 0;
-        const int32_t r = g_bridge.carried_weapons(g_snap, larpbridge::kMaxLoadout, &got);
+        const int32_t r = g_bridge.carried_weapons(note->w, larpbridge::kMaxLoadout, &got);
         if (r != KEROSENE_OK) return notify("GG Extras: %s", refused(r));
-        g_snapCount = std::min<uint32_t>(got, larpbridge::kMaxLoadout);
-        g_snapHave = true;
+        note->n = std::min<uint32_t>(got, larpbridge::kMaxLoadout);
+        note->who = who;
     }
     uint32_t w[6];
     uint32_t k = 0;
@@ -1076,20 +1081,22 @@ void giveSet(const Entity& p) {
         if (h) w[k++] = h;
     const int32_t r = g_bridge.apply_loadout(w, k, set.name);
     if (r == KEROSENE_OK) return;  // Kerosene says what it gave
-    if (tookNote) g_snapHave = false;  // nothing changed: nothing to put back
+    if (tookNote) WeaponNotes::forget(note);  // nothing changed: nothing to put back
     notify("GG Extras: %s", refused(r));
 }
 void putBackWeapons(const Entity& p) {
     if (!g_haveBridge) return;
-    if (!g_snapHave) return notify("GG Extras: nothing to put back");
+    if (!g_notes.any()) return notify("GG Extras: nothing to put back");
     if (!usable(p) || !inPlay()) return notify("GG Extras: wait until you can play");
-    if (!g_snapCount) {
-        g_snapHave = false;
+    WeaponNotes::Note* note = g_notes.of(n::GET_ENTITY_MODEL(p));
+    if (!note) return notify("GG Extras: nothing to put back here: the weapons kept are another character's");
+    if (!note->n) {
+        WeaponNotes::forget(note);
         return notify("GG Extras: you carried nothing before: nothing to put back");
     }
-    const int32_t r = g_bridge.apply_loadout(g_snap, g_snapCount, "Your weapons");
+    const int32_t r = g_bridge.apply_loadout(note->w, note->n, "Your weapons");
     if (r != KEROSENE_OK) return notify("GG Extras: %s", refused(r));
-    g_snapHave = false;
+    WeaponNotes::forget(note);
 }
 
 void button(int c, const Entity& p) {
@@ -1448,8 +1455,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     g_blinkPressed = false;
     g_back.clear();
     g_benchOn = false;
-    g_snapHave = false;
-    g_snapCount = 0;
+    keepLoaded();
     g_haveBridge = larpbridge::find(api, &g_bridge);
     g_gg = g_gg ? g_gg : findGg();
     shotsInit();  // after findGg: what larp offers decides which rows work

@@ -48,7 +48,7 @@ so. Blink distance and sky drop height are set in F3 (Addons > GG Extras > Telep
 - **Give weapon set** asked the game for its weapon collections, which give the story characters nothing. It now
   gives one of Kerosene's own preset loadouts (Assault, Close Quarters, Marksman, Heavy) through Kerosene's Loadouts
   path, as Kerosene's **Weapons > Loadouts** does: what you carry of those kinds is swapped, nothing is dropped.
-  **Put back my weapons** gives back what you carried before the first set (once). This needs the Kerosene that comes
+  **Put back my weapons** gives back what you carried before the first set (once, each character their own). This needs the Kerosene that comes
   with ViceLarp (patch 0003, the LarpCity bridge); with stock Kerosene the three rows aren't there. A kept *Weapon set*
   choice now names the preset in the same place (Basic is Assault, Gunslinger is Close Quarters, Heavy is Marksman,
   Stealth is Heavy).
