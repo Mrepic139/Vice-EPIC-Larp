@@ -105,9 +105,13 @@ impl App {
                 // read below the first card.
                 let bare = page == Page::Play || (page == Page::Runs && self.settings.runs.is_empty());
                 self.parts_at = (!bare).then(|| (from + parts.nav.unwrap_or(parts.column.0), from + right));
-                let path = (page == Page::Graphics).then(|| self.frame_path());
+                // (With no room for the panel, Graphics draws the path itself.)
+                let path = (page == Page::Graphics && parts.panel.is_some()).then(|| self.frame_path());
                 // Play's first screen: its scene edge to edge, no title.
                 let play = page == Page::Play;
+                // Graphics' search stands over its sections when they show,
+                // so the page starts with its first section.
+                self.qol.search_aside = page == Page::Graphics && parts.nav.is_some();
                 let out = egui::ScrollArea::vertical()
                     .id_salt(("g-page", page as u8))
                     .auto_shrink(false)
@@ -132,15 +136,15 @@ impl App {
                             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
                                 ui.set_width(width);
                                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                                bench::from_here(ui.ctx());
                                 if !play {
-                                    // The page's top, when the bar's chip asks for it.
+                                    // The page's top, when the bar's chip asks for
+                                    // it; not one of its sections.
                                     super::play::land(ui, title(page));
+                                    bench::from_here(ui.ctx());
                                     large_title(ui, title(page));
                                     ui.add_space(RHYTHM - 8.0);
-                                }
-                                if let (Some(path), None) = (&path, parts.panel) {
-                                    glass::card_with(ui, "Your picture's path", |_| {}, |ui| framepath::wide(ui, path));
+                                } else {
+                                    bench::from_here(ui.ctx());
                                 }
                                 match page {
                                     Page::Play => self.play_page(ui),
@@ -161,7 +165,11 @@ impl App {
                 let at = |x: f32, w: f32| Rect::from_min_max(pos2(panel.left() + GUTTER + x, top), pos2(panel.left() + GUTTER + x + w, panel.bottom() - RHYTHM));
                 if let Some(x) = parts.nav {
                     let at_end = offset > 1.0 && offset + out.inner_rect.height() >= out.content_size.y - 2.0;
-                    bench::nav(ui, at(x, bench::NAV_W), top + 90.0, at_end);
+                    let mut room = at(x, bench::NAV_W);
+                    if self.qol.search_aside {
+                        room.min.y = self.graphics_search_aside(ui, room);
+                    }
+                    bench::nav(ui, room, top + 90.0, at_end);
                 }
                 if let Some(x) = parts.panel {
                     let mut room = at(x, parts.panel_w);

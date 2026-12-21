@@ -145,8 +145,15 @@ pub fn tall(ui: &mut Ui, path: &Path) {
 
 /// The four stages side by side (a window with no room for the panel).
 pub fn wide(ui: &mut Ui, path: &Path) {
-    // Room under each drawing for its figure and two lines of words.
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), GLYPH.y + 62.0), Sense::hover());
+    // Room under each drawing for its figure and all its lines of words
+    // (two, or three on a narrow page).
+    let w = ui.available_width();
+    let words_h = path
+        .stages()
+        .iter()
+        .map(|s| ui.painter().layout(s.what.clone(), body(FOOTNOTE), TEXT_2, w / 4.0 - 14.0).size().y)
+        .fold(32.0, f32::max);
+    let (rect, response) = ui.allocate_exact_size(vec2(w, GLYPH.y + 6.0 + 21.0 + words_h + 4.0), Sense::hover());
     let step = rect.width() / 4.0;
     let boxes: [Rect; 4] = std::array::from_fn(|i| Rect::from_min_size(rect.min + vec2(i as f32 * step, 0.0), GLYPH));
     let words = |i: usize| Rect::from_min_max(pos2(boxes[i].left(), boxes[i].bottom() + 6.0), pos2(boxes[i].left() + step - 14.0, rect.bottom()));
@@ -339,7 +346,7 @@ mod tests {
         let ctx = eframe::egui::Context::default();
         ctx.set_fonts(crate::ui::theme::classic_fonts());
         let path = Path { output: Some((3840, 2160)), ..sample() };
-        for (across, w) in [(true, 760.0), (true, 980.0), (false, 380.0), (false, 400.0)] {
+        for (across, w) in [(true, 600.0), (true, 660.0), (true, 760.0), (true, 980.0), (false, 380.0), (false, 400.0)] {
             let room = std::cell::Cell::new(Rect::NOTHING);
             let painted = crate::ui::guideui::testing::frames(&ctx, 2, None, |ui| {
                 ui.set_width(w);

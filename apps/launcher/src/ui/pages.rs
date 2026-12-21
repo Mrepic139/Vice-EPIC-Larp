@@ -993,7 +993,13 @@ impl App {
             "Graphics",
             "What the game starts with; F10 changes it in game.",
         );
-        // Glass: the last change can be undone, a section reset (`undo`).
+        // Glass with no room for the panel: the picture's path across,
+        // under the page's line.
+        if super::glass::on() && !super::glass::bench::panel_on(ui.ctx()) {
+            let path = self.frame_path();
+            super::glass::widgets::card_with(ui, "Your picture's path", |_| {}, |ui| super::glass::framepath::wide(ui, &path));
+        }
+        // Glass: the last change can be undone (`undo`).
         self.undo_begin(ui);
         // Glass's search box: the rows below narrow as it is typed in.
         if self.graphics_search(ui) {
@@ -1001,12 +1007,9 @@ impl App {
             return;
         }
 
-        // While Glass's search narrows the page, what is not a row it found
-        // steps aside.
-        if !super::cmdpal::filtering(ui.ctx()) {
-            super::guideui::filter(ui);
-        }
-        if super::cmdpal::row_shown(ui.ctx(), "Performance profile") {
+        if super::cmdpal::row_shown(ui.ctx(), "Performance profile")
+            || super::cmdpal::row_shown(ui.ctx(), "Recommended for this PC")
+        {
             self.profile_bar(ui);
         }
         let every = self.settings.prefs.all_options;
@@ -1083,7 +1086,15 @@ impl App {
             );
         });
 
-        card(ui, Icon::Gauge, "Frame rate", |ui| {
+        let ran = self.upscaler_ran.lock().ok().and_then(|r| r.clone());
+        let generation = self.card.as_ref().and_then(|c| c.amd_generation());
+        let rdna4 = generation == Some("RDNA 4");
+        let amd = self.card.as_ref().is_some_and(|c| c.vendor == gpu::AMD);
+        // The rare rows show when set (a value of their own) or asked for.
+        self.hold.refresh(&self.settings, &self.paths);
+        let hold_on = self.hold.on();
+        // (`fgrow::FG_SECTION`, spelled out for the search's index.)
+        card(ui, Icon::Gauge, "Frame rate and upscaling", |ui| {
             let hz = self.refresh_hz;
             setting(
                 ui,
@@ -1102,71 +1113,16 @@ impl App {
                     );
                 },
             );
-            if let Some(hz) = hz
-                && hz >= 120
-                && !self.settings.frame_rate_above_sixty()
-            {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(widgets::caps_job("Quick pick", display_strong(10.5), WEAK));
-                    for rate in ["60", "120", hz.to_string().as_str()] {
-                        if config::FRAME_RATES.iter().any(|c| c.0 == rate)
-                            && button(ui, None, &format!("{rate} fps"), false, true).clicked()
-                        {
-                            self.settings.frame_rate = rate.to_owned();
-                        }
-                    }
-                });
-            }
             if self.settings.frame_rate_above_sixty() {
                 ui.add_space(4.0);
                 callout(
                     ui,
                     Icon::Warn,
                     WARN,
-                    "Above 60 is past what the game was made for. ViceLarp's frame clock and display modes follow the cap; if physics or animation act up, go back to 60. Frame generation on top smooths motion further (FSR makes 2x; MVFG up to 6x).",
+                    "Above 60 is past what the game was made for. If physics or animation act up, go back to 60.",
                 );
             }
             divider(ui);
-            setting(
-                ui,
-                "Even frame pacing",
-                "Steadier frames with frame generation. Needs a restart.",
-                |ui| {
-                    toggle(ui, &mut self.settings.even_pacing);
-                },
-            );
-            divider(ui);
-            self.hold_row(ui);
-            if less::shown(ui.ctx(), &["Frame-time log"], self.settings.frametimes_csv, every) {
-                divider(ui);
-                setting(
-                    ui,
-                    "Frame-time log",
-                    "Each frame's time in logs\\frametimes.csv, for graphs.",
-                    |ui| {
-                        toggle(ui, &mut self.settings.frametimes_csv);
-                    },
-                );
-            }
-            if less::shown(ui.ctx(), &["Where frame time goes (one run)"], self.settings.card_times, every) {
-                divider(ui);
-                setting(
-                    ui,
-                    "Where frame time goes (one run)",
-                    "One run logs where the card's time goes; costs a few fps.",
-                    |ui| {
-                        toggle(ui, &mut self.settings.card_times);
-                    },
-                );
-            }
-        });
-
-        let ran = self.upscaler_ran.lock().ok().and_then(|r| r.clone());
-        let generation = self.card.as_ref().and_then(|c| c.amd_generation());
-        let rdna4 = generation == Some("RDNA 4");
-        let amd = self.card.as_ref().is_some_and(|c| c.vendor == gpu::AMD);
-        card(ui, Icon::Spark, super::fgrow::FG_SECTION, |ui| {
             setting(
                 ui,
                 "Upscaler",
@@ -1228,26 +1184,9 @@ impl App {
                 },
             );
             // What really runs of the multiplier asked for, by the card and
-            // the generator, with F10's values where a row is left to it.
+            // the generator, with F10's values where a row is left to it;
+            // past the screen, the ways that fit it.
             self.fg_truth_rows(ui);
-            // (Its switch is in F10; the row only says so.)
-            if less::shown(ui.ctx(), &["Ultra+ preset"], false, every) {
-                const ULTRA: &str = "Past what the console draws: farther detail, sharper textures, reflections \
-                                     and shadows. In game: F10, Upscaling, Ultra+ preset. It takes effect at once, \
-                                     so flip it to compare; it costs frames, so run a benchmark on your card. \
-                                     Restore previous puts your own values back.";
-                divider(ui);
-                if super::glass::on() {
-                    setting(ui, "Ultra+ preset", ULTRA, |ui| {
-                        ui.label(RichText::new("In F10").font(semibold(13.0)).color(WEAK));
-                    });
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Ultra+").font(semibold(14.0)).color(TEXT));
-                        ui.label(RichText::new(ULTRA).size(12.5).color(SOFT));
-                    });
-                }
-            }
             if let Some(c) = &self.card
                 && c.vendor == gpu::AMD
                 && self.settings.upscaler == "dlss"
@@ -1270,6 +1209,62 @@ impl App {
                     WARN,
                     "Frame generation needs DLSS, FSR or DittoSR upscaling.",
                 );
+            }
+            // The rare rows, behind "Show advanced options" at the foot.
+            if less::shown(ui.ctx(), &["Even frame pacing"], self.settings.even_pacing, every) {
+                divider(ui);
+                setting(
+                    ui,
+                    "Even frame pacing",
+                    "Steadier frames with frame generation. Needs a restart.",
+                    |ui| {
+                        toggle(ui, &mut self.settings.even_pacing);
+                    },
+                );
+            }
+            if less::shown(ui.ctx(), &["Hold my frame rate"], hold_on, every) {
+                divider(ui);
+                self.hold_row(ui);
+            }
+            if less::shown(ui.ctx(), &["Frame-time log"], self.settings.frametimes_csv, every) {
+                divider(ui);
+                setting(
+                    ui,
+                    "Frame-time log",
+                    "Each frame's time in logs\\frametimes.csv, for graphs.",
+                    |ui| {
+                        toggle(ui, &mut self.settings.frametimes_csv);
+                    },
+                );
+            }
+            if less::shown(ui.ctx(), &["Where frame time goes (one run)"], self.settings.card_times, every) {
+                divider(ui);
+                setting(
+                    ui,
+                    "Where frame time goes (one run)",
+                    "One run logs where the card's time goes; costs a few fps.",
+                    |ui| {
+                        toggle(ui, &mut self.settings.card_times);
+                    },
+                );
+            }
+            // (Its switch is in F10; the row only says so.)
+            if less::shown(ui.ctx(), &["Ultra+ preset"], false, every) {
+                const ULTRA: &str = "Past what the console draws: farther detail, sharper textures, reflections \
+                                     and shadows. In game: F10, Upscaling, Ultra+ preset. It takes effect at once, \
+                                     so flip it to compare; it costs frames, so run a benchmark on your card. \
+                                     Restore previous puts your own values back.";
+                divider(ui);
+                if super::glass::on() {
+                    setting(ui, "Ultra+ preset", ULTRA, |ui| {
+                        ui.label(RichText::new("In F10").font(semibold(13.0)).color(WEAK));
+                    });
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Ultra+").font(semibold(14.0)).color(TEXT));
+                        ui.label(RichText::new(ULTRA).size(12.5).color(SOFT));
+                    });
+                }
             }
         });
 
@@ -1463,6 +1458,109 @@ mod pg_tests {
         let src = include_str!("glass/playscreen.rs");
         let last = &src[src.find("fn last_run(").unwrap()..];
         assert!(last[..last.find("\n    }\n").unwrap()].contains("if head {"));
+    }
+
+    #[test]
+    fn graphics_stands_in_four_sections() {
+        use super::super::{Page, cmdpal};
+        assert_eq!(super::super::fgrow::FG_SECTION, "Frame rate and upscaling");
+        let rows = cmdpal::rows();
+        let section = |t: &str| rows.iter().find(|r| r.page == Page::Graphics && r.title == t).map(|r| r.section.clone());
+        for t in ["Window", "Resolution", "HDR10", "Motion blur", "No tearing", "Console profile"] {
+            assert_eq!(section(t).as_deref(), Some("Display"), "{t}");
+        }
+        for t in ["Frame-rate cap", "Even frame pacing", "Frame-time log", "Upscaler", "Render size", "Frame generation"] {
+            assert_eq!(section(t).as_deref(), Some("Frame rate and upscaling"), "{t}");
+        }
+        assert_eq!(section("Skip the intro movie").as_deref(), Some("Start-up"));
+        let page = body(PAGES_RS, "graphics_page");
+        assert!(!page.contains(concat!("\"Frame rate", "\", |ui|")), "no Frame rate section of its own");
+        let at = |what: &str| page.find(what).unwrap_or_else(|| panic!("{what}"));
+        assert!(at("self.profile_bar(ui)") < at(concat!("\"Dis", "play\"")));
+        assert!(at(concat!("\"Dis", "play\"")) < at(concat!("\"Frame rate and", " upscaling\"")));
+        assert!(at(concat!("\"Frame rate and", " upscaling\"")) < at(concat!("\"Start", "-up\"")));
+    }
+
+    #[test]
+    fn every_graphics_callout_is_120_or_fewer() {
+        let page = body(PAGES_RS, "graphics_page");
+        let mut seen = 0;
+        for (at, _) in page.match_indices("callout(") {
+            let rest = &page[at..];
+            let Some(open) = rest.find(['"', ')']).filter(|i| rest.as_bytes()[*i] == b'"') else { continue };
+            let text = &rest[open + 1..];
+            let mut words = String::new();
+            let mut chars = text.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '"' => break,
+                    '\\' => {
+                        // A line continuation: its indent goes.
+                        let mut ahead = chars.clone();
+                        if ahead.next() == Some('\n') {
+                            chars = ahead;
+                            while chars.clone().next().is_some_and(char::is_whitespace) {
+                                chars.next();
+                            }
+                        }
+                    }
+                    c => words.push(c),
+                }
+            }
+            seen += 1;
+            assert!(words.chars().count() <= 120, "{} > 120: {words}", words.chars().count());
+        }
+        assert!(seen >= 2, "{seen}");
+    }
+
+    #[test]
+    fn graphics_rare_rows_wait_behind_the_foot_switch() {
+        let page = body(PAGES_RS, "graphics_page");
+        for t in ["Even frame pacing", "Hold my frame rate", "Frame-time log"] {
+            // (Spelled in two, so the foot switch's own test does not read it as a call.)
+            assert!(page.contains(&format!(concat!("less::", "shown(ui.ctx(), &[\"{}\"]"), t)), "{t}");
+        }
+        assert!(page.contains("less::foot(ui, &mut self.settings.prefs.all_options)"));
+    }
+
+    #[test]
+    fn graphics_keeps_undo_but_not_quick_picks_detect_again_or_section_resets() {
+        assert!(!PAGES_RS.contains(concat!("\"Quick", " pick\"")));
+        let perf = include_str!("perfprofile.rs");
+        assert!(!perf.contains(concat!("Detect", " again")) && !perf.contains("fn tune_detect_again"));
+        let undo = include_str!("undo.rs");
+        assert!(!undo.contains("fn reset_button") && !undo.contains("pub const SECTIONS"));
+        assert!(!include_str!("widgets.rs").contains("reset_button"));
+        assert!(undo.contains("fn undo_frame(") && undo.contains("Key::Z"), "the last change's Undo stays");
+        assert!(!include_str!("guideui.rs").contains("pub fn filter("));
+        assert!(!body(PAGES_RS, "graphics_page").contains("guideui::filter"));
+    }
+
+    #[test]
+    fn graphics_search_stands_with_the_sections_when_they_show() {
+        let frame = body(SHELL_RS, "glass_frame");
+        assert!(frame.contains("self.qol.search_aside = page == Page::Graphics && parts.nav.is_some()"), "{frame}");
+        assert!(frame.contains("self.graphics_search_aside("));
+        let search = body(QOL_RS, "graphics_search");
+        assert!(search.contains("if !self.qol.search_aside {"), "else at the page's top, as before");
+    }
+
+    #[test]
+    fn a_narrow_graphics_page_says_what_it_is_before_its_path() {
+        assert!(!body(SHELL_RS, "glass_frame").contains("framepath::wide("), "not before the page's own line");
+        let page = body(PAGES_RS, "graphics_page");
+        let line = page.find("header(").expect("its line");
+        let path = page.find("framepath::wide(").expect("the path across, with no panel");
+        let search = page.find("self.graphics_search(ui)").expect("the search");
+        assert!(line < path && path < search, "line, path, then the search");
+    }
+
+    #[test]
+    fn a_page_title_is_not_one_of_its_sections() {
+        let frame = body(SHELL_RS, "glass_frame");
+        let land = frame.find("land(ui, title(page))").expect("the page's top");
+        let from = frame.find("bench::from_here(ui.ctx())").expect("the sections from here");
+        assert!(land < from, "the title lands before the sections start");
     }
 
     #[test]

@@ -82,6 +82,12 @@ impl App {
             }
         }
         let cap = self.fg_cap();
+        // Only where frame generation passes the screen (in either look)
+        // do the ways that fit it show.
+        let past = fgtruth::past_display(fgtruth::cap_at_start(&cap), runs, self.refresh_hz);
+        if past.is_none() {
+            return;
+        }
         if let (Some(hz), Some(made)) =
             (self.past_display(&cap, runs), fgtruth::on_screen(fgtruth::cap_at_start(&cap), runs))
         {
@@ -98,14 +104,7 @@ impl App {
                     self.settings.frame_generation = "2x".into();
                 }
             });
-            ui.label(
-                RichText::new(
-                    "MVFG is ViceLarp's own generator, made from the game's motion vectors: up to 6x on any card. \
-                     How it looks on your card has not been measured by us: try it and compare with 2x.",
-                )
-                .size(12.0)
-                .color(WEAK),
-            );
+            ui.label(RichText::new(MVFG_WORDS).size(12.0).color(WEAK));
         }
         self.aim_rows(ui);
     }
@@ -142,14 +141,7 @@ impl App {
             });
         }
         ui.add_space(2.0);
-        ui.label(
-            RichText::new(
-                "On screen = the cap × the multiplier. The cap is what your card renders and how the game \
-                 responds; generated frames only smooth what you see, and the card has to hold the cap.",
-            )
-            .size(12.0)
-            .color(WEAK),
-        );
+        ui.label(RichText::new(AIM_FOOT).size(12.0).color(WEAK));
         if let Some(aim) = picked {
             self.settings.frame_rate = aim.cap.to_string();
             self.settings.frame_generation = fgtruth::word(aim.times).to_owned();
@@ -160,9 +152,13 @@ impl App {
     }
 }
 
-/// The Graphics section with the frame generation rows and the ways that
-/// fit the screen.
-pub(super) const FG_SECTION: &str = "Upscaling and frame generation";
+/// The Graphics section with the cap, the frame generation rows and the
+/// ways that fit the screen (its card spells it out, for the search).
+pub(super) const FG_SECTION: &str = "Frame rate and upscaling";
+
+/// Under the MVFG buttons, and under the ways to the screen.
+const MVFG_WORDS: &str = "MVFG is ViceLarp's own generator, from the game's motion vectors: up to 6x on any card. Compare it with 2x.";
+const AIM_FOOT: &str = "On screen = the cap × the multiplier. Your card has to hold the cap; generated frames only smooth what you see.";
 
 /// The hover of the way that keeps frame generation as it runs.
 fn keep_words(aim: Aim) -> String {
@@ -216,9 +212,25 @@ fn pace_words(cap: &str, runs: Runs, past: Option<u32>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_words, pace_words, past_link_words, past_note, past_words};
+    use super::{AIM_FOOT, MVFG_WORDS, keep_words, pace_words, past_link_words, past_note, past_words};
     use crate::fgtruth::runs;
     use crate::gpu;
+
+    #[test]
+    fn the_ways_to_the_screen_show_only_past_it() {
+        let src = include_str!("fgrow.rs");
+        let rows = &src[src.find("fn fg_truth_rows(").unwrap()..];
+        let rows = &rows[..rows.find("\n    }\n").unwrap()];
+        let gate = rows.find("if past.is_none() {").expect("a gate");
+        assert!(rows[gate..].starts_with("if past.is_none() {\n            return;"), "{rows}");
+        for after in [concat!("Use MVFG", " for"), "self.aim_rows(ui)"] {
+            assert!(rows.find(after).expect(after) > gate, "{after} only past the screen");
+        }
+        assert!(rows.contains("let past = fgtruth::past_display("), "in both looks");
+        for line in [MVFG_WORDS, AIM_FOOT] {
+            assert!(line.chars().count() <= 120, "{line}");
+        }
+    }
 
     #[test]
     fn the_status_line_says_what_reaches_the_screen() {
