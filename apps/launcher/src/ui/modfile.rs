@@ -74,6 +74,13 @@ fn why_not(playing: bool, installing: bool, strong: bool, sure: bool) -> Option<
     }
 }
 
+impl FileView {
+    /// A file is going in.
+    pub(super) fn installing(&self) -> bool {
+        matches!(self.flow, Flow::Installing { .. })
+    }
+}
+
 impl App {
     /// Under the Mods page's head: the button, and why the last file did
     /// not go in.
@@ -577,6 +584,22 @@ mod tests {
     /// The notes are read again after an added file goes in, without the
     /// start's work (an install cut short undone, the Play page's notes
     /// replaced).
+    /// Play waits for an install under way: F5 works with the sheet up,
+    /// and the end of a run would write the trial notes without the mod.
+    #[test]
+    fn play_waits_while_a_mod_goes_in_and_a_new_start_ends_the_crash_offer() {
+        let ui = include_str!("../ui.rs");
+        let launch = ui.split("fn launch_game_as(").nth(1).and_then(|s| s.split("\n    fn ").next()).expect("launch_game_as");
+        let held = launch.find("self.install_holds_play(ctx)").expect("held");
+        assert!(held < launch.find("self.safe_start_answer(").expect("asked"), "held before anything is asked or written");
+        assert!(launch.contains("self.trial_offer_over();"));
+        // The PC test waits for the Safe Mode question's answer too.
+        assert!(include_str!("testcard.rs").contains("!self.askfirst.asks_safe()"));
+        let trial = include_str!("modtrial.rs");
+        let again = trial.split("Some(Act::OnAgain(i)) =>").nth(1).and_then(|s| s.split("Some(Act::Remove").next()).expect("turn it on again");
+        assert!(again.contains("self.trial_switch_at(&ctx, i, true)") && !again.contains("r.id"), "by place: added files have no id");
+    }
+
     #[test]
     fn an_added_file_reloads_the_notes_and_nothing_else() {
         let poll = include_str!("modfile.rs").split("fn modfile_sheet(").next().unwrap();

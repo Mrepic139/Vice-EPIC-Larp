@@ -407,6 +407,22 @@ impl App {
         self.trial_queue();
     }
 
+    /// A mod is being installed: Play waits, so the game never starts on
+    /// half of its files, nor a run's end writes over its record.
+    pub(super) fn install_holds_play(&mut self, ctx: &egui::Context) -> bool {
+        if !matches!(self.trial.flow, Flow::Installing { .. }) && !self.modfile.installing() {
+            return false;
+        }
+        self.toast(ctx, Icon::Clock, ACCENT, "One moment: a mod is being installed");
+        true
+    }
+
+    /// The offer to turn a mod off after a crash is over once the game is
+    /// started again.
+    pub(super) fn trial_offer_over(&mut self) {
+        self.trial.suspect = None;
+    }
+
     /// The notes read again after an install (from the library or a file
     /// added by hand): nothing undone or finished, the Play page's notes
     /// kept, unlike [`Self::trial_at_start`].
@@ -672,9 +688,18 @@ impl App {
         if self.trial_held(ctx) {
             return;
         }
-        let Some(i) = self.trial.state.mods.iter().position(|r| r.id == id) else {
+        // (A file added by hand has no id of its own: those are switched by
+        // place, under Your mods or by `trial_switch_at`.)
+        if let Some(i) = self.trial.state.mods.iter().position(|r| r.id == id && id != 0) {
+            self.trial_switch_at(ctx, i, on);
+        }
+    }
+
+    /// The switch of the mod on record at `i`.
+    fn trial_switch_at(&mut self, ctx: &egui::Context, i: usize, on: bool) {
+        if self.trial_held(ctx) || i >= self.trial.state.mods.len() {
             return;
-        };
+        }
         if on && self.trial.state.mods[i].crashed_off {
             self.trial.state.turned_on_again(i);
             self.trial_save(ctx);
@@ -924,14 +949,7 @@ impl App {
                 if self.trial.preview {
                     self.trial.state.turned_on_again(i);
                 } else if !self.trial_held(&ctx) {
-                    self.trial_switch(&ctx, r.id, true);
-                    // A record without an id (hand-edited notes) is switched by place.
-                    if self.trial.state.mods.get(i).is_some_and(|m| m.crashed_off) {
-                        self.trial.state.turned_on_again(i);
-                        self.trial_save(&ctx);
-                        let _ = trial::set_on(&self.trial_mods_dir(), &r, true);
-                        self.refresh_mods();
-                    }
+                    self.trial_switch_at(&ctx, i, true);
                 }
             }
             Some(Act::Remove(i)) => {

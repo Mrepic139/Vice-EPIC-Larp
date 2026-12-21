@@ -603,15 +603,42 @@ pub fn install(req: &Request, p: &Prepared) -> Result<Installed, String> {
         )
     };
 
-    // An update: the old version's files go to the removed folder first.
-    let mut carried: Vec<(String, String)> = Vec::new();
-    if let Some(i) = state.find(p.repo_id, &p.repo) {
-        let old = state.mods.remove(i);
-        carried.clone_from(&old.replaced);
-        let kept_old = Record { replaced: Vec::new(), ..old };
-        take_out(req.mods_dir, req.root, &kept_old, req.stamp, false).map_err(|e| format!("The version installed now could not be moved away: {e}"))?;
-    }
+    // An update: the old version's files go to the removed folder first,
+    // and come back if the new one does not go in.
+    let Some(i) = state.find(p.repo_id, &p.repo) else {
+        return put_in(req, p, &mut state, Vec::new(), checkpoint, checkpoint_words);
+    };
+    let old = state.mods.remove(i);
+    let bare = Record { replaced: Vec::new(), ..old.clone() };
+    let (dir, problems) = move_out(req.mods_dir, req.root, &bare, req.stamp, false);
+    let done = if problems.is_empty() {
+        put_in(req, p, &mut state, old.replaced.clone(), checkpoint, checkpoint_words)
+    } else {
+        Err(format!("The version installed now could not be moved away: {}", could_not(&problems)))
+    };
+    done.map_err(|why| {
+        let back = move_back(req.mods_dir, &dir, &old);
+        state.mods.insert(i.min(state.mods.len()), old);
+        let noted = save(req.file, &state);
+        match (back, noted) {
+            (Ok(()), Ok(())) => format!("{why} The version you had is back in place."),
+            (Ok(()), Err(e)) => format!("{why} The version you had is back in place, but the trial notes could not be written ({e})."),
+            (Err(left), _) => format!("{why} The version you had could not all be put back ({left}): it is in {}.", dir.display()),
+        }
+    })
+}
 
+/// The new files in, on trial: the rest of [`install`], after what it takes
+/// the place of is out of the way. A failure takes out what went in and
+/// leaves `state` without its record.
+fn put_in(
+    req: &Request,
+    p: &Prepared,
+    state: &mut State,
+    carried: Vec<(String, String)>,
+    checkpoint: Vec<(String, String)>,
+    checkpoint_words: String,
+) -> Result<Installed, String> {
     // What goes where, and what is in the way.
     std::fs::create_dir_all(req.mods_dir).map_err(|e| format!("The mods folder could not be made ({e})."))?;
     let mut files: Vec<(String, &Path)> = Vec::new();
@@ -667,7 +694,10 @@ pub fn install(req: &Request, p: &Prepared) -> Result<Installed, String> {
     };
     // The notes first: a launcher that dies from here on undoes it at its next start.
     state.mods.push(record.clone());
-    save(req.file, &state).map_err(|e| format!("The trial notes ({FILE}) could not be written ({e}): nothing was installed."))?;
+    if let Err(e) = save(req.file, state) {
+        state.mods.pop();
+        return Err(format!("The trial notes ({FILE}) could not be written ({e}): nothing was installed."));
+    }
 
     let copied = (|| -> Result<(), String> {
         for (name, aside) in &replaced {
@@ -691,7 +721,7 @@ pub fn install(req: &Request, p: &Prepared) -> Result<Installed, String> {
     if let Err(why) = copied {
         let undone = take_out(req.mods_dir, req.root, &record, req.stamp, true);
         state.mods.pop();
-        let _ = save(req.file, &state);
+        let _ = save(req.file, state);
         return Err(match undone {
             Ok(_) => format!("{why} Nothing was installed: what had been copied was taken out again."),
             Err(e) => format!("{why} Taking out what had been copied also failed: {e}"),
@@ -703,10 +733,10 @@ pub fn install(req: &Request, p: &Prepared) -> Result<Installed, String> {
         *last = record.clone();
     }
     state.trim();
-    if let Err(e) = save(req.file, &state) {
+    if let Err(e) = save(req.file, state) {
         let _ = take_out(req.mods_dir, req.root, &record, req.stamp, true);
         state.mods.retain(|r| !r.repo.eq_ignore_ascii_case(&record.repo));
-        let _ = save(req.file, &state);
+        let _ = save(req.file, state);
         return Err(format!("The trial notes ({FILE}) could not be written ({e}): what had been copied was taken out again."));
     }
     Ok(Installed {
@@ -730,6 +760,46 @@ fn modfacts_key(c: crate::modfacts::Capability) -> String {
 /// still the player's own and stays. Gives where the files went (`None`:
 /// there were none), or what could not be moved.
 pub fn take_out(mods_dir: &Path, root: &Path, r: &Record, stamp: &str, half: bool) -> Result<Option<PathBuf>, String> {
+    let (to_dir, problems) = move_out(mods_dir, root, r, stamp, half);
+    if problems.is_empty() { Ok(exists(&to_dir).then_some(to_dir)) } else { Err(could_not(&problems)) }
+}
+
+fn could_not(problems: &[String]) -> String {
+    format!("these could not be moved: {}. Close the game and anything using them, then try again.", problems.join(", "))
+}
+
+/// The files of `r` that [`move_out`] put in `dir`, back where they were in
+/// `mods_dir` (on or off, as they were); what could not be.
+fn move_back(mods_dir: &Path, dir: &Path, r: &Record) -> Result<(), String> {
+    let mut left = Vec::new();
+    for name in r.files.iter().flat_map(|rel| [rel.clone(), format!("{rel}.off")]) {
+        let (from, to) = (under(dir, &name), under(mods_dir, &name));
+        if !exists(&from) {
+            continue;
+        }
+        let done = if exists(&to) {
+            Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+        } else {
+            to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::rename(&from, &to))
+        };
+        if let Err(e) = done {
+            left.push(format!("{} ({e})", leaf(&name)));
+        }
+        // The removed folder's own folders, when they are empty now.
+        let mut parent = from.parent();
+        while let Some(d) = parent {
+            if !d.starts_with(dir) || std::fs::remove_dir(d).is_err() {
+                break;
+            }
+            parent = d.parent();
+        }
+    }
+    if left.is_empty() { Ok(()) } else { Err(left.join(", ")) }
+}
+
+/// [`take_out`]'s work: the folder the files went to (there only if any
+/// did), and what could not be moved.
+fn move_out(mods_dir: &Path, root: &Path, r: &Record, stamp: &str, half: bool) -> (PathBuf, Vec<String>) {
     let base = root.join(REMOVED);
     let mut to_dir = base.join(format!("{stamp}-{}", folder_name(&r.name)));
     let mut n = 2;
@@ -781,11 +851,7 @@ pub fn take_out(mods_dir: &Path, root: &Path, r: &Record, stamp: &str, half: boo
         let _ = std::fs::remove_dir(&to_dir);
         let _ = std::fs::remove_dir(&base);
     }
-    if problems.is_empty() {
-        Ok((moved > 0).then_some(to_dir))
-    } else {
-        Err(format!("these could not be moved: {}. Close the game and anything using them, then try again.", problems.join(", ")))
-    }
+    (to_dir, problems)
 }
 
 /// "Remove": the mod's files moved to [`REMOVED`], what it replaced put
@@ -1287,6 +1353,41 @@ mod tests {
         let mut s = s;
         remove(&w.file, &w.mods, &w.root, &mut s, 0, "20261206-100000").unwrap();
         assert_eq!(w.read("Palm.asi").unwrap(), b"the player's own");
+    }
+
+    #[test]
+    fn an_update_that_fails_puts_the_version_you_had_back() {
+        for off in [false, true] {
+            let w = World::new(if off { "trial-update-fail-off" } else { "trial-update-fail" });
+            std::fs::write(w.mods.join("Palm.asi"), b"the player's own").unwrap();
+            let p = w.prepared("maker/Palm-Menu", "v1", &[("Palm.asi", b"version one"), ("data/old.ini", b"1")]);
+            install(&w.req("Palm Menu", "20261201-100000"), &p).unwrap();
+            let mut other = w.prepared("maker/Other", "v1", &[("Other.asi", b"other")]);
+            other.repo_id = 8;
+            install(&w.req("Other", "20261201-110000"), &other).unwrap();
+            let before = w.state();
+            if off {
+                set_on(&w.mods, &before.mods[0], false).unwrap();
+            }
+            // The second file's copy is gone when the install comes to it.
+            let p2 = w.prepared("maker/Palm-Menu", "v2", &[("Palm.asi", b"version two"), ("new.ini", b"2")]);
+            std::fs::remove_file(&p2.files[1].from).unwrap();
+            let e = install(&w.req("Palm Menu", "20261205-100000"), &p2).unwrap_err();
+            assert!(e.contains("Nothing was installed") && e.contains("The version you had is back in place"), "{e}");
+            let (there, not) = if off { ("Palm.asi.off", "Palm.asi") } else { ("Palm.asi", "Palm.asi.off") };
+            assert_eq!(w.read(there).unwrap(), b"version one");
+            assert!(w.read(not).is_none() && w.read("new.ini").is_none());
+            assert_eq!(w.read("data/old.ini").unwrap(), b"1");
+            assert_eq!(w.read("Palm.asi.before-install").unwrap(), b"the player's own");
+            // Its record too, where it was, with what it had set aside.
+            let after = w.state();
+            assert_eq!(after.mods.len(), 2);
+            assert_eq!((after.mods[0].tag.as_str(), after.mods[0].name.as_str()), ("v1", "Palm Menu"));
+            assert_eq!((&after.mods[0].files, &after.mods[0].replaced), (&before.mods[0].files, &before.mods[0].replaced));
+            let mut s = after;
+            remove(&w.file, &w.mods, &w.root, &mut s, 0, "20261206-100000").unwrap();
+            assert_eq!(w.read("Palm.asi").unwrap(), b"the player's own");
+        }
     }
 
     #[test]

@@ -1118,6 +1118,7 @@ impl App {
             || self.update_holds_play(ctx)
             || self.import_holds_play(ctx)
             || self.test_holds_play(ctx)
+            || self.install_holds_play(ctx)
             || !self.ready()
             || self.game.phase().busy()
         {
@@ -1156,6 +1157,7 @@ impl App {
         self.run_switches = Some(switches);
         // The mods that load, for Autopilot for mods when the run ends.
         self.modwatch_at_start();
+        self.trial_offer_over();
         // The graphics rows go into the F10 menu's file, where F10 changes
         // them during the run; as variables (fixed for the run) only where
         // the file could not be written.
