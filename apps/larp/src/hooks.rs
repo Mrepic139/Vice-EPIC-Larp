@@ -3668,6 +3668,28 @@ pub fn first_person(blake3_hex: &str, base: usize) {
     }
 }
 
+/// Takes away the title's limit on the camera's turn between two frames
+/// (`larp_game::hooks::Hooks::turn_limit`) in the image at `base`, if it is a
+/// build we have it for: the motion vectors the upscaler, frame generation
+/// and the title's motion blur are given then follow a fast turn whole. Call
+/// before the title runs.
+pub fn turn_limit(blake3_hex: &str, base: usize) {
+    let Some(l) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.turn_limit) else {
+        tracing::warn!("hook: none for this build (turn limit): the motion vectors of fast turns stay short");
+        return;
+    };
+    // SAFETY: the table is for this exact image (its hash), mapped at
+    // `base`, and no title code runs yet; `patch` checks the bytes, one
+    // instruction, before it writes no-ops of the same length.
+    match unsafe { larp_loader::patch(base + l.rva, l.old, l.new) } {
+        Ok(()) => tracing::info!("hook: motion vectors follow the camera through fast turns (title+{:#x})", l.rva),
+        Err(e) => tracing::warn!(
+            "hook: the turn limit at title+{:#x} not patched: {e}; the motion vectors of fast turns stay short",
+            l.rva
+        ),
+    }
+}
+
 /// Mip streaming's decisions as they were, for the diagnostics counts
 /// (`larp_gpu::texevents::mips`): add entry, eligible, lower caps,
 /// records' expiry, handle release, record init, owner band (the swap-in's

@@ -1425,6 +1425,13 @@ pub struct Hooks {
     pub audio_mix_unlock: Option<AudioMixUnlock>,
     pub spatial_audio_init: Option<SpatialAudioInit>,
     pub first_person: Option<FirstPerson>,
+    /// The jump to where the title turns the last frame's camera towards
+    /// this one, taken where the turn between the two is above a rate (some
+    /// 330 degrees a second) times the frame's time. The motion vectors are
+    /// made from that camera, so those of a fast turn come out far shorter
+    /// than the turn. Made no-ops, the camera stays the last frame's (`apps/larp`
+    /// `hooks.rs` `turn_limit`).
+    pub turn_limit: Option<Load>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
     /// the transient pool's allocator for it: the deferred uploads
@@ -2233,6 +2240,8 @@ const HOOKS: &[Hooks] = &[Hooks {
         },
         force_stereo_rva: 0x9AE_A534,
     }),
+    // ja +326h: no-ops of its length.
+    turn_limit: Some(Load { rva: 0x87_52D4, old: &[0x0F, 0x87, 0x26, 0x03, 0x00, 0x00], new: &[0x90; 6] }),
     first_person: Some(FirstPerson {
         // Call to `title+0x20B9640` inside `view_state::Update`, immediately before the native 1P toggle block.
         view_state_pre_toggle_call: 0x422_42BA,
@@ -2374,6 +2383,22 @@ mod tests {
             .and_then(|h| h.audio_mix_unlock)
             .expect("the build's entry");
         assert_eq!(p.patched(), Some([0x0F, 0x84, 0x32, 0x05, 0x00, 0x00]));
+    }
+
+    /// The turn limit is one `ja rel32` made no-ops of the same length: the
+    /// way a slow turn takes, with nothing else in the function moved.
+    #[test]
+    fn the_turn_limit_is_a_ja_made_no_ops_of_its_length() {
+        for h in HOOKS {
+            let Some(l) = h.turn_limit else { continue };
+            assert_eq!(l.old.len(), 6);
+            assert_eq!(l.old[..2], [0x0F, 0x87], "a ja rel32");
+            assert_eq!(l.new, [0x90; 6]);
+        }
+        let l = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.turn_limit)
+            .expect("the build's entry");
+        assert_eq!(l.rva, 0x87_52D4);
     }
 
     #[test]

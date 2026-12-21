@@ -61,6 +61,10 @@
   only to count it. (From Vodka 7d50450, adapted from #3592 by
   @Davery239.)
 [Fixed]
+- Smearing on quick turns: when the camera turned fast, the game told FSR
+  and frame generation a much shorter move than the real one, so people
+  and edges broke up. They now get the whole move. (Found by SASKOMANDO;
+  from skuza-oss/vodka 0.5.3.)
 - An update of a mod that fails puts the old mod back.
 - With the launcher minimized while the game ran, closing it from the
   taskbar was not refused, and it did not come back when the game ended.
