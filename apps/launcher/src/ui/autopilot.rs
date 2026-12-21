@@ -1,8 +1,10 @@
 //! Autopilot's side of the window (`crate::autopilot`): what it reads when a
 //! run ends, the Play page's notice that names the cause and offers one
-//! change (made by Apply, with Undo), and the Tools page's card with the
-//! switch to make changes without asking (off by default) and the last
-//! changes.
+//! change (made by Apply, with Undo), and the Tools page's card with its
+//! switch (off by default), the switch to make changes without asking (off,
+//! and asked before it turns on) and the last changes. Off, Autopilot only
+//! reads how a run ended, for the problem log: nothing is decided, offered
+//! or changed.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -15,7 +17,8 @@ use super::widgets::{
     self, Icon, NoticeTone, bad_line, button, card, chip, icon_line, notice_with, ok_line, setting,
     toggle,
 };
-use crate::autopilot::{self, Cause, Ended, Fix, Knob, Outcome, Pc, Reading, Step};
+use super::askfirst;
+use crate::autopilot::{self, AfterRun, Cause, Ended, Fix, Knob, Outcome, Pc, Reading};
 use crate::fmt;
 use crate::gpu;
 use crate::run::Phase;
@@ -32,9 +35,11 @@ const ASIDE_EVERY: f64 = 5.0;
 #[derive(Default)]
 pub(super) struct AutopilotView {
     shown: Option<Shown>,
-    /// Offers for a clean run's cause the player said "Not now" to: not
-    /// offered again until the launcher is closed.
-    declined: Vec<(Cause, Step)>,
+    /// How the last run ended, read while Autopilot is off: only for the
+    /// problem log.
+    read_only: Option<Reading>,
+    /// "Make changes without asking" asks before it turns on.
+    ask_apply: crate::potato::Confirm,
     /// Whether the cache has a copy aside, and when that was looked for
     /// (`App::autopilot_aside`); none: look again.
     aside: Option<(bool, f64)>,
@@ -105,13 +110,16 @@ impl App {
 
     /// At the launcher's start: older copies of the cache that were being
     /// deleted when it closed ([`autopilot::leftovers`]) are deleted on a
-    /// thread of their own.
+    /// thread of their own; with none, no thread starts.
     pub(super) fn autopilot_at_start(&self) {
-        let cache = self.autopilot_cache();
+        let old = autopilot::leftovers(&self.autopilot_cache());
+        if old.is_empty() {
+            return;
+        }
         let _ = std::thread::Builder::new()
             .name("cache-aside-old".into())
             .spawn(move || {
-                for old in autopilot::leftovers(&cache) {
+                for old in old {
                     let _ = std::fs::remove_dir_all(old);
                 }
             });
@@ -142,11 +150,12 @@ impl App {
         crate::migrate::cache_dir(&self.settings.environment(&self.paths), &self.paths)
     }
 
-    /// When a run ended: reads how and decides on at most one change,
-    /// offered on the Play page; made at once only when the player turned
-    /// on making changes without asking. `kept`: the run was kept with its
-    /// figures (the newest of `settings.runs`); `switches`: what it started
-    /// with.
+    /// When a run ended: reads how and, with Autopilot on, decides on at
+    /// most one change, offered on the Play page; made at once only when
+    /// the player turned on making changes without asking. Off, the reading
+    /// is kept for the problem log and nothing else happens. `kept`: the
+    /// run was kept with its figures (the newest of `settings.runs`);
+    /// `switches`: what it started with.
     pub(super) fn autopilot_after_run(
         &mut self,
         ctx: &egui::Context,
@@ -156,6 +165,7 @@ impl App {
         switches: &[(String, String)],
     ) {
         self.autopilot.shown = None;
+        self.autopilot.read_only = None;
         let Phase::Ended { code, .. } = phase else {
             return;
         };
@@ -201,6 +211,11 @@ impl App {
         let Some(reading) = reading else {
             return;
         };
+        let mode = autopilot::after_run(self.settings.autopilot, self.settings.autopilot_apply);
+        if mode == AfterRun::ReadOnly {
+            self.autopilot.read_only = Some(reading);
+            return;
+        }
         let cache = self.autopilot_cache();
         let f10_texture = crate::runs::f10_value(&self.settings, &self.paths, "texture_detail");
         let cx = autopilot::Context {
@@ -217,9 +232,9 @@ impl App {
         if outcome == Outcome::Quiet {
             return;
         }
+        // "Not now" stays said, for each cause and change.
         if let Outcome::Change(fix) = &outcome
-            && !reading.cause.is_crash()
-            && self.autopilot.declined.contains(&(fix.cause, fix.step))
+            && autopilot::declined(&self.settings.autopilot_declined, fix)
         {
             return;
         }
@@ -233,7 +248,7 @@ impl App {
             f10_texture,
             potato_held,
         });
-        if change && self.settings.autopilot_apply {
+        if change && mode == AfterRun::Make {
             self.autopilot_apply(ctx);
         }
     }
@@ -345,17 +360,23 @@ impl App {
     /// What the notice after the last run says, for its problem entry
     /// (none: Autopilot said nothing).
     pub(super) fn autopilot_said(&self) -> Option<crate::problems::entry::Autopilot> {
-        let shown = self.autopilot.shown.as_ref()?;
-        let suggested = match &shown.outcome {
-            Outcome::Change(fix) => fix.change(),
-            _ => autopilot::help(&shown.reading, &self.autopilot_pc()),
+        let (reading, suggested) = match (&self.autopilot.shown, &self.autopilot.read_only) {
+            (Some(shown), _) => (
+                &shown.reading,
+                match &shown.outcome {
+                    Outcome::Change(fix) => fix.change(),
+                    _ => autopilot::help(&shown.reading, &self.autopilot_pc()),
+                },
+            ),
+            (None, Some(reading)) => (reading, autopilot::help(reading, &self.autopilot_pc())),
+            (None, None) => return None,
         };
         Some(crate::problems::entry::Autopilot {
-            cause: shown.reading.cause.title().to_owned(),
-            what: shown.reading.what.clone(),
+            cause: reading.cause.title().to_owned(),
+            what: reading.what.clone(),
             suggested,
-            crash: shown.reading.cause.is_crash(),
-            start: matches!(shown.reading.cause, Cause::StartFailed | Cause::MissingFile),
+            crash: reading.cause.is_crash(),
+            start: matches!(reading.cause, Cause::StartFailed | Cause::MissingFile),
         })
     }
 
@@ -363,6 +384,9 @@ impl App {
     pub(super) fn autopilot_notice(&mut self, ui: &mut egui::Ui) {
         #[cfg(feature = "preview")]
         self.autopilot_preview(&ui.ctx().clone());
+        if !self.settings.autopilot {
+            return;
+        }
         let Some(shown) = &self.autopilot.shown else {
             return;
         };
@@ -528,19 +552,10 @@ impl App {
                     }
                 });
                 if offered.is_some() {
-                    plain(
-                        ui,
-                        "Nothing changes until you click Apply. To let Autopilot make its changes without asking, \
-                     turn that on under Tools.",
-                        FAINT,
-                    );
+                    let words = "Nothing changes until you click Apply. Not now: not offered again.";
+                    plain(ui, words, FAINT);
                 } else if made.is_some() {
-                    plain(
-                        ui,
-                        "Autopilot makes one change a run at most, and the next only if this comes back. Its last \
-                     changes are on the Tools page.",
-                        FAINT,
-                    );
+                    plain(ui, "One change a run at most. Its last changes are on Tools.", FAINT);
                 }
             },
         );
@@ -555,13 +570,11 @@ impl App {
             }
             Some(Act::NotNow) => {
                 if let Some(Shown {
-                    reading,
                     outcome: Outcome::Change(fix),
                     ..
                 }) = self.autopilot.shown.take()
-                    && !reading.cause.is_crash()
                 {
-                    self.autopilot.declined.push((fix.cause, fix.step));
+                    autopilot::decline(&mut self.settings.autopilot_declined, &fix);
                 }
             }
             Some(Act::Hide) => self.autopilot.shown = None,
@@ -569,7 +582,9 @@ impl App {
         }
     }
 
-    /// The Tools page's card: the switch, and the last changes with Undo.
+    /// The Tools page's card: the switch, making changes without asking
+    /// while it is on, the offers said "Not now" to, and the last changes
+    /// with Undo.
     pub(super) fn autopilot_card(&mut self, ui: &mut egui::Ui) {
         #[cfg(feature = "preview")]
         self.autopilot_preview(&ui.ctx().clone());
@@ -583,15 +598,53 @@ impl App {
         let now = fmt::now();
         let mut act = None;
         card(ui, Icon::Spark, "Autopilot", |ui| {
-            setting(
-                ui,
-                "Make changes without asking",
-                "After a crash or a slow run, Autopilot offers one change for the next start. Off: it waits \
-                 for your Apply. On: it makes it. Every change has Undo.",
-                |ui| {
-                    toggle(ui, &mut self.settings.autopilot_apply);
-                },
-            );
+            setting(ui, "Autopilot", "Offers one fix after a crash or a slow run.", |ui| {
+                if toggle(ui, &mut self.settings.autopilot).changed() && !self.settings.autopilot {
+                    // Off takes its changes without asking, and its notice, with it.
+                    self.settings.autopilot_apply = false;
+                    self.autopilot.ask_apply.cancel();
+                    self.autopilot.shown = None;
+                }
+            });
+            if self.settings.autopilot {
+                let mut shown =
+                    askfirst::shown_on(self.settings.autopilot_apply, self.autopilot.ask_apply);
+                setting(
+                    ui,
+                    "Make changes without asking",
+                    "Makes its one fix at once. Every change has Undo.",
+                    |ui| {
+                        if toggle(ui, &mut shown).clicked() {
+                            askfirst::ask_click(
+                                &mut self.settings.autopilot_apply,
+                                &mut self.autopilot.ask_apply,
+                            );
+                        }
+                    },
+                );
+                askfirst::asked(
+                    ui,
+                    &mut self.settings.autopilot_apply,
+                    &mut self.autopilot.ask_apply,
+                    "After a crash or a slow run, Autopilot will change a setting or the shader \
+                     cache by itself. Every change has Undo.",
+                    "Let it change",
+                );
+            }
+            let declined = self.settings.autopilot_declined.len();
+            if declined > 0 {
+                ui.horizontal_wrapped(|ui| {
+                    let words = if declined == 1 {
+                        "1 offer you said Not now to is not shown again.".to_owned()
+                    } else {
+                        format!("{declined} offers you said Not now to are not shown again.")
+                    };
+                    ui.label(RichText::new(words).size(12.5).color(WEAK));
+                    if button(ui, None, "Show them again", false, true).clicked() {
+                        self.settings.autopilot_declined.clear();
+                    }
+                });
+            }
             widgets::divider(ui);
             let fixes = &self.settings.autopilot_fixes;
             if fixes.is_empty() {
@@ -692,6 +745,7 @@ impl App {
         if std::mem::replace(&mut self.autopilot.previewed, true) {
             return;
         }
+        use crate::autopilot::Step;
         let Ok(kind) = std::env::var("LARPCITY_PREVIEW_AUTOPILOT") else {
             return;
         };
@@ -754,6 +808,7 @@ impl App {
                  removed: The GPU will not respond to more commands. (0x887A0006)",
             ),
         };
+        self.settings.autopilot = true;
         self.settings.autopilot_apply = kind == "change";
         if kind == "end" {
             self.settings.console = "series-s".into();

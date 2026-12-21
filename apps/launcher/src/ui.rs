@@ -5,6 +5,7 @@
 //! corner, and a bar at the foot with the game's state and the Play button.
 
 mod anim;
+mod askfirst;
 mod autopilot;
 mod cmdpal;
 mod fgrow;
@@ -153,9 +154,6 @@ pub struct App {
     refresh_hz: Option<u32>,
     /// The primary display's size (`gpu::display_size`).
     display: Option<(u32, u32)>,
-    /// What the screen fit changed at this start, said once
-    /// (`crate::fitscreen`).
-    screen_note: Option<String>,
     page: Page,
     page_since: f64,
     /// Which way the last page change went along the tabs (`anim::begin_page`).
@@ -267,6 +265,8 @@ pub struct App {
     prepcard: prepcard::PrepCard,
     /// Autopilot's notice after a run (`autopilot`).
     autopilot: autopilot::AutopilotView,
+    /// What now asks first, said on the Play page (`askfirst`).
+    askfirst: askfirst::AskFirstView,
     /// The "What's new" card over everything (`whatsnew`).
     whatsnew: whatsnew::WhatsNewView,
     /// The Updates card and the updater's threads (`updates`).
@@ -343,8 +343,10 @@ impl App {
             config::IniRead::Unreadable(e) => (Settings::default(), Some(e)),
         };
         // What the file holds: nothing is written until something changes
-        // (a first start writes the file at once).
-        let loaded = (!first_start && ini_unreadable.is_none()).then(|| settings.clone());
+        // (a first start writes the file at once). What the read turned off
+        // that acted by itself is written once and said once.
+        let (held, switched_off) = settings.as_read();
+        let loaded = (!first_start && ini_unreadable.is_none()).then_some(held);
         // The play tally's first start: it begins with the runs kept, once
         // (`crate::playstats`).
         if ini_unreadable.is_none() {
@@ -368,19 +370,25 @@ impl App {
         crate::saves::set_mirror(config::clean_path(&settings.backup_mirror).map(std::path::PathBuf::from));
         let (card, refresh_hz) = gpu::detect();
         let display = gpu::display_size();
-        // Once, for a player who has played: the output fitted to a 1440p or
-        // 1080p screen where nothing chose one (a first start's profile
-        // picks it with the rest); then kept in step (`fitscreen::follow`).
-        let screen_note = {
+        // For a player who has played: the output fitted to a 1440p or 1080p
+        // screen where nothing chose one, and a frame-rate cap nobody chose
+        // (the game held its own 60), each worked out and offered on the
+        // Play page, never made by themselves (`askfirst`). The Series S
+        // guard is kept in step at once and says what it changed
+        // (`fitscreen::follow`).
+        let (fit_offer, guard, cap_offer) = {
             let vram_mb = card.as_ref().map(|c| c.vram_mb);
-            let fitted = (settings.sessions > 0)
-                .then(|| screen_files(&settings, &paths).fit(&mut settings, display, vram_mb))
-                .flatten()
-                .map(|f| crate::fitscreen::words(&f));
-            let followed = screen_files(&settings, &paths).follow(&mut settings, vram_mb);
-            // A frame-rate cap nobody chose: the game held its own 60.
-            let capped = (settings.sessions > 0).then(|| screen_files(&settings, &paths).cap(&mut settings, refresh_hz, vram_mb)).flatten();
-            [fitted, followed, capped].into_iter().flatten().reduce(|a, b| format!("{a} {b}"))
+            let played = settings.sessions > 0;
+            let files = screen_files(&settings, &paths);
+            let fit = played
+                .then(|| askfirst::fit_offer(&mut settings, |s| files.fit(s, display, vram_mb)))
+                .flatten();
+            let guard = screen_files(&settings, &paths).follow(&mut settings, vram_mb);
+            let files = screen_files(&settings, &paths);
+            let cap = played
+                .then(|| askfirst::cap_offer(&settings, |s| files.cap(s, refresh_hz, vram_mb)))
+                .flatten();
+            (fit, guard, cap)
         };
         let ctx = cc.egui_ctx.clone();
         let wake: Wake = Arc::new(move || ctx.request_repaint());
@@ -418,7 +426,6 @@ impl App {
             card,
             refresh_hz,
             display,
-            screen_note,
             page,
             page_since: 0.0,
             page_travel: 0.0,
@@ -495,6 +502,7 @@ impl App {
             presence: None,
             prepcard: prepcard::PrepCard::default(),
             autopilot: autopilot::AutopilotView::default(),
+            askfirst: askfirst::AskFirstView::default(),
             whatsnew: whatsnew::WhatsNewView::default(),
             updates: updates::UpdatesView::default(),
             hunt: hunt::HuntView::default(),
@@ -512,7 +520,8 @@ impl App {
         };
         // The page the last start ended on.
         app.qol_at_start();
-        app.presence = Some(crate::presence::Presence::start(
+        // No thread until it is wanted (`sync_presence`).
+        app.presence = Some(crate::presence::Presence::new(
             Arc::clone(&app.game),
             app.paths.logs(),
             app.wake.clone(),
@@ -556,6 +565,11 @@ impl App {
         // The welcome plays over the first frames while the rest goes on.
         app.welcome_at_start(first_start);
         app.count_cache();
+        // What now asks first, said and offered on the Play page.
+        app.askfirst_at_start(&switched_off);
+        app.askfirst.fit = fit_offer;
+        app.askfirst.guard = guard;
+        app.askfirst.cap = cap_offer;
         // Older copies of the cache Autopilot was deleting when it closed.
         app.autopilot_at_start();
         // A mod hunt going, and the mods of a round cut short put back.
@@ -567,8 +581,8 @@ impl App {
         app.modlib_at_start();
         // Mods installed on trial: an install or a turn-off cut short, finished.
         app.trial_at_start();
-        // The mod update watcher: newer releases of those mods, twice a day at most.
-        app.trial_watch();
+        // The mod update watcher is not started here: Mods Refresh and
+        // Tools Check run it (`trial_watch`).
         // No saves here (and none moved in above)? Look for them on every drive.
         app.saves_at_start();
         // A new build's first start: what changed, in a card over the rest.
@@ -1077,6 +1091,16 @@ impl App {
         true
     }
 
+    /// Hands the Discord choice and whether a running game's frame rate is
+    /// shown (the Play page's live strip) to the status thread, which runs
+    /// only while one of them wants it (cheap: every frame).
+    fn sync_presence(&self) {
+        if let Some(p) = &self.presence {
+            let live = matches!(self.game.phase(), run::Phase::Running { .. });
+            p.configure(self.settings.discord_status, &self.settings.discord_app_id, live);
+        }
+    }
+
     /// Starts the game, past the Shaders card's gate.
     fn launch_game(&mut self, ctx: &egui::Context) {
         self.launch_game_as(ctx, run::Mode::Normal);
@@ -1094,6 +1118,11 @@ impl App {
         {
             return;
         }
+        // The last run did not close cleanly: Safe Mode or a normal start,
+        // asked first (`askfirst`).
+        let Some(refuse_safe) = self.safe_start_answer(ctx, mode) else {
+            return;
+        };
         // What F10 changed in a run not read back (a mod hunt's round, a
         // start without the launcher) is taken before anything here reads
         // or writes the rows, not written over at this start.
@@ -1105,13 +1134,12 @@ impl App {
         // The screen fit kept in step with the console and resolution this
         // start runs with (Autopilot's or the player's changes since).
         let vram_mb = self.card.as_ref().map(|c| c.vram_mb);
+        // The Series S guard acts by itself (a boot crash otherwise) and
+        // says so: in the run's log, a toast and a line on the Play page.
         if let Some(note) = screen_files(&self.settings, &self.paths).follow(&mut self.settings, vram_mb) {
             self.game.push(format!("[launcher] {note}"));
-            self.toast(ctx, Icon::Display, GOOD, note);
-        }
-        if let Some(note) = screen_files(&self.settings, &self.paths).cap(&mut self.settings, self.refresh_hz, vram_mb) {
-            self.game.push(format!("[launcher] {note}"));
-            self.toast(ctx, Icon::Display, GOOD, note);
+            self.toast(ctx, Icon::Display, GOOD, note.clone());
+            self.askfirst.guard = Some(note);
         }
         // Nothing is asked of the card while the game starts and runs.
         self.fsr_probe.stop();
@@ -1127,6 +1155,7 @@ impl App {
         // them during the run; as variables (fixed for the run) only where
         // the file could not be written.
         let mut settings = self.settings.clone();
+        settings.safe_mode_refused = refuse_safe;
         let rows = crate::f10rows::write_at_start(&self.settings, &self.paths);
         match &rows {
             Ok(done) if done.holds => self.settings.f10_synced = crate::f10rows::synced_at_start(&self.settings),
@@ -1566,9 +1595,6 @@ impl eframe::App for App {
         self.poll_detect(&ctx);
         self.poll_saves(&ctx);
         self.poll_firstrun(&ctx);
-        if let Some(note) = self.screen_note.take() {
-            self.toast(&ctx, Icon::Display, GOOD, note);
-        }
         self.poll_modlib(&ctx);
         self.poll_trial(&ctx);
         self.poll_prep(&ctx);

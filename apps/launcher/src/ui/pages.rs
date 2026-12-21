@@ -559,6 +559,7 @@ impl App {
         self.trial_notice(ui);
         self.ended_notice(ui);
         self.test_notice(ui);
+        self.askfirst_notices(ui);
         self.autopilot_notice(ui);
         self.away_notice(ui);
         self.hero(ui);

@@ -132,6 +132,8 @@ pub struct UpdatesView {
     checking: Option<Pending<Result<Release, String>>>,
     /// The check was a click (its answer is said), not the start's.
     check_asked: bool,
+    /// The click was Check GitHub: a newer build is fetched, for Install.
+    check_gets: bool,
     /// A check's answer not acted on yet: it waits for the look, to know
     /// whether its zip is here already.
     github_new: bool,
@@ -180,6 +182,35 @@ fn zip_line(c: &Candidate, relation: Relation) -> String {
         fmt::date(c.time)
     )
 }
+
+/// What a newer build on GitHub, not here yet, leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OnNewer {
+    /// Downloaded into `updates\` (never installed without a click).
+    Download,
+    /// Said, with where to get it.
+    Say,
+    Quiet,
+}
+
+/// [`OnNewer`] for the "New builds on GitHub" choice `mode`; `(asked,
+/// gets)`: a click looked (its answer is said), and that click was Check
+/// GitHub (it gets the build, as it always did, for Install); `skipped`:
+/// the player skipped this build. The check at the start only says so,
+/// unless the player chose to download by themselves.
+pub(super) fn on_newer(mode: &str, (asked, gets): (bool, bool), skipped: bool) -> OnNewer {
+    if (gets && mode != "off") || (mode == "download" && (!skipped || asked)) {
+        OnNewer::Download
+    } else if !skipped || asked {
+        OnNewer::Say
+    } else {
+        OnNewer::Quiet
+    }
+}
+
+/// Under "New builds on GitHub" while downloading by themselves is chosen.
+const DOWNLOADS_ALONE: &str =
+    "New builds download by themselves at start. Install still needs your click.";
 
 impl App {
     /// At the start: the clean-up on a thread, the look for zips, and after
@@ -241,8 +272,20 @@ impl App {
 
     /// Check GitHub from the command palette, as the Tools page's button.
     pub(super) fn palette_check_github(&mut self) {
+        self.check_github_click();
+    }
+
+    /// "Check GitHub": the newest build is read, and a newer one fetched
+    /// for Install, as this button always did; the mods from the library
+    /// are looked at too (`trial_watch`, never at the start by itself).
+    fn check_github_click(&mut self) {
         self.updates.fetch_failed = None;
+        if self.updates.checking.is_some() {
+            return;
+        }
+        self.trial_watch();
         self.check_github(true);
+        self.updates.check_gets = true;
     }
 
     /// Reads GitHub's newest build on a thread; `asked`: a click, whose
@@ -252,6 +295,7 @@ impl App {
             return;
         }
         self.updates.check_asked = asked;
+        self.updates.check_gets = false;
         let channel = self.settings.update_channel.clone();
         self.updates.checking = Pending::spawn("update-github", self.wake.clone(), move || github::check(&channel));
     }
@@ -291,6 +335,7 @@ impl App {
         }
         self.updates.github_new = false;
         let asked = std::mem::take(&mut self.updates.check_asked);
+        let gets = std::mem::take(&mut self.updates.check_gets);
         let release = match &self.updates.github {
             Some(Ok(r)) => r.clone(),
             Some(Err(e)) => {
@@ -317,14 +362,17 @@ impl App {
                     self.toast(ctx, Icon::Check, GOOD, format!("{short} is on GitHub, and a newer zip is here already"));
                 }
             }
-            Relation::Newer if self.settings.github_updates == "download" && (!skipped || asked) => {
-                self.toast(ctx, Icon::Disk, ACCENT, format!("Downloading ViceLarp {short} from GitHub"));
-                self.fetch_release(release);
-            }
-            Relation::Newer if !skipped || asked => {
-                self.toast(ctx, Icon::Disk, WARN, format!("ViceLarp {short} is on GitHub: Tools, Updates to get it"));
-            }
-            Relation::Newer => {}
+            Relation::Newer => match on_newer(&self.settings.github_updates, (asked, gets), skipped)
+            {
+                OnNewer::Download => {
+                    self.toast(ctx, Icon::Disk, ACCENT, format!("Downloading ViceLarp {short} from GitHub"));
+                    self.fetch_release(release);
+                }
+                OnNewer::Say => {
+                    self.toast(ctx, Icon::Disk, WARN, format!("ViceLarp {short} is on GitHub: Tools, Updates to get it"));
+                }
+                OnNewer::Quiet => {}
+            },
             Relation::Same | Relation::Older if asked => {
                 self.toast(ctx, Icon::Check, GOOD, "Up to date: this is the newest ViceLarp on GitHub");
             }
@@ -846,19 +894,20 @@ impl App {
                         .on_hover_text(format!("Reads the newest build on github.com/{}", github::REPO))
                         .clicked()
                     {
-                        self.updates.fetch_failed = None;
-                        self.check_github(true);
+                        self.check_github_click();
                     }
                 });
                 setting(
                     ui,
                     "New builds on GitHub",
-                    "Checked at start, once an hour at most; a newer build is downloaded into updates\\ and \
-                     checked first. Nothing is installed without your click.",
+                    "Checked at start. Nothing is installed without a click.",
                     |ui| {
                         combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, COMBO_W);
                     },
                 );
+                if self.settings.github_updates == "download" {
+                    warn_line(ui, DOWNLOADS_ALONE);
+                }
                 divider(ui);
                 self.repair_rows(ui, !ready && !github_accent);
             },
@@ -1217,12 +1266,14 @@ impl App {
                 setting(
                     ui,
                     "New builds on GitHub",
-                    "Checked at start, once an hour at most; a newer build is downloaded into updates\\ and \
-                     checked first. Nothing is installed without your click.",
+                    "Checked at start. Nothing is installed without a click.",
                     |ui| {
                         combo(ui, "github_updates", &mut self.settings.github_updates, github::MODES, GLASS_COMBO_W);
                     },
                 );
+                if self.settings.github_updates == "download" {
+                    warn_line(ui, DOWNLOADS_ALONE);
+                }
                 divider(ui);
                 let mut channel_changed = false;
                 setting(ui, "Build channel", channel_words(&self.settings.update_channel), |ui| {
@@ -1277,10 +1328,7 @@ impl App {
                 self.updates.armed = None;
                 self.look_for_updates();
             }
-            Some(UpdateAct::Check) => {
-                self.updates.fetch_failed = None;
-                self.check_github(true);
-            }
+            Some(UpdateAct::Check) => self.check_github_click(),
             Some(UpdateAct::Download(r)) => self.fetch_release(r),
             None => {}
         }
@@ -1330,6 +1378,28 @@ fn pick_zip(_start: Option<&Path>) -> Option<PathBuf> {
 #[cfg(test)]
 mod why_tests {
     use super::install_why_not;
+
+    #[test]
+    fn a_newer_build_is_downloaded_only_on_a_click_or_where_the_player_chose_it() {
+        use super::{OnNewer, on_newer};
+        let (start, check, channel) = ((false, false), (true, true), (true, false));
+        // The check at the start only says so (the default: check and tell).
+        assert_eq!(on_newer("check", start, false), OnNewer::Say);
+        assert_eq!(on_newer("check", start, true), OnNewer::Quiet, "a skipped build");
+        // A Check GitHub click gets it, as before, for Install.
+        assert_eq!(on_newer("check", check, false), OnNewer::Download);
+        assert_eq!(on_newer("check", check, true), OnNewer::Download, "skipped, but asked");
+        // A channel change looks again: it says, it does not fetch.
+        assert_eq!(on_newer("check", channel, false), OnNewer::Say);
+        assert_eq!(on_newer("check", channel, true), OnNewer::Say);
+        // Downloading by itself only where chosen, as before.
+        assert_eq!(on_newer("download", start, false), OnNewer::Download);
+        assert_eq!(on_newer("download", start, true), OnNewer::Quiet);
+        assert_eq!(on_newer("download", channel, true), OnNewer::Download);
+        // Off: a click says what is there; nothing is fetched.
+        assert_eq!(on_newer("off", check, false), OnNewer::Say);
+        assert_eq!(on_newer("off", channel, true), OnNewer::Say);
+    }
 
     #[test]
     fn the_github_chip_says_how_the_build_there_stands() {

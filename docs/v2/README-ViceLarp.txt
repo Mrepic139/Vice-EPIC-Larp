@@ -34,8 +34,10 @@ ViceLarp looks for a newer build in two places, so none is missed:
   run. It goes into the updates\ folder inside your Larp folder, through a
   .part file that is checked by size and against the build's
   SHA256SUMS.txt before it keeps its name; then the card below offers it. Tools -> Updates, "New
-  builds on GitHub": "Check and download new builds" (the default),
-  "Check, and ask before downloading", or "Off". "Check GitHub" checks now.
+  builds on GitHub": "Check, and ask before downloading" (the default: the
+  check at a start only says a newer build is there), "Check and download
+  new builds" (it also downloads one by itself at a start), or "Off".
+  "Check GitHub" checks now and downloads a newer build for Install.
   Nothing is installed without your click.
 - On this PC. A ViceLarp zip in Downloads, on the Desktop, in the Larp
   folder or in its updates\ folder.
@@ -81,7 +83,10 @@ First start
   frame cap that fits your display.
 - Press PLAY. The launcher steps aside while you play and comes back when
   the game closes. If the game ends with an error, the logs are zipped into
-  Larp\logs\ for a report (review the zip before you share it).
+  Larp\logs\ for a report (review the zip before you share it); the newest
+  three of these zips are kept. If the last run did not close cleanly, Play
+  first asks: Safe Mode (mods and frame generation off, windowed) or Normal
+  start.
 
 New in this update
 ------------------
@@ -188,17 +193,17 @@ Also new:
   raises an option: one already at or below its value (yours or the
   game's own) stays. Restore previous puts back your values; it shares the
   one backup with the Performance preset and Ultra+.
-- First start sets itself up: a "Getting ready" card at the top of the
-  Play page runs the steps that used to be separate, and shows each one
-  live: finds the game on your drives, finds your saves, picks settings
-  for your card (only if you haven't picked any: FSR on Radeon, Quality
-  or Balanced by video memory, a frame cap your display can show) and
-  fetches the missing Direct3D 12 runtime and AMD FSR files (the same
-  SHA-256-pinned downloads as the Ready check, one try each; "Try again"
-  if your connection drops). Then it says "Ready" with how long it took,
-  and a Play button. It shows until the first game started from the
-  launcher; "Hide" puts it away. Settings it picked are on the Graphics
-  page like any other.
+- First start: a "Getting ready" card at the top of the Play page runs
+  the steps that used to be separate, and shows each one live: finds the
+  game on your drives, finds your saves, offers the performance profile
+  that suits your card (only if you haven't picked any settings: Apply or
+  Not now) and offers the missing Direct3D 12 runtime and AMD FSR files
+  with their size, fetched on one click (the same SHA-256-pinned downloads
+  as the Ready check, one try each; "Try again" if your connection drops).
+  Nothing changes or downloads until you click. Then it says "Ready" with
+  how long it took, and a Play button. It shows until the first game
+  started from the launcher; "Hide" puts it away. A profile you applied is
+  on the Graphics page, with Undo.
 - Mod profiles (Play -> Mods): one click switches between Vanilla (every
   mod and the GG Engine menu off), Chaos (every mod on), Cinematic
   (Kerosene and GG Extras for photo mode, other mods off, upscaler at
@@ -220,9 +225,9 @@ Also new:
 - Share card: every kept run and every benchmark result on the Runs page
   has a Share button that makes a picture of its own figures, to save to
   Pictures\LarpCity V2 or copy into a chat (see "Sharing a run" below).
-- Discord status: while the game runs, Discord can show "Playing on
-  ViceLarp" with your card, frame rate and time played. It needs your
-  own Discord Application ID once (Tools page). The Play page shows the
+- Discord status (off by default): while the game runs, Discord can show
+  "Playing on ViceLarp" with your card, frame rate and time played. It
+  needs your own Discord Application ID once (Tools page). The Play page shows the
   frame rate now while the game runs.
 - Shaders card (Play page): prepares the shaders before you play after an
   update or a driver change, so the first start does not make them
@@ -262,8 +267,11 @@ Also new:
   cache set aside (renamed, never deleted) after a crash in the first run
   on a new driver. Nothing changes until you click Apply, and every change
   has Undo. If the same cause comes back, it offers the next change; when
-  it has none left it says so. Tools -> Autopilot lists the last changes
-  and has a switch to make them without asking (off by default).
+  it has none left it says so. "Not now" is kept: that change is not
+  offered again for that cause. Autopilot is off by default: turn it on
+  under Tools -> Autopilot. Off, nothing is offered or changed. The card
+  lists the last changes and, while Autopilot is on, has a switch to make
+  them without asking (off, and it warns before it turns on).
 - Arabic for V2's own menus and panels, read right to left, and a library
   of fifteen fonts to draw V2's text in (see "Language and fonts" below).
 - Your phone becomes the map (Play -> Phone map and resume, off by

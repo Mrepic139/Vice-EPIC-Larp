@@ -257,7 +257,7 @@ pub struct Settings {
     pub autotune_seen: String,
     /// "Playing on ViceLarp" in Discord while the game runs, under the
     /// player's own Discord application (`crate::discord`). A launcher
-    /// setting only. On by default; it does nothing until an ID is set.
+    /// setting only. Off by default; it does nothing until an ID is set.
     pub discord_status: bool,
     /// That application's ID (digits from discord.com/developers; not a
     /// secret). Empty by default: no status is sent.
@@ -270,7 +270,8 @@ pub struct Settings {
     pub prep_low_priority: bool,
     /// "Prepare after a driver update while I'm away" (`crate::idleprep`):
     /// when the driver or larp changed, the prep starts by itself once the
-    /// PC has had no input for a while. On by default.
+    /// PC has had no input for a while. Off by default; turned on only
+    /// after the page's warning.
     pub prep_when_away: bool,
     /// What the PC had (driver, larp build) when that last looked at it and
     /// decided (`crate::idleprep::fingerprint`): it starts at most once for
@@ -313,10 +314,11 @@ pub struct Settings {
     /// The commit of a newer ViceLarp zip the player chose to skip: not
     /// offered again (`App::newer_update`). Empty: none skipped.
     pub update_skipped: String,
-    /// New builds on GitHub (`crate::update::github::MODES`): `download`
-    /// (the default: checked at a start once an hour at most, a newer one
-    /// downloaded into `updates\` and offered), `check` (offered, downloaded
-    /// on a click) or `off`.
+    /// New builds on GitHub (`crate::update::github::MODES`): `check` (the
+    /// default: checked at a start once an hour at most and said; Check
+    /// GitHub or Download gets it), `download` (a newer one also
+    /// downloaded by itself into `updates\`) or `off`. Nothing is
+    /// installed without a click.
     pub github_updates: String,
     /// Which builds come from GitHub (`crate::update::github::CHANNELS`):
     /// `stable` (the default) or `beta` (the `beta/` folder's too, when it
@@ -365,9 +367,17 @@ pub struct Settings {
     pub saves_found: String,
     /// Places the player said hold saves that are not theirs ("Not mine").
     pub saves_not_mine: Vec<String>,
-    /// Autopilot (`crate::autopilot`) makes its one change a run by itself.
-    /// Off by default: it then offers the change, made only by a click.
+    /// Autopilot itself (`crate::autopilot`): it reads how each run ended
+    /// and offers one change after a crash or a slow run. Off by default;
+    /// off, a run's end is kept for the other pages and nothing is offered.
+    pub autopilot: bool,
+    /// Autopilot makes its one change a run by itself (only while
+    /// [`Self::autopilot`] is on). Off by default: it then offers the
+    /// change, made only by a click.
     pub autopilot_apply: bool,
+    /// The offers the player said "Not now" to, by cause and change: not
+    /// offered again (the Tools page's card can bring them back).
+    pub autopilot_declined: Vec<(crate::autopilot::Cause, crate::autopilot::Step)>,
     /// The larp build and driver of the last run that ended well (empty:
     /// none seen yet), and the changes Autopilot made, the oldest first.
     pub autopilot_clean: String,
@@ -386,6 +396,84 @@ pub struct Settings {
     /// `key=value` lines this build does not know (a newer launcher's),
     /// written back as they were so going back a version loses nothing.
     pub unknown: Vec<String>,
+    /// The round of defaults the file was written for (`asks_first`): below
+    /// [`ASKS_FIRST`], an older file whose switches that acted by
+    /// themselves are turned off once as it is read ([`SwitchedOff`]).
+    pub asks_first: u32,
+    /// What that turned off in the file read, for the one notice that says
+    /// so. Never written.
+    pub migrated: Vec<SwitchedOff>,
+    /// The player answered "Normal start" to the Safe Mode question for
+    /// this start: larp.exe's own Safe Mode is refused (`saferun`). Set on
+    /// the start's copy only; never read or written.
+    pub safe_mode_refused: bool,
+}
+
+/// The round of defaults where nothing acts by itself: every launcher.ini
+/// this build writes says it (`asks_first=1`).
+pub const ASKS_FIRST: u32 = 1;
+
+/// A switch an older `launcher.ini` had on that acts without a click,
+/// turned off once as the file is read. Those files wrote these three on
+/// every save, so the player's choice cannot be told from the old default;
+/// the notice offers each back with one click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchedOff {
+    /// Preparing the shaders while the PC is idle (`prep_when_away`).
+    PrepWhenAway,
+    /// New builds downloaded by themselves (`github_updates=download`,
+    /// now `check`: said, and downloaded on a click).
+    UpdateDownloads,
+    /// The Discord status with no application ID: it never sent anything.
+    DiscordStatus,
+}
+
+impl SwitchedOff {
+    /// Its name in the notice.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::PrepWhenAway => "Prepare shaders while I'm away",
+            Self::UpdateDownloads => "Download new builds by themselves",
+            Self::DiscordStatus => "Discord status",
+        }
+    }
+
+    /// What it does when on, in a line.
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::PrepWhenAway => "A full shader build when the PC is idle after an update.",
+            Self::UpdateDownloads => "Updates are now checked and said; you click to get one.",
+            Self::DiscordStatus => "It needs your own app ID, which was not set.",
+        }
+    }
+
+    pub fn is_on(self, s: &Settings) -> bool {
+        match self {
+            Self::PrepWhenAway => s.prep_when_away,
+            Self::UpdateDownloads => s.github_updates == "download",
+            Self::DiscordStatus => s.discord_status,
+        }
+    }
+
+    /// "Turn back on": as the older file had it.
+    pub fn turn_back_on(self, s: &mut Settings) {
+        self.set(s, true);
+    }
+
+    /// Off again, as the change left it.
+    pub fn turn_off(self, s: &mut Settings) {
+        self.set(s, false);
+    }
+
+    fn set(self, s: &mut Settings, on: bool) {
+        match self {
+            Self::PrepWhenAway => s.prep_when_away = on,
+            Self::UpdateDownloads => {
+                s.github_updates = if on { "download" } else { "check" }.into();
+            }
+            Self::DiscordStatus => s.discord_status = on,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -433,11 +521,11 @@ impl Default for Settings {
             potato_backup: String::new(),
             perf_profile: String::new(),
             autotune_seen: String::new(),
-            discord_status: true,
+            discord_status: false,
             discord_app_id: String::new(),
             prep_before_play: false,
             prep_low_priority: true,
-            prep_when_away: true,
+            prep_when_away: false,
             prep_away_seen: String::new(),
             power_plan: "keep".into(),
             phone_map: false,
@@ -450,7 +538,7 @@ impl Default for Settings {
             cap_fill: String::new(),
             live_as_env: false,
             update_skipped: String::new(),
-            github_updates: "download".into(),
+            github_updates: "check".into(),
             update_channel: "stable".into(),
             github_checked: 0,
             mods_checked: 0,
@@ -469,13 +557,18 @@ impl Default for Settings {
             saves_searched_for: String::new(),
             saves_found: String::new(),
             saves_not_mine: Vec::new(),
+            autopilot: false,
             autopilot_apply: false,
+            autopilot_declined: Vec::new(),
             autopilot_clean: String::new(),
             autopilot_fixes: Vec::new(),
             autopilot_unread: Vec::new(),
             fsr_probe: None,
             prefs: crate::prefs::Prefs::default(),
             unknown: Vec::new(),
+            asks_first: ASKS_FIRST,
+            migrated: Vec::new(),
+            safe_mode_refused: false,
         }
     }
 }
@@ -561,7 +654,10 @@ fn pick(choices: &[Choice], v: &str) -> Option<String> {
 /// (`crate::fsrprobe::INI_KEYS`) are read too.
 const KNOWN_KEYS: &[&str] = &[
     "adaptive_triggers",
+    "asks_first",
+    "autopilot",
     "autopilot_apply",
+    "autopilot_declined",
     "autotune_seen",
     "autopilot_clean",
     "autopilot_fix",
@@ -682,6 +778,8 @@ impl Settings {
         self.saves_found = now.saves_found.clone();
         self.saves_not_mine = now.saves_not_mine.clone();
         self.fsr_probe = now.fsr_probe.clone();
+        // "Not now" to Autopilot is an answer, as "Never" is to the fit.
+        self.autopilot_declined = now.autopilot_declined.clone();
         // "Time the next run" is for one run: one asked for now stays, one
         // on when the backup was made does not come back.
         self.card_times = now.card_times;
@@ -707,6 +805,8 @@ impl Settings {
         // The time of the last history line read, for a line after it that
         // has none of its own.
         let mut history_at = 0;
+        // A file without the key is from before [`ASKS_FIRST`].
+        s.asks_first = 0;
         for line in text.lines() {
             let line = line.trim_start_matches('\u{feff}').trim();
             if line.is_empty()
@@ -841,7 +941,17 @@ impl Settings {
                 "last_search_for" => s.saves_searched_for = value.to_owned(),
                 "last_search_found" => s.saves_found = value.to_owned(),
                 "not_mine" if !value.is_empty() => s.saves_not_mine.push(value.to_owned()),
+                "asks_first" => s.asks_first = value.parse().unwrap_or(0),
+                "autopilot" => toggle(&mut s.autopilot),
                 "autopilot_apply" => toggle(&mut s.autopilot_apply),
+                "autopilot_declined" => {
+                    if let Some(offer) = crate::autopilot::parse_declined(value)
+                        && !s.autopilot_declined.contains(&offer)
+                        && s.autopilot_declined.len() < crate::autopilot::DECLINED_KEPT
+                    {
+                        s.autopilot_declined.push(offer);
+                    }
+                }
                 "autopilot_clean" => s.autopilot_clean = value.to_owned(),
                 "autopilot_fix" if !value.is_empty() => {
                     match crate::autopilot::Fix::parse_line(value) {
@@ -882,6 +992,9 @@ impl Settings {
             .len()
             .saturating_sub(crate::autopilot::UNREAD_KEPT);
         s.autopilot_unread.drain(..extra);
+        if s.asks_first < ASKS_FIRST {
+            s.migrated = s.ask_first();
+        }
         // A file from before the runs were kept has the last one's line
         // alone: its figures become the first run kept (its switches were
         // not), so the next run has one to be compared with.
@@ -899,6 +1012,44 @@ impl Settings {
         s
     }
 
+    /// An older file read ([`ASKS_FIRST`]): what acted by itself is turned
+    /// off, once, and said. The three switches it wrote on every save could
+    /// be the old default as well as a choice; the choices it wrote only
+    /// when made (`autopilot_apply`, the power plan, the profile, preparing
+    /// before Play) are the player's and stay. Autopilot, which had no
+    /// switch, is on for a player who let it make changes by itself.
+    fn ask_first(&mut self) -> Vec<SwitchedOff> {
+        let mut off = Vec::new();
+        if self.prep_when_away {
+            self.prep_when_away = false;
+            off.push(SwitchedOff::PrepWhenAway);
+        }
+        if self.github_updates == "download" {
+            self.github_updates = "check".into();
+            off.push(SwitchedOff::UpdateDownloads);
+        }
+        if self.discord_status && self.discord_app_id.trim().is_empty() {
+            self.discord_status = false;
+            off.push(SwitchedOff::DiscordStatus);
+        }
+        self.autopilot = self.autopilot_apply;
+        self.asks_first = ASKS_FIRST;
+        off
+    }
+
+    /// Just after the read: the copy of what the file holds (nothing is
+    /// written until the settings differ from it) and what the read turned
+    /// off, taken out to be said once. A file changed as it was read keeps
+    /// the older marker in the copy, so the first save writes the change.
+    pub fn as_read(&mut self) -> (Settings, Vec<SwitchedOff>) {
+        let said = std::mem::take(&mut self.migrated);
+        let mut held = self.clone();
+        if !said.is_empty() {
+            held.asks_first = 0;
+        }
+        (held, said)
+    }
+
     /// The text `launcher.ini` keeps.
     pub fn to_ini(&self) -> String {
         let mut out =
@@ -906,6 +1057,7 @@ impl Settings {
         let mut put = |k: &str, v: &str| {
             let _ = writeln!(out, "{k}={v}");
         };
+        put("asks_first", &self.asks_first.to_string());
         put("game_dir", &self.game_dir);
         if !self.backup_mirror.is_empty() {
             put("backup_mirror", &self.backup_mirror);
@@ -987,6 +1139,7 @@ impl Settings {
             put("update_skipped", &one_line(&self.update_skipped));
         }
         put("github_updates", &self.github_updates);
+        put("autopilot", flag(self.autopilot));
         if self.update_channel != "stable" {
             put("update_channel", &self.update_channel);
         }
@@ -1066,6 +1219,7 @@ impl Settings {
             }
         }
         if self.autopilot_apply
+            || !self.autopilot_declined.is_empty()
             || !self.autopilot_clean.is_empty()
             || !self.autopilot_fixes.is_empty()
             || !self.autopilot_unread.is_empty()
@@ -1073,6 +1227,10 @@ impl Settings {
             out.push_str("\n[autopilot]\n");
             if self.autopilot_apply {
                 out.push_str("autopilot_apply=1\n");
+            }
+            for offer in &self.autopilot_declined {
+                let line = crate::autopilot::declined_line(*offer);
+                let _ = writeln!(out, "autopilot_declined={line}");
             }
             if !self.autopilot_clean.is_empty() {
                 let _ = writeln!(out, "autopilot_clean={}", self.autopilot_clean);
@@ -2529,21 +2687,31 @@ mod tests {
     #[test]
     fn the_discord_status_round_trips_and_is_not_passed_to_the_game() {
         let d = Settings::default();
-        assert!(d.discord_status && d.discord_app_id.is_empty());
+        assert!(!d.discord_status && d.discord_app_id.is_empty());
         let s = Settings {
-            discord_status: false,
+            discord_status: true,
             discord_app_id: " 123456789012345678 ".into(),
             ..Settings::default()
         };
         let ini = s.to_ini();
         let launcher = ini.split("[stats]").next().unwrap_or_default();
-        assert!(launcher.contains("\ndiscord_status=0\ndiscord_app_id=123456789012345678\n"), "{ini}");
+        assert!(launcher.contains("\ndiscord_status=1\ndiscord_app_id=123456789012345678\n"), "{ini}");
         let back = Settings::parse(&ini);
-        assert_eq!((back.discord_status, back.discord_app_id.as_str()), (false, "123456789012345678"));
-        // A file from before the setting: on, with no ID.
+        assert_eq!((back.discord_status, back.discord_app_id.as_str()), (true, "123456789012345678"));
+        // A file from before the setting: off, with no ID.
         let old = Settings::parse("[launcher]\nreduce_motion=1\n");
-        assert!(old.discord_status && old.discord_app_id.is_empty());
+        assert!(!old.discord_status && old.discord_app_id.is_empty());
         assert_eq!(s.environment(&layout()), d.environment(&layout()));
+    }
+
+    #[test]
+    fn a_normal_start_past_safe_mode_is_for_that_start_only() {
+        let s = Settings { safe_mode_refused: true, ..Settings::default() };
+        let ini = s.to_ini();
+        assert!(!ini.contains("safe_mode_refused"), "{ini}");
+        assert!(!Settings::parse(&ini).safe_mode_refused);
+        assert!(!Settings::parse("[launcher]\nsafe_mode_refused=1\n").safe_mode_refused);
+        assert_eq!(s.environment(&layout()), Settings::default().environment(&layout()));
     }
 
     #[test]
@@ -2650,6 +2818,8 @@ mod tests {
         full.discord_app_id = "123".into();
         full.saves_not_mine.push("E:\\x".into());
         full.autopilot_apply = true;
+        full.autopilot = true;
+        full.autopilot_declined = vec![(crate::autopilot::Cause::Hang, crate::autopilot::Step::CacheAside)];
         full.autopilot_clean = "build".into();
         full.prep_failed = "x".into();
         full.prep_away_seen = "y".into();
@@ -2659,20 +2829,199 @@ mod tests {
         assert!(full.unknown.is_empty());
     }
 
-    /// "Prepare after a driver update while I'm away" is on unless turned
-    /// off, and what it last looked at is kept.
+    /// "Prepare after a driver update while I'm away" is off unless turned
+    /// on, and what it last looked at is kept.
     #[test]
     fn the_prep_while_away_switch_and_what_it_saw_are_kept() {
         let s = Settings::default();
-        assert!(s.prep_when_away && s.prep_away_seen.is_empty());
+        assert!(!s.prep_when_away && s.prep_away_seen.is_empty());
         assert!(!s.to_ini().contains("prep_away_seen"), "nothing seen: no line");
-        // A launcher.ini from before the switch: on.
-        assert!(Settings::parse("game_dir=D:\\Game\n").prep_when_away);
-        let off = Settings { prep_when_away: false, prep_away_seen: "drv 1\nlarp 2".into(), ..Settings::default() };
-        let back = Settings::parse(&off.to_ini());
-        assert!(!back.prep_when_away);
+        // A launcher.ini from before the switch: off.
+        assert!(!Settings::parse("game_dir=D:\\Game\n").prep_when_away);
+        let on = Settings { prep_when_away: true, prep_away_seen: "drv 1\nlarp 2".into(), ..Settings::default() };
+        let back = Settings::parse(&on.to_ini());
+        assert!(back.prep_when_away, "turned on after the change: kept");
         assert_eq!(back.prep_away_seen, "drv 1 larp 2", "kept on one line");
         assert!(back.unknown.is_empty());
+    }
+
+    /// An older `launcher.ini`, as every launcher before the change wrote
+    /// it: the three switches that acted by themselves on, always written.
+    const OLDER: &str = "[launcher]\ngame_dir=D:\\Game\nhdr=1\ndiscord_status=1\ndiscord_app_id=\n\
+                         prep_before_play=1\nprep_when_away=1\npower_plan=high\nperf_profile=high-fps\n\
+                         github_updates=download\n[stats]\nsessions=12\n";
+
+    #[test]
+    fn nothing_acts_by_itself_by_default() {
+        let d = Settings::default();
+        assert!(!d.prep_when_away, "prepare while away");
+        assert_eq!(d.github_updates, "check", "updates: check and tell");
+        assert!(!d.discord_status, "Discord status");
+        assert!(!d.autopilot && !d.autopilot_apply, "Autopilot");
+        assert_eq!(d.asks_first, ASKS_FIRST);
+        let text = d.to_ini();
+        let launcher = text.split("[stats]").next().unwrap_or_default();
+        assert!(launcher.contains("\nasks_first=1\n"), "{text}");
+        assert!(launcher.contains("\nautopilot=0\n"), "{text}");
+        // Read back: nothing to change, and nothing said.
+        let back = Settings::parse(&text);
+        assert!(back.migrated.is_empty(), "{:?}", back.migrated);
+        assert_eq!(back, d);
+    }
+
+    #[test]
+    fn an_older_file_has_what_acted_by_itself_turned_off_once() {
+        let s = Settings::parse(OLDER);
+        assert!(!s.prep_when_away);
+        assert_eq!(s.github_updates, "check");
+        assert!(!s.discord_status);
+        assert!(!s.autopilot, "Autopilot's notices had no switch: it starts off");
+        assert_eq!(
+            s.migrated,
+            [SwitchedOff::PrepWhenAway, SwitchedOff::UpdateDownloads, SwitchedOff::DiscordStatus]
+        );
+        // A file with nothing on that acted by itself: nothing to say.
+        let quiet = Settings::parse("[launcher]\nwelcome=short\n");
+        assert!(quiet.migrated.is_empty() && !quiet.autopilot);
+        assert_eq!(s.asks_first, ASKS_FIRST);
+        // Choices that were written only when made are the player's: kept.
+        assert!(s.hdr && s.prep_before_play);
+        assert_eq!((s.power_plan.as_str(), s.perf_profile.as_str()), ("high", "high-fps"));
+        assert_eq!((s.game_dir.as_str(), s.sessions), ("D:\\Game", 12));
+        assert!(s.unknown.is_empty(), "{:?}", s.unknown);
+        // Written once with the marker, the next read changes nothing more:
+        // a switch turned on again after the change stays on.
+        let mut again = Settings::parse(&s.to_ini());
+        assert!(again.migrated.is_empty());
+        again.prep_when_away = true;
+        again.github_updates = "download".into();
+        again.autopilot = true;
+        let kept = Settings::parse(&again.to_ini());
+        assert!(kept.prep_when_away && kept.autopilot && kept.migrated.is_empty());
+        assert_eq!(kept.github_updates, "download");
+    }
+
+    #[test]
+    fn an_older_file_changed_as_it_is_read_is_written_once() {
+        // The copy of what the file held carries the older marker, so the
+        // first save writes the change (and an older launcher sees it).
+        let mut s = Settings::parse(OLDER);
+        let (held, said) = s.as_read();
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(s.migrated.is_empty(), "said once, not kept");
+        assert_eq!(held.asks_first, 0);
+        assert_ne!(held, s, "a change to write");
+        // Nothing changed as it was read: nothing to write.
+        let mut d = Settings::parse(&Settings::default().to_ini());
+        let (held, said) = d.as_read();
+        assert!(said.is_empty());
+        assert_eq!(held, d);
+    }
+
+    #[test]
+    fn a_file_with_the_marker_keeps_every_switch_as_written() {
+        let marked = format!("asks_first=1\nautopilot=1\n{OLDER}");
+        let s = Settings::parse(&marked);
+        assert!(s.prep_when_away && s.discord_status && s.autopilot);
+        assert_eq!(s.github_updates, "download");
+        assert!(s.migrated.is_empty());
+        // A newer launcher's later round is kept as it is.
+        let newer = Settings::parse(&format!("asks_first=7\n{OLDER}"));
+        assert!(newer.prep_when_away && newer.migrated.is_empty());
+        assert!(newer.to_ini().contains("\nasks_first=7\n"));
+        // A value that is no number reads as an older file's.
+        assert!(!Settings::parse(&format!("asks_first=yes\n{OLDER}")).prep_when_away);
+    }
+
+    #[test]
+    fn autopilot_starts_on_after_the_change_only_where_it_made_changes_by_itself() {
+        let by_itself = Settings::parse(&format!("{OLDER}[autopilot]\nautopilot_apply=1\n"));
+        assert!(by_itself.autopilot && by_itself.autopilot_apply);
+        let offering = Settings::parse(OLDER);
+        assert!(!offering.autopilot && !offering.autopilot_apply);
+        // After the change the switch is the player's: making changes by
+        // itself does not turn Autopilot on.
+        let off = Settings::parse(&format!("asks_first=1\nautopilot=0\n{OLDER}[autopilot]\nautopilot_apply=1\n"));
+        assert!(!off.autopilot && off.autopilot_apply);
+    }
+
+    #[test]
+    fn a_discord_status_with_its_own_app_id_was_a_choice_and_stays() {
+        let s = Settings::parse(&OLDER.replace("discord_app_id=", "discord_app_id=123456789012345678"));
+        assert!(s.discord_status);
+        assert!(!s.migrated.contains(&SwitchedOff::DiscordStatus));
+        // Updates already set to check or off by the player: nothing said.
+        let s = Settings::parse(&OLDER.replace("github_updates=download", "github_updates=off"));
+        assert_eq!(s.github_updates, "off");
+        assert!(!s.migrated.contains(&SwitchedOff::UpdateDownloads));
+    }
+
+    #[test]
+    fn each_switch_turned_off_turns_back_on() {
+        let mut s = Settings::parse(OLDER);
+        for off in s.migrated.clone() {
+            assert!(!off.is_on(&s), "{off:?}");
+            assert!(!off.title().is_empty() && off.title().len() <= 60 && off.about().len() <= 60, "{off:?}");
+            off.turn_back_on(&mut s);
+            assert!(off.is_on(&s), "{off:?}");
+        }
+        assert!(s.prep_when_away && s.discord_status);
+        assert_eq!(s.github_updates, "download");
+        // And off again: the same values as after the change.
+        for off in s.migrated.clone() {
+            off.turn_off(&mut s);
+            assert!(!off.is_on(&s), "{off:?}");
+        }
+        assert_eq!(s.github_updates, "check");
+    }
+
+    #[test]
+    fn a_settings_backup_from_before_is_changed_the_same_way_and_keeps_its_own_marker() {
+        // Put back from settings-backups\: the older copy is read by parse.
+        let mut back = Settings::parse(OLDER);
+        let now = Settings { asks_first: 9, sessions: 40, ..Settings::default() };
+        back.keep_records_of(&now);
+        assert_eq!(back.asks_first, ASKS_FIRST, "the marker is not a record");
+        assert!(!back.prep_when_away);
+        assert_eq!(back.sessions, 40);
+    }
+
+    /// "Not now" to Autopilot is an answer, like "Never" to the screen fit:
+    /// a settings backup put back does not bring those offers back.
+    #[test]
+    fn a_settings_backup_put_back_keeps_todays_not_now_answers() {
+        use crate::autopilot::{Cause, Step};
+        let mut back = Settings::parse("[launcher]\nasks_first=1\nautopilot=1\n");
+        let now = Settings {
+            autopilot_declined: vec![(Cause::Hang, Step::CacheAside)],
+            ..Settings::default()
+        };
+        back.keep_records_of(&now);
+        assert_eq!(back.autopilot_declined, now.autopilot_declined);
+        assert!(back.autopilot, "the switch is the backup's, a setting");
+    }
+
+    #[test]
+    fn the_offers_autopilot_was_told_not_now_are_kept() {
+        use crate::autopilot::{Cause, Step};
+        let s = Settings {
+            autopilot_declined: vec![(Cause::Pacing, Step::EvenPacing), (Cause::DeviceRemoved, Step::SeriesS)],
+            ..Settings::default()
+        };
+        let text = s.to_ini();
+        assert!(text.contains("\n[autopilot]\n"), "{text}");
+        assert!(text.contains("\nautopilot_declined=pacing|even-pacing\n"), "{text}");
+        let back = Settings::parse(&text);
+        assert_eq!(back.autopilot_declined, s.autopilot_declined);
+        assert!(back.unknown.is_empty(), "{:?}", back.unknown);
+        // Broken lines are skipped, the same one is kept once, and a list
+        // filled by something else stays bounded.
+        let mut odd = String::from("autopilot_declined=pacing|nonsense\nautopilot_declined=oops\n");
+        odd.push_str("autopilot_declined=pacing|even-pacing\nautopilot_declined=pacing|even-pacing\n");
+        assert_eq!(Settings::parse(&odd).autopilot_declined, [(Cause::Pacing, Step::EvenPacing)]);
+        let many: String = (0..100).map(|_| "autopilot_declined=hang|cache-aside\n").collect();
+        assert_eq!(Settings::parse(&many).autopilot_declined.len(), 1);
+        assert!(!Settings::default().to_ini().contains("autopilot_declined"));
     }
 
     fn fsr_kept() -> crate::fsrprobe::Cached {

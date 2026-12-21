@@ -4,8 +4,10 @@
 //!
 //! That start is for a game that cannot get going. Where the launcher knows
 //! the marker is another run's ([`refused`]), it asks larp.exe for a start
-//! with the player's settings (`LARP_SAFE_MODE=0`). Where it does not, the
-//! start stays larp's, and the launcher says so while it runs ([`says_so`]).
+//! with the player's settings (`LARP_SAFE_MODE=0`). Where it does not
+//! ([`stands`]), the player is asked before Play: Safe Mode leaves the start
+//! to larp, and the launcher says so while it runs ([`says_so`]); Normal
+//! start refuses it as above.
 
 use std::path::Path;
 
@@ -31,19 +33,44 @@ fn refused(last: Option<&ModRun>, marker: Option<u64>) -> bool {
     (started.saturating_sub(SLACK)..=run.ended + SLACK).contains(&at) && (!run.crashed || run.seconds >= GOT_GOING)
 }
 
-/// The variable for a start with the settings' `env`, after the runs `kept`;
-/// none where the player set one, or where larp decides. A round of the mod
-/// hunt (`hunt`) always refuses: with the mods off it would say nothing.
-pub fn variable(env: &[(String, String)], cache: &Path, kept: &[ModRun], hunt: bool) -> Option<(String, String)> {
-    if env.iter().any(|(k, _)| k.eq_ignore_ascii_case(VAR)) || std::env::var_os(VAR).is_some() {
-        return None;
-    }
-    let marker = std::fs::metadata(cache.join(MARKER))
+/// Whether the player set the variable themselves (in the settings' `env`
+/// or the launcher's own): theirs wins, nothing is asked or passed.
+fn own(env: &[(String, String)]) -> bool {
+    env.iter().any(|(k, _)| k.eq_ignore_ascii_case(VAR)) || std::env::var_os(VAR).is_some()
+}
+
+/// When the marker in the `cache` folder was written (seconds since 1970);
+/// none where there is none.
+pub fn marker_at(cache: &Path) -> Option<u64> {
+    std::fs::metadata(cache.join(MARKER))
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs());
-    (hunt || refused(kept.last(), marker)).then(|| (VAR.to_owned(), "0".to_owned()))
+        .map(|d| d.as_secs())
+}
+
+/// The marker written at `marker` where larp's Safe Mode would start with
+/// the settings' `env` after the runs `kept`: the last run did not close
+/// cleanly and the launcher does not refuse it by itself. Asked before Play.
+pub fn stands(env: &[(String, String)], marker: Option<u64>, kept: &[ModRun]) -> Option<u64> {
+    let at = marker?;
+    (!own(env) && !refused(kept.last(), Some(at))).then_some(at)
+}
+
+/// The variable for a start with the settings' `env`, after the runs `kept`;
+/// none where the player set one, or where larp decides. `refuse`: a round
+/// of the mod hunt (with the mods off it would say nothing) or the player's
+/// "Normal start" always refuses.
+pub fn variable(
+    env: &[(String, String)],
+    cache: &Path,
+    kept: &[ModRun],
+    refuse: bool,
+) -> Option<(String, String)> {
+    if own(env) {
+        return None;
+    }
+    (refuse || refused(kept.last(), marker_at(cache))).then(|| (VAR.to_owned(), "0".to_owned()))
 }
 
 /// Whether `line` of larp.exe's output says the run is in its Safe Mode.
@@ -86,10 +113,48 @@ mod tests {
     }
 
     #[test]
+    fn a_marker_that_would_start_safe_mode_stands_until_the_player_answers() {
+        let own = [(VAR.to_owned(), "1".to_owned())];
+        let long_crash = [run(10_000, 4_800, true)];
+        // No marker, the player's own variable, or a marker the launcher refuses: nothing to ask.
+        assert_eq!(stands(&[], None, &[]), None);
+        assert_eq!(stands(&own, Some(5_230), &[]), None);
+        assert_eq!(stands(&[], Some(5_230), &long_crash), None);
+        // A run that did not close and that the launcher cannot place: larp's Safe Mode would start.
+        assert_eq!(stands(&[], Some(20_000), &long_crash), Some(20_000));
+        assert_eq!(stands(&[], Some(9_970), &[run(10_000, 60, true)]), Some(9_970));
+        // "Normal start" refuses it, as a hunt's round does.
+        let dir = std::env::temp_dir().join(format!("vicelarp-saferun-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(MARKER), b"").unwrap();
+        assert!(marker_at(&dir).is_some());
+        assert_eq!(variable(&[], &dir, &[], false), None);
+        assert_eq!(variable(&[], &dir, &[], true), Some((VAR.to_owned(), "0".to_owned())));
+        assert_eq!(variable(&own, &dir, &[], true), None, "the player's own wins");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(marker_at(&dir), None);
+    }
+
+    #[test]
     fn a_start_asks_here_and_its_output_is_read_here() {
         let run = include_str!("run.rs");
         assert!(run.contains("env.extend(crate::saferun::variable(&env,"));
+        // The player's "Normal start" refuses it, as a round of the hunt does.
+        assert!(run.contains("mode == Mode::Hunt || settings.safe_mode_refused"));
         assert!(run.contains("if crate::saferun::says_so(&line) {"));
+    }
+
+    /// The question before Play and the start look for the marker in the
+    /// same folder: the cache larp uses with the start's variables.
+    #[test]
+    fn the_question_and_the_start_read_the_marker_in_the_cache_larp_uses() {
+        let run = include_str!("run.rs");
+        assert!(run.contains("let cache = crate::migrate::cache_dir(&env, layout);"));
+        assert!(run.contains("crate::saferun::variable(&env, &cache, &settings.mod_runs, refuse)"));
+        let ask = include_str!("ui/askfirst.rs");
+        assert!(ask.contains("let cache = crate::migrate::cache_dir(&env, &self.paths);"));
+        assert!(ask.contains("crate::saferun::marker_at(&cache)"));
+        assert!(!run.contains("saferun::variable(&env, &layout.root.join(\"cache\")"));
     }
 
     /// The names and the banner are larp.exe's, read from its source.

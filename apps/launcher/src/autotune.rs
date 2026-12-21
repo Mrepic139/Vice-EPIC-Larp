@@ -88,9 +88,8 @@ pub fn fingerprint(m: &Machine, card_name: Option<&str>) -> String {
 pub enum Offer {
     /// Nothing to show.
     Quiet,
-    /// A first start that never picked its graphics: apply the profile.
-    Apply(Profile),
-    /// Show the card: Apply or Not now.
+    /// Show the card: Apply or Not now. Nothing is applied by itself, a
+    /// first start's included.
     Suggest(Profile),
 }
 
@@ -112,11 +111,7 @@ pub fn offer(
     if !card_known {
         return Offer::Quiet;
     }
-    // Potato mode always asks first (its own two clicks): suggested only.
-    if new_player && recommended != Profile::Potato {
-        return Offer::Apply(recommended);
-    }
-    if new_player {
+    if new_player && seen != print {
         return Offer::Suggest(recommended);
     }
     if asked || (seen != print && current != recommended) {
@@ -297,15 +292,17 @@ mod tests {
     }
 
     #[test]
-    fn a_new_player_gets_it_applied_an_installed_one_only_a_suggestion() {
+    fn every_player_gets_only_a_suggestion_nothing_is_applied_by_itself() {
         use Profile::*;
         let print = "pc";
         // No card: nothing.
         assert_eq!(offer(false, true, false, "", print, Custom, HighFps), Offer::Quiet);
-        // A first start with graphics never picked: applied.
-        assert_eq!(offer(true, true, false, "", print, Custom, HighFps), Offer::Apply(HighFps));
-        // Potato mode asks first, even on a first start.
+        // A first start with graphics never picked: suggested, Apply or Not now.
+        assert_eq!(offer(true, true, false, "", print, Custom, HighFps), Offer::Suggest(HighFps));
+        // Potato mode too.
         assert_eq!(offer(true, true, false, "", print, Custom, Potato), Offer::Suggest(Potato));
+        // A first start answered with Not now: quiet, as for anyone.
+        assert_eq!(offer(true, true, false, print, print, Custom, HighFps), Offer::Quiet);
         // An installed player: suggested, never applied.
         assert_eq!(offer(true, false, false, "", print, Custom, HighFps), Offer::Suggest(HighFps));
         // Answered for this PC: quiet, until the PC changes or Detect again.

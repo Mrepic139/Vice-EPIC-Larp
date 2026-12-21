@@ -1,6 +1,6 @@
 //! Starting `larp.exe`: the game run (its output kept in the window and in
 //! `logs\play.log`, the last run's in `play.prev.log`, logs zipped when it
-//! ends badly) and the one-shot
+//! ends badly, the newest three such zips kept) and the one-shot
 //! tools (`setup --dry-run`, `config`, `zip-logs`, `nv-profile`).
 
 use std::collections::VecDeque;
@@ -364,7 +364,9 @@ pub fn start_as(game: Arc<Game>, layout: Layout, settings: Settings, mode: Mode,
 fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake: &Wake) -> Result<(), String> {
     let safe = mode == Mode::Safe;
     let mut env = if safe { settings.safe_environment(layout) } else { settings.environment(layout) };
-    env.extend(crate::saferun::variable(&env, &layout.root.join("cache"), &settings.mod_runs, mode == Mode::Hunt));
+    let refuse = mode == Mode::Hunt || settings.safe_mode_refused;
+    let cache = crate::migrate::cache_dir(&env, layout);
+    env.extend(crate::saferun::variable(&env, &cache, &settings.mod_runs, refuse));
     let plain;
     let settings = if safe {
         plain = settings.safe_mode();
@@ -602,7 +604,13 @@ fn run(game: &Arc<Game>, layout: &Layout, settings: &Settings, mode: Mode, wake:
         for line in out.lines() {
             game.push(format!("[zip-logs] {line}"));
         }
-        zip_path(&out)
+        let zip = zip_path(&out);
+        if let Some(made) = &zip {
+            for gone in prune_report_zips(&layout.logs(), made) {
+                game.push(format!("[launcher] removed an older report zip: {}", gone.display()));
+            }
+        }
+        zip
     } else {
         None
     };
@@ -681,6 +689,49 @@ pub fn strip_ansi(line: &str) -> String {
         }
     }
     out
+}
+
+/// How many report zips a crash leaves in `logs\` (the newest).
+const REPORT_ZIPS_KEPT: usize = 3;
+
+/// Whether `name` is a report zip `larp zip-logs` writes,
+/// `larp-logs-<stamp>.zip` or `larp-logs-<stamp>-<n>.zip`, and its order.
+fn report_zip(name: &str) -> Option<(u64, u64)> {
+    let rest = name.strip_prefix("larp-logs-")?.strip_suffix(".zip")?;
+    let (stamp, n) = rest.split_once('-').unwrap_or((rest, "0"));
+    let number = |s: &str| {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<u64>().ok())
+            .flatten()
+    };
+    Some((number(stamp)?, number(n)?))
+}
+
+/// After a crash's report zip `made`: the report zips in `dir` past the
+/// newest [`REPORT_ZIPS_KEPT`] are removed, `made` always kept. Only files
+/// named as `larp zip-logs` names them; nothing else in `dir` is touched.
+/// Gives what was removed.
+fn prune_report_zips(dir: &Path, made: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let made = made.file_name();
+    let mut zips: Vec<((u64, u64), PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let name = e.file_name();
+            let order = report_zip(name.to_str()?)?;
+            // The zip just made sorts first, whatever its name says.
+            let order = if Some(name.as_os_str()) == made { (u64::MAX, u64::MAX) } else { order };
+            Some((order, e.path()))
+        })
+        .collect();
+    zips.sort_by_key(|z| std::cmp::Reverse(z.0));
+    zips.into_iter()
+        .skip(REPORT_ZIPS_KEPT)
+        .filter_map(|(_, path)| std::fs::remove_file(&path).is_ok().then_some(path))
+        .collect()
 }
 
 /// The `.zip` path `larp zip-logs` printed.
@@ -1090,6 +1141,79 @@ mod tests {
             Some(PathBuf::from("D:\\My Games\\Larp\\logs\\larp-logs-1.zip"))
         );
         assert_eq!(zip_path("nothing here"), None);
+    }
+
+    #[test]
+    fn only_larps_report_zips_are_known_by_name() {
+        assert_eq!(report_zip("larp-logs-1734790000.zip"), Some((1_734_790_000, 0)));
+        assert_eq!(report_zip("larp-logs-1734790000-2.zip"), Some((1_734_790_000, 2)));
+        for other in [
+            "play.log",
+            "larp-logs-.zip",
+            "larp-logs-12.zip.txt",
+            "larp-logs-12-.zip",
+            "larp-logs-12-3-4.zip",
+            "larp-logs-mine.zip",
+            "my-larp-logs-12.zip",
+            "LARP-LOGS-12.ZIP",
+            "larp-logs-١٢.zip",
+            "larp-logs-99999999999999999999999.zip",
+        ] {
+            assert_eq!(report_zip(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_crash_keeps_the_newest_three_report_zips_and_nothing_else_goes() {
+        let dir = std::env::temp_dir().join(format!("vicelarp-zips-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("larp-logs-1.zip")).unwrap();
+        let zips = [
+            "larp-logs-100.zip",
+            "larp-logs-300.zip",
+            "larp-logs-300-1.zip",
+            "larp-logs-200.zip",
+            "larp-logs-400.zip",
+        ];
+        let others = [
+            "play.log",
+            "play.prev.log",
+            "larp-logs-mine.zip",
+            "notes-larp-logs-50.zip",
+            "larp-logs-5.zip.txt",
+        ];
+        for name in zips.iter().chain(&others) {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let gone = prune_report_zips(&dir, &dir.join("larp-logs-400.zip"));
+        let mut gone: Vec<String> =
+            gone.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        gone.sort();
+        assert_eq!(gone, ["larp-logs-100.zip", "larp-logs-200.zip"]);
+        let newest = ["larp-logs-300.zip", "larp-logs-300-1.zip", "larp-logs-400.zip"];
+        for kept in newest.iter().chain(&others) {
+            assert!(dir.join(kept).is_file(), "{kept} kept");
+        }
+        assert!(dir.join("larp-logs-1.zip").is_dir(), "a folder is never removed");
+        // The zip just made stays, whatever its name says (a clock set back).
+        std::fs::write(dir.join("larp-logs-7.zip"), b"x").unwrap();
+        let gone = prune_report_zips(&dir, &dir.join("larp-logs-7.zip"));
+        assert_eq!(gone, [dir.join("larp-logs-300.zip")]);
+        assert!(dir.join("larp-logs-7.zip").is_file());
+        // A folder that is not there: nothing, no panic.
+        let none = dir.join("none");
+        assert!(prune_report_zips(&none, &none.join("larp-logs-1.zip")).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn report_zips_are_pruned_only_after_a_crash_made_one_in_logs() {
+        let src = include_str!("run.rs");
+        let run = src.split("\nfn run(").nth(1).unwrap().split("\nfn follow(").next().unwrap();
+        let zipped = run.find("zip_path(&out)").expect("the zip read");
+        let pruned = run.find("prune_report_zips(&layout.logs(), made)").expect("pruned in logs");
+        assert!(zipped < pruned);
+        assert_eq!(run.matches("prune_report_zips(").count(), 1);
     }
 
     #[test]
