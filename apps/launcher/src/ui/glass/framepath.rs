@@ -165,7 +165,7 @@ fn draw(ui: &Ui, path: &Path, boxes: &[Rect; 4], words: impl Fn(usize) -> Rect, 
     let p = ui.painter();
     let stages = path.stages();
     // The frames move while the window is used, and stand evenly at rest.
-    let phase = anim::ambient_phase(ui.ctx(), 2.4).unwrap_or(0.0);
+    let phase = anim::used_phase(ui.ctx(), eframe::egui::Id::unique("frame-path"), 2.4);
     let own = path.cap;
     let rails: [(Option<u32>, usize); 3] = [(own, 0), (own, 0), (path.made(), path.lost().map_or(0, |l| dots(Some(l))))];
     for (i, (fps, lost)) in rails.into_iter().enumerate() {
