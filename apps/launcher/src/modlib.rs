@@ -6,9 +6,10 @@
 //! reading the cache, telling a mod from the rest of what the search finds
 //! (live-action role-play, other games' "larp" mods, builds and launchers of
 //! larp itself), a category and what each mod needs, and what the page may
-//! offer for it. Only mods V2 checked itself ([`crate::vetted`]) can be
-//! installed from the launcher; every other one gets a link to its page and
-//! nothing that downloads.
+//! offer for it. A mod V2 checked itself ([`crate::vetted`]) installs as V2
+//! built it ([`actions`]); any other installs on trial, from its GitHub
+//! release (`crate::modget`, `crate::trial`), only after the player has seen
+//! what is in it and confirmed.
 //!
 //! The search runs in Windows PowerShell ([`SCRIPT`]): the launcher has no
 //! HTTP or JSON code of its own. It asks without an account, so at most ten
@@ -22,7 +23,8 @@ use crate::vetted::{self, Vetted};
 
 /// The cache, beside `launcher.ini`.
 pub const CACHE_FILE: &str = "modlib.tsv";
-/// How old the cache may grow before the launcher asks GitHub again by itself.
+/// How old the cache may grow before the Mods page offers Refresh (its
+/// button lit). Nothing asks GitHub by itself.
 pub const MAX_AGE_SECS: u64 = 24 * 60 * 60;
 /// Seconds between two searches: GitHub allows ten a minute without an account.
 pub const GAP_SECS: u32 = 7;
@@ -108,6 +110,15 @@ pub fn repo_url(full_name: &str) -> String {
     format!("https://github.com/{full_name}")
 }
 
+/// The owner part of the key a mod file you added yourself is kept under
+/// (`crate::modfile`).
+pub(crate) const LOCAL_OWNER: &str = "local_file";
+
+/// Whether `full_name` is the key of a mod file you added yourself.
+pub(crate) fn is_local(full_name: &str) -> bool {
+    full_name.split_once('/').is_some_and(|(owner, _)| owner.eq_ignore_ascii_case(LOCAL_OWNER))
+}
+
 /// `owner/name` with GitHub's characters only.
 pub(crate) fn valid_full_name(s: &str) -> bool {
     let ok = |part: &str| {
@@ -156,7 +167,10 @@ pub fn parse_line(line: &str) -> Option<Repo> {
     };
     let id: u64 = id.trim().parse().ok().filter(|&i| i > 0)?;
     let full_name = full_name.trim();
-    if !valid_full_name(full_name) || !url.trim().eq_ignore_ascii_case(&repo_url(full_name)) {
+    if !valid_full_name(full_name)
+        || is_local(full_name)
+        || !url.trim().eq_ignore_ascii_case(&repo_url(full_name))
+    {
         return None;
     }
     let fork = match fork.trim() {
@@ -246,8 +260,9 @@ pub fn cache_age(path: &Path, now: std::time::SystemTime) -> Option<u64> {
     Some(now.duration_since(modified).map_or(0, |d| d.as_secs()))
 }
 
-/// Whether to ask GitHub again by itself: no cache, or one older than a day.
-pub fn wants_refresh(age: Option<u64>) -> bool {
+/// Whether the list is worth a Refresh: no cache, or one a day old or
+/// older.
+pub fn is_old(age: Option<u64>) -> bool {
     age.is_none_or(|a| a >= MAX_AGE_SECS)
 }
 
@@ -1309,9 +1324,9 @@ pub fn tested_tip(v: &Vetted) -> String {
 
 // --------------------------------------------------------------- actions ---
 
-/// What the page may offer for a mod. Install and its kin are for tested
-/// mods only: a mod V2 has not checked gets its page and its link, and
-/// nothing that downloads.
+/// What the page may offer for a tested mod, from V2's own record. A mod V2
+/// has not checked has none of these: its install on trial is the page's
+/// Download (`crate::modget`, `crate::trial`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Install,
@@ -1810,6 +1825,19 @@ mod tests {
     }
 
     #[test]
+    fn the_list_never_holds_the_key_of_a_file_you_added() {
+        let key = format!("{LOCAL_OWNER}/police-mod");
+        assert!(valid_full_name(&key), "the key is an owner/name");
+        assert!(is_local(&key) && is_local("Local_File/x"));
+        assert!(!is_local("maker/police-mod") && !is_local("local_files/x") && !is_local(LOCAL_OWNER));
+        // GitHub gives no owner with `_`; a cache line that says so anyway
+        // is dropped, so no row (and no GitHub link) carries the key.
+        let row = |owner: &str| format!("5\t{owner}/police-mod\thttps://github.com/{owner}/police-mod\tx\t1\tMIT\t\t0\t");
+        assert!(parse_line(&row("maker")).is_some(), "the same line with a GitHub owner is read");
+        assert!(parse_line(&row(LOCAL_OWNER)).is_none());
+    }
+
+    #[test]
     fn descriptions_lose_what_the_fonts_cannot_draw() {
         assert_eq!(
             plain("  \u{1F697} Fast  cars \u{2728}\u{FE0F} for larp "),
@@ -1839,12 +1867,12 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_is_refreshed_when_missing_or_a_day_old() {
-        assert!(wants_refresh(None));
-        assert!(!wants_refresh(Some(0)));
-        assert!(!wants_refresh(Some(MAX_AGE_SECS - 1)));
-        assert!(wants_refresh(Some(MAX_AGE_SECS)));
-        assert!(wants_refresh(Some(MAX_AGE_SECS * 30)));
+    fn a_list_missing_or_a_day_old_is_offered_for_refresh() {
+        assert!(is_old(None));
+        assert!(!is_old(Some(0)));
+        assert!(!is_old(Some(MAX_AGE_SECS - 1)));
+        assert!(is_old(Some(MAX_AGE_SECS)));
+        assert!(is_old(Some(MAX_AGE_SECS * 30)));
     }
 
     #[test]

@@ -599,14 +599,31 @@ Mod library: the Mods page (Ctrl+2, or "Browse mods" on the Mods card)
 lists the mods for larp that people publish on GitHub. The launcher asks
 GitHub's public search (no account, nothing about you, about three
 minutes) and keeps the answer in modlib.tsv beside launcher.ini. It asks
-only when you open the page and the list is a day old, never at a start
-that does not open it; Refresh asks now. Search, pick a
+only when you press Refresh: never at a start, and never just because you
+opened the page. A list that is missing or a day old lights the Refresh
+button. Search, pick a
 category, sort by stars, last update or name, or show "Tested only". Each
 mod has a sign. Tested: LarpCity V2 read and built it itself (hover the
 sign for exactly what was checked); these install, switch on and off and
-reinstall from the page. Not tested: LarpCity V2 has not checked it, so
-the page only opens its GitHub page or copies the link. Read its code and
-releases before you run anything from it.
+reinstall from the page. Not tested: LarpCity V2 has not checked it. Its
+Download takes the file of its GitHub release into a quarantine folder,
+looks at it without running it, and shows you what is in it; only after
+you confirm does it go in, on trial, after a backup of your saves. Read
+its code and releases before you run anything from it.
+
+A mod file you downloaded yourself: "Add a mod file you downloaded..."
+under the Mods page's head takes a .asi, .dll or .zip from your PC. A copy
+goes into the quarantine folder and gets the same look and the same sheet
+as a library download, then the same install on trial with its checkpoint;
+your own file stays where it is. Its sign is always Not tested, and GitHub
+is never asked about it. A program or installer (.exe, .msi, .bat, .ps1
+and the like, or a program renamed to look like a mod), a .7z or .rar
+(unpack it yourself first), a DLL that only stands in for a Windows one
+(dinput8.dll and the like), or a file already in a mods folder is refused
+with the reason. A newer file of a mod you added (the same name without
+its version) takes the place of the one before: the sheet says so, and
+the old files go to mods-removed, not deleted. Nothing in it is run. To
+undo, switch it off under Your mods.
 
 Kerosene with LarpCity's fixes: this zip carries mods\Kerosene.asi, built
 from Kerosene's own source (MIT) with LarpCity's fixes; copying the zip over

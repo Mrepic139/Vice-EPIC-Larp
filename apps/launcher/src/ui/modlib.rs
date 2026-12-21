@@ -1,5 +1,6 @@
 //! The Mods page: the mod library ([`crate::modlib`]). Its head counts the
-//! mods checked, installed and on; then the shelf of mods ViceLarp checked
+//! mods checked, installed and on, with "Add a mod file you downloaded…"
+//! under it (`ui/modfile.rs`); then the shelf of mods ViceLarp checked
 //! itself, which install, switch and reinstall from here; then, in a
 //! section of its own with Refresh, every other mod GitHub's search found,
 //! by search, category, order and "Tested only", each with its sign and a
@@ -66,6 +67,9 @@ pub(super) struct ModLib {
     was_busy: bool,
     /// Whether this session looked at the cache's age on the Mods page.
     looked: bool,
+    /// The list was missing or a day old at that look: Refresh is offered
+    /// (its button lit) until a refresh brings a new one.
+    old: bool,
     /// The installs' state the rows were worked out for (`TrialView::version`).
     shown_version: u64,
 }
@@ -140,6 +144,16 @@ impl ModLib {
         {
             s.busy = false;
             s.outcome = Some(Outcome::Failed("could not start a thread".into()));
+        }
+    }
+
+    /// The page's first look this session: the list is the cache as it is,
+    /// and one missing or a day old is offered for Refresh. GitHub is
+    /// asked only when Refresh is pressed.
+    fn first_look(&mut self) {
+        if !self.looked {
+            self.looked = true;
+            self.old = lib::is_old(self.age());
         }
     }
 
@@ -265,10 +279,8 @@ impl App {
         self.modlib.load(&path);
     }
 
-    /// At start: asks GitHub again when the cache is missing or a day old.
-    /// At start the cache is only read: GitHub is asked when the Mods page
-    /// is first opened ([`Self::mods_page`]) or Refresh is pressed, never at
-    /// a start that does not look at the library.
+    /// At start the cache is only read: GitHub is asked only when Refresh
+    /// is pressed on the Mods page, never by a start or by opening the page.
     pub(super) fn modlib_at_start(&mut self) {
         self.load_modlib();
     }
@@ -282,6 +294,7 @@ impl App {
                 Some(Outcome::Saved(_)) => {
                     let path = self.modlib.source.clone();
                     self.modlib.load(&path);
+                    self.modlib.old = false;
                     let n = self.modlib.entries.len();
                     self.toast(
                         ctx,
@@ -308,18 +321,13 @@ impl App {
 
     pub(super) fn mods_page(&mut self, ui: &mut egui::Ui) {
         let mut todo: Option<Do> = None;
-        // The first look this session: a cache older than a day is updated.
-        if !self.modlib.looked {
-            self.modlib.looked = true;
-            #[cfg(not(feature = "preview"))]
-            if lib::wants_refresh(self.modlib.age()) {
-                self.modlib.refresh(self.wake.clone());
-            }
-        }
+        // Opening the page asks GitHub nothing: Refresh does.
+        self.modlib.first_look();
         if self.settings.mod_menu && !self.mods_scanned {
             self.refresh_mods();
         }
         self.library_head(ui);
+        self.modfile_row(ui);
         // Autopilot for mods (Glass): a mod that came on before a crash or
         // a slower run, with its Turn off and Undo.
         self.modwatch_card(ui);
@@ -415,6 +423,7 @@ impl App {
         let refreshing = self.modlib.busy();
         let status = self.modlib.status();
         let written = self.modlib.written;
+        let old = self.modlib.old;
         let (open_now, closing) = (self.trial.open, self.trial.closing);
         // The rows in view, worked out below, then drawn with what the app knows of each.
         let mut view: Option<(usize, usize, f32, f32)> = None;
@@ -428,7 +437,7 @@ impl App {
             |ui| {
                 // In Glass the empty list has Refresh in its own place.
                 if !(super::glass::on() && total == 0) {
-                    refresh = refresh_button(ui, &status, total == 0);
+                    refresh = refresh_button(ui, &status, total == 0 || old);
                 }
                 if total > 0 {
                     ui.label(
@@ -686,8 +695,8 @@ impl App {
 }
 
 /// Refresh, at the library section's head; whether it was pressed. The
-/// accent while there is no library yet.
-fn refresh_button(ui: &mut egui::Ui, status: &lib::Status, first: bool) -> bool {
+/// accent while it is offered: no list yet, or one a day old.
+fn refresh_button(ui: &mut egui::Ui, status: &lib::Status, offered: bool) -> bool {
     let tip = if status.busy {
         "Asking GitHub now".to_owned()
     } else {
@@ -697,7 +706,9 @@ fn refresh_button(ui: &mut egui::Ui, status: &lib::Status, first: bool) -> bool 
             lib::GAP_SECS
         )
     };
-    button(ui, None, "Refresh", first, !status.busy).on_hover_text(tip).clicked()
+    button(ui, None, "Refresh", offered, !status.busy)
+        .on_hover_text(tip)
+        .clicked()
 }
 
 /// How the refresh goes or went, or when the library is from.
@@ -743,7 +754,7 @@ fn refresh_status(ui: &mut egui::Ui, status: &lib::Status, written: Option<u64>,
             Some(t) if total > 0 => {
                 ui.label(
                     RichText::new(format!(
-                        "Found by GitHub's search {}, asked again when a day old. Any of them installs on trial, with a checkpoint of your saves.",
+                        "Found by GitHub's search {}; Refresh looks again. Any of them installs on trial, with a checkpoint of your saves.",
                         fmt::ago(t, fmt::now())
                     ))
                     .size(12.5)
@@ -768,7 +779,7 @@ fn empty_state(ui: &mut egui::Ui, refreshing: bool) {
         "The list fills in when the searches are done."
     } else {
         "Not asked yet. Refresh asks GitHub's public search for larp mods (no account, nothing \
-         about you, about three minutes) and keeps the answer for a day."
+         about you, about three minutes) and keeps the list until you refresh again."
     };
     ui.add(Label::new(RichText::new(text).size(13.0).color(SOFT)).wrap());
 }
@@ -1426,4 +1437,81 @@ fn rule_below(ui: &mut egui::Ui) {
     }
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, HAIRLINE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("vicelarp-modlib-page-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Whether a search was started: under way, or already ended.
+    fn searched(m: &ModLib) -> bool {
+        let s = m.status();
+        s.busy || s.outcome.is_some()
+    }
+
+    #[test]
+    fn opening_the_page_starts_no_search() {
+        let dir = temp("open");
+        // No cache at all, and one two days old: the two that used to start
+        // a search by themselves.
+        let mut none = ModLib::default();
+        none.load(&lib::cache_path(&dir));
+        assert_eq!(none.age(), None);
+        none.first_look();
+        assert!(
+            !searched(&none),
+            "opening the page with no list started a search"
+        );
+        assert!(none.old, "no list: Refresh is offered");
+
+        let path = lib::cache_path(&dir);
+        std::fs::write(&path, "").unwrap();
+        let two_days = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(two_days)
+            .unwrap();
+        let mut old = ModLib::default();
+        old.load(&path);
+        assert!(old.age().is_some_and(|a| a >= 24 * 3600), "{:?}", old.age());
+        old.first_look();
+        assert!(
+            !searched(&old),
+            "opening the page with an old list started a search"
+        );
+        assert!(old.old, "a list two days old: Refresh is offered");
+
+        // A list made a minute ago is not offered.
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now())
+            .unwrap();
+        let mut new = ModLib::default();
+        new.load(&path);
+        new.first_look();
+        assert!(!searched(&new) && !new.old);
+
+        // Refresh is the way: it does start one (the positive control).
+        // Only in a preview build, where Refresh never asks GitHub: the
+        // Windows test run (no preview) must not start a real search.
+        #[cfg(feature = "preview")]
+        {
+            let wake: Wake = Arc::new(|| {});
+            old.refresh(wake);
+            assert!(searched(&old));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

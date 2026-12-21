@@ -18,6 +18,7 @@ mod bestset;
 mod modlib;
 mod diagram;
 mod modtrial;
+mod modfile;
 mod discordcard;
 mod glass;
 mod guideui;
@@ -210,6 +211,8 @@ pub struct App {
     modlib: modlib::ModLib,
     /// Mods installed from the library on trial (`ui/modtrial.rs`).
     trial: modtrial::TrialView,
+    /// A mod file you downloaded, added on trial (`ui/modfile.rs`).
+    modfile: modfile::FileView,
     /// Moving in from the folder played from (`crate::migrate`), while its
     /// shaders and mods are copied, and until the result is shown.
     moving: Option<Moving>,
@@ -476,6 +479,7 @@ impl App {
             mods_scanned: false,
             modlib: modlib::ModLib::default(),
             trial: modtrial::TrialView::default(),
+            modfile: modfile::FileView::default(),
             moving: None,
             run_switches: None,
             run_kind: RunKind::Normal,
@@ -1701,6 +1705,7 @@ impl eframe::App for App {
                 });
         }
         self.trial_sheet(&ctx);
+        self.modfile_frame(&ctx);
         self.keys_sheet(&ctx);
         self.welcome_frame(&ctx, self.look_shown == config::Look::Glass);
         // The "What's new" card waits for the welcome to end.
