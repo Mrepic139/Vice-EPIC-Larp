@@ -586,6 +586,13 @@ completed through ViceHook, after copying and checking your saves
 (data\<title>\mission-skip-backups). Not for a mission that is already
 running: quit it first. Not checked in game yet. To go back to a copy, close
 the game and run Restore-Mission-Skip-Backup.cmd in the Larp folder.
+GG Police (extras\GG-Police.asi, "Tested" on the Mods page) adds
+F9 > Addons > Police: go on duty, bring a police vehicle through
+Kerosene's spawner, take the police loadout and put your own weapons back,
+detain the person you aim at, order them away, and ask dispatch for a
+callout. Nothing is on by default and On duty starts off every time;
+turning it off undoes what duty changed. The vehicle and loadout rows need
+the Kerosene in this zip. Not checked in game yet.
 
 Mod library: the Mods page (Ctrl+2, or "Browse mods" on the Mods card)
 lists the mods for larp that people publish on GitHub. The launcher asks
@@ -618,6 +625,8 @@ Pedestrian Density "None" now hold; changing model warns before the phone
 or shops break; the gun modes leave your own vehicle alone; Turn Everything
 Off and Unload also switch off the weapon and vehicle options and Stay
 Undressed; Indestructible and Top Speed Boost come off the cars you left.
+New in LarpCity.3: a bridge GG Police and GG Extras use to spawn a vehicle
+and give a loadout through Kerosene's own code; nothing changes in its menu.
 Details: mods\Kerosene\LarpCity-fixes.txt.
 
 Saves: before every start the launcher copies the game's saves into

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,7 +42,8 @@ enum : uint64_t {
     SET_BLOCKING_OF_NON_TEMPORARY_EVENTS = 0x9268240B607556B2ull, SET_PED_KEEP_TASK = 0xF043FD1068E2C789ull,
     TASK_HANDS_UP = 0x865806EF0D154CE6ull, TASK_FLEE_PED = 0x9202831602BAE8A5ull,
     GET_ENTITY_PLAYER_IS_FREE_AIMING_AT = 0xF47CF152597E83EEull, GET_ENTITY_POPULATION_TYPE = 0x492847A4521D779Dull,
-    IS_PED_IN_ANY_VEHICLE = 0xE2DA35F466854298ull,
+    IS_PED_IN_ANY_VEHICLE = 0xE2DA35F466854298ull, IS_ENTITY_A_VEHICLE = 0xA03313B33C26950Bull,
+    GET_ENTITY_MODEL = 0x6DEF2C9A2589560Cull,
     GET_CLOSEST_VEHICLE = 0xC9BAE7E4AD0BA2FCull, GET_CLOSEST_PED = 0x58807E9B3CC54789ull,
 };
 // What the addon changes in the game: none of these may run while there is no player, it is dead or loading.
@@ -69,6 +71,7 @@ uint32_t joaat(const char* s) {
 struct Ped {
     float x = 0, y = 0, z = 1;
     bool exists = true, dead = false, player = false, inCar = false;
+    bool ped = true;  // false: the game reused the handle for something that isn't a person
     uint32_t pop = 4;  // the street's own people
     bool blocking = false, keep = false;
     int handsUp = 0, flee = 0, cleared = 0, handsMs = 0;
@@ -82,6 +85,7 @@ struct World {
     bool player = true, dead = false, faded = true, loading = false, switching = false;
     float x = 0.f, y = 0.f, z = 1.f;
     bool inCar = false, carExists = false, carDead = false, driverFree = true;
+    uint64_t carModel = 0;  // the model of the vehicle behind the handle kCar
     float cx = 10.f, cy = 0.f;
     int wanted = 0, maxWanted = 5, seat = 99;
     bool wantedOff = false, ignored = false;
@@ -90,7 +94,7 @@ struct World {
     int nearbyMode = 0;  // 0 the game's array, 1 a null pointer, 2 a pointer to nowhere, 3 a count too large to be true
     uint64_t arr[5 + 2 * 80] = {};
     std::map<int, Blip> blips;
-    int nextBlip = 100, blipRemoves = 0, badRemoves = 0, fixed = 0;
+    int nextBlip = 100, blipRemoves = 0, badRemoves = 0, badMoves = 0, fixed = 0;
     std::map<uint64_t, int> calls;
 } W;
 
@@ -123,7 +127,9 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
         }
         break;
     case DOES_ENTITY_EXIST: ret[0] = (a[0] == kPlayer && W.player) || (a[0] == kCar && W.carExists) || (p && p->exists); break;
-    case IS_ENTITY_A_PED: ret[0] = a[0] == kPlayer || p; break;
+    case IS_ENTITY_A_PED: ret[0] = a[0] == kPlayer || (p && p->ped); break;
+    case IS_ENTITY_A_VEHICLE: ret[0] = a[0] == kCar && W.carExists; break;
+    case GET_ENTITY_MODEL: ret[0] = a[0] == kCar && W.carExists ? W.carModel : 0; break;
     case IS_ENTITY_DEAD: ret[0] = a[0] == kPlayer ? W.dead : a[0] == kCar ? W.carDead : (p && p->dead); break;
     case IS_PED_A_PLAYER: ret[0] = a[0] == kPlayer || (p && p->player); break;
     case GET_ENTITY_COORDS:
@@ -180,6 +186,8 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
             it->second.x = fl(a[1]);
             it->second.y = hi(a[1]);
             ret[0] = 1;
+        } else {
+            ++W.badMoves;  // a marker the game no longer has
         }
         break;
     }
@@ -220,7 +228,8 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
     default: break;  // every other native: zeros
     }
 }
-int nativeThere(uint64_t) { return 1; }
+std::set<uint64_t> g_missing;  // natives this "game build" lacks (nativeExists says no)
+int nativeThere(uint64_t id) { return g_missing.count(id) ? 0 : 1; }
 int callsOf(uint64_t id) {
     auto it = W.calls.find(id);
     return it == W.calls.end() ? 0 : it->second;
@@ -285,7 +294,10 @@ std::vector<std::pair<int, float>> g_later;  // kept values larp hands back late
 
 int32_t addControl(const char* label, const char* about, float initial, int kind) {
     for (size_t i = 0; i < g_controls.size(); ++i)
-        if (g_controls[i].label == label) return int32_t(i);
+        if (g_controls[i].label == label) {  // the mod started again: the same row, usable until it says otherwise (as larp)
+            g_controls[i].why.clear();
+            return int32_t(i);
+        }
     Control c;
     c.page = g_page;
     c.label = label;
@@ -412,6 +424,20 @@ void pressAnyway(const char* label) {
     if (!c) return missing(label);
     if (c->onPress) c->onPress(c->user);
 }
+// A switch reached anyway (an older larp that can't grey rows, or a value handed back): menu open, value set.
+void setAnyway(const char* label, float v) {
+    Control* c = control(label);
+    if (!c) return missing(label);
+    const bool was = g_menuOpen;
+    g_menuOpen = true;
+    c->value = v;
+    if (c->onInt) c->onInt(int32_t(v), c->user);
+    g_menuOpen = was;
+}
+std::string whyOf(const char* label) {
+    const Control* c = control(label);
+    return c ? c->why : std::string("(no row)");
+}
 std::string textOf(const char* label) {
     const Control* c = control(label);
     return c ? c->text : std::string();
@@ -437,6 +463,7 @@ void effectsOff() {
     g_effectsOff(nullptr, &e);
 }
 void spawned(uint64_t model, uint64_t entity) {
+    if (entity == kCar) W.carModel = model;
     KeroEntitySpawnedV1 d{};
     d.kind = KEROSENE_ENTITY_VEHICLE;
     d.model = model;
@@ -584,6 +611,14 @@ int main(int argc, char** argv) {
     ticks(30);
     ck(valueOf("On duty") == 0.f && g_saved["On duty"] == 0.f && totalCalls() == 0,
        "the kept 1 handed back later is not taken as a press: still off duty, no native called");
+    // larp hands the kept 1 back after GG Police put the row to 0, and you happen to have F9 open right then
+    g_later.emplace_back(int(control("On duty") - &g_controls[0]), 1.f);
+    g_menuOpen = true;
+    deliverLater();
+    g_menuOpen = false;
+    ticks(30);
+    ck(valueOf("On duty") == 0.f && totalCalls() == 0 && !W.ignored,
+       "a kept 1 handed back while F9 is open is not a press either (the row says 0): still off duty");
     ck(textOf("Duty") == "Off duty" && f3Info("Duty") == "Off duty", "the status says Off duty (F9 and F3)");
     ck(valueOf("Police ignore you on duty") == 1.f, "the preferences are kept as they were");
 
@@ -635,10 +670,40 @@ int main(int argc, char** argv) {
     ticks(2);
     ck(textOf("Duty").rfind("On duty", 0) == 0 && f3Info("Duty").rfind("On duty", 0) == 0, "On duty, and the status says so");
     ck(W.ignored, "Police ignore you on duty (kept on) is applied with duty");
+    {
+        resetCalls();
+        ticks(60);
+        char what[160];
+        std::snprintf(what, sizeof what, "on duty with nothing to do each frame: %d natives in 1 s (the checks run twice a second)",
+                      totalCalls());
+        ck(totalCalls() < 40, what);
+    }
     set("No wanted level on duty", 1.f);
     W.wanted = 3;
     ticks(40);
     ck(W.wanted == 0 && W.wantedOff && W.maxWanted == 0, "No wanted level on duty: stars cleared, held at 0");
+    {
+        resetCalls();
+        W.wanted = 3;
+        ticks(1);
+        const bool sameFrame = W.wanted == 0;
+        ticks(59);
+        char what[160];
+        std::snprintf(what, sizeof what, "No wanted level on duty: stars cleared the same frame; %d natives in 1 s (a few a frame)",
+                      totalCalls());
+        ck(sameFrame && totalCalls() <= 5 * 60, what);
+    }
+    {
+        W.loading = true;
+        seconds(1);  // the half-second check finds the loading screen
+        resetCalls();
+        seconds(2);
+        const int during = callsOf(CLEAR_PLAYER_WANTED_LEVEL) + callsOf(SET_DISABLE_PLAYER_WANTED_LEVEL);
+        W.loading = false;
+        W.wanted = 3;
+        seconds(1);
+        ck(during == 0 && W.wanted == 0, "No wanted level on duty: nothing held during a loading screen, back after it");
+    }
     set("No wanted level on duty", 0.f);
     ticks(2);
     ck(!W.wantedOff && W.maxWanted == 4, "No wanted level off: the game's limit (4) is back");
@@ -727,6 +792,19 @@ int main(int argc, char** argv) {
     ticks(1);
     seconds(125);
     ck(!W.peds[1].blocking && W.peds[1].cleared == 1, "a hold ends by itself after two minutes");
+    calm();
+    W.peds = {pedAt(3, 0)};
+    press("Detain");
+    ticks(1);
+    const bool held = W.peds[0].handsUp == 1;
+    W.peds[0].ped = false;  // the game now uses that handle for something that isn't a person
+    resetCalls();
+    seconds(1);
+    press("Release");
+    ticks(1);
+    ck(held && callsOf(CLEAR_PED_TASKS) == 0 && callsOf(SET_BLOCKING_OF_NON_TEMPORARY_EVENTS) == 0 &&
+           callsOf(SET_PED_KEEP_TASK) == 0 && callsOf(TASK_HANDS_UP) == 0,
+       "a held handle that no longer names a person is dropped and never touched");
 
     // ---- a callout
     calm();
@@ -738,9 +816,23 @@ int main(int argc, char** argv) {
     for (const auto& b : W.blips)
         if (b.second.style == heatStyle) heat = b.first;
     ck(heat != 0 && W.blips.size() == 1, "Request a callout: a suspect 25-60 m away, marked on the map");
+    ck(said("dispatch reports a suspect on foot, 40 m east"), "dispatch says how far and which way");
     W.peds[0].x = 50.f;
     seconds(1);
     ck(W.blips.count(heat) && W.blips[heat].x == 50.f, "the marker follows the suspect");
+    {
+        W.blips.erase(heat);  // the game dropped the marker
+        resetCalls();
+        W.peds[0].x = 52.f;
+        seconds(1);
+        int again = 0;
+        for (const auto& b : W.blips)
+            if (b.second.style == heatStyle) again = b.first;
+        ck(again != 0 && again != heat && W.blips[again].x == 52.f && W.badRemoves == 0 && W.badMoves == 0,
+           "a callout marker the game dropped is never moved again: a new one follows the suspect");
+        heat = again;
+        W.peds[0].x = 50.f;
+    }
     W.x = 37.f;  // within 15 m
     seconds(1);
     ck(W.peds[0].flee == 1 && W.peds[0].blocking, "come within 15 m: the suspect runs");
@@ -832,6 +924,16 @@ int main(int argc, char** argv) {
         ck(!W.blips.count(cop), "Patrol vehicle on map off: the marker goes");
         set("Patrol vehicle on map", 1.f);
         seconds(1);
+        const bool markedAgain = W.blips.size() == 1;
+        W.carModel = 0xDEADBEEFull;  // the game reused the handle for another vehicle
+        seconds(1);
+        g_note.clear();
+        press("Repair patrol vehicle");
+        press("Get in patrol vehicle");
+        ticks(1);
+        ck(markedAgain && W.blips.empty() && W.fixed == 1 && said("spawn one first"),
+           "a handle that now names another vehicle is forgotten: its marker goes, Repair and Get in touch nothing");
+        W.carModel = kStanier;
         set("Patrol vehicle", 4.f);
         B.spawnR = KEROSENE_QUEUE_FULL;
         g_note.clear();
@@ -988,6 +1090,58 @@ int main(int argc, char** argv) {
     ck(W.ignored, "and duty works again");
     shutdown();
     ck(!W.ignored, "shutdown undoes it again");
+
+    // ---- a game build without some natives: their rows are greyed with why, and never called
+    g_missing = {TASK_HANDS_UP, SET_POLICE_IGNORE_PLAYER, BLIP_ADD_FOR_COORDS};
+    ck(init(&a) == 0, "loads in a game build that lacks a few natives");
+    {
+        bool greyed = true, open = true;
+        for (const char* r : {"Detain", "Order away", "Request a callout", "Police ignore you on duty", "Patrol vehicle on map"})
+            if (whyOf(r).rfind("Not in this game build", 0) != 0) {
+                std::printf("FAIL  %s: \"%s\"\n", r, whyOf(r).c_str());
+                greyed = false;
+            }
+        for (const char* r : {"On duty", "No wanted level on duty", "Clear wanted level", "Release", "Get in patrol vehicle",
+                              "Repair patrol vehicle"})
+            if (!whyOf(r).empty()) {
+                std::printf("FAIL  %s greyed: \"%s\"\n", r, whyOf(r).c_str());
+                open = false;
+            }
+        ck(greyed, "the rows whose natives are missing are greyed: \"Not in this game build...\"");
+        ck(open, "the rows whose natives are all there stay usable");
+    }
+    calm();
+    W.peds = {pedAt(3, 0), pedAt(40, 0)};
+    resetCalls();
+    setAnyway("Police ignore you on duty", 1.f);
+    setAnyway("Patrol vehicle on map", 1.f);
+    set("On duty", 1.f);
+    ticks(2);
+    pressAnyway("Detain");
+    pressAnyway("Request a callout");
+    seconds(2);
+    ck(textOf("Duty").rfind("On duty", 0) == 0 && callsOf(SET_POLICE_IGNORE_PLAYER) == 0 && callsOf(TASK_HANDS_UP) == 0 &&
+           callsOf(BLIP_ADD_FOR_COORDS) == 0 && !W.peds[0].blocking,
+       "on duty there, the missing natives are never called, even when their rows are reached");
+    shutdown();
+    g_missing = {PLAYER_PED_ID};
+    ck(init(&a) == 0, "loads in a game build without the player's natives");
+    {
+        bool all = true;
+        for (const Control& c : g_controls)
+            if (c.kind != 3 && c.why.rfind("Not in this game build", 0) != 0) all = false;
+        ck(all, "without the player's natives every row is greyed");
+    }
+    calm();
+    resetCalls();
+    setAnyway("On duty", 1.f);
+    pressAll();
+    ticks(60);
+    ck(totalCalls() == 0 && bridgeCalls() == 0, "and nothing is called, even when the rows are reached");
+    shutdown();
+    g_missing.clear();
+    ck(init(&a) == 0 && whyOf("Detain").empty() && whyOf("On duty").empty(), "back in a full game build: the rows are usable again");
+    shutdown();
 
     ck(g_closest == 0, "GET_CLOSEST_VEHICLE and GET_CLOSEST_PED are never called");
 

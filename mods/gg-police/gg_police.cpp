@@ -21,7 +21,10 @@
 //   - people are read from the game's own nearby list, guarded like Kerosene's scan (never GET_CLOSEST_PED or
 //     GET_CLOSEST_VEHICLE, which fault while the world loads); Detain leaves players, the dead, people in vehicles and
 //     anyone a story mission or scene owns (population type outside 1 to 5) alone;
-//   - map markers are removed by the address of their cell, never by the bare id.
+//   - map markers are removed by the address of their cell, never by the bare id;
+//   - every handle kept (the person held, the suspect, the patrol vehicle, a marker) is checked again before each use;
+//   - every native is looked up when GG Police starts: a row whose natives this game build lacks is greyed out with
+//     the reason and never called.
 // None of it has been checked in game yet: rows are marked EXP.
 #define NOMINMAX
 #include "kerosene_addon.h"
@@ -32,6 +35,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <initializer_list>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -63,6 +67,42 @@ inline uint32_t GET_ENTITY_POPULATION_TYPE(Entity e) { return call<uint32_t>(0x4
 inline bool IS_PED_IN_ANY_VEHICLE(Entity p) { return call<bool>(0xE2DA35F466854298ull, p, false, false, false); }  // game.cpp
 }  // namespace pn
 
+// The id of every native GG Police calls, for the nativeExists check when it starts: a row whose natives this game
+// build lacks is greyed out with the reason and never called.
+namespace nid {
+constexpr uint64_t PLAYER_PED_ID = 0x6471F11FF69D8A77ull;
+constexpr uint64_t DOES_ENTITY_EXIST = 0xD1F0E9882BD42914ull;
+constexpr uint64_t IS_ENTITY_DEAD = 0x18AFB44582A4E077ull;
+constexpr uint64_t IS_ENTITY_A_PED = 0xD225B15A307E896Eull;
+constexpr uint64_t GET_ENTITY_COORDS = 0x6C660BB25792A0F9ull;
+constexpr uint64_t SET_MAX_WANTED_LEVEL = 0x11DC91E6D75B42D3ull;
+constexpr uint64_t GET_MAX_WANTED_LEVEL = 0x1D4867B52FB3052Eull;
+constexpr uint64_t CLEAR_PLAYER_WANTED_LEVEL = 0x6D738559B1B46693ull;
+constexpr uint64_t SET_DISABLE_PLAYER_WANTED_LEVEL = 0xC6E004E4798B2EC7ull;
+constexpr uint64_t SET_POLICE_IGNORE_PLAYER = 0x3CDC5451252F7504ull;
+constexpr uint64_t BLIP_ADD_FOR_COORDS = 0x09692FFDAAB262ACull;
+constexpr uint64_t DOES_BLIP_EXIST = 0xBF7F4C4E327D05E8ull;
+constexpr uint64_t SET_BLIP_COORDS = 0x1DC2B631B0098B0Aull;
+constexpr uint64_t REMOVE_BLIP = 0xB8555AB50D3C3625ull;
+constexpr uint64_t GET_VEHICLE_PED_IS_USING = 0xE5D157829F6B52FEull;
+constexpr uint64_t SET_VEHICLE_FIXED = 0x562E51A9867EED7Dull;
+constexpr uint64_t SET_VEHICLE_ENGINE_HEALTH = 0x74B9AB107423A466ull;
+constexpr uint64_t SET_VEHICLE_BODY_HEALTH = 0x0D73985FAA33551Bull;
+constexpr uint64_t SET_VEHICLE_PETROL_TANK_HEALTH = 0x1C4136B3954D6E71ull;
+constexpr uint64_t SET_VEHICLE_DIRT_LEVEL = 0x116EA2F58A73CB9Full;
+constexpr uint64_t GET_ENTITY_MODEL = 0x6DEF2C9A2589560Cull;
+constexpr uint64_t TASK_HANDS_UP = 0x865806EF0D154CE6ull;
+constexpr uint64_t TASK_FLEE_PED = 0x9202831602BAE8A5ull;
+constexpr uint64_t SET_BLOCKING_OF_NON_TEMPORARY_EVENTS = 0x9268240B607556B2ull;
+constexpr uint64_t SET_PED_KEEP_TASK = 0xF043FD1068E2C789ull;
+constexpr uint64_t GET_ENTITY_PLAYER_IS_FREE_AIMING_AT = 0xF47CF152597E83EEull;
+constexpr uint64_t GET_ENTITY_POPULATION_TYPE = 0x492847A4521D779Dull;
+constexpr uint64_t IS_PED_IN_ANY_VEHICLE = 0xE2DA35F466854298ull;
+// GET_PLAYER_INDEX, IS_PED_A_PLAYER, GET_PED_NEARBY_PEDS, CLEAR_PED_TASKS, the seat natives, IS_ENTITY_A_VEHICLE and the
+// three plain-play checks, as gg_natives.h has them
+using namespace gg::n::id;
+}  // namespace nid
+
 const KeroseneApiV1* g_api = nullptr;
 // larp's GG Engine table (version 2 or later). Never cleared once found: larp keeps calling the rows' callbacks for as
 // long as the game runs, and they use it.
@@ -73,6 +113,9 @@ bool g_sayInGg = false;  // while an F9 press runs: its notices go to GG Mod's o
 double g_clock = 0.0;    // seconds of play, added up from Kerosene's frame times (it holds each one to 0.1 s)
 
 const char kNeedsBridge[] = "Needs the Kerosene that comes with ViceLarp";
+const char kNoNative[] = "Not in this game build (a native is missing)";
+bool g_haveCore = false;  // the player, alive and in plain play can be asked: without it GG Police does nothing
+bool g_haveAim = false;   // Detain can take the person you aim at (else only the nearest)
 
 void notify(const char* fmt, ...) {
     char buf[240];
@@ -98,9 +141,22 @@ void logf(const char* fmt, ...) {
 // ---- the world ------------------------------------------------------------------------------------------------
 Entity me() { return n::PLAYER_PED_ID(); }
 bool exists(const Entity& e) { return e.valid() && n::DOES_ENTITY_EXIST(e); }
-bool usable(const Entity& e) { return exists(e) && !n::IS_ENTITY_DEAD(e); }
+// A person GG Police holds or chases, checked again before each use: the handle may name someone (or something) else
+// once the game has removed them, so it must still be a person who isn't a player and isn't dead.
+bool isPerson(const Entity& e) {
+    return exists(e) && n::IS_ENTITY_A_PED(e) && !n::IS_PED_A_PLAYER(e) && !n::IS_ENTITY_DEAD(e);
+}
 float dist2d(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b.y); }
 float distTo(const Entity& e, const Vec3& from) { return dist2d(n::GET_ENTITY_COORDS(e), from); }
+// "north-east" and so on, from you towards (dx, dy) (+y is north), as GG Extras' phone pin says it.
+const char* compass(double dx, double dy) {
+    static const char* const names[] = {"north", "north-east", "east", "south-east", "south", "south-west", "west",
+                                        "north-west"};
+    double a = std::atan2(dx, dy) * 180.0 / 3.14159265358979 + 22.5;
+    if (!std::isfinite(a)) return "near you";
+    while (a < 0) a += 360.0;
+    return names[int(a / 45.0) % 8];
+}
 
 // Memory the game says is there to read (its nearby-peds array is read in place, as Kerosene's scan reads it).
 bool readable(uint64_t at, size_t len) {
@@ -206,15 +262,23 @@ std::atomic<bool> g_want[kFlagCount];   // the F9 switches, as larp last called 
 std::atomic<int> g_pick[kPickCount];    // the F9 choices
 std::atomic<uint32_t> g_cmds{0};        // F9 buttons pressed, not yet run
 std::atomic<bool> g_fixDutyRow{false};  // a kept "On duty" came back: show 0 again (the tick does it)
+std::atomic<int32_t> g_dutyCtl{-1};     // the On duty row, for its callback on larp's thread
 int32_t g_mod = -1, g_statusCtl = -1;
 int32_t g_flagCtl[kFlagCount];
 int32_t g_pickCtl[kPickCount];
+// Why a row can't be used here (null: it can), found when GG Police starts: a native this game build lacks, or the
+// bridge stock Kerosene doesn't have. Such a row is greyed out with the reason and never acted on.
+const char* g_flagWhy[kFlagCount];
+const char* g_pickWhy[kPickCount];
+const char* g_cmdWhy[kCmdCount];
 
 // What the tick has applied (Kerosene's fiber only).
 bool g_duty = false, g_noWantedOn = false, g_ignoreOn = false;
 int g_savedMax = -1;
 double g_dutySince = 0.0, g_lastSlow = -1.0;
-Entity g_car;  // the patrol vehicle, as Kerosene's spawn event named it
+bool g_waiting = false;  // the last check found no plain play: the next one waits for the half-second step
+Entity g_car;           // the patrol vehicle, as Kerosene's spawn event named it
+uint64_t g_carKey = 0;  // its model: the handle is only trusted while it still names a vehicle of that model
 int g_carBlip = 0;
 uint64_t g_pendingKey = 0;  // a spawn asked for, not yet made
 double g_pendingUntil = 0.0;
@@ -248,15 +312,21 @@ int picked(int k) {
 void offNotice() {
     if (g_gg) g_gg->notify("GG Police is switched off in Kerosene (F3 > Addons): switch it on to use this");
 }
-// larp's "gg-mods" thread: only atomics here.
+// larp's "gg-mods" thread: only atomics here (and larp's own table, which larp lets a callback use).
 void onGgFlag(int32_t v, void* u) {
     const int f = untag(u);
     if (f < 0 || f >= kFlagCount) return;
-    if (f == fDuty && v && !(g_live.load() && g_gg && g_gg->menu_open())) {
-        // Not a press in the open menu: larp handing back a value kept from the last run. Duty never starts by itself.
-        g_want[fDuty].store(false);
-        g_fixDutyRow.store(true);
-        return;
+    if (f == fDuty && v) {
+        // Duty starts only from a press in the open menu, and only while the row shows it on: a value kept from the last
+        // run that larp hands back (menu closed, or after GG Police put the row back to 0) is not a press.
+        const int32_t ctl = g_dutyCtl.load();
+        const bool press = g_live.load() && g_gg && ctl >= 0 && g_gg->menu_open() && g_gg->get_value(ctl) >= 0.5f;
+        if (!press) {
+            g_want[fDuty].store(false);
+            g_fixDutyRow.store(true);
+            if (!g_live.load() && g_gg && g_gg->menu_open()) offNotice();
+            return;
+        }
     }
     g_want[f].store(v != 0);
     if (v && !g_live.load()) offNotice();
@@ -292,7 +362,7 @@ void showStatus() {
 // Let the detained person go: they react to the world again.
 void release(bool tell) {
     if (!g_held.valid()) return;
-    if (usable(g_held)) {
+    if (isPerson(g_held)) {
         pn::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(g_held, false);
         pn::SET_PED_KEEP_TASK(g_held, false);
         n::CLEAR_PED_TASKS(g_held);
@@ -304,7 +374,7 @@ void endCallout(const char* why) {
     if (!g_call.on) return;
     removeBlip(&g_call.blip);
     // A suspect who ran was set to ignore other events: back to normal, unless they are the one held now.
-    if (g_call.running && g_call.suspect != g_held && usable(g_call.suspect)) {
+    if (g_call.running && g_call.suspect != g_held && isPerson(g_call.suspect)) {
         pn::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(g_call.suspect, false);
         pn::SET_PED_KEEP_TASK(g_call.suspect, false);
     }
@@ -325,7 +395,7 @@ void detain(const Entity& p) {
     const Vec3 at = n::GET_ENTITY_COORDS(p);
     Entity target;
     Entity aimed;
-    if (pn::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT(n::GET_PLAYER_INDEX(), &aimed) && aimed.valid() && aimed != g_held &&
+    if (g_haveAim && pn::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT(n::GET_PLAYER_INDEX(), &aimed) && aimed.valid() && aimed != g_held &&
         n::DOES_ENTITY_EXIST(aimed) && n::IS_ENTITY_A_PED(aimed)) {
         if (const char* why = cantDetain(aimed, p)) return notify("can't detain: %s", why);
         if (distTo(aimed, at) > kAimReach) return notify("they're too far away (25 m)");
@@ -356,7 +426,7 @@ void detain(const Entity& p) {
 }
 void orderAway(const Entity& p) {
     if (!g_held.valid()) return notify("detain someone first");
-    if (usable(g_held)) {
+    if (isPerson(g_held)) {
         pn::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(g_held, false);
         pn::SET_PED_KEEP_TASK(g_held, false);
         pn::TASK_FLEE_PED(g_held, p);
@@ -379,7 +449,8 @@ void startCallout(const Entity& p) {
         g_call.until = g_clock + kCalloutSecs;
         g_call.dist = d;
         g_call.blip = n::BLIP_ADD_FOR_COORDS(kSuspectStyle, s);
-        return notify("callout: find the suspect on your map and detain them");
+        return notify("dispatch reports a suspect on foot, %d m %s. Marked on your map: find and detain them", int(d),
+                      compass(double(s.x) - at.x, double(s.y) - at.y));
     }
     notify("no one around for a callout. Try a busier street");
 }
@@ -388,6 +459,14 @@ void startCallout(const Entity& p) {
 // Take back what duty applied, now. Kerosene's fiber; works with no player too (the player's own settings then wait
 // for nothing: the game makes them anew with the next player).
 void undoDuty() {
+    if (!g_haveCore) {  // nothing was ever applied in a build without the player's natives
+        g_noWantedOn = g_ignoreOn = g_duty = false;
+        g_carBlip = 0;
+        g_call = Callout{};
+        g_held = Entity{};
+        g_pendingKey = 0;
+        return showStatus();
+    }
     const Entity p = me();
     const bool player = exists(p);
     if (g_noWantedOn) {
@@ -413,6 +492,17 @@ void dutyOffNow() {
     if (g_duty || g_held.valid() || g_call.on || g_carBlip) undoDuty();
 }
 
+// What the two duty switches ask for now: on duty, the switch on, and its natives in this game build.
+bool wantNoWanted() { return g_duty && g_want[fNoWanted].load() && !g_flagWhy[fNoWanted]; }
+bool wantIgnore() { return g_duty && g_want[fIgnore].load() && !g_flagWhy[fIgnore]; }
+bool wantCarBlip() { return g_duty && g_want[fCarBlip].load() && !g_flagWhy[fCarBlip]; }
+// Something duty must apply or undo right away (else it waits for the next half-second check).
+bool dutyChanged() {
+    const bool want = g_want[fDuty].load();
+    if (want != g_duty) return true;
+    return wantNoWanted() != g_noWantedOn || wantIgnore() != g_ignoreOn;
+}
+
 void syncDuty(const Entity& p) {
     const bool want = g_want[fDuty].load();
     if (want && !g_duty) {
@@ -424,7 +514,7 @@ void syncDuty(const Entity& p) {
         undoDuty();
         notify("off duty: everything duty changed is undone");
     }
-    const bool noWanted = g_duty && g_want[fNoWanted].load();
+    const bool noWanted = wantNoWanted();
     if (noWanted != g_noWantedOn) {
         if (noWanted) {
             g_savedMax = n::GET_MAX_WANTED_LEVEL();
@@ -437,7 +527,7 @@ void syncDuty(const Entity& p) {
         }
         g_noWantedOn = noWanted;
     }
-    const bool ignore = g_duty && g_want[fIgnore].load();
+    const bool ignore = wantIgnore();
     if (ignore != g_ignoreOn) {
         n::SET_POLICE_IGNORE_PLAYER(p, ignore);
         g_ignoreOn = ignore;
@@ -475,11 +565,22 @@ void spawnPatrol() {
     g_pendingKey = 0;
     notify("%s", refused(r));
 }
+// The patrol vehicle, checked again before each use: still there, still a vehicle of the model Kerosene made, not
+// wrecked. A handle that fails is forgotten (its marker too): the game may have given it to another vehicle.
+bool carThere() {
+    if (!g_car.valid()) return false;
+    if (exists(g_car) && n::IS_ENTITY_A_VEHICLE(g_car) && n::GET_ENTITY_MODEL(g_car) == g_carKey && !n::IS_ENTITY_DEAD(g_car))
+        return true;
+    g_car = Entity{};
+    g_carKey = 0;
+    removeBlip(&g_carBlip);
+    return false;
+}
 void getIn(const Entity& p) {
-    if (!usable(g_car)) return notify("no patrol vehicle: spawn one first");
-    const Entity in = n::GET_VEHICLE_PED_IS_USING(p, false);
-    if (in == g_car) return notify("you're in it");
-    if (in.valid()) return notify("get out of this vehicle first");
+    if (!carThere()) return notify("no patrol vehicle: spawn one first");
+    if (pn::IS_PED_IN_ANY_VEHICLE(p)) {  // not GET_VEHICLE_PED_IS_USING alone: it can name a car you just left
+        return notify(n::GET_VEHICLE_PED_IS_USING(p, false) == g_car ? "you're in it" : "get out of this vehicle first");
+    }
     if (distTo(g_car, n::GET_ENTITY_COORDS(p)) > kGetInReach) return notify("your patrol vehicle is more than 50 m away");
     for (int seat = -1; seat <= 2; ++seat) {
         if (!n::IS_VEHICLE_SEAT_FREE(g_car, seat)) continue;
@@ -489,7 +590,7 @@ void getIn(const Entity& p) {
     notify("every seat is taken");
 }
 void repair() {
-    if (!usable(g_car)) return notify("no patrol vehicle: spawn one first");
+    if (!carThere()) return notify("no patrol vehicle: spawn one first");
     n::SET_VEHICLE_FIXED(g_car);
     n::SET_VEHICLE_ENGINE_HEALTH(g_car, 1000.f);
     n::SET_VEHICLE_BODY_HEALTH(g_car, 1000.f);
@@ -538,10 +639,12 @@ void KEROSENE_CALL onSpawned(void*, const KeroEventV1* e) {
     if (!car.valid()) return;
     if (car != g_car) removeBlip(&g_carBlip);
     g_car = car;
+    g_carKey = d->model;
     g_pendingKey = 0;
 }
 
 void button(int c, const Entity& p) {
+    if (g_cmdWhy[c]) return notify("%s", g_cmdWhy[c]);  // greyed out: reached anyway (an older larp), still not done
     switch (c) {
     case cClearWanted: n::CLEAR_PLAYER_WANTED_LEVEL(p); return notify("wanted level cleared");
     case cSpawn: return spawnPatrol();
@@ -574,18 +677,15 @@ void halfSecond(const Entity& p) {
         if (g_noWantedOn) n::SET_MAX_WANTED_LEVEL(0);
         if (g_ignoreOn) n::SET_POLICE_IGNORE_PLAYER(p, true);
     }
-    // The patrol vehicle: forgotten once it's gone; its marker only on duty, with the switch on.
-    if (g_car.valid() && !usable(g_car)) {
-        g_car = Entity{};
-        removeBlip(&g_carBlip);
-    }
-    const bool mark = g_duty && g_want[fCarBlip].load() && g_car.valid();
+    // The patrol vehicle: forgotten once it's gone (carThere); its marker only on duty, with the switch on.
+    const bool mark = wantCarBlip() && carThere();
     if (mark && g_carBlip && n::DOES_BLIP_EXIST(g_carBlip)) n::SET_BLIP_COORDS(g_carBlip, n::GET_ENTITY_COORDS(g_car));
     else if (mark) g_carBlip = n::BLIP_ADD_FOR_COORDS(kCopStyle, n::GET_ENTITY_COORDS(g_car));
     else if (g_carBlip) removeBlip(&g_carBlip);
-    // The person held: renewed while you stay near, for two minutes at most.
+    // The person held: renewed while you stay near, for two minutes at most. One who is gone, dead or no longer a
+    // person is dropped without being touched.
     if (g_held.valid()) {
-        if (!usable(g_held)) g_held = Entity{};
+        if (!isPerson(g_held)) g_held = Entity{};
         else if (distTo(g_held, at) > kLetGo) release(true);
         else if (g_clock >= g_heldUntil) release(true);
         else if (g_clock >= g_heldRenew) {
@@ -595,7 +695,7 @@ void halfSecond(const Entity& p) {
     }
     // The callout: the marker follows the suspect, who runs once you come close.
     if (g_call.on) {
-        if (!usable(g_call.suspect)) {
+        if (!isPerson(g_call.suspect)) {
             endCallout("over: the suspect is gone");
         } else {
             const Vec3 s = n::GET_ENTITY_COORDS(g_call.suspect);
@@ -605,7 +705,9 @@ void halfSecond(const Entity& p) {
             } else if (g_clock >= g_call.until) {
                 endCallout("over: out of time");
             } else {
-                if (g_call.blip) n::SET_BLIP_COORDS(g_call.blip, s);
+                // The marker follows them; one the game dropped is made again, never moved by a stale id.
+                if (g_call.blip && n::DOES_BLIP_EXIST(g_call.blip)) n::SET_BLIP_COORDS(g_call.blip, s);
+                else g_call.blip = n::BLIP_ADD_FOR_COORDS(kSuspectStyle, s);
                 if (!g_call.running && g_call.dist < kSuspectRuns) {
                     pn::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(g_call.suspect, true);
                     pn::SET_PED_KEEP_TASK(g_call.suspect, true);
@@ -619,17 +721,34 @@ void halfSecond(const Entity& p) {
     showStatus();
 }
 
-// Kerosene's tick (its UI fiber): everything that touches the game happens here.
+// No wanted level on duty, every frame: the game resets these each frame (as GG Extras' and Kerosene's Never Wanted).
+void holdNoWanted(const Entity& p) {
+    n::CLEAR_PLAYER_WANTED_LEVEL(p);
+    n::SET_DISABLE_PLAYER_WANTED_LEVEL(p, true);
+}
+
+// Kerosene's tick (its UI fiber): everything that touches the game happens here. Off duty with nothing held it is a
+// few checks of its own state and no native. On duty the player and the game's state are read twice a second, or at
+// once for a press or a switch changed; between those, only No wanted level runs each frame (two natives).
 void KEROSENE_CALL onTick(void*, double dt) {
     if (std::isfinite(dt)) g_clock += std::min(std::max(dt, 0.0), 0.25);
-    if (!g_gg || g_mod < 0 || !g_live.load()) return;
+    if (!g_gg || g_mod < 0 || !g_live.load() || !g_haveCore) return;
     if (g_fixDutyRow.exchange(false) && g_flagCtl[fDuty] >= 0) g_gg->set_value(g_flagCtl[fDuty], 0.f);
     const uint32_t cmds = g_cmds.exchange(0);
-    // Off duty with nothing held: nothing to do (no native).
     if (!cmds && !g_duty && !g_want[fDuty].load() && !g_held.valid() && !g_call.on && !g_carBlip) return;
+    const bool due = g_lastSlow < 0.0 || g_clock - g_lastSlow >= 0.5;
+    if (!cmds && !due && (g_waiting || !dutyChanged())) {
+        if (g_noWantedOn && !g_waiting) {  // not while the last check found no plain play
+            const Entity p = me();
+            if (exists(p)) holdNoWanted(p);
+        }
+        return;
+    }
     Entity p;
     const Gate gt = gate(&p);
     if (gt != Gate::Play) {
+        g_waiting = true;  // asked again at the next half-second check, not every frame
+        g_lastSlow = g_clock;
         if (cmds) {  // dropped, not kept for later
             g_sayInGg = true;
             notify(gt == Gate::Dead ? "not while you're down" : "wait until you can play");
@@ -641,16 +760,14 @@ void KEROSENE_CALL onTick(void*, double dt) {
         }
         return;
     }
+    g_waiting = false;
     g_sayInGg = true;  // duty and the presses were F9's
     syncDuty(p);
     for (int c = 0; c < kCmdCount; ++c)
         if (cmds & (uint32_t(1) << c)) button(c, p);
     g_sayInGg = false;
-    if (g_noWantedOn) {  // the game resets these each frame (as Kerosene's Never Wanted does)
-        n::CLEAR_PLAYER_WANTED_LEVEL(p);
-        n::SET_DISABLE_PLAYER_WANTED_LEVEL(p, true);
-    }
-    if (g_lastSlow < 0.0 || g_clock - g_lastSlow >= 0.5) {
+    if (g_noWantedOn) holdNoWanted(p);
+    if (due) {
         g_lastSlow = g_clock;
         halfSecond(p);
     }
@@ -669,9 +786,64 @@ const GgApi* findGg() {
 }
 bool canGrey() { return g_gg && GG_HAS(g_gg, set_disabled) && g_gg->set_disabled; }
 
+// What this game build and this Kerosene offer, found once when GG Police starts (Kerosene's fiber): each row gets
+// the reason it can't be used, or none.
+bool have(std::initializer_list<uint64_t> ids) {
+    bool all = true;
+    for (const uint64_t i : ids) {
+        if (nativeExists(i)) continue;
+        logf("native 0x%016llX is missing in this game build: the rows that need it are greyed out", (unsigned long long)i);
+        all = false;
+    }
+    return all;
+}
+void checkNatives() {
+    using namespace nid;
+    g_haveCore = have({PLAYER_PED_ID, DOES_ENTITY_EXIST, IS_ENTITY_DEAD, GET_ENTITY_COORDS, IS_SCREEN_FADED_IN,
+                       GET_IS_LOADING_SCREEN_ACTIVE, IS_PLAYER_SWITCH_IN_PROGRESS});
+    const bool core = g_haveCore;
+    const bool people = core && have({IS_ENTITY_A_PED, IS_PED_A_PLAYER, GET_ENTITY_POPULATION_TYPE, IS_PED_IN_ANY_VEHICLE,
+                                      GET_PED_NEARBY_PEDS, SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, SET_PED_KEEP_TASK,
+                                      CLEAR_PED_TASKS});
+    const bool detainOk = people && have({TASK_HANDS_UP});
+    const bool flee = have({TASK_FLEE_PED});
+    const bool blips = have({BLIP_ADD_FOR_COORDS, DOES_BLIP_EXIST, SET_BLIP_COORDS, REMOVE_BLIP});
+    const bool car = core && have({IS_ENTITY_A_VEHICLE, GET_ENTITY_MODEL});
+    g_haveAim = have({GET_PLAYER_INDEX, GET_ENTITY_PLAYER_IS_FREE_AIMING_AT});
+    auto why = [](bool ok) -> const char* { return ok ? nullptr : kNoNative; };
+    const char* bridged = !core ? kNoNative : g_haveBridge ? nullptr : kNeedsBridge;
+    g_flagWhy[fDuty] = why(core);
+    g_flagWhy[fNoWanted] =
+        why(core && have({GET_MAX_WANTED_LEVEL, SET_MAX_WANTED_LEVEL, CLEAR_PLAYER_WANTED_LEVEL, SET_DISABLE_PLAYER_WANTED_LEVEL}));
+    g_flagWhy[fIgnore] = why(core && have({SET_POLICE_IGNORE_PLAYER}));
+    g_flagWhy[fCarBlip] = why(car && blips);
+    g_pickWhy[pCar] = bridged;
+    g_pickWhy[pMelee] = bridged;
+    g_cmdWhy[cClearWanted] = why(core && have({CLEAR_PLAYER_WANTED_LEVEL}));
+    g_cmdWhy[cSpawn] = bridged;
+    g_cmdWhy[cGetIn] = why(car && have({IS_PED_IN_ANY_VEHICLE, GET_VEHICLE_PED_IS_USING, IS_VEHICLE_SEAT_FREE, SET_PED_INTO_VEHICLE}));
+    g_cmdWhy[cRepair] = why(car && have({SET_VEHICLE_FIXED, SET_VEHICLE_ENGINE_HEALTH, SET_VEHICLE_BODY_HEALTH,
+                                         SET_VEHICLE_PETROL_TANK_HEALTH, SET_VEHICLE_DIRT_LEVEL}));
+    g_cmdWhy[cLoadout] = bridged;
+    g_cmdWhy[cPutBack] = bridged;
+    g_cmdWhy[cDetain] = why(detainOk);
+    g_cmdWhy[cOrderAway] = why(detainOk && flee);
+    g_cmdWhy[cRelease] = why(people);
+    g_cmdWhy[cCallout] = why(detainOk && flee && blips);
+}
+
+// A row that can't be used here is greyed out with why; an older larp that can't grey a row out gets no row at all.
+bool rowShown(const char* why) { return !why || canGrey(); }
+void grey(int32_t id, const char* why) {
+    if (id >= 0 && why && canGrey()) g_gg->set_disabled(id, why);
+}
 void flagRow(int f, const char* label, const char* about) {
+    g_flagCtl[f] = -1;
+    if (!rowShown(g_flagWhy[f])) return;
     g_flagCtl[f] = g_gg->add_toggle(g_mod, label, about, 0, onGgFlag, tag(f));
+    if (f == fDuty) g_dutyCtl.store(g_flagCtl[f]);
     if (g_flagCtl[f] < 0) return;
+    grey(g_flagCtl[f], g_flagWhy[f]);
     const bool kept = g_gg->get_value(g_flagCtl[f]) >= 0.5f;
     if (f == fDuty) {  // never on at the start
         g_want[f].store(false);
@@ -681,13 +853,15 @@ void flagRow(int f, const char* label, const char* about) {
     }
 }
 void pickRow(int k, const char* label, const char* about, const char* const* names) {
+    g_pickCtl[k] = -1;
+    if (!rowShown(g_pickWhy[k])) return;
     g_pickCtl[k] = g_gg->add_choice(g_mod, label, about, names, kPickSize[k], 0, onGgPick, tag(k));
     if (g_pickCtl[k] >= 0) g_pick[k].store(int(std::lround(g_gg->get_value(g_pickCtl[k]))));
+    grey(g_pickCtl[k], g_pickWhy[k]);
 }
-void buttonRow(int c, const char* label, const char* about, bool bridge = false) {
-    if (bridge && !g_haveBridge && !canGrey()) return;  // an older larp can't grey a row out: leave it out
-    const int32_t id = g_gg->add_button(g_mod, label, about, onGgButton, tag(c));
-    if (bridge && id >= 0 && canGrey()) g_gg->set_disabled(id, g_haveBridge ? nullptr : kNeedsBridge);
+void buttonRow(int c, const char* label, const char* about) {
+    if (!rowShown(g_cmdWhy[c])) return;
+    grey(g_gg->add_button(g_mod, label, about, onGgButton, tag(c)), g_cmdWhy[c]);
 }
 
 void ggRegister() {
@@ -706,6 +880,7 @@ void ggRegister() {
     }
     g_cmds.store(0);
     g_fixDutyRow.store(false);
+    g_dutyCtl.store(-1);
     g_mod = g_gg->register_mod("GG Police", "1.0.0", "LarpCity",
                                "Go on duty: patrol vehicle, police loadout, detain, callouts. Off by default.");
     if (g_mod < 0) return;
@@ -718,13 +893,13 @@ void ggRegister() {
     flagRow(fIgnore, "Police ignore you on duty", "EXP: other officers leave you alone on duty.");
     buttonRow(cClearWanted, "Clear wanted level", "EXP: drops the stars you have now.");
     pickRow(pCar, "Patrol vehicle", "What Spawn patrol vehicle brings.", kCarNames);
-    buttonRow(cSpawn, "Spawn patrol vehicle", "EXP: Kerosene's own spawner, police version.", true);
+    buttonRow(cSpawn, "Spawn patrol vehicle", "EXP: Kerosene's own spawner, police version.");
     buttonRow(cGetIn, "Get in patrol vehicle", "EXP: driver's seat if free, within 50 m.");
     buttonRow(cRepair, "Repair patrol vehicle", "EXP: the last one you spawned here.");
     flagRow(fCarBlip, "Patrol vehicle on map", "EXP: a police marker on it while on duty.");
     pickRow(pMelee, "Melee weapon", "The one the police loadout gives.", kMeleeNames);
-    buttonRow(cLoadout, "Police loadout", "EXP: carbine, AZ1200, pistol, stun gun, melee.", true);
-    buttonRow(cPutBack, "Put back my weapons", "Gives back what you carried before the loadout.", true);
+    buttonRow(cLoadout, "Police loadout", "EXP: carbine, AZ1200, pistol, stun gun, melee.");
+    buttonRow(cPutBack, "Put back my weapons", "Gives back what you carried before the loadout.");
     buttonRow(cDetain, "Detain", "EXP: who you aim at, or the nearest within 8 m.");
     buttonRow(cOrderAway, "Order away", "EXP: the detained person runs off.");
     buttonRow(cRelease, "Release", "Lets the detained person go and ends a callout.");
@@ -767,8 +942,11 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     g_snapHave = false;
     g_snapCount = 0;
     g_lastSlow = -1.0;
+    g_waiting = false;
+    g_carKey = 0;
     snprintf(g_status, sizeof g_status, "Off duty");
     g_haveBridge = larpbridge::find(api, &g_bridge);
+    checkNatives();
     api->register_tick(c, onTick, nullptr);
     api->subscribe(c, KEROSENE_EVENT_EFFECTS_OFF, onEffectsOff, nullptr);
     api->subscribe(c, KEROSENE_EVENT_ENTITY_SPAWNED, onSpawned, nullptr);

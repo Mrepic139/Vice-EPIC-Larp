@@ -29,7 +29,7 @@ Nothing is on by default. **On duty** starts off every time, even if you left it
 | Detain | The person you aim at (25 m), or the nearest person within 8 m: hands up, and they stay put |
 | Order away | The person you hold runs off |
 | Release | Lets the person you hold go, and ends a callout |
-| Request a callout | Marks a suspect 25 to 60 m away on your map. Get close and they run; detain them within 6 m |
+| Request a callout | Dispatch tells you how far and which way a suspect is (25 to 60 m) and marks them on your map. Get close and they run; detain them within 6 m |
 
 Spawn patrol vehicle, Police loadout, Detain, Order away and Request a callout need you on duty. Get in, Repair, Put
 back my weapons and Clear wanted level work off duty too. A person you hold is let go after two
@@ -37,6 +37,14 @@ minutes, or when you are more than 30 m away. A callout ends after three minutes
 away or gone, or when you go down.
 
 In Kerosene (F3) there is a **GG Police** page under Addons, with the same **Duty** line and an **End Duty** button.
+
+The patrol vehicle comes where Kerosene's spawner puts any vehicle: on the ground beside you, the Lurepredator boat
+and the Buzzard too (the spawner has nothing special for boats). Call the boat at the water's edge and the helicopter
+in the open. With Kerosene's *Despawn Previous* on (its default), a new patrol vehicle takes the last one away.
+
+When GG Police starts it checks that this game build has every native each row needs. A row that lacks one is greyed
+out with the reason ("Not in this game build (a native is missing)") and never calls it; without the player's own
+natives every row is greyed out and GG Police does nothing. A larp too old to grey a row out doesn't show it at all.
 
 ### The bridge (spawn and loadout)
 
@@ -55,13 +63,18 @@ Every change has a way back:
 - **F3 > Addons > GG Police > End Duty** does the same at once.
 - Kerosene's **Turn Everything Off** does the same and also switches **On duty** off in F9.
 - Unloading GG Police (or switching it off in Kerosene's Addon Settings) does the same.
-- **Put back my weapons** undoes the police loadout.
+- **Put back my weapons** undoes the police loadout, as far as Kerosene's Loadouts can: it swaps only the kinds you
+  carried before. A kind the police set gave you and you had none of (a long gun, say) stays, and thrown weapons are
+  never taken away.
 - A patrol vehicle stays in the world like any vehicle Kerosene spawns. Kerosene's own vehicle tools remove it.
 
 ## Safety
 
 - Nothing runs with no player, a dead player, a fade, a loading screen or a character switch. A press made then is
-  dropped (you are told), not done later.
+  dropped (you are told), not done later. *No wanted level on duty* pauses too and picks up again after.
+- Every handle GG Police keeps is checked again before each use: the person held or chased must still be a living
+  person who isn't a player, the patrol vehicle a vehicle of the model Kerosene made, a map marker still there. One that
+  fails is dropped without being touched (a marker the game dropped is made again).
 - The game is only touched on Kerosene's own tick. F9's callbacks only store a flag. Nothing waits; nothing is allocated
   each frame.
 - People are read from the game's own list of people near you, checked before it is read, at most 64 at a time.
@@ -74,12 +87,14 @@ Every change has a way back:
 
 | Not here | Why |
 |---|---|
-| Arrest, handcuffs, jail | No native that cuffs or books someone is known to be safe in this game build. Detain holds people with their hands up instead |
-| Police radio, dispatch, backup | Calling in other officers would mean making armed people with their own AI. Not done, to stay safe |
-| Police motorbike | Kerosene's vehicle list has no police motorbike |
-| Siren and lights | No native for them is confirmed in this game build. GG Police leaves them alone |
+| Arrest, handcuffs, jail | The natives for them have names but nobody has ever called them in this game build. Detain holds people with their hands up instead |
+| Call backup | Police in this game turn on a player with a wanted level and won't fight other police, and the dispatch natives have never been called. For guards on your side, Kerosene has F3 > Bodyguards (not police) |
+| Dispatch sound | This game build has no sound native a plugin can use. Dispatch speaks as a notice instead |
+| Police motorbike | There is none in the game's vehicles (Kerosene's list has none either) |
+| Siren and lights switch | Only untested native names exist. The police vehicles have real sirens: use the game's own vehicle controls |
+| Armour | No armour native in this game build. Kerosene's Wardrobe (F3) has a Body Armor item, which is only clothing |
+| Police uniform | The story characters' wardrobe has none. Becoming a police person (F3 > Peds > Police & Law) breaks the phone, shops and missions until you change back, so GG Police doesn't offer it |
 | Chases by other officers | The game's police AI can't be told to help you. Callout suspects just run |
-| Uniform | Not offered. Use Kerosene's own Wardrobe (F3) |
 
 ## Install
 
@@ -101,6 +116,12 @@ a fake GG Mod and a fake Kerosene. It runs twice: with stock Kerosene (no bridge
 (`../gg-extras/test/fakekerosene.cpp`). It checks, among others:
 
 - no player, a dead player, a fade, a loading screen or a switch: no native is called and presses are dropped;
+- a kept **On duty** of 1 handed back later (menu closed, or after it was put back to 0) never puts you on duty;
+- a held handle that no longer names a person, a patrol vehicle handle that now names another model, and a map marker
+  the game dropped are never used;
+- a game build missing a native: its rows are greyed out and the native is never called; with no player natives,
+  every row;
+- on duty and idle, fewer than 40 natives a second; *No wanted level* clears stars the same frame;
 - a press while GG Police is switched off in Kerosene does nothing;
 - Detain refuses players, the dead, mission and scene people, and people in vehicles;
 - an unreadable nearby list does not crash;
