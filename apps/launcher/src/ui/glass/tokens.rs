@@ -13,19 +13,21 @@ use super::super::theme;
 
 /// The window's base: a deep blue-violet night, not grey-black.
 pub const BAY_NIGHT: Color32 = Color32::from_rgb(0x0D, 0x0A, 0x1C);
-/// The primary action only: Play, the one main button of a section.
+/// The one accent in content (as picked, [`accent`]; Sodium by default):
+/// the primary action (Play, a section's one main button) and what is
+/// picked or in focus.
 pub const SODIUM: Color32 = Color32::from_rgb(0xFF, 0xB5, 0x47);
 /// Sodium under the pointer.
 pub const SODIUM_HI: Color32 = Color32::from_rgb(0xFF, 0xC4, 0x6A);
 /// Text on Sodium.
 pub const SODIUM_INK: Color32 = Color32::from_rgb(0x1E, 0x12, 0x04);
-/// The brand mark and the welcome only; never on controls.
+/// The wordmark only; never on controls or labels.
 pub const NEON: Color32 = Color32::from_rgb(0xFF, 0x3E, 0xA5);
-/// Selection, focus rings, links, a slider's filled part.
+/// Links and figures, at a lower weight than the accent.
 pub const TIDE: Color32 = Color32::from_rgb(0x3E, 0xC7, 0xF2);
-/// "On" switches, healthy and ready states.
+/// Switches that are on, and good, ready states.
 pub const SIGNAL: Color32 = Color32::from_rgb(0x34, 0xD3, 0x99);
-/// Errors and Stop.
+/// Errors only (and Stop).
 pub const ALERT: Color32 = Color32::from_rgb(0xFF, 0x62, 0x6B);
 /// Text: primary, secondary, tertiary.
 pub const TEXT: Color32 = Color32::from_rgb(0xF4, 0xF2, 0xFA);
@@ -45,13 +47,18 @@ pub const ACCENTS: [(Color32, Color32); 4] = [
 
 static ACCENT_PICKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// The accent's place in [`ACCENTS`].
+pub fn accent_index() -> usize {
+    ACCENT_PICKED.load(std::sync::atomic::Ordering::Relaxed).min(ACCENTS.len() - 1)
+}
+
 /// Picks the accent by its place in [`ACCENTS`] (anything else: Sodium).
 pub fn set_accent(i: usize) {
     ACCENT_PICKED.store(if i < ACCENTS.len() { i } else { 0 }, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn picked() -> (Color32, Color32) {
-    ACCENTS[ACCENT_PICKED.load(std::sync::atomic::Ordering::Relaxed).min(ACCENTS.len() - 1)]
+    ACCENTS[accent_index()]
 }
 
 /// The main action's colour now.

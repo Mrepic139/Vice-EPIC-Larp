@@ -2478,21 +2478,17 @@ impl App {
     }
 }
 
-/// A page's title, large and light, and what the page is for.
+/// A page's title, large and light, and what the page is for: one line,
+/// whole on hover when the window is too narrow for it.
 pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
     if super::glass::on() {
         // Glass: the large title is the window's (`glass::shell`); under it
-        // up to two lines in secondary text (whole on hover past that), so a
-        // long one is not cut mid-sentence at the usual window size.
+        // one line in secondary text.
         glass_subtitle(ui, |ui| {
-            let mut job = egui::text::LayoutJob::simple(
-                sub.to_owned(),
-                super::glass::tokens::body(super::glass::tokens::BODY),
-                super::glass::tokens::TEXT_2,
-                ui.available_width(),
-            );
-            job.wrap.max_rows = 2;
-            ui.add(egui::Label::new(job).wrap());
+            let sub = RichText::new(sub)
+                .font(super::glass::tokens::body(super::glass::tokens::BODY))
+                .color(super::glass::tokens::TEXT_2);
+            ui.add(egui::Label::new(sub).truncate());
         });
         return;
     }
@@ -2501,7 +2497,7 @@ pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
         ui.add(egui::Label::new(
             RichText::new(title).font(display_light(46.0)).color(TEXT),
         ));
-        ui.add(egui::Label::new(RichText::new(sub).size(14.5).color(SOFT)).wrap());
+        ui.add(egui::Label::new(RichText::new(sub).size(14.5).color(SOFT)).truncate());
     });
     ui.add_space(36.0);
 }

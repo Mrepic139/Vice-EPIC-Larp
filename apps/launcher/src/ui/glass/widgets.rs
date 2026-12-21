@@ -32,8 +32,8 @@ fn pressed(rect: Rect, t: &Touch) -> Rect {
 
 // ------------------------------------------------------------- feedback ---
 
-/// The Tide ring round a control with the keyboard's focus: it grows out
-/// to the control's radius plus 3 as the focus arrives.
+/// The accent's ring round a control with the keyboard's focus: it grows
+/// out to the control's radius plus 3 as the focus arrives.
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
     // Tabbed to below or above the page's view: the page scrolls to it.
     super::super::qol::keep_in_view(ui, response, rect);
@@ -48,7 +48,7 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
         ui.painter().rect_stroke(
             rect.expand(out),
             corner(radius + out),
-            Stroke::new(2.0, fade(TIDE, t)),
+            Stroke::new(2.0, fade(accent(), t)),
             StrokeKind::Outside,
         );
     }
@@ -69,7 +69,7 @@ pub fn text_focus(ctx: &egui::Context) {
     if t > 0.01 {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id));
         let out = R_FOCUS_OUT * t;
-        p.rect_stroke(r.expand(out), corner(R_CONTROL + out), Stroke::new(2.0, fade(TIDE, t * 0.9)), StrokeKind::Outside);
+        p.rect_stroke(r.expand(out), corner(R_CONTROL + out), Stroke::new(2.0, fade(accent(), t * 0.9)), StrokeKind::Outside);
     }
 }
 
@@ -96,7 +96,7 @@ pub fn label_job(text: &str, font: FontId, colour: Color32) -> LayoutJob {
 /// An iOS switch: Signal green when on, a white thumb that slides on the
 /// spring, grows 2 px under the pointer and stretches while pressed. As it
 /// travels the thumb squashes and stretches and the green runs in behind
-/// it like a wave (`fx`); turned on, it flashes and sends out sparks.
+/// it like a wave (`fx`). Nothing flies out of it.
 pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     let (rect, mut response) = ui.allocate_exact_size(vec2(51.0, 31.0), Sense::click());
     if response.clicked() {
@@ -132,16 +132,12 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let radius = pill(r.height());
-        // Turned on, it flashes and blooms, settling to its glow.
-        let f = fx::flash(&ctx, response.id);
         let mut shapes = Vec::with_capacity(12);
         fx::halo(&mut shapes, r, radius, SIGNAL, lit);
-        shapes.push(fx::bloom(r, radius, SIGNAL, f));
         shapes.push(Shape::rect_filled(r, corner(radius), white(16 + (6.0 * t.light()) as u8)));
         shapes.push(Shape::mesh(fx::wave(r, lit, speed, SIGNAL)));
         depth::surface_shapes(&mut shapes, r, radius, 0.0, Color32::TRANSPARENT, Tilt::NONE);
         shapes.push(Shape::mesh(fx::over(r, radius, t.hover, &t.fx, SIGNAL, 1.0)));
-        shapes.push(fx::flare(r, radius, SIGNAL, f));
         // The thumb, stretched along its travel by its speed and squashed
         // against the end it lands on.
         let (sx, sy) = if reduced {
@@ -158,27 +154,14 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
         shapes.push(Shape::rect_filled(thumb, corner(pill(thumb.height())), Color32::WHITE));
         shapes.push(Shape::mesh(fx::ball(thumb)));
         p.add(Shape::Vec(shapes));
-        fx::sparks(p, &ctx, response.id, r);
-    }
-    // The sparks wait a frame for the switch to stay on, so one whose page
-    // takes the click back (Potato mode asks first) sends none.
-    let owed = response.id.with("g-owed");
-    if ctx.data_mut(|d| d.remove_temp::<bool>(owed)).is_some() && *on {
-        let end = pos2(rect.right() - inset - d / 2.0, rect.center().y);
-        fx::burst(&ctx, response.id, rect, end, d / 2.0, SIGNAL);
-    }
-    if response.changed() && *on {
-        ctx.data_mut(|d| d.insert_temp(owed, true));
-        ctx.request_repaint();
     }
     focus_ring(ui, &response, rect, pill(rect.height()));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// An iOS segmented control: a glass track, a lighter thumb that glides to
-/// the pick like liquid (its front edge leading, stretching toward the
-/// pick and settling) with a Tide halo, a tint and a light on the segment
-/// under the pointer; a pick sends out a few sparks.
+/// An iOS segmented control: a glass track, a lighter thumb with a thin rim
+/// of the accent that slides to the pick (its front edge leading, settling
+/// on it), and a tint and a light on the segment under the pointer.
 pub fn segmented(ui: &mut Ui, id: &str, value: &mut String, options: &[(&str, &str, Option<Icon>)]) -> Response {
     let font = strong(13.5);
     let pad = 16.0;
@@ -198,16 +181,15 @@ pub fn segmented(ui: &mut Ui, id: &str, value: &mut String, options: &[(&str, &s
         let x = rect.left() + 2.0 + widths[..i].iter().sum::<f32>();
         Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(widths[i], rect.height() - 4.0))
     };
-    // The pick is taken first, so the thumb starts for it (and its flash
-    // lights where it goes) in the frame of the click.
+    // The pick is taken first, so the thumb starts for it in the frame of
+    // the click.
     let hits: [Option<Response>; 16] = std::array::from_fn(|i| {
         options.get(i).map(|_| ui.interact(slot(i), base.with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand))
     });
     for (i, (v, _, _)) in options.iter().enumerate().take(16) {
-        if let Some(r) = hits[i].as_ref().filter(|r| r.clicked() && value.as_str() != *v) {
+        if hits[i].as_ref().is_some_and(|r| r.clicked() && value.as_str() != *v) {
             *value = (*v).to_owned();
             response.mark_changed();
-            fx::burst(&ctx, base, rect, r.interact_pointer_pos().unwrap_or(slot(i).center()), 8.0, TIDE);
         }
     }
     let picked = options.iter().position(|o| o.0 == value.as_str());
@@ -216,12 +198,9 @@ pub fn segmented(ui: &mut Ui, id: &str, value: &mut String, options: &[(&str, &s
         let s = slot(i);
         let (l, r) = fx::glide(&ctx, base.with("g-glide"), s.left(), s.right());
         let thumb = Rect::from_x_y_ranges(l..=r, s.y_range()).shrink2(vec2(0.0, fx::squash(r - l, s.width()) / 2.0));
-        // A pick flashes and blooms, settling to a steady Tide glow.
-        let f = fx::flash(&ctx, base);
-        let lit = fx::Lit { radius: 7.0, level: 1.0, fill: Color32::from_rgb(0x4A, 0x45, 0x63), tint: TIDE, glow: 1.0, hover: 0.0 };
-        p.add(fx::bloom(thumb, 7.0, TIDE, f));
+        let lit = fx::Lit { radius: 7.0, level: 1.0, fill: Color32::from_rgb(0x4A, 0x45, 0x63), tint: accent(), glow: 0.0, hover: 0.0 };
         fx::surface(&p, thumb, lit, &fx::Live::NONE);
-        p.add(fx::flare(thumb, 7.0, TIDE, f));
+        p.rect_stroke(thumb, corner(7.0), Stroke::new(1.0, fade(accent(), 0.55)), StrokeKind::Inside);
         span = Some((l, r));
     }
     for (i, (_, words, _)) in options.iter().enumerate().take(16) {
@@ -233,14 +212,13 @@ pub fn segmented(ui: &mut Ui, id: &str, value: &mut String, options: &[(&str, &s
         if t.hover > 0.01 && !on {
             p.rect_filled(face, corner(7.0), white((6.0 * t.hover) as u8));
         }
-        fx::spot(&p, face, 7.0, &t.fx, TIDE);
+        fx::spot(&p, face, 7.0, &t.fx, Color32::WHITE);
         // The words brighten as the thumb comes over them.
         let under = span.map_or(0.0, |(l, r)| ((r.min(s.right()) - l.max(s.left())) / s.width()).clamp(0.0, 1.0));
         let colour = mix(mix(TEXT_2, TEXT, t.hover), TEXT, under);
         p.text(face.center(), Align2::CENTER_CENTER, *words, font.clone(), colour);
         focus_ring(ui, r, s, 7.0);
     }
-    fx::sparks(&p, &ctx, base, rect);
     response
 }
 
@@ -255,7 +233,7 @@ pub fn chevron_icon(id: Id) -> impl FnOnce(&Ui, Rect, &egui::style::WidgetVisual
         let rot = |v: egui::Vec2| c + vec2(v.x * cos - v.y * sin, v.x * sin + v.y * cos);
         ui.painter().line(
             vec![rot(vec2(-w, -w * 0.5)), rot(vec2(0.0, w * 0.5)), rot(vec2(w, -w * 0.5))],
-            Stroke::new(1.6, mix(visuals.fg_stroke.color, TIDE, t)),
+            Stroke::new(1.6, mix(visuals.fg_stroke.color, accent(), t)),
         );
     }
 }
@@ -264,7 +242,7 @@ pub fn chevron_icon(id: Id) -> impl FnOnce(&Ui, Rect, &egui::style::WidgetVisual
 /// menu, scaling in from the field on the spring, a check drawing itself
 /// in by the value picked. The field is drawn here, not by egui, so it can
 /// rise under the pointer with its words and chevron; a new value rolls
-/// in and sends out a few sparks.
+/// in.
 pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[Choice], width: f32) -> Response {
     let before = value.clone();
     let open = Id::unique(("g-combo-open", id));
@@ -295,7 +273,7 @@ pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[Choice], widt
                     let words_w = ui.painter().layout_no_wrap((*words).to_owned(), egui::TextStyle::Body.resolve(ui.style()), TEXT).size().x;
                     if r.rect.width() - words_w - 2.0 * ui.spacing().button_padding.x >= 22.0 {
                         let c = pos2(r.rect.right() - 14.0, r.rect.center().y);
-                        fx::tick(ui.painter(), fx::check_mark(c, 10.0), drawn, Stroke::new(1.8, TIDE));
+                        fx::tick(ui.painter(), fx::check_mark(c, 10.0), drawn, Stroke::new(1.8, accent()));
                     }
                 }
             }
@@ -324,7 +302,7 @@ pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[Choice], widt
     let opened = spring_to(&ctx, open.with("g-glow"), if inner.inner.is_some() { 1.0 } else { 0.0 }, STATE);
     // Under the pointer the field rises, its rim brightens and a soft light
     // comes up inside it and follows the pointer, as every other control's
-    // does; open, it glows in Tide.
+    // does; open, its rim takes the accent.
     let t = touch::touch(ui, &r, true, 1.0);
     let field = pressed(r.rect, &t);
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -332,13 +310,10 @@ pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[Choice], widt
     let words = if *value != before { config::label(choices, value) } else { shown };
     if ui.is_rect_visible(r.rect) {
         let p = ui.painter();
-        let lit = fx::Lit { radius: R_CONTROL, level: t.level, fill, tint: TIDE, glow: 0.6 * opened, hover: t.light() };
-        let f = fx::flash(&ctx, r.id);
-        p.add(fx::bloom(field, R_CONTROL, TIDE, f));
+        let lit = fx::Lit { radius: R_CONTROL, level: t.level, fill, tint: Color32::WHITE, glow: 0.0, hover: t.light() };
         fx::surface(p, field, lit, &t.fx);
-        p.add(fx::flare(field, R_CONTROL, TIDE, f));
         let rim = white((10.0 + 14.0 * t.hover) as u8);
-        p.rect_stroke(field, corner(R_CONTROL), Stroke::new(1.0, mix(rim, fade(TIDE, 0.7), opened)), StrokeKind::Inside);
+        p.rect_stroke(field, corner(R_CONTROL), Stroke::new(1.0, mix(rim, fade(accent(), 0.7), opened)), StrokeKind::Inside);
         let icon = ctx.data(|d| d.get_temp::<Rect>(icon_at)).unwrap_or_else(|| {
             let w = ui.spacing().icon_width;
             Rect::from_center_size(pos2(r.rect.right() - pad.x - w / 2.0, r.rect.center().y), vec2(w, w))
@@ -353,11 +328,7 @@ pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[Choice], widt
     }
     if *value != before {
         r.mark_changed();
-        let g = ui.painter().layout_no_wrap(words, egui::TextStyle::Body.resolve(ui.style()), TEXT);
-        let at = pos2(r.rect.left() + pad.x + (g.size().x / 2.0).min(r.rect.width() / 3.0), r.rect.center().y);
-        fx::burst(&ctx, r.id, r.rect, at, g.size().y / 2.0, TIDE);
     }
-    fx::sparks(ui.painter(), &ctx, r.id, field);
     focus_ring(ui, &r, r.rect, R_CONTROL);
     r
 }
@@ -377,7 +348,7 @@ pub fn field_light(ui: &Ui, response: &Response) {
     let hover = spring_to(ctx, response.id.with("g-field"), if response.hovered() { 1.0 } else { 0.0 }, HOVER);
     let live = fx::track(ui, response.id.with("g-field-fx"), response, true, hover, 1.0);
     if ui.is_rect_visible(response.rect) {
-        ui.painter().add(Shape::mesh(fx::over(response.rect, R_CONTROL, hover, &live, TIDE, 1.0)));
+        ui.painter().add(Shape::mesh(fx::over(response.rect, R_CONTROL, hover, &live, Color32::WHITE, 1.0)));
     }
 }
 
@@ -405,7 +376,7 @@ pub fn disclosure(ui: &mut Ui, id: Id, text: &str) -> bool {
         let c = pos2(rect.left() + 6.0 + nudge, rect.center().y);
         let points = [vec2(-2.5, -4.5), vec2(2.5, 0.0), vec2(-2.5, 4.5)]
             .map(|v| c + vec2(v.x * cos - v.y * sin, v.x * sin + v.y * cos));
-        p.line(points.to_vec(), Stroke::new(1.6, mix(ink, TIDE, turn)));
+        p.line(points.to_vec(), Stroke::new(1.6, mix(ink, accent(), turn)));
         p.galley_with_override_text_color(pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, ink);
     }
     focus_ring(ui, &response, rect, R_CONTROL);
@@ -431,17 +402,16 @@ pub fn hover_row<R>(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, a
 }
 
 /// A setting in a grouped list: its title and a one-line footnote on the
-/// left, its control on the right.
+/// left (each cut to its line, whole on hover), its control on the right.
+/// Every row with a footnote stands as tall as the next. An option with
+/// guidance (`guideui`) shows its sign for this PC while the pointer rests
+/// on its title.
 pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut Ui)) {
     let guidance = super::super::guideui::find(ui.ctx(), title);
-    let solid = guidance.as_ref().map_or(1.0, |g| super::super::guideui::dim(ui.ctx(), g));
     hover_row(ui, title, |ui| {
         anim::entering(ui, |ui, _| {
-            if solid < 1.0 {
-                ui.multiply_opacity(solid);
-            }
             let width = ui.available_width();
-            let lead = super::rows::LEAD;
+            let lead = super::rows::SETTING_LEAD;
             // The control's room: a share of the row, or what the control
             // took last frame when it is wider (a six-way picker). When
             // that leaves the words too little, it goes under them.
@@ -460,8 +430,8 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             let under = beside > width - lead - SETTING_WORDS_MIN - 24.0;
             let words_w = if under || control_w == 0.0 { width - lead } else { width - lead - beside - 24.0 };
             super::rows::set_inset(ui.ctx(), lead);
-            // The words first, from the top, past the row's icon; then the
-            // control, centred on them at the right (or under them).
+            // The words first, from the top; then the control, centred on
+            // them at the right (or under them).
             let top = ui.cursor().min;
             let words = ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -470,27 +440,16 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
                 ui.allocate_ui_with_layout(vec2(words_w, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.spacing_mut().interact_size.y = 18.0;
-                    match &guidance {
-                        Some(g) => {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = vec2(10.0, 2.0);
-                                ui.label(RichText::new(title).font(body(BODY)).color(TEXT));
-                                super::super::guideui::chip(ui, g);
-                            });
-                        }
-                        None => {
-                            ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).wrap());
-                        }
+                    let name = ui.add(Label::new(RichText::new(title).font(body(BODY)).color(TEXT)).truncate());
+                    if let Some(g) = &guidance {
+                        name.on_hover_ui(|ui| super::super::guideui::hover(ui, g));
                     }
                     if !about.is_empty() {
-                        ui.add(Label::new(RichText::new(about).font(body(FOOTNOTE)).color(TEXT_2)).wrap());
+                        ui.add(Label::new(RichText::new(about).font(body(FOOTNOTE)).color(TEXT_2)).truncate());
                     }
                 });
             });
             let h = words.response.rect.height().max(dense(ROW_MIN_H, 36.0) - 12.0);
-            let (icon, tint) = super::rows::setting_icon(title);
-            let tile = Rect::from_center_size(pos2(top.x + 14.0, top.y + (h.min(64.0)) / 2.0), vec2(28.0, 28.0));
-            icon_tile(ui.painter(), tile, icon, tint);
             let (at, layout) = if under {
                 let y = top.y + h + 6.0;
                 (Rect::from_min_max(pos2(top.x + lead, y), pos2(top.x + width, y + 32.0)), Layout::left_to_right(Align::Center))
@@ -515,9 +474,6 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             }
         })
     });
-    if let Some(g) = &guidance {
-        super::super::guideui::panel(ui, g);
-    }
 }
 
 /// The room an option row keeps at its right for its control: the usual
@@ -588,8 +544,8 @@ pub const GROUP_FOOT_INSET: f32 = GROUP_PAD;
 /// less, the control goes under them.
 const SETTING_WORDS_MIN: f32 = 220.0;
 
-/// A section's head: its title (17 semibold), a one-line subtitle in
-/// secondary text under it, and `trailing` at the right.
+/// A section's head: its title (17 semibold), `sub` under it in secondary
+/// text when a page gives one (one line, cut), and `trailing` at the right.
 pub fn section_head(ui: &mut Ui, title: &str, sub: &str, trailing: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
@@ -609,68 +565,11 @@ pub fn section_head(ui: &mut Ui, title: &str, sub: &str, trailing: impl FnOnce(&
     ui.add_space(6.0);
 }
 
-/// A section's one-line subtitle, by its title (none for a title not
-/// known here).
-pub fn subtitle(title: &str) -> &'static str {
-    match title {
-        "AMD FSR" => "AMD's upscaler and frame generation versions on this card",
-        "Your photos" => "The newest from photo mode and share cards, in Pictures",
-        "What each setting costs here" => "What one change did to your frame rate, from your own runs",
-        "More options" => "The ones for one problem, a comparison or a log",
-        "Advanced" => "The launcher's language and the less used switches",
-        "All updates" => "What changed in each build, newest first",
-        "Arabic text" => "Shaping and numerals for the Arabic pack",
-        "Autopilot" => "Small fixes after a run, only with your yes",
-        "Benchmarks" => "Results of the in-game benchmark",
-        "Checked by ViceLarp" => "Mods read and built by ViceLarp itself",
-        "Check" => "Quick checks and reports, one click each",
-        "Compare runs" => "Two runs side by side, with what changed",
-        "Credits and license" => "The projects ViceLarp is built on",
-        "Discord status" => "What your friends see while you play",
-        "Display" => "Window, resolution and HDR",
-        "Fixes (need Administrator)" => "Windows changes that need your permission",
-        "Folders and cache" => "Where things are kept, and how big they are",
-        "Font" => "The font of ViceLarp's own menus",
-        "Frame rate" => "The cap and how frames are paced",
-        "Freezes" => "Hitches the last runs logged",
-        "Game folder" => "Where the game is installed",
-        "Game output" => "What larp.exe said during the last start",
-        "Game text" => "The language of the story and the menus",
-        "Getting ready" => "What the first start sets up",
-        "Kept runs" => "Each run's figures, kept when the game closes",
-        "Language" => "ViceLarp's own menus",
-        "Launcher" => "How this window looks and moves",
-        "Look" => "Glass or Classic, switched at once",
-        "Menus and hotkeys" => "The in-game menus and their keys",
-        "Mod keys" => "The keys your mods ask for, and what else uses each",
-        "Mods" => "The mod menu and what loads with the game",
-        "More mods from GitHub" => "Found by GitHub's search; installed on trial",
-        "Phone map and resume" => "The phone's map and picking up where you left",
-        "Play with" => "Your device, and how the sticks feel",
-        "Playing" => "The keys on foot and at the wheel",
-        "Potato mode" => "Smooth over sharp for a weak PC",
-        "Profile" => "One switch for a set of graphics values",
-        "Ready check" => "Each check in full, with its fix when one fails",
-        "Save backups" => "Copies of your saves, newest first",
-        "Settings backups" => "Copies of every settings file, newest first",
-        "Shaders" => "Compiled ahead so the game starts smooth",
-        "Share" => "A card of your run to post",
-        "Start-up" => "What happens as the game starts",
-        "Stutter map" => "Where the last run hitched, and what caused each one",
-        "Test my PC" => "One benchmark run and a report to send",
-        "Find my best settings" => "The sharpest render size that holds your frame rate, from your own benchmarks",
-        "This PC" => "What Windows says about this computer",
-        "This session" => "How the next start runs",
-        "Updates" => "Newer builds of ViceLarp",
-        "Upscaling and frame generation" => "Render size and generated frames",
-        "What ViceLarp adds" => "On top of LarpCity",
-        "What to try next" => "From the latest run's own figures",
-        "Where frame time goes" => "The card's time by kind of work",
-        "Windows check" => "Settings in Windows that cost frames",
-        "Your mods" => "The mod menu, your profiles and what loads with the game",
-        "Your system" => "The card and display found",
-        _ => "",
-    }
+/// A section's subtitle, by its title: none. A section is its title and
+/// its rows; what a row does is said on the row. Kept for the pages that
+/// still ask for one.
+pub fn subtitle(_title: &str) -> &'static str {
+    ""
 }
 
 /// A grouped inset list round what `add` puts in: glass at level 1, the
@@ -734,7 +633,8 @@ pub fn keycap(ui: &mut Ui, key: &str) {
     p.galley(rect.center() - galley.size() / 2.0, galley, TEXT);
 }
 
-/// A note set apart: a rounded wash of its colour with the text.
+/// A note set apart: a quiet glass panel with the text, its colour only in
+/// a 2 px rule down its left edge.
 pub fn callout(ui: &mut Ui, colour: Color32, text: &str) {
     let id = ui.scope_id().with(("g-callout", text));
     let t = anim::reveal(ui.ctx(), id, motion::MOVE);
@@ -742,16 +642,17 @@ pub fn callout(ui: &mut Ui, colour: Color32, text: &str) {
     ui.scope(|ui| {
         ui.multiply_opacity(t);
         let frame = egui::Frame::new()
-            .fill(fade(tint, 0.10))
-            .stroke(Stroke::new(1.0, fade(tint, 0.22)))
+            .fill(GLASS_HI)
             .corner_radius(corner(R_CONTROL))
-            .inner_margin(Margin { left: 30, right: 14, top: 10, bottom: 10 })
+            .inner_margin(Margin { left: 16, right: 14, top: 10, bottom: 10 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.add(Label::new(RichText::new(text).font(body(FOOTNOTE + 0.5)).color(TEXT)).wrap());
             });
         let r = frame.response.rect;
-        ui.painter().circle_filled(pos2(r.left() + 15.0, r.top() + 19.0), 4.0, tint);
+        // The rule keeps inside the rounded corners.
+        let rule = Rect::from_min_max(pos2(r.left(), r.top() + R_CONTROL / 2.0), pos2(r.left() + 2.0, r.bottom() - R_CONTROL / 2.0));
+        ui.painter().rect_filled(rule, corner(1.0), tint);
     });
     ui.add_space(4.0);
 }
@@ -857,8 +758,6 @@ pub fn notice_with(ui: &mut Ui, id: &str, tone: NoticeTone, tag: &str, title: &s
     let rect = frame.response.rect;
     let mut shapes = Vec::with_capacity(6);
     depth::surface_shapes(&mut shapes, rect, R_GROUP, 1.0, GLASS_HI, Tilt::NONE);
-    // A wash of its tone along the top.
-    shapes.push(Shape::rect_filled(rect, corner(R_GROUP), fade(colour, 0.05)));
     child.painter().set(bg, Shape::Vec(shapes));
     let height = rect.height();
     if (height - measured).abs() > 0.5 {
@@ -1376,15 +1275,132 @@ mod tests {
     }
 
     #[test]
-    fn known_sections_have_a_one_line_subtitle() {
-        for t in ["Game folder", "This session", "Display", "Updates", "Look", "Your photos", "What each setting costs here", "Your mods", "Check"] {
-            let s = subtitle(t);
-            assert!(!s.is_empty() && !s.contains('\n') && s.len() < 70, "{t}: {s}");
+    fn a_section_is_its_title_and_its_rows_with_no_line_under_the_title() {
+        for t in ["Game folder", "This session", "Display", "Updates", "Look", "Your photos", "Font", "Profile", "This PC"] {
+            assert_eq!(subtitle(t), "", "{t}");
         }
-        assert_eq!(subtitle("Something new"), "");
-        // Font sets ViceLarp's own menus; the game's text has its own list
-        // under Game text.
-        assert_eq!(subtitle("Font"), "The font of ViceLarp's own menus");
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::theme::classic_fonts());
+        let painted = crate::ui::guideui::testing::frames(&ctx, 2, None, |ui| {
+            card_with(ui, "Display", |_| {}, |ui| {
+                ui.label("A row");
+            });
+        });
+        assert!(painted.says("Display") && painted.says("A row"), "{:?}", painted.words);
+        assert_eq!(painted.words.len(), 2, "{:?}", painted.words);
+    }
+
+    /// Two option rows, one with an option's sign and a short footnote, one
+    /// with a footnote far too long for a line; each row's height.
+    fn two_rows(ui: &mut Ui, heights: &mut Vec<f32>) {
+        ui.set_width(640.0);
+        let long = "Words that go on and on past the end of any line this row has room for. ".repeat(5);
+        heights.clear();
+        for (title, about) in [("Window", "Short."), ("Something new", long.as_str())] {
+            let top = ui.cursor().min.y;
+            setting(ui, title, about, |ui| {
+                toggle(ui, &mut false);
+            });
+            heights.push(ui.cursor().min.y - top);
+        }
+    }
+
+    #[test]
+    fn an_option_row_is_one_even_line_with_no_tile_or_sign() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::theme::classic_fonts());
+        crate::ui::guideui::testing::install(&ctx);
+        let mut heights = Vec::new();
+        let painted = crate::ui::guideui::testing::frames(&ctx, 3, None, |ui| two_rows(ui, &mut heights));
+        // The long footnote is cut to one line: both rows stand as tall.
+        assert!((heights[0] - heights[1]).abs() < 0.5, "row heights {heights:?}");
+        // No icon tile at the left, and the sign is not on the row.
+        let tiles: Vec<_> = painted.boxes.iter().filter(|(r, _)| (r.width() - 28.0).abs() < 0.5 && (r.height() - 28.0).abs() < 0.5).collect();
+        assert!(tiles.is_empty(), "icon tiles {tiles:?}");
+        assert!(!painted.says("Recommended"), "{:?}", painted.words);
+        assert!(painted.says("Window"));
+    }
+
+    #[test]
+    fn an_options_sign_shows_when_the_pointer_rests_on_its_name() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::theme::classic_fonts());
+        crate::ui::guideui::testing::install(&ctx);
+        let mut heights = Vec::new();
+        // The pointer on "Window", at the top left of the first row.
+        let painted = crate::ui::guideui::testing::frames(&ctx, 5, Some(pos2(24.0, 18.0)), |ui| two_rows(ui, &mut heights));
+        assert!(painted.says("For this PC: Recommended"), "{:?}", painted.words);
+    }
+
+    /// How far past `rect` anything painted in `frames` reached.
+    fn overreach(frames: &[crate::ui::guideui::testing::Painted], rect: Rect) -> f32 {
+        frames
+            .iter()
+            .flat_map(|f| f.reach.iter())
+            .map(|r| (rect.left() - r.left()).max(r.right() - rect.right()).max(rect.top() - r.top()).max(r.bottom() - rect.bottom()))
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn a_switch_turned_on_moves_its_knob_and_sends_nothing_flying() {
+        use crate::ui::guideui::testing;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::theme::classic_fonts());
+        let on = std::cell::Cell::new(false);
+        let at = std::cell::Cell::new(Rect::NOTHING);
+        let draw = |ui: &mut Ui| {
+            ui.add_space(100.0);
+            ui.horizontal(|ui| {
+                ui.add_space(100.0);
+                let mut v = on.get();
+                at.set(toggle(ui, &mut v).rect);
+                on.set(v);
+            });
+        };
+        testing::frames(&ctx, 2, None, draw);
+        let at = at.get();
+        let frames = testing::click(&ctx, 2.0, at.center(), 40, draw);
+        assert!(on.get(), "the click turned it on");
+        // Its steady glow keeps close to it; no burst or bloom flies out.
+        let out = overreach(&frames, at);
+        assert!(out <= 14.0, "painted {out} px past the switch");
+    }
+
+    #[test]
+    fn a_pick_slides_the_thumb_and_sends_nothing_flying() {
+        use crate::ui::guideui::testing;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::theme::classic_fonts());
+        let value = std::cell::RefCell::new("a".to_owned());
+        let at = std::cell::Cell::new(Rect::NOTHING);
+        let draw = |ui: &mut Ui| {
+            ui.add_space(100.0);
+            ui.horizontal(|ui| {
+                ui.add_space(100.0);
+                at.set(segmented(ui, "t", &mut value.borrow_mut(), &[("a", "First", None), ("b", "Second", None)]).rect);
+            });
+        };
+        testing::frames(&ctx, 2, None, draw);
+        let at = at.get();
+        let frames = testing::click(&ctx, 2.0, pos2(at.right() - 20.0, at.center().y), 40, draw);
+        assert_eq!(*value.borrow(), "b");
+        // The thumb's soft shadow keeps close; nothing flies out.
+        let out = overreach(&frames, at);
+        assert!(out <= 12.0, "painted {out} px past the picker");
+    }
+
+    #[test]
+    fn a_callout_is_a_quiet_panel_with_a_rule_of_its_colour_at_the_left() {
+        use crate::ui::guideui::testing;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::theme::classic_fonts());
+        let painted = testing::frames(&ctx, 3, None, |ui| callout(ui, ALERT, "Something to know."));
+        // No tinted wash and no dot: a neutral fill, and the colour only in
+        // a 2 px rule down the left edge.
+        assert_eq!(painted.circles, 0);
+        assert!(painted.boxes.iter().any(|(_, fill)| *fill == GLASS_HI), "{:?}", painted.boxes);
+        assert!(painted.boxes.iter().any(|(r, fill)| (r.width() - 2.0).abs() < 0.01 && *fill == ALERT), "{:?}", painted.boxes);
+        assert!(!painted.boxes.iter().any(|(r, fill)| r.width() > 2.5 && fill.r() > fill.g() + 20), "{:?}", painted.boxes);
     }
 
     #[test]

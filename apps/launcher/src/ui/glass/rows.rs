@@ -1,8 +1,8 @@
 //! The pieces Glass's pages beyond Play are built from, at Play's level:
 //! a row of a grouped list with its icon in a tinted squircle, its title,
-//! its one-line detail and what acts on it at the right; the icon every
-//! option row leads with; chips for counts and signs; a mod's monogram; an
-//! empty state; and a band of large figures between thin rules.
+//! its one-line detail and what acts on it at the right; chips for counts;
+//! a mod's monogram; an empty state; and a band of large figures between
+//! thin rules.
 
 use eframe::egui::{
     self, Align, Align2, Color32, Id, Label, Layout, Rect, Response, RichText, Sense, Shape, Stroke,
@@ -21,6 +21,9 @@ fn spring_to(ctx: &egui::Context, id: Id, target: f32, secs: f32) -> f32 {
 
 /// Where a row's text starts: past its 28 px icon and the gap after it.
 pub const LEAD: f32 = 40.0;
+/// Where an option row's words start (`widgets::setting`): at its left,
+/// with no icon before them.
+pub const SETTING_LEAD: f32 = 0.0;
 /// Where a mod row's text starts: past its 40 px monogram.
 pub const LEAD_WIDE: f32 = 56.0;
 
@@ -37,51 +40,6 @@ pub fn set_inset(ctx: &egui::Context, inset: f32) {
 /// How far the hairlines of the group being drawn start in.
 pub fn inset(ctx: &egui::Context) -> f32 {
     ctx.data(|d| d.get_temp(inset_id())).unwrap_or(0.0)
-}
-
-// ------------------------------------------------------------ the icons ---
-
-/// A title that is a mod's file name (`Kerosene.asi`, `Trainer.dll`).
-fn is_mod_file(title: &str) -> bool {
-    let t = title.to_ascii_lowercase();
-    (t.ends_with(".asi") || t.ends_with(".dll")) && !t.contains(' ')
-}
-
-/// The icon an option row leads with, by its title (the rows are written
-/// as before; this finds theirs), and its tint: Signal for what keeps
-/// things safe, Tide for the rest. A title not known here gets the
-/// sliders.
-pub fn setting_icon(title: &str) -> (Icon, Color32) {
-    let icon = match title {
-        "Window" | "Resolution" | "HDR10" | "No tearing" | "Console profile" | "Render size" | "Look" => Icon::Display,
-        "Performance profile" | "Frame-rate cap" | "Hold my frame rate" | "Even frame pacing" | "AMD frame pacing"
-        | "Power plan" | "Game Mode" => Icon::Gauge,
-        "Upscaler" | "FSR version" | "Welcome at start" | "Reduce motion" | "Kerosene" | "GG Extras" => Icon::Spark,
-        // GG Engine is the sliders wherever it is named (About, the dock).
-        "Mod Menu (GG Engine)" => Icon::Tools,
-        "Installed mods" => Icon::Folder,
-        "Frame generation" | "Frame generator" | "FSR frame generation version" | "Frame generation on async compute"
-        | "Potato mode" => Icon::Bolt,
-        "Ultra+ preset" => Icon::Display,
-        "Shader cache" | "Shader compile threads" | "NVIDIA shader heap" | "Prepare automatically before Play"
-        | "Prepare after a driver update while I'm away" | "Low priority" | "This build" => Icon::Chip,
-        "Device" | "Adaptive triggers and light bar" | "Vehicle camera re-centers" => Icon::Pad,
-        "Keyboard driving" | "Direct mouse camera" | "Key bindings" => Icon::Keyboard,
-        "Language" | "More languages" | "Subtitles and menus" | "On GitHub" | "From GitHub" | "Show what I play"
-        | "Your phone becomes the map" | "Build channel" => Icon::Globe,
-        "Arabic pack" | "Newest zip" | "Chosen zip" | "In Downloads" | "On the Desktop" | "In the Larp folder" => Icon::Disk,
-        "Frame-time log" | "Text size" | "Text shadow" | "Digits" | "Speaker names" | "Application ID" => Icon::Log,
-        "Where frame time goes (one run)" => Icon::Bars,
-        "Back up saves before every start and after every new save" | "Windows Defender exclusion"
-        | "Repair install" | "Make changes without asking" => Icon::Shield,
-        "Offer to resume where I left off" | "Skip the intro movie" | "Minimize while playing" | "New builds on GitHub"
-        | "Background recording" | "Go back" => Icon::Clock,
-        // A mod's own row on the Mods page, by its file name.
-        t if is_mod_file(t) => Icon::Puzzle,
-        _ => Icon::Tools,
-    };
-    let tint = if icon == Icon::Shield { SIGNAL } else { TIDE };
-    (icon, tint)
 }
 
 // ----------------------------------------------------------------- rows ---
@@ -223,7 +181,7 @@ pub fn wrap_row(
     ui.interact(rect, id, Sense::hover())
 }
 
-/// A group with nothing in it yet: its icon in the rows' 28 px tile, one
+/// A group with nothing in it yet: its icon in a quiet 28 px tile, one
 /// line in primary text, a footnote under it, and an action at the right.
 /// Its words start where every other row's do ([`LEAD`]), so it lines up
 /// with the rows around it. Whether the action was pressed.
@@ -249,7 +207,7 @@ pub fn empty_state(ui: &mut Ui, icon: Icon, line: &str, footnote: &str, action: 
     });
     let h = words.response.rect.height();
     let tile = Rect::from_center_size(pos2(top.x + 14.0, top.y + h.min(64.0) / 2.0), vec2(28.0, 28.0));
-    icon_tile(ui.painter(), tile, icon, TIDE);
+    icon_tile(ui.painter(), tile, icon, TEXT_2);
     if let Some((label, primary, enabled)) = action {
         let at = Rect::from_min_max(pos2(top.x + width - action_w, top.y), pos2(top.x + width, top.y + h));
         ui.scope_builder(UiBuilder::new().max_rect(at).layout(Layout::right_to_left(Align::Center)), |ui| {
@@ -266,9 +224,10 @@ fn empty_action_w(label_w: Option<f32>) -> f32 {
     label_w.map_or(0.0, |w| (w + 32.0 + 16.0).max(180.0))
 }
 
-/// A suggestion set apart from its list: a raised glass card lit in Tide,
-/// its icon in a 40 px squircle, its title, a detail and what it does, and
-/// its buttons at the right (the first one primary). Which was pressed.
+/// A suggestion set apart from its list: a raised glass card with no tint
+/// (only its primary button carries the accent), its icon in a quiet 40 px
+/// squircle, its title, a detail and what it does, and its buttons at the
+/// right (the first one primary). Which was pressed.
 pub fn feature_card(ui: &mut Ui, icon: Icon, title: &str, detail: &str, about: &str, buttons: &[&str]) -> Option<usize> {
     let mut clicked = None;
     let bg = ui.painter().add(Shape::Noop);
@@ -296,8 +255,8 @@ pub fn feature_card(ui: &mut Ui, icon: Icon, title: &str, detail: &str, about: &
                     ui.add(Label::new(RichText::new(about).font(body(FOOTNOTE)).color(TEXT)).wrap());
                 });
                 let r = Rect::from_center_size(pos2(slot.center().x, words.response.rect.center().y), vec2(40.0, 40.0));
-                squircle(ui.painter(), r, TIDE);
-                classic::paint_icon(ui.painter(), icon, r.center(), 19.0, TIDE);
+                squircle(ui.painter(), r, TEXT_2);
+                classic::paint_icon(ui.painter(), icon, r.center(), 19.0, TEXT);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     // Right to left: the primary at the far right.
@@ -312,8 +271,7 @@ pub fn feature_card(ui: &mut Ui, icon: Icon, title: &str, detail: &str, about: &
     let rect = frame.response.rect;
     let mut shapes = Vec::with_capacity(8);
     super::depth::surface_shapes(&mut shapes, rect, R_GROUP, 2.0, GLASS_HI, super::depth::Tilt::NONE);
-    shapes.push(Shape::rect_filled(rect, corner(R_GROUP), fade(TIDE, 0.06)));
-    shapes.push(Shape::rect_stroke(rect, corner(R_GROUP), Stroke::new(1.0, fade(TIDE, 0.32)), StrokeKind::Inside));
+    shapes.push(Shape::rect_stroke(rect, corner(R_GROUP), Stroke::new(1.0, white(12)), StrokeKind::Inside));
     ui.painter().set(bg, Shape::Vec(shapes));
     ui.add_space(8.0);
     clicked
@@ -433,44 +391,6 @@ pub fn icon_chip(ui: &mut Ui, icon: Option<Icon>, text: &str, tone: Tone) -> Res
     response
 }
 
-/// An option's sign for this PC as a Glass chip: a dot in its colour
-/// (filled when it recommends), its name in sentence case and a chevron
-/// that turns over while its panel is open. It brightens under the pointer.
-pub fn sign_chip(ui: &mut Ui, label: &str, colour: Color32, recommends: bool, open: bool) -> Response {
-    let ink = if recommends { TEXT } else { TEXT_2 };
-    let galley = ui.painter().layout_no_wrap(super::sentence(label).into_owned(), strong(CAPTION), ink);
-    let size = vec2(galley.size().x + 14.0 + 12.0 + 18.0, 22.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let t = spring_to(ui.ctx(), response.id.with("g-sign"), if response.hovered() || open { 1.0 } else { 0.0 }, HOVER);
-    let turn = spring_to(ui.ctx(), response.id.with("g-sign-open"), if open { 1.0 } else { 0.0 }, STATE);
-    // It rises under the pointer and ripples when pressed, as a button.
-    let live = super::fx::track(ui, response.id, &response, true, t, 1.0);
-    let rect = rect.translate(super::fx::lift(if response.hovered() { t } else { 0.0 }, 0.0, anim::reduced(ui.ctx())));
-    if ui.is_rect_visible(rect) {
-        let p = ui.painter();
-        let (fill, rim) = if recommends {
-            (fade(colour, 0.12 + 0.06 * t), fade(colour, 0.26 + 0.14 * t))
-        } else {
-            (white((6.0 + 6.0 * t) as u8), white((8.0 + 9.0 * t) as u8))
-        };
-        p.rect_filled(rect, corner(pill(rect.height())), fill);
-        p.rect_stroke(rect, corner(pill(rect.height())), Stroke::new(1.0, rim), StrokeKind::Inside);
-        p.add(Shape::mesh(super::fx::over(rect, pill(rect.height()), t, &live.calm(), colour, 0.8)));
-        let c = pos2(rect.left() + 12.0, rect.center().y);
-        if recommends {
-            p.circle_filled(c, 3.5 + 0.5 * t, colour);
-        } else {
-            p.circle_stroke(c, 3.0 + 0.5 * t, Stroke::new(1.2, colour));
-        }
-        p.galley(pos2(rect.left() + 21.0, rect.center().y - galley.size().y / 2.0), galley, mix(ink, TEXT, t));
-        let at = pos2(rect.right() - 11.0, rect.center().y);
-        let h = 2.0 * (1.0 - 2.0 * turn);
-        p.line(vec![at + vec2(-3.5, -h), at + vec2(0.0, h), at + vec2(3.5, -h)], Stroke::new(1.3, mix(TEXT_3, TEXT, t)));
-    }
-    focus_ring(ui, &response, rect, pill(rect.height()));
-    response
-}
-
 // -------------------------------------------------------------- figures ---
 
 /// One figure of a band: its caption, its value and unit, and under it the
@@ -527,25 +447,34 @@ pub fn figure_band(ui: &mut Ui, figures: &[Figure], size: f32) {
 mod tests {
     use super::*;
 
+    /// A fill of a cool cyan-blue (Tide's hue) at any opacity.
+    fn tide_tinted(c: Color32) -> bool {
+        let a = c.a();
+        if a == 0 {
+            return false;
+        }
+        let un = |v: u8| v as f32 * 255.0 / a as f32;
+        let (r, g, b) = (un(c.r()), un(c.g()), un(c.b()));
+        g > r + 60.0 && b > r + 60.0
+    }
+
     #[test]
-    fn option_rows_lead_with_an_icon_that_fits_them() {
-        assert_eq!(setting_icon("Frame-rate cap").0, Icon::Gauge);
-        assert_eq!(setting_icon("Upscaler").0, Icon::Spark);
-        assert_eq!(setting_icon("Frame generation").0, Icon::Bolt);
-        assert_eq!(setting_icon("Keyboard driving").0, Icon::Keyboard);
-        assert_eq!(setting_icon("Device"), (Icon::Pad, TIDE));
-        assert_eq!(setting_icon("Repair install"), (Icon::Shield, SIGNAL));
-        assert_eq!(setting_icon("Build channel").0, Icon::Globe);
-        assert_eq!(setting_icon("On GitHub"), (Icon::Globe, TIDE));
-        assert_eq!(setting_icon("Kerosene.asi").0, Icon::Puzzle);
-        assert_eq!(setting_icon("Installed mods").0, Icon::Folder);
-        assert_eq!(setting_icon("Trainer.DLL").0, Icon::Puzzle);
-        assert_eq!(setting_icon("Mod Menu (GG Engine)").0, Icon::Tools);
-        // The rows Tools and Controls draw as option rows.
-        assert_eq!(setting_icon("Key bindings").0, Icon::Keyboard);
-        assert_eq!(setting_icon("Go back").0, Icon::Clock);
-        // Anything not known still gets one.
-        assert_eq!(setting_icon("Something new"), (Icon::Tools, TIDE));
+    fn a_suggestion_and_an_empty_group_are_neutral_glass_with_no_tint() {
+        // One accent in content: a suggestion card and an empty group are
+        // quiet glass; only their buttons carry the accent.
+        let ctx = egui::Context::default();
+        crate::ui::guideui::testing::install(&ctx);
+        let card = crate::ui::guideui::testing::frames(&ctx, 3, None, |ui| {
+            feature_card(ui, Icon::Play, "Try this", "A detail.", "What it does.", &["Try it", "Not now"]);
+        });
+        assert!(card.says("Try this") && card.says("Try it"));
+        assert!(!card.boxes.iter().any(|(_, fill)| tide_tinted(*fill)), "{:?}", card.boxes);
+        let ctx = egui::Context::default();
+        let empty = crate::ui::guideui::testing::frames(&ctx, 3, None, |ui| {
+            empty_state(ui, Icon::Globe, "Nothing here yet", "A footnote.", Some(("Refresh", true, true)));
+        });
+        assert!(empty.says("Nothing here yet"));
+        assert!(!empty.boxes.iter().any(|(_, fill)| tide_tinted(*fill)), "{:?}", empty.boxes);
     }
 
     #[test]

@@ -138,6 +138,7 @@ impl App {
         }
         // Glass's accent, as picked (read by its widgets as they paint).
         glass::tokens::set_accent(self.settings.prefs.accent_index());
+        glass::follow_accent(ctx);
         glass::tokens::set_compact(self.settings.prefs.compact);
         // The text size, as egui's zoom, as far as the window has room:
         // handed over when it changes only, so Ctrl+Plus and Ctrl+Minus
