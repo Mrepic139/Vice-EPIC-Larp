@@ -1142,7 +1142,7 @@ pub fn select_with(entries: &[Entry], q: &Query, known: impl Fn(&Entry) -> Known
         .iter()
         .enumerate()
         .filter(|(_, e)| q.category.is_none_or(|c| e.category == c))
-        .filter(|(_, e)| !q.tested_only || e.tested())
+        .filter(|(_, e)| !q.tested_only || e.vetted.is_some_and(|v| v.played))
         .filter(|(_, e)| {
             let k = if q.installed_only || q.download_only { known(e) } else { Known::default() };
             (!q.installed_only || k.installed) && (!q.download_only || k.download)
@@ -1286,8 +1286,8 @@ impl Sign {
 /// scan's sign falls back to Not tested once the repository moved on from
 /// what was scanned ([`sandboxed::holds`]).
 pub fn sign(e: &Entry, live: sandboxed::Live) -> Sign {
-    if e.vetted.is_some() {
-        return Sign::Tested;
+    if let Some(v) = e.vetted {
+        return vetted_sign(v);
     }
     match e.sandboxed {
         Some(s) if sandboxed::holds(s, e.repo.pushed, live) => Sign::Scanned(s.verdict),
@@ -1295,10 +1295,20 @@ pub fn sign(e: &Entry, live: sandboxed::Live) -> Sign {
     }
 }
 
+/// A mod ViceLarp checked: Tested once it was run in the game, else Not
+/// tested like any other ([`Vetted::played`]).
+pub fn vetted_sign(v: &Vetted) -> Sign {
+    if v.played { Sign::Tested } else { Sign::NotTested }
+}
+
+/// The start of a checked mod's tooltip and Info line while it has not been
+/// run in the game.
+pub const NOT_PLAYED: &str = "Not tested: not run in the game yet.";
+
 /// The sign's tooltip. A scan that no longer holds says when it was made.
 pub fn sign_tip(e: &Entry, sign: Sign) -> String {
     match (sign, e.vetted, e.sandboxed) {
-        (Sign::Tested, Some(v), _) => tested_tip(v),
+        (_, Some(v), _) => tested_tip(v),
         (Sign::Scanned(_), _, Some(s)) => sandboxed::tip(s),
         (_, _, Some(s)) if matches!(s.verdict, sandboxed::Verdict::NotTested(_)) => {
             format!("{NOT_TESTED_TIP}\n\n{}", sandboxed::tip(s))
@@ -1311,10 +1321,12 @@ pub fn sign_tip(e: &Entry, sign: Sign) -> String {
     }
 }
 
-/// The Tested sign's tooltip: what V2 checked, in its record's own words,
-/// then what the mod does and its keys.
+/// A checked mod's sign's tooltip: what V2 checked, in its record's own
+/// words (after [`NOT_PLAYED`] while it has not been run in the game), then
+/// what the mod does and its keys.
 pub fn tested_tip(v: &Vetted) -> String {
-    let mut tip = format!("{}\n\n{}", v.tested, v.what);
+    let checked = if v.played { v.tested.to_owned() } else { format!("{NOT_PLAYED} {}", v.tested) };
+    let mut tip = format!("{checked}\n\n{}", v.what);
     if !v.keys.is_empty() {
         tip.push_str("\nKeys: ");
         tip.push_str(v.keys);
@@ -1720,6 +1732,38 @@ mod tests {
         let (word, why) = install_blocked(false, false, Some("extras\\MissionSkipper.asi")).unwrap_or_default();
         assert_eq!(word, "File missing");
         assert!(why.starts_with("extras\\MissionSkipper.asi is not in this copy of ViceLarp"), "{why}");
+    }
+
+    /// A mod ViceLarp checked but never ran in the game has the library's
+    /// Not tested sign, in a row of the list, on the shelf, on its hover
+    /// and under Tested only; its hover still says what was checked.
+    #[test]
+    fn a_checked_mod_not_run_in_the_game_says_not_tested() {
+        let named = |n: &str| vetted::VETTED.iter().find(|v| v.name == n).expect("listed");
+        assert_eq!(vetted_sign(kerosene()), Sign::Tested);
+        for name in ["GG Police", "Mission Skipper", "Meritline", "nocrashcam"] {
+            let v = named(name);
+            assert_eq!(vetted_sign(v), Sign::NotTested, "{name}");
+            let tip = tested_tip(v);
+            assert!(tip.starts_with("Not tested: not run in the game yet."), "{tip}");
+            assert!(tip.contains(v.tested), "{name}: what was checked stays");
+        }
+        assert!(!tested_tip(kerosene()).starts_with("Not tested"));
+        let text = [
+            line(1_489_850_350, "AzaelMew/nocrashcam", "No crash camera", 4, "2026-11-01T00:00:00Z"),
+            line(5, "ACDevkit/Kerosene", "The mod menu", 1, "2026-10-01T00:00:00Z"),
+        ]
+        .join("\n");
+        let lib = library(parse(&text));
+        let of = |n: &str| lib.iter().find(|e| e.repo.name() == n).expect("found");
+        let crashcam = of("nocrashcam");
+        assert!(crashcam.vetted.is_some());
+        assert_eq!(sign(crashcam, crate::sandboxed::Live::default()), Sign::NotTested);
+        assert!(sign_tip(crashcam, Sign::NotTested).starts_with("Not tested: not run in the game yet."));
+        assert_eq!(sign(of("Kerosene"), crate::sandboxed::Live::default()), Sign::Tested);
+        let tested = Query { tested_only: true, ..Query::default() };
+        let names: Vec<&str> = select(&lib, &tested).into_iter().map(|i| lib[i].repo.name()).collect();
+        assert_eq!(names, ["Kerosene"]);
     }
 
     #[test]

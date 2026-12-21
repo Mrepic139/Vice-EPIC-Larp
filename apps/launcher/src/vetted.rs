@@ -11,8 +11,9 @@
 //! - its way of loading was checked against larp's mod loader
 //!   (`apps/larp/src/mods.rs`) or ViceHook's.
 //!
-//! "Tested" does not mean played: `tested` says, for each, exactly what was
-//! checked, and the library shows it.
+//! Its sign says "Tested" only for one run in the game (`played`); one
+//! checked but not played yet says "Not tested" like any other. `tested`
+//! says, for each, exactly what was checked, and the library shows it.
 
 /// Where a tested mod's files come from when the player turns it on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +60,12 @@ pub struct Vetted {
     pub license: &'static str,
     /// The keys it uses in game.
     pub keys: &'static str,
-    /// Exactly what was checked, for the Tested sign's tooltip.
+    /// Exactly what was checked, for the sign's tooltip.
     pub tested: &'static str,
+    /// Run in the game by ViceLarp's makers. Only then does its sign say
+    /// Tested; one checked but not played says Not tested, with `tested`
+    /// on its hover.
+    pub played: bool,
 }
 
 /// GG Police's file, under `extras\` in the zip and in `mods\` once added.
@@ -77,7 +82,8 @@ pub const VETTED: &[Vetted] = &[
         needs: Needs::Nothing,
         license: "MIT",
         keys: "F3 menu, Home clean mode, F4 ghost, End noclip, F12 first person",
-        tested: "Release zip pinned by SHA-256 and checked before it is unpacked; its keys moved off LarpCity's F5 to F11; ViceLarp's own patches built in CI.",
+        tested: "Release zip pinned by SHA-256 and checked before it is unpacked; its keys moved off ViceLarp's F5 to F11; ViceLarp's own patches built in CI.",
+        played: true,
     },
     Vetted {
         repo: "",
@@ -90,6 +96,7 @@ pub const VETTED: &[Vetted] = &[
         license: "GPL-3.0-or-later",
         keys: "In Kerosene's menu: Addons > GG Extras; F9 GG Mod",
         tested: "Written in this repository and built by ViceLarp's CI with MSVC from it.",
+        played: true,
     },
     Vetted {
         repo: "",
@@ -103,6 +110,7 @@ pub const VETTED: &[Vetted] = &[
         keys: "F9 > Addons > Police",
         tested: "Written in this repository and built by ViceLarp's CI with MSVC from it; its tests run it against a \
                  fake ViceHook and a fake Kerosene, with and without the bridge; not checked in game yet.",
+        played: false,
     },
     Vetted {
         repo: "",
@@ -116,6 +124,7 @@ pub const VETTED: &[Vetted] = &[
         keys: "In Kerosene's menu: Addons > Mission Skipper",
         tested: "Written in this repository and built by ViceLarp's CI with MSVC from it; its tests run it against a \
                  fake ViceHook; not played by us.",
+        played: false,
     },
     Vetted {
         repo: "iamdopamine/Meritline",
@@ -132,6 +141,7 @@ pub const VETTED: &[Vetted] = &[
         tested: "Source read in full at v1.1.0 (d33af30); the DLL is the author's release build, pinned by SHA-256, \
                  its imports and strings checked against the source; loads from mods\\ through larp's mod loader \
                  (checked by reading both, not run); not played by us.",
+        played: false,
     },
     Vetted {
         repo: "AzaelMew/nocrashcam",
@@ -146,6 +156,7 @@ pub const VETTED: &[Vetted] = &[
         tested: "Source read in full at cdeea37, built by ViceLarp's CI from it (Rust 1.98.1, MSVC); loads from mods\\ \
                  through larp's mod loader, or ViceHook's when Kerosene is in (checked by reading, not run); \
                  not played by us.",
+        played: false,
     },
 ];
 
@@ -178,6 +189,20 @@ mod tests {
         assert_eq!(v.keys, "F9 > Addons > Police");
         assert!(v.repo.is_empty() && v.github_id == 0, "it lives in this repository");
         assert!(v.tested.contains("not checked in game"), "the sign says it was not played");
+    }
+
+    /// "Tested" on the Mods page means run in the game. A mod only checked
+    /// on this PC's host or against a stand-in says Not tested, and its
+    /// record says what was checked and that it was not played.
+    #[test]
+    fn only_a_mod_run_in_the_game_says_tested() {
+        let played: Vec<&str> = VETTED.iter().filter(|v| v.played).map(|v| v.name).collect();
+        assert_eq!(played, ["Kerosene", "GG Extras"]);
+        for v in VETTED.iter().filter(|v| !v.played) {
+            let t = v.tested.to_ascii_lowercase();
+            assert!(t.contains("not played by us") || t.contains("not checked in game"), "{}: {t}", v.name);
+        }
+        assert!(!VETTED.iter().find(|v| v.name == "GG Police").is_some_and(|v| v.played));
     }
 
     #[test]
