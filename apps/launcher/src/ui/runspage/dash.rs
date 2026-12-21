@@ -74,6 +74,12 @@ fn figure_size(width: f32, n: usize) -> f32 {
     (each / 4.6).clamp(24.0, 44.0)
 }
 
+/// Whether the run's part shows the map of hitches: the run it is of, or
+/// the newest when the map is of no run kept (as the stutter map had it).
+fn shows_map(map_of: Option<Key>, run: Key, newest: bool) -> bool {
+    map_of.map_or(newest, |k| k == run)
+}
+
 /// What the dashboard keeps between frames: the run picked and the one it
 /// is set against, by key.
 #[derive(Clone, Copy, Default)]
@@ -207,7 +213,7 @@ impl App {
 
         // Its hitches across the page, when this run left a map of them.
         let read = freezes::cached_all(&self.paths.logs());
-        if let Some(map) = read.map.as_ref().filter(|m| stuttermap::run_of(m.written, kept).is_some_and(|r| key(r) == key(run))) {
+        if let Some(map) = read.map.as_ref().filter(|m| shows_map(stuttermap::run_of(m.written, kept).map(key), key(run), newest)) {
             gw::card_with(ui, "Hitches", |_| {}, |ui| {
                 if map.marks.is_empty() {
                     rows::empty_state(ui, Icon::Check, "No hitches", "Not one frame of 50 ms or more stood out from the frames around it.", None);
@@ -412,6 +418,14 @@ mod tests {
                 assert!((24.0..=44.0).contains(&s), "{w} {n}: {s}");
             }
         }
+    }
+
+    #[test]
+    fn the_hitches_show_with_their_run_or_the_newest() {
+        assert!(shows_map(Some((3, 30)), (3, 30), false));
+        assert!(!shows_map(Some((3, 30)), (4, 40), true), "another run's map");
+        assert!(shows_map(None, (4, 40), true), "of no run kept: with the newest");
+        assert!(!shows_map(None, (2, 20), false));
     }
 
     #[test]
