@@ -47,7 +47,7 @@ pub(super) fn empty(ui: &mut egui::Ui, status: &lib::Status, refreshing: bool) -
         (
             "Not asked yet",
             "Refresh asks GitHub's public search for larp mods (no account, nothing about you, about three minutes) \
-             and keeps the answer for a day.",
+             and keeps the list until you refresh again.",
         )
     };
     let pressed = rows::empty_state(ui, Icon::Globe, line, footnote, Some(("Refresh", true, !status.busy)));

@@ -22,7 +22,8 @@ use crate::vetted::{self, Vetted};
 
 /// The cache, beside `launcher.ini`.
 pub const CACHE_FILE: &str = "modlib.tsv";
-/// How old the cache may grow before the launcher asks GitHub again by itself.
+/// How old the cache may grow before the Mods page offers Refresh (its
+/// button lit). Nothing asks GitHub by itself.
 pub const MAX_AGE_SECS: u64 = 24 * 60 * 60;
 /// Seconds between two searches: GitHub allows ten a minute without an account.
 pub const GAP_SECS: u32 = 7;
@@ -246,8 +247,9 @@ pub fn cache_age(path: &Path, now: std::time::SystemTime) -> Option<u64> {
     Some(now.duration_since(modified).map_or(0, |d| d.as_secs()))
 }
 
-/// Whether to ask GitHub again by itself: no cache, or one older than a day.
-pub fn wants_refresh(age: Option<u64>) -> bool {
+/// Whether the list is worth a Refresh: no cache, or one a day old or
+/// older.
+pub fn is_old(age: Option<u64>) -> bool {
     age.is_none_or(|a| a >= MAX_AGE_SECS)
 }
 
@@ -1839,12 +1841,12 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_is_refreshed_when_missing_or_a_day_old() {
-        assert!(wants_refresh(None));
-        assert!(!wants_refresh(Some(0)));
-        assert!(!wants_refresh(Some(MAX_AGE_SECS - 1)));
-        assert!(wants_refresh(Some(MAX_AGE_SECS)));
-        assert!(wants_refresh(Some(MAX_AGE_SECS * 30)));
+    fn a_list_missing_or_a_day_old_is_offered_for_refresh() {
+        assert!(is_old(None));
+        assert!(!is_old(Some(0)));
+        assert!(!is_old(Some(MAX_AGE_SECS - 1)));
+        assert!(is_old(Some(MAX_AGE_SECS)));
+        assert!(is_old(Some(MAX_AGE_SECS * 30)));
     }
 
     #[test]
