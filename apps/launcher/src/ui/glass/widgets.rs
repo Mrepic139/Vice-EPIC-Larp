@@ -1327,8 +1327,10 @@ mod tests {
         ctx.set_fonts(crate::ui::theme::classic_fonts());
         crate::ui::guideui::testing::install(&ctx);
         let mut heights = Vec::new();
-        // The pointer on "Window", at the top left of the first row.
-        let painted = crate::ui::guideui::testing::frames(&ctx, 5, Some(pos2(24.0, 18.0)), |ui| two_rows(ui, &mut heights));
+        // The pointer on "Window", wherever this system's fonts put it.
+        let rest = crate::ui::guideui::testing::frames(&ctx, 3, None, |ui| two_rows(ui, &mut heights));
+        let name = rest.places.iter().find(|(w, _)| w == "Window").expect("the row's name").1.center();
+        let painted = crate::ui::guideui::testing::frames(&ctx, 5, Some(name), |ui| two_rows(ui, &mut heights));
         assert!(painted.says("For this PC: Recommended"), "{:?}", painted.words);
     }
 
