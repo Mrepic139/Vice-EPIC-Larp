@@ -18,7 +18,6 @@ constexpr float kFeelSlowSecs = 0.5f;
 constexpr float kAimChest = 0.3f;   // metres above a ped's position: where the assist aims
 
 const char* const kWhyLook = "Needs a newer LarpCity: this larp.exe has no look assist (GG Engine version 4).";
-const char* const kWhyNative = "A native this needs is missing in this game build.";
 
 struct FeelRt {
     const char* why[kFlagCount] = {};  // why a switch can't work (null: it can); set when the rows are made
@@ -143,18 +142,6 @@ int weaponClassOf(uint32_t group) {
 void readWeapon(const Entity& p) {
     const uint32_t weapon = n::GET_CURRENT_PED_WEAPON(p);
     g_feel.weaponClass = weapon ? weaponClassOf(n::GET_WEAPONTYPE_GROUP(weapon)) : feel::kNoRecoil;
-}
-
-// Memory the game says is there to read (its nearby-peds array is read in place, as Kerosene's scan does).
-bool readable(uint64_t at, size_t len) {
-    if (at < 0x10000 || at + len < at) return false;
-    MEMORY_BASIC_INFORMATION mi;
-    for (uint64_t q = at & ~uint64_t(0xFFF); q < at + len; q += 0x1000) {
-        if (!VirtualQuery(reinterpret_cast<const void*>(q), &mi, sizeof mi) || mi.State != MEM_COMMIT ||
-            (mi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) || !(mi.Protect & 0xEE))
-            return false;
-    }
-    return true;
 }
 
 // Is the way from the camera to `at` (on `who`) clear? A probe that did not run counts as blocked.

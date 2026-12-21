@@ -63,6 +63,9 @@ pub struct Vetted {
     pub tested: &'static str,
 }
 
+/// GG Police's file, under `extras\` in the zip and in `mods\` once added.
+pub const GG_POLICE: &str = "GG-Police.asi";
+
 pub const VETTED: &[Vetted] = &[
     Vetted {
         repo: "ACDevkit/Kerosene",
@@ -87,6 +90,19 @@ pub const VETTED: &[Vetted] = &[
         license: "GPL-3.0-or-later",
         keys: "In Kerosene's menu: Addons > GG Extras; F9 GG Mod",
         tested: "Written in this repository and built by ViceLarp's CI with MSVC from it.",
+    },
+    Vetted {
+        repo: "",
+        github_id: 0,
+        name: "GG Police",
+        what: "ViceLarp's own police addon: go on duty, patrol vehicle, police loadout, detain and callouts. Off by default.",
+        commit: "this repository (mods/gg-police)",
+        source: Source::Extras(&[GG_POLICE]),
+        needs: Needs::Kerosene,
+        license: "GPL-3.0-or-later",
+        keys: "F9 > Addons > Police",
+        tested: "Written in this repository and built by ViceLarp's CI with MSVC from it; its tests run it against a \
+                 fake ViceHook and a fake Kerosene, with and without the bridge; not checked in game yet.",
     },
     Vetted {
         repo: "",
@@ -154,6 +170,17 @@ mod tests {
     }
 
     #[test]
+    fn gg_police_is_a_kerosene_addon_shown_in_gg_mod() {
+        let v = VETTED.iter().find(|v| v.name == "GG Police").expect("GG Police is listed");
+        assert_eq!(v.source, Source::Extras(&[GG_POLICE]));
+        assert_eq!(GG_POLICE, "GG-Police.asi");
+        assert_eq!(v.needs, Needs::Kerosene);
+        assert_eq!(v.keys, "F9 > Addons > Police");
+        assert!(v.repo.is_empty() && v.github_id == 0, "it lives in this repository");
+        assert!(v.tested.contains("not checked in game"), "the sign says it was not played");
+    }
+
+    #[test]
     fn every_entry_says_what_was_tested_and_where_its_files_come_from() {
         for v in VETTED {
             assert!(!v.tested.is_empty() && !v.what.is_empty() && !v.license.is_empty(), "{}", v.name);
@@ -185,6 +212,7 @@ mod tests {
             }
         }
         assert!(has("run: call mods\\mission-skipper\\build.bat", " test"), "Mission Skipper's tests run in CI");
+        assert!(has("run: call mods\\gg-police\\build.bat", " test"), "GG Police's tests run in CI");
         assert!(has("cp mods/mission-skipper/", "Restore-Mission-Skip-Backup.cmd dist/"), "the addon names the restore tool");
     }
 

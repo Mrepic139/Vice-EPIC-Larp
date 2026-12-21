@@ -1,13 +1,16 @@
 // Loads GG-Extras.asi with a fake Kerosene, a fake ViceHook (fakehook.cpp) and a fake GG Engine table, and drives the
 // aim assist, its tuning sliders and the Realism page through a small made-up world: `test/run.sh`
 // and `build.bat test` run it. Kerosene's jobs wait in a queue and are never run.
-//   host.exe <work folder> <GG-Extras.asi> [v3]      v3: a larp without look_assist (GG Engine version 3)
+//   host.exe <work folder> <GG-Extras.asi> [v3|bridge]
+//     v3: a larp without look_assist (GG Engine version 3);
+//     bridge: a Kerosene with the LarpCity bridge (fakekerosene.cpp, loaded as Kerosene.asi); without it, stock Kerosene.
 #include <windows.h>
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -15,6 +18,7 @@
 #include "kerosene_addon.h"
 
 #include "../gg_feel_math.h"
+#include "../larp_bridge.h"
 
 namespace {
 int g_fails = 0, g_checks = 0;
@@ -43,6 +47,11 @@ enum : uint64_t {
     GET_GROUND_Z = 0x9CE61954D5D63565ull, HAS_COLLISION_LOADED = 0xAD4630A3414E9FF6ull, GET_OFFSET_IN_WORLD = 0x4F1ED7B7E7660CD7ull,
     GET_ENTITY_MODEL = 0x6DEF2C9A2589560Cull, HAS_MODEL_LOADED = 0x622A2E49ED7C4747ull, FREEZE_ENTITY_POSITION = 0x294E68AB82610485ull,
     SET_ENTITY_INVINCIBLE = 0x3BD903475A3C78C9ull,
+    // Into the nearest vehicle and Give weapon set
+    GET_PED_NEARBY_VEHICLES = 0x05DEF27D30079634ull, IS_ENTITY_A_VEHICLE = 0xA03313B33C26950Bull,
+    IS_VEHICLE_SEAT_FREE = 0x355B131B1FAD3E4Eull, SET_PED_INTO_VEHICLE = 0x61E3F9C208A4F29Dull,
+    GET_IS_LOADING_SCREEN_ACTIVE = 0x6F9A64F38E2B40A7ull, IS_PLAYER_SWITCH_IN_PROGRESS = 0xAD6886E212DF34E0ull,
+    GET_CLOSEST_VEHICLE = 0xC9BAE7E4AD0BA2FCull, GIVE_WEAPON_COLLECTION_TO_PED = 0x338DA2FB7665FB50ull,
 };
 constexpr uint64_t kPlayerModel = 0x5EED00000000ABCDull;
 constexpr uint32_t kPistolGroup = 0x18D5FA97u;  // any number: the world says which group it means
@@ -52,7 +61,12 @@ struct Ped {
     float x, y, z;
     bool hostile, dead, exists;
 };
-constexpr uint64_t kPlayer = 0x10, kCar = 0x20, kPedBase = 0x100;
+// A vehicle near the player, for Into the nearest vehicle.
+struct Car {
+    float x, y, z;
+    bool exists = true, dead = false, vehicle = true, driverTaken = false;
+};
+constexpr uint64_t kPlayer = 0x10, kCar = 0x20, kPedBase = 0x100, kCarBase = 0x1000;
 struct World {
     bool player = true, dead = false, camRenders = true, faded = true, aimCam = false, inCar = false, shooting = false;
     bool inAir = false, swimming = false, blocked = false, probeFails = false;
@@ -64,6 +78,12 @@ struct World {
     std::vector<Ped> peds;
     int nearbyMode = 0;  // 0 the game's array, 1 a null pointer, 2 a pointer to nowhere, 3 a count too large to be true
     uint64_t arr[5 + 2 * 80] = {};
+    bool loading = false, switching = false;
+    std::vector<Car> cars;
+    int carMode = 0;  // the nearby-vehicles array, as nearbyMode
+    uint64_t carArr[5 + 2 * 80] = {};
+    uint64_t seatedIn = 0;  // the vehicle SET_PED_INTO_VEHICLE put the player in, and the seat
+    int seat = 99;
     // what the addon did
     int healthSet = -1, engineOff = 0, engineOn = 0, biasSets = 0, regenSets = 0;
     float bias = 0.f, regen = -1.f;
@@ -86,6 +106,11 @@ Ped* pedOf(uint64_t a) {
     const uint64_t i = a - kPedBase;
     return a >= kPedBase && i < W.peds.size() ? &W.peds[size_t(i)] : nullptr;
 }
+Car* carOf(uint64_t a) {
+    const uint64_t i = a - kCarBase;
+    return a >= kCarBase && i < W.cars.size() ? &W.cars[size_t(i)] : nullptr;
+}
+int g_closest = 0, g_collections = 0;  // GET_CLOSEST_VEHICLE, GIVE_WEAPON_COLLECTION_TO_PED: over the whole run
 
 void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
     ++W.calls[id];
@@ -99,17 +124,57 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
         break;
     case DOES_ENTITY_EXIST: {
         const Ped* p = pedOf(a[0]);
-        ret[0] = (a[0] == kPlayer && W.player) || (a[0] == kCar && W.inCar) || (p && p->exists);
+        const Car* c = carOf(a[0]);
+        ret[0] = (a[0] == kPlayer && W.player) || (a[0] == kCar && W.inCar) || (p && p->exists) || (c && c->exists);
         break;
     }
+    case IS_ENTITY_A_VEHICLE: {
+        const Car* c = carOf(a[0]);
+        ret[0] = a[0] == kCar || (c && c->vehicle);
+        break;
+    }
+    case GET_PED_NEARBY_VEHICLES: {
+        uint64_t* buf = reinterpret_cast<uint64_t*>(a[2]);
+        const size_t n = W.cars.size() < 80 ? W.cars.size() : 80;
+        W.carArr[2] = W.carMode == 3 ? 0xFFFFFFFFFFull : n;
+        for (size_t i = 0; i < n; ++i) {
+            W.carArr[5 + i * 2] = kCarBase + i;
+            W.carArr[6 + i * 2] = 1;
+        }
+        buf[0] = W.carMode == 1 ? 0 : (W.carMode == 2 ? 0x00007FFE12345000ull : reinterpret_cast<uint64_t>(W.carArr));
+        break;
+    }
+    case IS_VEHICLE_SEAT_FREE: {
+        const Car* c = carOf(a[0]);
+        ret[0] = !(c && c->driverTaken && int32_t(uint32_t(a[2])) == -1);
+        break;
+    }
+    case SET_PED_INTO_VEHICLE:
+        if (a[0] == kPlayer) {
+            W.seatedIn = a[2];
+            W.seat = int32_t(uint32_t(a[4]));
+        }
+        break;
+    case GET_IS_LOADING_SCREEN_ACTIVE: ret[0] = W.loading; break;
+    case IS_PLAYER_SWITCH_IN_PROGRESS: ret[0] = W.switching; break;
+    case GET_CLOSEST_VEHICLE:  // it faults while the world loads: never called
+        ++g_closest;
+        if (!W.cars.empty()) {
+            ret[0] = kCarBase;
+            ret[1] = 1;
+        }
+        break;
+    case GIVE_WEAPON_COLLECTION_TO_PED: ++g_collections; break;
     case IS_ENTITY_A_PED: ret[0] = a[0] == kPlayer || pedOf(a[0]); break;
     case IS_ENTITY_DEAD: {
         const Ped* p = pedOf(a[0]);
-        ret[0] = a[0] == kPlayer ? W.dead : (p && p->dead);
+        const Car* c = carOf(a[0]);
+        ret[0] = a[0] == kPlayer ? W.dead : ((p && p->dead) || (c && c->dead));
         break;
     }
     case GET_ENTITY_COORDS:
         if (const Ped* p = pedOf(a[0])) retV(ret, p->x, p->y, p->z);
+        else if (const Car* c = carOf(a[0])) retV(ret, c->x, c->y, c->z);
         else retV(ret, W.x, W.y, W.z);
         break;
     case SET_ENTITY_COORDS:  // (entity, x y | z) as GG Extras moves the player
@@ -207,7 +272,16 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
     default: break;  // every other native: zeros
     }
 }
-int nativeThere(uint64_t) { return 1; }
+std::set<uint64_t> g_missing;  // natives this game build lacks
+int nativeThere(uint64_t id) { return g_missing.count(id) ? 0 : 1; }
+// A vehicle `dist` metres straight ahead of the player (who stands at 0, -3).
+Car carAt(float dist) {
+    Car c;
+    c.x = 0.f;
+    c.y = -3.f + dist;
+    c.z = 1.f;
+    return c;
+}
 
 // A ped `dist` metres from the camera, `yaw` degrees left and `pitch` up of straight ahead (+y).
 Ped pedAt(float dist, float yaw, float pitch, bool hostile = true) {
@@ -357,6 +431,41 @@ void set(const char* label, float v) {
     if (c->onInt) c->onInt(int32_t(v), c->user);
     if (c->onFloat) c->onFloat(v, c->user);
 }
+void press(const char* label) {
+    Control* c = control(label);
+    if (!c || !c->onPress) {
+        std::printf("FAIL  no button %s\n", label);
+        ++g_fails;
+        return;
+    }
+    c->onPress(c->user);
+}
+bool said(const char* part) { return g_note.find(part) != std::string::npos; }
+
+// ---- the bridge (bridge mode only) ------------------------------------------------------------------------------
+struct BridgeLog {
+    int loadouts = 0, carried = 0, spawns = 0;
+    int32_t loadoutR = KEROSENE_OK;
+    std::string name;
+    std::vector<uint32_t> weapons, carrying;
+} B;
+int32_t KEROSENE_CALL bSpawn(uint64_t, const char*, const char*) {
+    ++B.spawns;
+    return KEROSENE_OK;
+}
+int32_t KEROSENE_CALL bLoadout(const uint32_t* w, uint32_t count, const char* name) {
+    ++B.loadouts;
+    B.weapons.assign(w, w + count);
+    B.name = name ? name : "";
+    return B.loadoutR;
+}
+int32_t KEROSENE_CALL bCarried(uint32_t* out, uint32_t cap, uint32_t* count) {
+    ++B.carried;
+    *count = 0;
+    for (uint32_t h : B.carrying)
+        if (*count < cap) out[(*count)++] = h;
+    return KEROSENE_OK;
+}
 
 // ---- the fake Kerosene ----------------------------------------------------------------------------------------
 KeroTickFn g_tick;
@@ -376,6 +485,11 @@ void calmWorld() {
     const std::map<uint64_t, int> none;
     W.player = W.camRenders = W.faded = true;
     W.dead = W.aimCam = W.inCar = W.shooting = W.inAir = W.swimming = W.blocked = W.probeFails = false;
+    W.loading = W.switching = false;
+    W.cars.clear();
+    W.carMode = 0;
+    W.seatedIn = 0;
+    W.seat = 99;
     W.x = 0.f;
     W.y = -3.f;
     W.z = 1.f;
@@ -408,11 +522,24 @@ extern "C" __declspec(dllexport) const GgApi* gg_get_api(void) { return &g_table
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     const bool v3 = argc > 3 && !std::strcmp(argv[3], "v3");
+    const bool bridge = argc > 3 && !std::strcmp(argv[3], "bridge");
     g_dataDir = std::string(argv[1]) + "\\";
     CreateDirectoryA(argv[1], nullptr);
     SetEnvironmentVariableA("LOCALAPPDATA", argv[1]);
     makeTable(v3);
     const HMODULE hook = LoadLibraryA((g_dataDir + "ViceHook.dll").c_str());
+    if (bridge) {
+        const HMODULE kero = LoadLibraryA((g_dataDir + "Kerosene.asi").c_str());
+        if (!kero) {
+            std::printf("FAIL  no fake Kerosene.asi in %s\n", argv[1]);
+            return 2;
+        }
+        KeroLarpBridgeV1 b{};
+        b.spawn_vehicle = bSpawn;
+        b.apply_loadout = bLoadout;
+        b.carried_weapons = bCarried;
+        reinterpret_cast<void (*)(const KeroLarpBridgeV1*)>(reinterpret_cast<void*>(GetProcAddress(kero, "fakeSetBridge")))(&b);
+    }
     const HMODULE addon = hook ? LoadLibraryA(argv[2]) : nullptr;
     if (!hook || !addon) {
         std::printf("load failed %lu\n", GetLastError());
@@ -889,6 +1016,121 @@ int main(int argc, char** argv) {
     ticks(120);
     ck(W.regen == 1.f && W.regenSets == sets, "Normal: 1 again, once, and then it is left alone");
 
+    // ---- Into the nearest vehicle: the game's own nearby list, read as Kerosene's scan reads it, never
+    // GET_CLOSEST_VEHICLE (it faults while the world loads), and only in plain play
+    calm();
+    W.cars = {carAt(30.f), carAt(12.f)};
+    press("Into the nearest vehicle");
+    ticks(1);
+    ck(W.seatedIn == kCarBase + 1 && W.seat == -1, "Into the nearest vehicle: the nearest one, driver's seat");
+    calm();
+    W.cars = {carAt(12.f)};
+    W.cars[0].driverTaken = true;
+    press("Into the nearest vehicle");
+    ticks(1);
+    ck(W.seatedIn == kCarBase && W.seat == 0, "its driver's seat taken: the next free seat");
+    calm();
+    W.cars = {carAt(5.f), carAt(8.f), carAt(10.f), carAt(70.f)};
+    W.cars[0].dead = true;      // a wreck
+    W.cars[1].vehicle = false;  // the handle names something else now
+    W.cars[2].exists = false;   // gone
+    press("Into the nearest vehicle");
+    ticks(1);
+    ck(W.seatedIn == 0 && W.calls[SET_PED_INTO_VEHICLE] == 0 && said("no vehicle within 50 m"),
+       "a wreck, a handle that isn't a vehicle, one gone and one 70 m away: none taken, and it says so");
+    for (int mode = 1; mode <= 3; ++mode) {
+        calm();
+        W.cars = {carAt(12.f)};
+        if (mode == 3)  // 80 vehicles behind a count too large to be true
+            for (int i = 1; i < 80; ++i) W.cars.push_back(carAt(12.f + float(i) * 0.1f));
+        W.carMode = mode;
+        press("Into the nearest vehicle");
+        ticks(1);
+        if (mode == 1) ck(W.seatedIn == 0, "no nearby-vehicles array (null): nothing, no crash");
+        if (mode == 2) ck(W.seatedIn == 0, "a nearby-vehicles pointer to nowhere: nothing, no crash");
+        if (mode == 3) {
+            char what[160];
+            std::snprintf(what, sizeof what, "a count too large to be true: 64 entries are read at most (%d checked)",
+                          W.calls[IS_ENTITY_A_VEHICLE]);
+            ck(W.seatedIn == kCarBase && W.calls[IS_ENTITY_A_VEHICLE] <= 64, what);
+        }
+    }
+    {
+        struct Case {
+            const char* what;
+            void (*make)();
+        };
+        const Case kCases[] = {
+            {"a fade", [] { W.faded = false; }},
+            {"a loading screen", [] { W.loading = true; }},
+            {"a character switch", [] { W.switching = true; }},
+        };
+        for (const Case& c : kCases) {
+            calm();
+            W.cars = {carAt(12.f)};
+            c.make();
+            press("Into the nearest vehicle");
+            ticks(1);
+            const bool quiet = W.calls[GET_PED_NEARBY_VEHICLES] == 0 && W.seatedIn == 0 && said("wait until you can play");
+            W.faded = true;
+            W.loading = W.switching = false;
+            ticks(30);
+            char what[160];
+            std::snprintf(what, sizeof what, "%s: Into the nearest vehicle does nothing, then or later", c.what);
+            ck(quiet && W.seatedIn == 0, what);
+        }
+    }
+
+    // ---- Give weapon set: Kerosene's own presets through its Loadouts path (the bridge). The game's weapon
+    // collections (GIVE_WEAPON_COLLECTION_TO_PED) give the story characters nothing, so without the bridge there is no row.
+    if (!bridge) {
+        ck(!control("Give weapon set") && !control("Weapon set") && !control("Put back my weapons"),
+           "stock Kerosene: no weapon set rows");
+    } else {
+        calm();
+        B.carrying = {0x1B06D571u, 0x99AEEB3Bu};
+        set("Weapon set", 0.f);
+        press("Give weapon set");
+        ticks(1);
+        const std::vector<uint32_t> assault = {0x5DD5E66Du, 0x298D4E30u, 0x5875B5DCu, 0xA96D4140u, 0x4969611Cu, 0xC24E18BFu};
+        ck(B.carried == 1 && B.loadouts == 1 && B.name == "Assault" && B.weapons == assault,
+           "Give weapon set: what you carry is noted, then Kerosene's Assault preset through its Loadouts path");
+        set("Weapon set", 1.f);
+        press("Give weapon set");
+        ticks(1);
+        const std::vector<uint32_t> close = {0x2E40179Cu, 0x9B877501u, 0x5875B5DCu, 0xED6E6008u, 0x517AB3F0u};
+        ck(B.carried == 1 && B.loadouts == 2 && B.name == "Close Quarters" && B.weapons == close,
+           "Close Quarters: its five weapons; what you carried first is kept");
+        set("Weapon set", 3.f);
+        press("Give weapon set");
+        ticks(1);
+        ck(B.loadouts == 3 && B.name == "Heavy" && B.weapons.size() == 6 && B.weapons[1] == 0x1FEF3CBDu, "Heavy");
+        press("Put back my weapons");
+        ticks(1);
+        ck(B.loadouts == 4 && B.weapons == B.carrying && B.name == "Your weapons", "Put back my weapons gives back what you carried");
+        g_note.clear();
+        press("Put back my weapons");
+        ticks(1);
+        ck(B.loadouts == 4 && said("nothing to put back"), "and only once");
+        B.loadoutR = KEROSENE_QUEUE_FULL;
+        g_note.clear();
+        press("Give weapon set");
+        ticks(1);
+        const bool busy = said("busy");
+        B.loadoutR = KEROSENE_OK;
+        g_note.clear();
+        press("Put back my weapons");
+        ticks(1);
+        ck(busy && said("nothing to put back"), "Kerosene busy: says so, and keeps no note of your weapons");
+        calm();
+        W.faded = false;
+        const int before = B.loadouts + B.carried;
+        press("Give weapon set");
+        ticks(1);
+        ck(B.loadouts + B.carried == before && said("wait until you can play"), "a fade: Give weapon set does nothing");
+    }
+    ck(g_closest == 0 && g_collections == 0, "GET_CLOSEST_VEHICLE and GIVE_WEAPON_COLLECTION_TO_PED are never called");
+
     // ---- GG Extras switched off in Kerosene: everything is handed back
     calm();
     set("Damage affects driving", 1.f);
@@ -898,6 +1140,19 @@ int main(int argc, char** argv) {
     ticks(60);
     shutdown();
     ck(W.bias == 0.f && W.regen == 1.f, "switched off in Kerosene: the steering and the health regeneration are the game's again");
+
+    // ---- a game build without the nearby-vehicles list: Into the nearest vehicle is greyed out and does nothing
+    g_missing = {GET_PED_NEARBY_VEHICLES};
+    const bool again = init(&a) == 0;
+    ck(again && control("Into the nearest vehicle") && !control("Into the nearest vehicle")->why.empty(),
+       "no nearby-vehicles list in this game build: Into the nearest vehicle is greyed out with why");
+    calm();
+    W.cars = {carAt(12.f)};
+    press("Into the nearest vehicle");
+    ticks(1);
+    ck(W.calls[GET_PED_NEARBY_VEHICLES] == 0 && W.seatedIn == 0, "and pressed anyway, it does nothing");
+    shutdown();
+    g_missing.clear();
 
     std::printf("%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

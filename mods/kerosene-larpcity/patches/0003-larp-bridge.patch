@@ -1,0 +1,276 @@
+diff --git a/src/kerosene.h b/src/kerosene.h
+index 0003233..3bcd4be 100644
+--- a/src/kerosene.h
++++ b/src/kerosene.h
+@@ -551,3 +551,16 @@ bool giveItem(const Ped& p, uint32_t item, int count, std::string* why);
+ bool giveItemRaw(const Ped& p, uint32_t item, uint64_t c3, uint64_t c4, uint64_t c5, std::string* why);              // waits: worker fiber only
+ int slot();
+ }
++// LarpCity bridge (larpbridge.cpp, patch 0003): the export kerosene_larp_bridge_v1 hands LarpCity's addons the Vehicle
++// Spawner's and Loadouts' own paths. Callable on the UI fiber only: uiMain says when that is.
++namespace larpbridge {
++void uiThread();         // uiMain, once: the thread its fiber runs on
++void uiFrame(bool on);   // uiMain: true from the start of its frame to its WAIT
++}  // namespace larpbridge
++namespace vehicles {
++int bridgeSpawn(uint64_t key, const std::string& label, const std::string& setup);  // UI fiber: KEROSENE_OK once queued
++}  // namespace vehicles
++namespace weapons {
++int bridgeApply(const std::vector<uint32_t>& hashes, const std::string& name);  // UI fiber: KEROSENE_OK once queued
++int bridgeCarried(uint32_t* out, uint32_t capacity, uint32_t* count);           // UI fiber: what you carry now
++}  // namespace weapons
+diff --git a/src/larpbridge.cpp b/src/larpbridge.cpp
+new file mode 100644
+index 0000000..bd7e1ec
+--- /dev/null
++++ b/src/larpbridge.cpp
+@@ -0,0 +1,83 @@
++// Kerosene - LarpCity bridge (patch 0003): two of Kerosene's own tested paths, for LarpCity's addons.
++//
++// GG Police and GG Extras (LarpCity V2's Kerosene addons, mods/gg-police and mods/gg-extras) find this export with
++// GetProcAddress and hand it:
++//  - "spawn this vehicle": the Vehicle Spawner's own path (vehicles::spawn: model streamed in, a clear spot found or
++//    refused, one retry, a preset such as a police version applied keeping the body, you seated, the first second
++//    watched for sinking), the same as a row of Vehicles > Police & Service;
++//  - "equip this loadout": Weapons > Loadouts' own path (weapons::apply: unknown weapons skipped, what you carry of
++//    each kind removed and the loadout's put in its places, nothing dropped, full ammo);
++//  - "what do I carry": the weapons on your body, so an addon can put them back later with the loadout path.
++// Nothing new happens in the game here: each function only queues Kerosene's own job, as a menu row does.
++//
++// A separate export, not a field of KeroseneApiV1, so the addon ABI stays upstream Kerosene's. Callable only on
++// Kerosene's UI fiber (an addon's tick, a menu callback or an event): from anywhere else every function returns
++// KEROSENE_NOT_ACTIVE and does nothing. The layout below is the one mods/gg-extras/larp_bridge.h declares.
++#include "kerosene.h"
++
++#include <cstddef>
++#include <cstring>
++#include <thread>
++
++extern bool g_unloaded;  // main.cpp: Unload Kerosene was used (nothing new is started after that)
++
++namespace larpbridge {
++namespace {
++std::thread::id g_uiThread;
++bool g_uiFrame = false;  // uiMain is inside its frame (between its WAITs): the UI fiber is the one running
++
++bool onUi() { return g_uiFrame && !g_unloaded && std::this_thread::get_id() == g_uiThread; }
++}  // namespace
++
++void uiThread() { g_uiThread = std::this_thread::get_id(); }
++void uiFrame(bool on) { g_uiFrame = on; }
++}  // namespace larpbridge
++
++extern "C" {
++typedef struct KeroLarpBridgeV1 {
++    uint32_t size;     // the caller sets it to sizeof(KeroLarpBridgeV1); Kerosene fills that much
++    uint32_t version;  // 1
++    // The Vehicle Spawner's path. key: the 64-bit model key (data\vehicles.txt); setup: its fourth column
++    // ("name=..;presets=..", may be NULL or ""); label: what the notices call it. KEROSENE_OK once queued.
++    int32_t(KEROSENE_CALL* spawn_vehicle)(uint64_t key, const char* setup, const char* label);
++    // Weapons > Loadouts' path: 1 to 8 weapon hashes, any order, kept to the body's places. KEROSENE_OK once queued;
++    // KEROSENE_QUEUE_FULL while another weapon job (or any job) runs.
++    int32_t(KEROSENE_CALL* apply_loadout)(const uint32_t* weapons, uint32_t count, const char* name);
++    // The weapons on your body now (2 long guns, 2 handguns, a melee weapon, a throwable at most), written to out.
++    int32_t(KEROSENE_CALL* carried_weapons)(uint32_t* out, uint32_t capacity, uint32_t* count);
++} KeroLarpBridgeV1;
++static_assert(offsetof(KeroLarpBridgeV1, spawn_vehicle) == 8 && offsetof(KeroLarpBridgeV1, apply_loadout) == 16 &&
++                  offsetof(KeroLarpBridgeV1, carried_weapons) == 24 && sizeof(KeroLarpBridgeV1) == 32,
++              "the layout mods/gg-extras/larp_bridge.h declares");
++
++static int32_t KEROSENE_CALL bridgeSpawn(uint64_t key, const char* setup, const char* label) {
++    if (!larpbridge::onUi()) return KEROSENE_NOT_ACTIVE;
++    if (!key || !label || !*label || std::strlen(label) > KEROSENE_MAX_LABEL) return KEROSENE_BAD_ARG;
++    if (setup && std::strlen(setup) > KEROSENE_MAX_DESCRIPTION) return KEROSENE_BAD_ARG;
++    return vehicles::bridgeSpawn(key, label, setup ? setup : "");
++}
++
++static int32_t KEROSENE_CALL bridgeLoadout(const uint32_t* weapons, uint32_t count, const char* name) {
++    if (!larpbridge::onUi()) return KEROSENE_NOT_ACTIVE;
++    if (!weapons || count == 0 || count > 8 || !name || !*name || std::strlen(name) > KEROSENE_MAX_LABEL)
++        return KEROSENE_BAD_ARG;
++    return weapons::bridgeApply(std::vector<uint32_t>(weapons, weapons + count), name);
++}
++
++static int32_t KEROSENE_CALL bridgeCarried(uint32_t* out, uint32_t capacity, uint32_t* count) {
++    if (count) *count = 0;
++    if (!larpbridge::onUi()) return KEROSENE_NOT_ACTIVE;
++    if (!out || !count || capacity == 0) return KEROSENE_BAD_ARG;
++    return weapons::bridgeCarried(out, capacity, count);
++}
++
++KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_larp_bridge_v1(KeroLarpBridgeV1* out) {
++    if (!out || out->size < sizeof(KeroLarpBridgeV1)) return KEROSENE_BAD_ARG;
++    out->size = sizeof(KeroLarpBridgeV1);
++    out->version = 1;
++    out->spawn_vehicle = bridgeSpawn;
++    out->apply_loadout = bridgeLoadout;
++    out->carried_weapons = bridgeCarried;
++    return g_unloaded ? KEROSENE_NOT_ACTIVE : KEROSENE_OK;
++}
++}  // extern "C"
+diff --git a/src/main.cpp b/src/main.cpp
+index db5d0ca..ba76f62 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -59,6 +59,7 @@ void uiMain() {
+         return;
+     }
+     started = true;
++    larpbridge::uiThread();  // LarpCity bridge (patch 0003): its functions work on this fiber only
+     instance::waitForTurn();  // another copy of Kerosene may already run this game: then nothing below runs
+     srand(GetTickCount());
+     settingsm::load();
+@@ -91,6 +92,7 @@ void uiMain() {
+             continue;
+         }
+         if (!g_unloaded) {
++            larpbridge::uiFrame(true);
+             if (!recovered && game::me().valid()) {
+                 freecam::recoverAfterReload();
+                 noclip::recoverAfterReload();
+@@ -134,6 +136,7 @@ void uiMain() {
+             noclip::drawHud();
+             visuals::draw();
+             speedometer::draw();
++            larpbridge::uiFrame(false);
+         }
+         WAIT(0);
+     }
+diff --git a/src/vehicles.cpp b/src/vehicles.cpp
+index 5b1e4df..d5413c6 100644
+--- a/src/vehicles.cpp
++++ b/src/vehicles.cpp
+@@ -928,4 +928,12 @@ void reset() {
+     vfuel::infinite() = false;  // its own tick lets the tank burn fuel again
+ }
+ 
++// LarpCity bridge (larpbridge.cpp, patch 0003): an addon's "spawn this vehicle", queued exactly as a Police & Service
++// row queues it. UI fiber. KEROSENE_OK once it is on its way, KEROSENE_QUEUE_FULL when the spawner can't take it.
++int bridgeSpawn(uint64_t key, const std::string& label, const std::string& setup) {
++    if (!g_despawnPrev && g_requests.size() >= 8) return KEROSENE_QUEUE_FULL;
++    spawn(key, label, setup);
++    return g_spawnJob ? KEROSENE_OK : KEROSENE_QUEUE_FULL;
++}
++
+ }  // namespace vehicles
+diff --git a/src/version.h b/src/version.h
+index 3238905..0c90586 100644
+--- a/src/version.h
++++ b/src/version.h
+@@ -6,7 +6,7 @@
+ #define KEROSENE_VERSION_MINOR  10
+ #define KEROSENE_VERSION_PATCH  1
+ #define KEROSENE_VERSION_TAG    "alpha"          // "alpha", "beta", "rc1", "" for a release
+-#define KEROSENE_VERSION_STRING "0.10.1-alpha+LarpCity.2"  // LarpCity: Kerosene with LarpCity's fixes (mods/kerosene-larpcity)
++#define KEROSENE_VERSION_STRING "0.10.1-alpha+LarpCity.3"  // LarpCity: Kerosene with LarpCity's fixes (mods/kerosene-larpcity)
+ 
+ // The one game build every address-free native id in this plugin was checked against.
+ #define KEROSENE_GAME_BUILD     1794606036u      // Xbox Series 1.0.2.1 (game_scarlett_master.exe PE timestamp)
+diff --git a/src/weapons.cpp b/src/weapons.cpp
+index 8593343..45b1b97 100644
+--- a/src/weapons.cpp
++++ b/src/weapons.cpp
+@@ -921,6 +921,25 @@ void reloadData() {
+     g_bodyAt = -1;
+ }
+ 
++// LarpCity bridge (larpbridge.cpp, patch 0003): an addon's loadout, applied exactly as a Loadouts row applies one, and
++// what you carry now (so the addon can put it back the same way). UI fiber.
++int bridgeApply(const std::vector<uint32_t>& hashes, const std::string& name) {
++    if (g_applying || g_givingAll || jobs::busy()) return KEROSENE_QUEUE_FULL;  // apply() would refuse it
++    apply(Loadout{name, hashes}, false);
++    return g_applying ? KEROSENE_OK : KEROSENE_QUEUE_FULL;
++}
++int bridgeCarried(uint32_t* out, uint32_t capacity, uint32_t* count) {
++    if (g_applying || g_givingAll) return KEROSENE_QUEUE_FULL;  // half way through a change: not what you carry
++    const Ped p = game::me();
++    if (!game::exists(p)) return KEROSENE_NOT_ACTIVE;
++    const Loadout lo = current(p, "");
++    uint32_t n = 0;
++    for (uint32_t h : lo.weapons)
++        if (n < capacity) out[n++] = h;
++    *count = n;
++    return KEROSENE_OK;
++}
++
+ void testImpact(int mode) {
+     int keep = g_impact;
+     g_impact = mode;
+diff --git a/tests/sim/addons_test.cpp b/tests/sim/addons_test.cpp
+index bfa3b45..e41e119 100644
+--- a/tests/sim/addons_test.cpp
++++ b/tests/sim/addons_test.cpp
+@@ -145,6 +145,26 @@ void simType(const char* s);
+ static char gTyped[200] = "";
+ static void KEROSENE_CALL onTyped(void*, const char* v) { snprintf(gTyped, sizeof gTyped, "%s", v); }
+ 
++// LarpCity bridge (patch 0003): an addon that calls kerosene_larp_bridge_v1's functions from its tick (the UI fiber).
++extern "C" int32_t KEROSENE_CALL kerosene_larp_bridge_v1(struct KeroLarpBridgeV1* out);
++struct BridgeT { uint32_t size, version; int32_t(KEROSENE_CALL* spawn)(uint64_t, const char*, const char*);
++                 int32_t(KEROSENE_CALL* loadout)(const uint32_t*, uint32_t, const char*);
++                 int32_t(KEROSENE_CALL* carried)(uint32_t*, uint32_t, uint32_t*); };
++static BridgeT gBr{};
++static int gBrWant = 0, gBrR[8], gBrN = 0; static uint32_t gBrCarried[8], gBrCount = 99;
++static void KEROSENE_CALL brTick(void*, double) {
++    if (!gBrWant) return;
++    const int w = gBrWant; gBrWant = 0; gBrN = 0;
++    if (w == 1) { gBrR[gBrN++] = gBr.spawn(0xBF0A70C52349C98Full, "name=Police Stanier;presets=0x8BDE041C,0x2CA274DE", "Police Stanier"); }
++    if (w == 2) { gBrR[gBrN++] = gBr.spawn(0, "", "x"); gBrR[gBrN++] = gBr.spawn(1, "", ""); gBrR[gBrN++] = gBr.spawn(1, "", nullptr);
++                  const uint32_t nine[9] = {1,2,3,4,5,6,7,8,9}; gBrR[gBrN++] = gBr.loadout(nine, 0, "x"); gBrR[gBrN++] = gBr.loadout(nine, 9, "x");
++                  gBrR[gBrN++] = gBr.loadout(nullptr, 1, "x"); gBrR[gBrN++] = gBr.loadout(nine, 1, ""); gBrR[gBrN++] = gBr.carried(nullptr, 8, &gBrCount); }
++    if (w == 3) { const uint32_t lo[2] = {0xC79AFBE5u, 0x304358EDu}; gBrR[gBrN++] = gBr.loadout(lo, 2, "Police"); gBrR[gBrN++] = gBr.loadout(lo, 2, "Police"); }
++    if (w == 4) { gBrR[gBrN++] = gBr.carried(gBrCarried, 8, &gBrCount); }
++}
++static int32_t KEROSENE_CALL brInfo(KeroseneAddonInfoV1* o) { fakeInfo(o); strcpy(o->id, "test.bridge"); strcpy(o->name, "Bridge Addon"); return KEROSENE_OK; }
++static int32_t KEROSENE_CALL brInit(const KeroseneApiV1* a) { a->register_tick(a->context, brTick, nullptr); return KEROSENE_OK; }
++
+ void addonsTest(int& pass, int& fail, void (*frames)(int), const std::vector<std::string>& logs, const std::vector<std::string>& notes) {
+ #define CHECK(cond, ...) do { if (cond) { ++pass; printf("  PASS  "); } else { ++fail; printf("  FAIL  "); } printf(__VA_ARGS__); printf("\n"); } while (0)
+     {
+@@ -638,5 +658,35 @@ void addonsTest(int& pass, int& fail, void (*frames)(int), const std::vector<std
+         ui::pop();
+     }
+ 
++    {   // LarpCity bridge (patch 0003)
++        CHECK(kerosene_larp_bridge_v1(nullptr) == KEROSENE_BAD_ARG, "bridge: no struct is refused");
++        { BridgeT small{}; small.size = 16; CHECK(kerosene_larp_bridge_v1((KeroLarpBridgeV1*)&small) == KEROSENE_BAD_ARG && !small.spawn, "bridge: a struct too small is refused and left alone"); }
++        gBr.size = sizeof gBr;
++        CHECK(kerosene_larp_bridge_v1((KeroLarpBridgeV1*)&gBr) == KEROSENE_OK && gBr.version == 1 && gBr.spawn && gBr.loadout && gBr.carried, "bridge: version 1, three functions");
++        const size_t n0 = notes.size();
++        CHECK(gBr.spawn(0xBF0A70C52349C98Full, "", "Police Stanier") == KEROSENE_NOT_ACTIVE, "bridge: called outside Kerosene's frame it does nothing");
++        { uint32_t c = 7, o[8]; CHECK(gBr.carried(o, 8, &c) == KEROSENE_NOT_ACTIVE && c == 0, "bridge: carried outside the frame does nothing"); }
++        frames(20);
++        bool early = false; for (size_t i = n0; i < notes.size(); ++i) early |= notes[i].find("Police Stanier") != std::string::npos;
++        CHECK(!early, "bridge: and nothing was spawned");
++        addons::Module br{brInfo, brInit, nullptr, 0x7700, "bridge.asi"};
++        CHECK(addons::load(br), "bridge: the test addon loads");
++        frames(2);
++        gBrWant = 2; frames(2);
++        CHECK(gBrN == 8 && gBrR[0] == KEROSENE_BAD_ARG && gBrR[1] == KEROSENE_BAD_ARG && gBrR[2] == KEROSENE_BAD_ARG && gBrR[3] == KEROSENE_BAD_ARG &&
++              gBrR[4] == KEROSENE_BAD_ARG && gBrR[5] == KEROSENE_BAD_ARG && gBrR[6] == KEROSENE_BAD_ARG && gBrR[7] == KEROSENE_BAD_ARG,
++              "bridge: bad arguments are refused (%d %d %d %d %d %d %d %d)", gBrR[0], gBrR[1], gBrR[2], gBrR[3], gBrR[4], gBrR[5], gBrR[6], gBrR[7]);
++        const size_t n1 = notes.size();
++        gBrWant = 1; frames(60);
++        bool said = false; for (size_t i = n1; i < notes.size(); ++i) said |= notes[i] == "Spawned Police Stanier";
++        CHECK(gBrN == 1 && gBrR[0] == KEROSENE_OK && said, "bridge: spawn from the addon's tick goes through the spawner (r %d, said %d)", gBrR[0], int(said));
++        const size_t n2 = notes.size();
++        gBrWant = 3; frames(120);
++        bool ready = false; for (size_t i = n2; i < notes.size(); ++i) ready |= notes[i] == "Loadout ready: Police" || notes[i] == "You already carry Police";  // the sim keeps no weapons on the body
++        CHECK(gBrN == 2 && gBrR[0] == KEROSENE_OK && gBrR[1] == KEROSENE_QUEUE_FULL, "bridge: a loadout is queued, a second one at once says busy (%d %d)", gBrR[0], gBrR[1]);
++        CHECK(ready, "bridge: the loadout job ran and said so");
++        gBrWant = 4; frames(2);
++        CHECK(gBrN == 1 && gBrR[0] == KEROSENE_OK && gBrCount <= 8, "bridge: carried weapons read (%d, %u)", gBrR[0], gBrCount);
++    }
+ #undef CHECK
+ }
+diff --git a/tests/sim/shim/windows.h b/tests/sim/shim/windows.h
+index cec6aed..9395d44 100644
+--- a/tests/sim/shim/windows.h
++++ b/tests/sim/shim/windows.h
+@@ -142,3 +142,6 @@ struct WIN32_FIND_DATAW { DWORD dwFileAttributes; wchar_t cFileName[260]; };
+ inline HANDLE FindFirstFileW(const wchar_t*, WIN32_FIND_DATAW*) { return INVALID_HANDLE_VALUE; }
+ inline BOOL FindNextFileW(HANDLE, WIN32_FIND_DATAW*) { return 0; }
+ inline BOOL FindClose(HANDLE) { return 1; }
++// util.cpp's gameSessionId reads the process's start time: the simulated process has none (an empty id).
++inline HANDLE GetCurrentProcess(){ return (HANDLE)-1; }
++inline BOOL GetProcessTimes(HANDLE, FILETIME*, FILETIME*, FILETIME*, FILETIME*){ return FALSE; }

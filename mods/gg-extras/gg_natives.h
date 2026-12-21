@@ -150,9 +150,6 @@ inline float VI_GET_PED_VITAL_MAX(Entity p, int i) { return call<float>(0x9B2B57
 inline void VI_SET_PED_VITAL(Entity p, float v, int i) { call<void>(0xC3357AF4A6E5DEC9ull, p, v, i); }  // inferred
 // WEAPON
 inline void SET_PED_INFINITE_AMMO_CLIP(Entity p, bool on) { call<void>(0x494358BE0455E1F9ull, p, on); }  // corroborated
-inline void GIVE_WEAPON_COLLECTION_TO_PED(Entity p, uint32_t set, uint32_t kind) {                // guide
-    call<void>(0x338DA2FB7665FB50ull, p, set, kind);
-}
 // ENTITY
 inline void SET_ENTITY_INVINCIBLE(Entity e, bool on) { call<void>(0x3BD903475A3C78C9ull, e, on); }  // verified-medium
 inline void SET_ENTITY_CAN_BE_DAMAGED(Entity e, bool on) { call<void>(0x46F179E0F2F92ADDull, e, on); }  // corroborated
@@ -179,7 +176,6 @@ inline void SET_VEHICLE_TYRE_FIXED(Entity v, int t) { call<void>(0xE96DF8FD94B93
 inline void SET_VEHICLE_CHEAT_POWER_INCREASE(Entity v, float m) { call<void>(0xAD41E5E73182066Bull, v, m); }  // inferred-medium
 inline void SET_VEHICLE_FORWARD_SPEED(Entity v, float s) { call<void>(0x60ED09180606D50Bull, v, s, false); }  // corroborated
 inline void SET_VEHICLE_ENGINE_ON(Entity v, bool on) { call<void>(0x3465D18749B305EBull, v, on, true, false); }  // corroborated
-inline Entity GET_CLOSEST_VEHICLE(Vec3 at, float r) { return call<Entity>(0xC9BAE7E4AD0BA2FCull, at, r, 0u, 70); }  // corroborated
 inline void SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(float m) { call<void>(0x03D84ECC9F9C8B14ull, m); }  // corroborated
 inline void SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(float m) { call<void>(0x6F1E15F3E06E2BBBull, m); }  // corroborated
 inline void SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(float m) { call<void>(0xC729E2B501205689ull, m); }  // corroborated
@@ -344,6 +340,21 @@ inline bool IS_PED_A_PLAYER(Entity p) { return call<bool>(id::IS_PED_A_PLAYER, p
 inline void GET_PED_NEARBY_PEDS(Entity p, uint64_t* buf8) {
     call<void>(id::GET_PED_NEARBY_PEDS, p, reinterpret_cast<uint64_t>(buf8), -1);
 }
+// ---- Into the nearest vehicle. The game's own list of the vehicles near a ped, read in place as Kerosene's nearby
+// scan reads it (game.cpp): never GET_CLOSEST_VEHICLE, which faulted (0xC0000005) while the world loaded (Kerosene,
+// 2026-12-05). Each id is checked with nativeExists before the row is offered.
+namespace id {
+constexpr uint64_t GET_PED_NEARBY_VEHICLES = 0x05DEF27D30079634ull;     // corroborated; Kerosene's nearby scan
+constexpr uint64_t IS_ENTITY_A_VEHICLE = 0xA03313B33C26950Bull;         // corroborated; Kerosene's nearby scan
+constexpr uint64_t IS_SCREEN_FADED_IN = 0x0430B50DC8065BD9ull;          // corroborated
+constexpr uint64_t GET_IS_LOADING_SCREEN_ACTIVE = 0x6F9A64F38E2B40A7ull;  // corroborated
+constexpr uint64_t IS_PLAYER_SWITCH_IN_PROGRESS = 0xAD6886E212DF34E0ull;  // corroborated
+}  // namespace id
+// Writes a pointer to the game's own array of nearby vehicles into buf[0], as GET_PED_NEARBY_PEDS does.
+inline void GET_PED_NEARBY_VEHICLES(Entity p, uint64_t* buf8) {
+    call<void>(id::GET_PED_NEARBY_VEHICLES, p, reinterpret_cast<uint64_t>(buf8));
+}
+inline bool IS_ENTITY_A_VEHICLE(Entity e) { return call<bool>(id::IS_ENTITY_A_VEHICLE, e); }
 // A line probe from `from` to `to`, leaving `ignore` out, as Kerosene's aim line makes it (-1 and 7 are its flags).
 // True when the probe ran; then *hit says whether anything is in the way, with the point and the entity it met.
 inline bool LOS_PROBE(Vec3 from, Vec3 to, Entity ignore, bool* hit, Vec3* end, Entity* met) {

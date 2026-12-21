@@ -14,6 +14,11 @@ same licence. In 1.2.0, the phone map's pin (a blip added, moved and removed the
 `src/engine_vicehook.cpp`), loading a vehicle model (`src/game.cpp`) and setting the weather within the weather cycle
 (`src/weather.cpp`) follow Kerosene the same way. The code is GG Extras' own.
 
+In 1.6.0, *Give weapon set* offers Kerosene's four preset loadouts (`src/weapons.cpp`, `kPresets`: their names and
+weapon hashes, copied as data) and gives them through the LarpCity bridge (`larp_bridge.h`), which LarpCity's own patch
+0003 adds to Kerosene. *Into the nearest vehicle* reads the game's nearby-vehicles list the way Kerosene's nearby scan
+does (`src/game.cpp`: the array's layout and the guarded reads).
+
 ## ViceHook (MIT)
 
 `third_party/ViceHook-imports.def` lists the names of seven functions ViceHook.dll exports, so an import library can be
@@ -32,7 +37,8 @@ undoes, and what is re-applied every frame or every half second) follow ViceHook
 The native ids, argument shapes and confidence notes in `gg_natives.h` come from the NativeDB of
 [ScriptHook VI](https://github.com/modpapi/scripthook-vi), licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as carried in ViceHook's `natives.h` for game build 1.0.2.1.
-Changed: 115 entries picked and written as C++ wrappers. The licence covers only the rights its contributors hold in the
+Changed: 115 entries picked and written as C++ wrappers (1.6.0: GET_CLOSEST_VEHICLE and GIVE_WEAPON_COLLECTION_TO_PED
+taken out, GET_PED_NEARBY_VEHICLES and IS_ENTITY_A_VEHICLE added). The licence covers only the rights its contributors hold in the
 database; it grants nothing over the game or its publisher's material or trademarks.
 
 ## Menyoo
