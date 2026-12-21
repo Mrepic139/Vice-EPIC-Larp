@@ -24,7 +24,7 @@
 //! picked, the profile is applied by itself (with Undo), except Potato mode,
 //! which always asks first; otherwise it is only
 //! suggested, Apply or Not now, once for each PC it has seen
-//! ([`fingerprint`]); "Detect again" asks again.
+//! ([`fingerprint`]).
 
 use crate::gpu;
 use crate::perfprofile::{Machine, Profile};
@@ -64,11 +64,6 @@ pub fn memory_words(mb: u64) -> String {
     } else {
         format!("{mb} MB")
     }
-}
-
-/// The card's line: "Detected: ... -> Recommended: High FPS".
-pub fn summary(m: &Machine, card_name: Option<&str>) -> String {
-    format!("Detected: {}  →  Recommended: {}", detected(m, card_name), recommend(m).name())
 }
 
 /// What the suggestion was answered for: the card, its memory, the display
@@ -267,14 +262,13 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_names_the_pc_and_the_pick() {
+    fn the_pc_is_named_in_a_few_words_with_its_pick() {
         let m = pc(gpu::AMD, 0x7550, Some(16), Some(165), false);
-        assert_eq!(
-            summary(&m, Some("AMD Radeon RX 9070 XT")),
-            "Detected: AMD Radeon RX 9070 XT, 16 GB, 165 Hz, Windows  →  Recommended: High FPS"
-        );
+        assert_eq!(detected(&m, Some("AMD Radeon RX 9070 XT")), "AMD Radeon RX 9070 XT, 16 GB, 165 Hz, Windows");
+        assert_eq!(recommend(&m).name(), "High FPS");
         let w = pc(gpu::NVIDIA, 0x2184, Some(6), None, true);
-        assert_eq!(summary(&w, Some(" GTX 1660 ")), "Detected: GTX 1660, 6 GB, Wine/Proton  →  Recommended: Potato");
+        assert_eq!(detected(&w, Some(" GTX 1660 ")), "GTX 1660, 6 GB, Wine/Proton");
+        assert_eq!(recommend(&w).name(), "Potato");
         assert_eq!(detected(&Machine::default(), None), "No graphics card found, Windows");
         assert_eq!(memory_words(4_080), "4 GB");
         assert_eq!(memory_words(512), "512 MB");

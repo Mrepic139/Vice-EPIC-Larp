@@ -93,11 +93,6 @@ pub fn find(ctx: &egui::Context, title: &str) -> Option<Entry> {
     table.rows.iter().find(|(name, _)| *name == title).map(|(_, e)| e.clone())
 }
 
-/// Once drew "Show: all / recommended for this PC" at the top of a page of
-/// options. Every option shows now, so it draws nothing; kept for the
-/// page's call.
-pub fn filter(_ui: &mut egui::Ui) {}
-
 /// What shows while the pointer rests on an option's name: its sign for
 /// this PC, why, what it does and costs, the player's own runs when they
 /// show it, and the drawn example.

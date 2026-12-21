@@ -10,6 +10,9 @@ pub struct Qol {
     pub pal: cmdpal::Palette,
     /// What is typed in Glass's search box on the Graphics page.
     pub graphics_query: String,
+    /// The box stands over the page's sections, not at its top (Glass, a
+    /// window wide enough for them); set as each frame starts.
+    pub search_aside: bool,
     /// Whether the window is maximized, as last seen (None: not told yet).
     pub maximized: Option<bool>,
     /// The preview's one drop (`LARPCITY_PREVIEW_DROP`), or its one close
@@ -42,36 +45,23 @@ use super::widgets::Icon;
 use super::{App, Page, glass};
 
 impl App {
-    /// Glass's search box at the top of the Graphics page: the rows narrow
-    /// to the ones whose name, line or section holds every word typed, and
-    /// "No setting matches" stands in for none. True when nothing matches
-    /// (the page has nothing more to draw). Classic has no box.
+    /// Glass's search box on the Graphics page, over its sections when they
+    /// show (`graphics_search_aside`), else at the page's top: the rows
+    /// narrow to the ones whose name, line or section holds every word
+    /// typed, and "No setting matches" stands in for none. True when
+    /// nothing matches (the page has nothing more to draw). Classic has no
+    /// box.
     pub(super) fn graphics_search(&mut self, ui: &mut egui::Ui) -> bool {
         if !glass::on() {
             return false;
         }
         use glass::tokens::*;
-        let query = &mut self.qol.graphics_query;
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
+        if !self.qol.search_aside {
+            ui.add_space(4.0);
             let w = (ui.available_width() * 0.5).clamp(240.0, 420.0);
-            let field = ui.add(
-                egui::TextEdit::singleline(query)
-                    .hint_text("Search settings")
-                    .font(body(BODY))
-                    .desired_width(w)
-                    .margin(vec2(10.0, 7.0)),
-            );
-            let field = field.on_hover_text("Type part of a setting's name, such as \"tearing\" or \"FSR\"");
-            if field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                query.clear();
-            }
-            if !query.is_empty() && super::widgets::button(ui, None, "Clear", false, true).clicked() {
-                query.clear();
-            }
-        });
-        ui.add_space(RHYTHM - 8.0);
+            search_field(ui, &mut self.qol.graphics_query, w);
+            ui.add_space(RHYTHM - 8.0);
+        }
         let query = self.qol.graphics_query.clone();
         super::cmdpal::set_filter(ui.ctx(), Page::Graphics, &query);
         if query.trim().is_empty() || !super::cmdpal::matching_rows(super::cmdpal::rows(), Page::Graphics, &query).is_empty() {
@@ -93,6 +83,40 @@ impl App {
         super::cmdpal::clear_filter(ui.ctx());
         true
     }
+}
+
+impl App {
+    /// The search box at the top of the sections' column, in `rect`; gives
+    /// where the sections start under it.
+    pub(super) fn graphics_search_aside(&mut self, ui: &mut egui::Ui, rect: egui::Rect) -> f32 {
+        let r = egui::Rect::from_min_size(rect.min, vec2(rect.width(), 36.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("g-search-aside").max_rect(r));
+        search_field(&mut child, &mut self.qol.graphics_query, r.width());
+        r.bottom() + 14.0
+    }
+}
+
+/// The search box, `w` wide with its Clear: Escape clears it too.
+fn search_field(ui: &mut egui::Ui, query: &mut String, w: f32) {
+    use glass::tokens::*;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let clear_w = if query.is_empty() { 0.0 } else { 64.0 };
+        let field = ui.add(
+            egui::TextEdit::singleline(query)
+                .hint_text("Search settings")
+                .font(body(BODY))
+                .desired_width(w - clear_w)
+                .margin(vec2(10.0, 7.0)),
+        );
+        let field = field.on_hover_text("Type part of a setting's name, such as \"tearing\" or \"FSR\"");
+        if field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            query.clear();
+        }
+        if !query.is_empty() && super::widgets::button(ui, None, "Clear", false, true).clicked() {
+            query.clear();
+        }
+    });
 }
 
 /// A page's key in `launcher.ini` (`crate::prefs::PAGES`, in the order of
