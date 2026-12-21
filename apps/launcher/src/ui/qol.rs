@@ -177,7 +177,7 @@ impl App {
             super::widgets::segmented(ui, "qol-accent", &mut self.settings.prefs.accent, &OPTIONS);
         });
         super::widgets::divider(ui);
-        super::widgets::setting(ui, "Launcher text size", "Everything in the launcher, as far as the window has room. The game is not affected.", |ui| {
+        super::widgets::setting(ui, "Launcher text size", "The launcher's text only; the game's stays as it is.", |ui| {
             const OPTIONS: [(&str, &str, Option<Icon>); 4] = [("90", "90%", None), ("100", "100%", None), ("115", "115%", None), ("130", "130%", None)];
             let mut size = self.settings.prefs.text_size.to_string();
             let mut picked = super::widgets::segmented(ui, "qol-text-size", &mut size, &OPTIONS);
@@ -631,9 +631,13 @@ impl App {
             super::widgets::setting(
                 ui,
                 "Back up my settings",
-                "Every .ini of ViceLarp: the launcher's, larp's, F10's, the controls and each mod's own, into settings-backups\\. Saves are not part of it.",
+                "Every .ini of ViceLarp and its mods. Saves are not in it.",
                 |ui| {
-                    back_up = super::widgets::button(ui, None, "Back up now", false, true).clicked();
+                    back_up = super::widgets::button(ui, None, "Back up now", false, true)
+                        .on_hover_text(
+                            "The launcher's, larp's, F10's, the controls and each mod's own, into settings-backups\\",
+                        )
+                        .clicked();
                 },
             );
             for k in kept.iter().take(crate::setbackup::LISTED) {

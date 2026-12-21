@@ -2351,7 +2351,7 @@ impl App {
         setting(
             ui,
             "Look",
-            "Glass: a sidebar, depth and gentle motion. Classic: the orange-on-black look as it was.",
+            "Glass: depth and gentle motion. Classic: orange on black.",
             |ui| {
                 let mut look = self.settings.look.key().to_owned();
                 const OPTIONS: [(&str, &str, Option<Icon>); 2] = [
@@ -2570,6 +2570,48 @@ mod op_tests {
         assert!(token.contains("tail.is_some()") && token.contains("all_options"), "{token:?}");
         let discord_card = body(include_str!("pages.rs"), "fn tools_discord(");
         assert!(discord_card.contains("discord_status") && discord_card.contains("discord_app_id"), "{discord_card}");
+    }
+
+    /// Updates: this build, the zip found with Install and Look again, On
+    /// GitHub with Check GitHub, and the build channel are always there
+    /// (Check GitHub, then Install, is how you update). Choose a zip…, Go
+    /// back, New builds on GitHub and Repair install come with "Show
+    /// advanced options", or by themselves when set or under way.
+    #[test]
+    fn updates_keep_check_and_install_in_sight() {
+        let src = include_str!("updates.rs");
+        for look in ["fn updates_card(", "fn glass_updates_card("] {
+            let card = body(src, look);
+            for always in ["\"Check GitHub\"", "\"Install update…\"", "\"Look again\"", "self.build_channel_row(ui"] {
+                assert!(card.contains(always), "{look} {always}");
+            }
+            assert_eq!(gate(card, "Go back"), ", false, all);", "{look}");
+            let flat = card.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(flat.contains("if zips && button(ui, None, \"Choose a zip…\""), "{look}");
+            assert_eq!(gate(card, "New builds on GitHub"), ", self.settings.github_updates != \"check\", all);", "{look}");
+            let (if_builds, row) = (card.find("if builds {"), card.find("\"New builds on GitHub\","));
+            assert!(if_builds.is_some() && if_builds < row, "{look}");
+            assert_eq!(gate(card, "Repair install"), ", self.repair_started(), all);", "{look}");
+            let (if_repair, rows) = (card.find("if repair {"), card.find("self.repair_rows("));
+            assert!(if_repair.is_some() && if_repair < rows, "{look}");
+        }
+        assert!(body(src, "fn glass_updates_card(").contains("if zips && let Some(back) = self.previous_build("));
+        let rows = cmdpal::rows();
+        for title in ["This build", "On GitHub", "Build channel", "Go back", "New builds on GitHub", "Repair install"] {
+            assert!(rows.iter().any(|r| r.page == Page::Tools && r.title == title), "{title}");
+        }
+    }
+
+    /// Glass cuts a row's helper text that runs past its line: on Tools
+    /// and Controls each fits in 60 characters.
+    #[test]
+    fn the_helper_text_of_every_row_here_fits_its_line() {
+        let long: Vec<String> = cmdpal::rows()
+            .iter()
+            .filter(|r| matches!(r.page, Page::Tools | Page::Controls) && r.about.chars().count() > 60)
+            .map(|r| format!("{}: {} ({})", r.title, r.about, r.about.chars().count()))
+            .collect();
+        assert!(long.is_empty(), "{long:#?}");
     }
 
     /// High performance says what it costs, and only then.

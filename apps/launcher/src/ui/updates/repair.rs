@@ -97,6 +97,13 @@ impl App {
         r.checking.is_some() || r.finding.is_some() || r.job.is_some()
     }
 
+    /// A check or a repair was started since the launcher opened: its rows
+    /// stay in sight, with or without "Show advanced options".
+    pub(super) fn repair_started(&self) -> bool {
+        let r = &self.updates.repair;
+        self.repair_busy() || r.checked.is_some() || r.ended.is_some()
+    }
+
     /// Files being put back: Play, the tools and the mods wait.
     pub(super) fn repairing(&self) -> bool {
         self.updates.repair.job.is_some()
@@ -270,8 +277,7 @@ impl App {
         setting(
             ui,
             "Repair install",
-            "Puts back any file of this build that is missing or damaged, from its zip. Your \
-             cache, saves and settings are never touched.",
+            "Puts back missing or damaged files. Saves stay as they are.",
             |ui| {
                 let label = if again { "Check again" } else { "Check files" };
                 check = button(ui, None, label, false, free)
