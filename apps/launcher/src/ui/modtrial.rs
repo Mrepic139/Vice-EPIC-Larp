@@ -407,6 +407,16 @@ impl App {
         self.trial_queue();
     }
 
+    /// The notes read again after an install (from the library or a file
+    /// added by hand): nothing undone or finished, the Play page's notes
+    /// kept, unlike [`Self::trial_at_start`].
+    pub(super) fn trial_reload(&mut self) {
+        if let trial::Loaded::State(s) = trial::load(&self.trial_file()) {
+            self.trial.state = s;
+        }
+        self.trial.version += 1;
+    }
+
     /// The mod update watcher, at a start: GitHub is asked about the mods
     /// installed from the library, every [`WATCH_EVERY_SECS`] at most, so
     /// a newer release shows on the Mods badge and the mod's row (and its
@@ -542,10 +552,7 @@ impl App {
                         }
                         Err(why) => self.trial.failed = Some((id, why)),
                     }
-                    if let trial::Loaded::State(s) = trial::load(&self.trial_file()) {
-                        self.trial.state = s;
-                    }
-                    self.trial.version += 1;
+                    self.trial_reload();
                     self.refresh_mods();
                 }
             }
@@ -1101,7 +1108,7 @@ impl App {
                     line(
                         ui,
                         "Before any file goes in: a backup of your saves (\"Before installing …\" on the save timeline) and a note of the mods that are on. \
-                         If the game then crashes with it on, the launcher turns it off and offers your saves back. After two runs that end well, its trial is over.",
+                         If the game then crashes with it on, the launcher offers to turn it off and to give your saves back. After two runs that end well, its trial is over.",
                         12.5,
                         SOFT,
                     );

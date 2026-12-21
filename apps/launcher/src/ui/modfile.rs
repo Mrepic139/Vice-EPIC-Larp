@@ -27,7 +27,7 @@ const PLAIN_IMPORTS: &str = "Nothing unusual found in what it imports. That is n
     a file can do more than its imports show.";
 const CHECKPOINT: &str = "Before any file goes in: a backup of your saves \
     (\"Before installing …\" on the save timeline) and a note of the mods that are on. \
-    If the game then crashes with it on, the launcher turns it off and offers your saves back. \
+    If the game then crashes with it on, the launcher offers to turn it off and to give your saves back. \
     After two runs that end well, its trial is over.";
 
 /// Where an added file is.
@@ -236,8 +236,7 @@ impl App {
         // writes them again (a run's end, a switch).
         if self.modfile.reload && !self.game.phase().busy() {
             self.modfile.reload = false;
-            self.trial_at_start();
-            self.trial.version += 1;
+            self.trial_reload();
         }
     }
 
@@ -563,6 +562,27 @@ fn pick_mod_file(_start: Option<&Path>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// After a crash the launcher offers to turn the mod off (it no longer
+    /// does it by itself), and both install sheets say so the same way.
+    #[test]
+    fn the_checkpoint_says_what_a_crash_does_as_the_library_does() {
+        assert!(CHECKPOINT.contains("offers to turn it off"), "{CHECKPOINT}");
+        assert!(!CHECKPOINT.contains("turns it off"), "{CHECKPOINT}");
+        let library = include_str!("modtrial.rs");
+        assert!(library.contains("offers to turn it off"));
+        assert!(!library.contains("the launcher turns it off"));
+    }
+
+    /// The notes are read again after an added file goes in, without the
+    /// start's work (an install cut short undone, the Play page's notes
+    /// replaced).
+    #[test]
+    fn an_added_file_reloads_the_notes_and_nothing_else() {
+        let poll = include_str!("modfile.rs").split("fn modfile_sheet(").next().unwrap();
+        assert!(poll.contains("self.trial_reload();"));
+        assert!(!poll.contains("self.trial_at_start();"));
+    }
 
     #[test]
     fn install_waits_for_the_game_and_a_second_click() {
