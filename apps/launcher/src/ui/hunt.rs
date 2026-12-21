@@ -399,6 +399,11 @@ impl App {
         self.refresh_mods();
     }
 
+    /// A hunt is under way: its step on the Play page is what comes next.
+    pub(super) fn hunt_under_way(&self) -> bool {
+        self.hunt.saved.is_some()
+    }
+
     /// The Play page's notices: a note, the offer, or the hunt's step.
     pub(super) fn hunt_notice(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();

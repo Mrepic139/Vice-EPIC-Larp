@@ -396,7 +396,7 @@ pub fn hover_row<R>(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, a
     let id = ui.make_persistent_id(("g-row", salt));
     let t = spring_to(ui.ctx(), id, if over { 1.0 } else { 0.0 }, HOVER);
     if t > 0.01 {
-        ui.painter().set(wash, fx::row_wash(ui, id, rect, t));
+        ui.painter().set(wash, fx::row_wash(rect, t));
     }
     inner.inner
 }
@@ -407,7 +407,10 @@ pub fn hover_row<R>(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, a
 /// guidance (`guideui`) shows its sign for this PC while the pointer rests
 /// on its title.
 pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut Ui)) {
-    let guidance = super::super::guideui::find(ui.ctx(), title);
+    // With the workbench's panel on show, the panel tells it (`bench`).
+    let guidance = if super::bench::panel_on(ui.ctx()) { None } else { super::super::guideui::find(ui.ctx(), title) };
+    let from = ui.cursor().min;
+    let wide = ui.available_width();
     hover_row(ui, title, |ui| {
         anim::entering(ui, |ui, _| {
             let width = ui.available_width();
@@ -474,6 +477,7 @@ pub fn setting(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             }
         })
     });
+    super::bench::option(ui, title, about, Rect::from_min_size(from, vec2(wide, ui.cursor().top() - from.y)));
 }
 
 /// The room an option row keeps at its right for its control: the usual
@@ -1024,11 +1028,6 @@ impl Status {
     }
 }
 
-/// A status chip: a dot and its word.
-pub fn status_chip(ui: &mut Ui, status: Status) -> Response {
-    chip(ui, status.words(), status.colour(), true)
-}
-
 /// A row of an icon list: an icon in its squircle, a title and a detail,
 /// and what `trailing` puts at the right, then a chevron when `more`.
 /// The row lights under the pointer and its chevron nudges; the detail is
@@ -1096,7 +1095,7 @@ pub fn icon_row(
     let over = ui.rect_contains_pointer(lit);
     let t = spring_to(ui.ctx(), id.with("wash"), if over { 1.0 } else { 0.0 }, HOVER);
     if t > 0.01 {
-        ui.painter().set(wash, fx::row_wash(ui, id, lit, t));
+        ui.painter().set(wash, fx::row_wash(lit, t));
     }
     if !more {
         return inner.response;
@@ -1114,45 +1113,6 @@ pub fn icon_divider(ui: &mut Ui) {
         0.0,
         SEPARATOR,
     );
-}
-
-/// A line of `values` (oldest first) in Tide, with a light under it and a
-/// dot on the newest. Nothing for fewer than two.
-pub fn sparkline(ui: &mut Ui, values: &[f32], size: egui::Vec2) -> Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    if values.len() < 2 || !ui.is_rect_visible(rect) {
-        return response;
-    }
-    let (lo, hi) = values.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
-    let span = (hi - lo).max(1.0);
-    let at = |i: usize, v: f32| {
-        pos2(
-            rect.left() + rect.width() * i as f32 / (values.len() - 1) as f32,
-            rect.bottom() - 3.0 - (rect.height() - 6.0) * (v - lo) / span,
-        )
-    };
-    let t = anim::sweep_once(ui.ctx(), response.id, 0.1, motion::SLOW);
-    let mut line = Vec::with_capacity(values.len());
-    let mut mesh = egui::Mesh::default();
-    for (i, v) in values.iter().enumerate() {
-        let q = at(i, *v);
-        let q = pos2(q.x, motion::lerp(rect.bottom() - 3.0, q.y, t));
-        line.push(q);
-        mesh.colored_vertex(q, fade(TIDE, 0.22));
-        mesh.colored_vertex(pos2(q.x, rect.bottom()), Color32::TRANSPARENT);
-        if i > 0 {
-            let k = 2 * i as u32;
-            mesh.add_triangle(k - 2, k - 1, k);
-            mesh.add_triangle(k - 1, k + 1, k);
-        }
-    }
-    let p = ui.painter();
-    p.add(Shape::mesh(mesh));
-    let last = *line.last().unwrap_or(&rect.center());
-    p.add(Shape::line(line, Stroke::new(1.8, TIDE)));
-    p.circle_filled(last, 3.5, TIDE);
-    p.circle_stroke(last, 6.0, Stroke::new(1.0, fade(TIDE, 0.35)));
-    response
 }
 
 /// Where a small graph's points fall in `rect`: `values` oldest first,
@@ -1327,8 +1287,10 @@ mod tests {
         ctx.set_fonts(crate::ui::theme::classic_fonts());
         crate::ui::guideui::testing::install(&ctx);
         let mut heights = Vec::new();
-        // The pointer on "Window", at the top left of the first row.
-        let painted = crate::ui::guideui::testing::frames(&ctx, 5, Some(pos2(24.0, 18.0)), |ui| two_rows(ui, &mut heights));
+        // The pointer on "Window", wherever this system's fonts put it.
+        let rest = crate::ui::guideui::testing::frames(&ctx, 3, None, |ui| two_rows(ui, &mut heights));
+        let name = rest.places.iter().find(|(w, _)| w == "Window").expect("the row's name").1.center();
+        let painted = crate::ui::guideui::testing::frames(&ctx, 5, Some(name), |ui| two_rows(ui, &mut heights));
         assert!(painted.says("For this PC: Recommended"), "{:?}", painted.words);
     }
 

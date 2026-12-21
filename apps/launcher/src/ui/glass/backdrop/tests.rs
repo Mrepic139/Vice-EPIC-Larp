@@ -17,7 +17,7 @@ fn window(w: f32, h: f32) -> Rect {
 }
 
 fn inputs(sky: Sky) -> Inputs {
-    Inputs { sidebar: 232.0, bar: 84.0, page: 0, sky, hero: None, game_running: false, reduce_motion: false, moving: true, shown: 1.0 }
+    Inputs { sidebar: 232.0, bar: 84.0, page: 0, sky, hero: None, parts: None, game_running: false, reduce_motion: false, moving: true, shown: 1.0 }
 }
 
 fn tick(now: f64, touched: bool, pointer: Option<Pos2>) -> Tick {
@@ -532,6 +532,61 @@ fn the_cover_goes_under_text_and_the_surfaces_that_hold_it_not_the_panels() {
     let many: Vec<(Rect, Shape)> = (0..COVERS + 50).map(|k| (all, text(pos2(300.0, k as f32)))).collect();
     covers(many.iter().map(|(clip, s)| (clip, s)), panel, &mut out);
     assert_eq!(out.len(), COVERS);
+}
+
+/// How dark `m` (a shade: black at some alpha) is at `at`, 0 to 1.
+fn dark_at(m: &Mesh, at: Pos2) -> f32 {
+    let edge = |a: Pos2, b: Pos2, p: Pos2| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    let mut clear = 1.0;
+    for t in m.indices.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.vertices[i as usize]);
+        let area = edge(a.pos, b.pos, c.pos);
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        let (u, v, w) = (edge(b.pos, c.pos, at) / area, edge(c.pos, a.pos, at) / area, edge(a.pos, b.pos, at) / area);
+        if u < 0.0 || v < 0.0 || w < 0.0 {
+            continue;
+        }
+        clear *= 1.0 - (u * f32::from(a.color.a()) + v * f32::from(b.color.a()) + w * f32::from(c.color.a())) / 255.0;
+    }
+    1.0 - clear
+}
+
+#[test]
+fn a_pages_text_and_cards_stand_on_one_even_column_not_a_patch_each() {
+    let win = window(2560.0, 1440.0);
+    let page = Rect::from_min_max(pos2(232.0, 0.0), pos2(2560.0, 1356.0));
+    let zone = low_zone(win);
+    let (l, r) = (876.0, 1916.0);
+    let card = |y: f32, h: f32| Cover::Surface(Rect::from_min_max(pos2(l, y), pos2(r, y + h)));
+    let title = Cover::Text(Rect::from_min_size(pos2(l + 2.0, 52.0), vec2(90.0, 30.0)));
+    let heading = Cover::Text(Rect::from_min_size(pos2(l + 2.0, 490.0), vec2(120.0, 18.0)));
+    let saved = Cover::Text(Rect::from_min_size(pos2(2480.0, 18.0), vec2(50.0, 14.0)));
+    let mut m = Mesh::default();
+    build_cover(&mut m, &[title, card(180.0, 260.0), heading, card(530.0, 330.0), saved], zone, page, None, 1.0);
+    // The same shade under the title, under a heading and in the gap beside
+    // it, all as dark as text needs.
+    for (x, y) in [(l + 40.0, 60.0), (l + 40.0, 498.0), (1600.0, 498.0), (1400.0, 150.0)] {
+        assert!(dark_at(&m, pos2(x, y)) >= TEXT_COVER[0] - 0.01, "{x} {y}: {}", dark_at(&m, pos2(x, y)));
+    }
+    assert!((dark_at(&m, pos2(l + 40.0, 498.0)) - dark_at(&m, pos2(1700.0, 498.0))).abs() < 0.01);
+    // As dark as low text needs from the low zone down.
+    assert!(dark_at(&m, pos2(1400.0, zone + 2.0)) >= TEXT_COVER[1] - 0.01);
+    // The backdrop is clear at both sides and well under the last card.
+    for (x, y) in [(l - COLUMN_OUT - 20.0, 498.0), (r + COLUMN_OUT + 20.0, 498.0), (1400.0, 860.0 + COLUMN_OUT + 20.0)] {
+        assert_eq!(dark_at(&m, pos2(x, y)), 0.0, "{x} {y}");
+    }
+    // Text away from the column keeps a shade of its own.
+    assert!(dark_at(&m, pos2(2500.0, 25.0)) >= TEXT_COVER[0] - 0.01);
+    // A page in parts: the shade reaches from the first to the last.
+    build_cover(&mut m, &[title, card(180.0, 260.0)], zone, page, Some((620.0, 2280.0)), 1.0);
+    for x in [640.0, 1400.0, 2260.0] {
+        assert!(dark_at(&m, pos2(x, 300.0)) >= TEXT_COVER[0] - 0.01, "{x}");
+    }
+    // It comes in with the page.
+    build_cover(&mut m, &[title, card(180.0, 260.0)], zone, page, None, 0.0);
+    assert_eq!(dark_at(&m, pos2(1400.0, 300.0)), 0.0);
 }
 
 // --------------------------------------------------------------- contrast ---

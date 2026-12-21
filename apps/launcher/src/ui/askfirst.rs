@@ -20,7 +20,7 @@ use crate::potato::Confirm;
 #[derive(Default)]
 pub(super) struct AskFirstView {
     /// The rows of the notice after an older file was read (empty: none).
-    said: Vec<Row>,
+    said: Vec<SwitchedOff>,
     /// The screen fit offered at this start (`fitscreen::fit`).
     pub(super) fit: Option<Fitted>,
     /// The fit Apply made, and what it changed, for its Undo.
@@ -37,6 +37,13 @@ pub(super) struct AskFirstView {
     safe_ask: Option<(u64, crate::run::Mode)>,
     /// The answer for the marker of that time: true for "Normal start".
     safe_answer: Option<(u64, bool)>,
+}
+
+impl AskFirstView {
+    /// The Safe Mode question waits for its answer.
+    pub(super) fn asks_safe(&self) -> bool {
+        self.safe_ask.is_some()
+    }
 }
 
 /// The Safe Mode question, before Play.
@@ -153,65 +160,10 @@ pub(super) fn undo_cap(s: &mut Settings, before: &str) {
     never_cap(s);
 }
 
-/// A row of the notice: a switch the change turned off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Row {
-    Switch(SwitchedOff),
-    /// Autopilot, whose notices after each run had no switch: it starts
-    /// off now.
-    Autopilot,
-}
-
-impl Row {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Switch(s) => s.title(),
-            Self::Autopilot => "Autopilot",
-        }
-    }
-
-    fn about(self) -> &'static str {
-        match self {
-            Self::Switch(s) => s.about(),
-            Self::Autopilot => "Offers one fix after a crash or a slow run.",
-        }
-    }
-
-    pub(super) fn is_on(self, s: &Settings) -> bool {
-        match self {
-            Self::Switch(off) => off.is_on(s),
-            Self::Autopilot => s.autopilot,
-        }
-    }
-
-    /// "Turn back on", and "Turn off" to take that back.
-    pub(super) fn set(self, s: &mut Settings, on: bool) {
-        match (self, on) {
-            (Self::Switch(off), true) => off.turn_back_on(s),
-            (Self::Switch(off), false) => off.turn_off(s),
-            (Self::Autopilot, on) => {
-                s.autopilot = on;
-                if !on {
-                    s.autopilot_apply = false;
-                }
-            }
-        }
-    }
-}
-
 /// The notice's rows for what the read turned off. The Discord status is
-/// left out: with no app ID of its own it never showed anything. Autopilot
-/// joins them when it is off: its notices came after every run before.
-pub(super) fn rows(switched_off: &[SwitchedOff], autopilot_on: bool) -> Vec<Row> {
-    let mut rows: Vec<Row> = switched_off
-        .iter()
-        .filter(|s| **s != SwitchedOff::DiscordStatus)
-        .map(|s| Row::Switch(*s))
-        .collect();
-    if !rows.is_empty() && !autopilot_on {
-        rows.push(Row::Autopilot);
-    }
-    rows
+/// left out: with no app ID of its own it never showed anything.
+pub(super) fn rows(switched_off: &[SwitchedOff]) -> Vec<SwitchedOff> {
+    switched_off.iter().copied().filter(|s| *s != SwitchedOff::DiscordStatus).collect()
 }
 
 /// A click on a switch that asks before it turns on: off, the first click
@@ -263,7 +215,7 @@ impl App {
     /// Just after the start: what the read of an older `launcher.ini`
     /// turned off, for the notice.
     pub(super) fn askfirst_at_start(&mut self, switched_off: &[config::SwitchedOff]) {
-        self.askfirst.said = rows(switched_off, self.settings.autopilot);
+        self.askfirst.said = rows(switched_off);
     }
 
     /// Before a start in `mode`: whether larp.exe's own Safe Mode would
@@ -291,7 +243,7 @@ impl App {
 
     /// The Safe Mode question, until answered: the answer holds for that
     /// run's marker, and the start goes on.
-    fn askfirst_safe(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn askfirst_safe(&mut self, ui: &mut egui::Ui) {
         let Some((at, mode)) = self.askfirst.safe_ask else {
             return;
         };
@@ -307,17 +259,8 @@ impl App {
         self.launch_game_as(&ctx, mode);
     }
 
-    /// The Play page's notices of things that now ask first.
-    pub(super) fn askfirst_notices(&mut self, ui: &mut egui::Ui) {
-        self.askfirst_safe(ui);
-        self.askfirst_said(ui);
-        self.askfirst_guard(ui);
-        self.askfirst_fit(ui);
-        self.askfirst_cap(ui);
-    }
-
     /// What the Series S guard changed by itself, until OK.
-    fn askfirst_guard(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn askfirst_guard(&mut self, ui: &mut egui::Ui) {
         let Some(note) = &self.askfirst.guard else {
             return;
         };
@@ -336,7 +279,7 @@ impl App {
     }
 
     /// The screen fit: offered, or made with its Undo.
-    fn askfirst_fit(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn askfirst_fit(&mut self, ui: &mut egui::Ui) {
         let vram_mb = self.card.as_ref().map(|c| c.vram_mb);
         if let Some((fitted, before)) = &self.askfirst.fit_made {
             let body = crate::fitscreen::words(fitted);
@@ -399,7 +342,7 @@ impl App {
     }
 
     /// The frame-rate cap: offered, or set with its Undo.
-    fn askfirst_cap(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn askfirst_cap(&mut self, ui: &mut egui::Ui) {
         let vram_mb = self.card.as_ref().map(|c| c.vram_mb);
         if let Some((cap, before)) = &self.askfirst.cap_made {
             let body =
@@ -465,7 +408,7 @@ impl App {
     }
 
     /// Once after an older file: what is off now, each with a way back.
-    fn askfirst_said(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn askfirst_said(&mut self, ui: &mut egui::Ui) {
         if self.askfirst.said.is_empty() {
             return;
         }
@@ -520,7 +463,11 @@ impl App {
             },
         );
         if let Some((row, on)) = flip {
-            row.set(&mut self.settings, on);
+            if on {
+                row.turn_back_on(&mut self.settings);
+            } else {
+                row.turn_off(&mut self.settings);
+            }
         }
         if done {
             self.askfirst.said.clear();
@@ -533,33 +480,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_notice_lists_what_was_turned_off_and_autopilot_but_not_an_unused_discord_status() {
+    fn the_notice_lists_what_was_turned_off_but_not_an_unused_discord_status() {
         use SwitchedOff::*;
-        let all = [PrepWhenAway, UpdateDownloads, DiscordStatus];
-        assert_eq!(
-            rows(&all, false),
-            [
-                Row::Switch(PrepWhenAway),
-                Row::Switch(UpdateDownloads),
-                Row::Autopilot
-            ]
-        );
-        // Autopilot already on (the player let it make changes): not listed.
-        assert_eq!(
-            rows(&all, true),
-            [Row::Switch(PrepWhenAway), Row::Switch(UpdateDownloads)]
-        );
-        // Only a Discord status that never showed: nothing to say.
-        assert!(rows(&[DiscordStatus], false).is_empty());
-        assert!(rows(&[], false).is_empty());
+        assert_eq!(rows(&[PrepWhenAway, UpdateDownloads, DiscordStatus, Autopilot]), [PrepWhenAway, UpdateDownloads, Autopilot]);
+        // Autopilot alone stopping is said; a Discord status that never
+        // showed is not.
+        assert_eq!(rows(&[Autopilot]), [Autopilot]);
+        assert!(rows(&[DiscordStatus]).is_empty() && rows(&[]).is_empty());
     }
 
     #[test]
     fn each_row_turns_back_on_and_off_again() {
         let mut s = Settings::parse(
-            "[launcher]\nprep_when_away=1\ngithub_updates=download\ndiscord_status=1\n",
+            "[launcher]\nprep_when_away=1\ngithub_updates=download\ndiscord_status=1\n[stats]\nsessions=2\n",
         );
-        let listed = rows(&s.migrated, s.autopilot);
+        let listed = rows(&s.migrated);
         assert_eq!(listed.len(), 3);
         for row in &listed {
             assert!(!row.is_on(&s), "{row:?}");
@@ -567,19 +502,19 @@ mod tests {
                 row.title().len() <= 60 && row.about().len() <= 60,
                 "{row:?}"
             );
-            row.set(&mut s, true);
+            row.turn_back_on(&mut s);
             assert!(row.is_on(&s), "{row:?}");
         }
         assert!(s.prep_when_away && s.autopilot && s.github_updates == "download");
         for row in &listed {
-            row.set(&mut s, false);
+            row.turn_off(&mut s);
             assert!(!row.is_on(&s), "{row:?}");
         }
         assert_eq!(s.github_updates, "check");
         // Autopilot off takes its "without asking" with it.
         s.autopilot = true;
         s.autopilot_apply = true;
-        Row::Autopilot.set(&mut s, false);
+        SwitchedOff::Autopilot.turn_off(&mut s);
         assert!(!s.autopilot_apply);
     }
 

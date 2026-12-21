@@ -39,6 +39,16 @@ pub fn ready(steps: &[State]) -> bool {
     steps.iter().all(State::settled)
 }
 
+/// What the card says with every step settled: an offer still waits for the
+/// player, though the game can start without it.
+pub fn ready_words(steps: &[State]) -> &'static str {
+    if steps.iter().any(|s| matches!(s, State::Offer(_))) {
+        "The game can start. What is still offered below waits for your click."
+    } else {
+        "Everything this PC needs is in place."
+    }
+}
+
 /// How many steps are settled, for the bar across the card.
 pub fn settled_count(steps: &[State]) -> usize {
     steps.iter().filter(|s| s.settled()).count()
@@ -270,6 +280,14 @@ mod tests {
             text: String::new(),
             fetch,
         }
+    }
+
+    #[test]
+    fn an_offer_still_open_is_not_called_everything_in_place() {
+        let done = State::Done("Found".into());
+        assert_eq!(ready_words(&[done.clone(), done.clone()]), "Everything this PC needs is in place.");
+        let words = ready_words(&[done, State::Offer("Not here yet: about 125 MB".into())]);
+        assert!(words.starts_with("The game can start") && !words.contains("Everything"), "{words}");
     }
 
     #[test]

@@ -108,49 +108,11 @@ pub fn summarize(checks: &[Check], shaders: Shaders, fsr_asked: bool) -> Summary
     Summary { items, passed, quiet, shaders }
 }
 
-impl Summary {
-    /// Nothing to show but the one line.
-    pub fn clear(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    /// The one line when all is well.
-    pub fn clear_line(&self) -> String {
-        let mut words = match self.passed {
-            0 => "Nothing to fix".to_owned(),
-            1 => "The ready check passes".to_owned(),
-            n => format!("All {n} ready checks pass"),
-        };
-        if self.shaders == Shaders::Ready {
-            words.push_str(" · shaders prepared");
-        }
-        match self.quiet {
-            0 => {}
-            1 => words.push_str(" · 1 note below"),
-            n => words.push_str(&format!(" · {n} notes below")),
-        }
-        words
-    }
-}
-
 /// The first clause of a check's words: up to its first ": " or ". ",
 /// without a closing full stop.
 pub fn headline(text: &str) -> &str {
     let cut = [": ", ". "].iter().filter_map(|s| text.find(s)).min().unwrap_or(text.len());
     text[..cut].trim_end_matches('.').trim()
-}
-
-/// The Play page's fourth figure: the shader cache on disk (whether it is
-/// prepared is the summary's to say). `cache`: its bytes and files, once
-/// counted.
-pub fn cache_stat(cache: Option<(u64, u64)>) -> (String, String) {
-    match cache {
-        Some((bytes, files)) if files > 0 => {
-            (crate::fmt::bytes(bytes), format!("shader cache · {} files", crate::fmt::count(files)))
-        }
-        Some(_) => ("None yet".into(), "shader cache on disk".into()),
-        None => ("...".into(), "counting the shader cache".into()),
-    }
 }
 
 #[cfg(test)]
@@ -168,8 +130,8 @@ mod tests {
             check(Level::Ok, "AMD FSR", "AMD FidelityFX SDK 2.4.0 runtime (checked).", None),
         ];
         let s = summarize(&checks, Shaders::Ready, false);
-        assert!(s.clear());
-        assert_eq!(s.clear_line(), "All 2 ready checks pass · shaders prepared");
+        assert!(s.items.is_empty());
+        assert_eq!((s.passed, s.quiet), (2, 0));
     }
 
     #[test]
@@ -179,9 +141,8 @@ mod tests {
             check(Level::Note, FSR_VERSIONS, "FSR 4 offered", None),
         ];
         let s = summarize(&checks, Shaders::Ready, false);
-        assert!(s.clear());
-        assert_eq!(s.quiet, 1);
-        assert_eq!(s.clear_line(), "The ready check passes · shaders prepared · 1 note below");
+        assert!(s.items.is_empty());
+        assert_eq!((s.passed, s.quiet), (1, 1));
         // Once it can be asked again, it has a fix and shows.
         let s = summarize(&checks, Shaders::Ready, true);
         assert_eq!(s.items.len(), 1);
@@ -234,12 +195,5 @@ mod tests {
         assert_eq!(headline("Agility SDK 1.620 beside larp.exe."), "Agility SDK 1.620 beside larp.exe");
         // A full stop inside a name is not the end of the clause.
         assert_eq!(headline("larp.exe is old"), "larp.exe is old");
-    }
-
-    #[test]
-    fn the_cache_figure_says_what_is_on_disk() {
-        assert_eq!(cache_stat(Some((0, 0))), ("None yet".into(), "shader cache on disk".into()));
-        assert_eq!(cache_stat(Some((2048, 3))), ("2.0 KB".into(), "shader cache · 3 files".into()));
-        assert_eq!(cache_stat(None).0, "...");
     }
 }

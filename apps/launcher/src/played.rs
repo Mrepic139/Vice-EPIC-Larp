@@ -84,25 +84,6 @@ pub fn played(runs: &[(u64, u64)], now: u64, offset: i64) -> Played {
     Played { today_secs, week_secs, streak, streak_today }
 }
 
-/// The Play page's line, or None when the runs hold nothing to say:
-/// "Played today: 1 h 05 min · 3 days in a row".
-pub fn words(p: Played) -> Option<String> {
-    let today = (p.today_secs >= 60).then(|| format!("Played today: {}", crate::fmt::play_time(p.today_secs)));
-    let streak = (p.streak >= 2).then(|| {
-        if p.streak_today {
-            format!("{} days in a row", p.streak)
-        } else {
-            format!("{} days in a row up to yesterday", p.streak)
-        }
-    });
-    match (today, streak) {
-        (None, None) => None,
-        (Some(t), None) => Some(t),
-        (None, Some(s)) => Some(s),
-        (Some(t), Some(s)) => Some(format!("{t}  ·  {s}")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,8 +103,7 @@ mod tests {
     fn today_adds_up_todays_runs_only() {
         let runs = [(NOW - 3_600, 1_800), (NOW - 600, 2_100), (NOW - DAY, 5_000)];
         let p = played(&runs, NOW, 0);
-        assert_eq!(p.today_secs, 3_900);
-        assert_eq!(words(p).as_deref(), Some("Played today: 1 h 05 min  ·  2 days in a row"));
+        assert_eq!((p.today_secs, p.streak, p.streak_today), (3_900, 2, true));
     }
 
     #[test]
@@ -131,7 +111,6 @@ mod tests {
         let runs = [(NOW - DAY, 600), (NOW - 2 * DAY, 600), (NOW - 3 * DAY, 600), (NOW - 5 * DAY, 600)];
         let p = played(&runs, NOW, 0);
         assert_eq!((p.today_secs, p.streak, p.streak_today), (0, 3, false));
-        assert_eq!(words(p).as_deref(), Some("3 days in a row up to yesterday"));
         // A run two days ago and none since: no streak.
         assert_eq!(played(&[(NOW - 2 * DAY, 600), (NOW - 3 * DAY, 600)], NOW, 0).streak, 0);
     }
@@ -155,8 +134,8 @@ mod tests {
 
     #[test]
     fn nothing_kept_says_nothing() {
-        assert_eq!(words(played(&[], NOW, 0)), None);
-        assert_eq!(words(played(&[(0, 900)], NOW, 0)), None, "a run with no end time");
-        assert_eq!(words(played(&[(NOW - 100, 30)], NOW, 0)), None, "under a minute today, no streak");
+        let none = |p: Played| (p.today_secs, p.week_secs, p.streak);
+        assert_eq!(none(played(&[], NOW, 0)), (0, 0, 0));
+        assert_eq!(none(played(&[(0, 900)], NOW, 0)), (0, 0, 0), "a run with no end time");
     }
 }

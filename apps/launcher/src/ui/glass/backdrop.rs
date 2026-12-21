@@ -1206,9 +1206,10 @@ pub const COVERS: usize = 192;
 /// How dark the cover is right under text standing on the backdrop, and
 /// under a surface (a card, a control) that holds text: high in the sky,
 /// and from a little over the horizon down (its glow, line and grid are
-/// the brightest the backdrop gets). Round each it fades out softly over
-/// [`COVER_FADE`], so it reads as shade, not a box: the backdrop may be as
-/// bright as it likes round the text, never under it.
+/// the brightest the backdrop gets). A page's text and cards share one
+/// column of it ([`build_column`]); what stands away from the column has
+/// its own, fading out softly over [`COVER_FADE`]. The backdrop may be as
+/// bright as it likes beside the text, never under it.
 pub const TEXT_COVER: [f32; 2] = [0.82, 0.92];
 pub const SURFACE_COVER: [f32; 2] = [0.8, 0.93];
 
@@ -1283,10 +1284,99 @@ const TEXT_MARGIN: Vec2 = vec2(10.0, 5.0);
 const COVER_FADE: [(f32, f32); 4] = [(10.0, 0.72), (26.0, 0.4), (48.0, 0.14), (72.0, 0.0)];
 const SURFACE_FADE: [(f32, f32); 3] = [(10.0, 0.5), (26.0, 0.16), (44.0, 0.0)];
 
-fn build_cover(m: &mut Mesh, covers: &[Cover], zone: f32, page: Rect, shown: f32) {
+/// How far out of its content the page's column fades to nothing, and the
+/// steps of that fade: how far out, and how much of its darkness is left.
+const COLUMN_OUT: f32 = 220.0;
+const COLUMN_FADE: [(f32, f32); 5] = [(24.0, 1.0), (64.0, 0.82), (116.0, 0.46), (168.0, 0.16), (COLUMN_OUT, 0.0)];
+/// A surface at least this wide is one of the page's cards.
+const CARD_MIN_W: f32 = 180.0;
+
+/// The page's column: from the left of its cards to their right, and from
+/// the page's top to the foot of the last thing standing in it. None on a
+/// page with no card. `parts`: from where to where a page in parts reaches.
+fn column(covers: &[Cover], page: Rect, parts: Option<(f32, f32)>) -> Option<Rect> {
+    let cards = covers.iter().filter_map(|c| match *c {
+        Cover::Surface(r) if r.width() >= CARD_MIN_W && page.contains(r.center()) => Some(r),
+        _ => None,
+    });
+    let cards = cards.reduce(Rect::union)?;
+    // A page in parts is as wide as they are, whatever was drawn first (a
+    // full page has more than [`COVERS`] pieces).
+    let cards = parts.map_or(cards, |(l, r)| Rect::from_x_y_ranges(cards.left().min(l)..=cards.right().max(r), cards.y_range()));
+    let foot = covers.iter().map(rect_of).filter(|r| in_column(*r, cards) && page.contains(r.center())).fold(cards.bottom(), |y, r| y.max(r.bottom()));
+    Some(Rect::from_x_y_ranges(cards.x_range(), page.top()..=foot.min(page.bottom())))
+}
+
+fn rect_of(c: &Cover) -> Rect {
+    match *c {
+        Cover::Text(r) | Cover::Surface(r) => r,
+    }
+}
+
+/// `r` stands in the column `col` from side to side.
+fn in_column(r: Rect, col: Rect) -> bool {
+    r.left() >= col.left() - COLUMN_FADE[0].0 && r.right() <= col.right() + COLUMN_FADE[0].0
+}
+
+/// The shade under a page: one even column behind its cards, their
+/// headings and the gaps between, fading out at both sides and under the
+/// last of them, so the backdrop stays whole beside it. (A patch under each
+/// piece of text read as smudges.) As dark as text needs, and as low text
+/// needs from the low zone down.
+fn build_column(m: &mut Mesh, col: Rect, zone: f32, page: Rect, shown: f32) {
+    let mut across = [(0.0, 0.0); 2 * COLUMN_FADE.len()];
+    let mut down = [0.0; 3 + COLUMN_FADE.len()];
+    let n = COLUMN_FADE.len();
+    for (k, &(out, share)) in COLUMN_FADE.iter().enumerate() {
+        across[n - 1 - k] = (col.left() - out, share);
+        across[n + k] = (col.right() + out, share);
+        down[3 + k] = col.bottom() + out;
+    }
+    // The darkness of the top holds to a little over the low zone, and is
+    // the low zone's from its top.
+    let ease = 90.0;
+    down[..3].copy_from_slice(&[page.top(), zone - ease, zone]);
+    let level = |y: f32| egui::lerp(TEXT_COVER[0]..=SURFACE_COVER[1].max(TEXT_COVER[1]), egui::remap_clamp(y, zone - ease..=zone, 0.0..=1.0));
+    // In order down the page, and none past its foot.
+    down.sort_by(f32::total_cmp);
+    let share_at = |y: f32| {
+        let past = y - col.bottom();
+        if past <= COLUMN_FADE[0].0 {
+            return 1.0;
+        }
+        COLUMN_FADE.windows(2).find(|w| past <= w[1].0).map_or(0.0, |w| egui::remap(past, w[0].0..=w[1].0, w[0].1..=w[1].1))
+    };
+    let base = m.vertices.len() as u32;
+    for y in down {
+        let y = y.clamp(page.top(), page.bottom());
+        for &(x, side) in &across {
+            let a = faint_none(level(y) * share_at(y) * side * shown);
+            let c = if a > 0.0 { tokens::shadow(a) } else { Color32::TRANSPARENT };
+            m.colored_vertex(pos2(x.clamp(page.left(), page.right()), y), c);
+        }
+    }
+    let wide = across.len() as u32;
+    for row in 0..down.len() as u32 - 1 {
+        for k in 0..wide - 1 {
+            let a = base + row * wide + k;
+            m.add_triangle(a, a + 1, a + wide + 1);
+            m.add_triangle(a, a + wide + 1, a + wide);
+        }
+    }
+}
+
+fn build_cover(m: &mut Mesh, covers: &[Cover], zone: f32, page: Rect, parts: Option<(f32, f32)>, shown: f32) {
     m.vertices.clear();
     m.indices.clear();
+    let col = column(covers, page, parts);
+    if let Some(col) = col {
+        build_column(m, col, zone, page, shown);
+    }
     for c in covers {
+        // What stands in the column has its shade there.
+        if col.is_some_and(|col| page.contains(rect_of(c).center()) && in_column(rect_of(c), col)) {
+            continue;
+        }
         let (r, radius, a, fade): (Rect, f32, f32, &[(f32, f32)]) = match *c {
             Cover::Text(r) => {
                 let r = r.expand2(TEXT_MARGIN);
@@ -1318,6 +1408,8 @@ pub struct Inputs {
     pub sky: Sky,
     /// The Play page's hero, when it was drawn this frame.
     pub hero: Option<Rect>,
+    /// From where to where a page in parts reaches (`bench`).
+    pub parts: Option<(f32, f32)>,
     /// The game starting or running.
     pub game_running: bool,
     pub reduce_motion: bool,
@@ -1369,6 +1461,7 @@ pub struct Backdrop {
     cover_for: Vec<Cover>,
     cover_window: Rect,
     cover_shown: f32,
+    cover_parts: Option<(f32, f32)>,
     base_for: Option<(Rect, [Color32; SKY_STOPS], [Color32; 2])>,
     view_for: Option<View>,
     halo_for: Option<(Option<Rect>, f32)>,
@@ -1396,6 +1489,7 @@ impl Default for Backdrop {
             cover_for: Vec::with_capacity(COVERS),
             cover_window: Rect::NOTHING,
             cover_shown: 1.0,
+            cover_parts: None,
             base_for: None,
             view_for: None,
             halo_for: None,
@@ -1505,11 +1599,12 @@ impl Backdrop {
             self.halo_for = Some((inputs.hero, shown));
             built = true;
         }
-        if self.cover_for != covers || self.cover_window != window || self.cover_shown != shown {
+        if self.cover_for != covers || self.cover_window != window || self.cover_shown != shown || self.cover_parts != inputs.parts {
             let page = Rect::from_min_max(pos2(window.left() + inputs.sidebar, window.top()), pos2(window.right(), window.bottom() - inputs.bar));
-            build_cover(Arc::make_mut(&mut self.meshes[6]), covers, low_zone(window), page, shown);
+            build_cover(Arc::make_mut(&mut self.meshes[6]), covers, low_zone(window), page, inputs.parts, shown);
             self.cover_window = window;
             self.cover_shown = shown;
+            self.cover_parts = inputs.parts;
             self.cover_for.clear();
             self.cover_for.extend_from_slice(covers);
             built = true;

@@ -1879,6 +1879,9 @@ pub(crate) extern "system" fn create_placed_srv(
             }
             return;
         }
+        // Only counted (diagnostics builds): elsewhere it would take two
+        // global locks per view for nothing.
+        #[cfg(feature = "diagnostics")]
         crate::texevents::left(&view);
         placed_record(handle, view);
     }

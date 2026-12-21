@@ -53,18 +53,24 @@ const SCALES: [(&str, f64); 6] = [
 /// layer default).
 pub const DEFAULT_SCALE: &str = "performance";
 
+/// The part of each side the render size `scale` draws: a name or a
+/// number, as the game reads it; anything else reads as the default.
+pub fn part_of(scale: &str) -> f64 {
+    let scale = scale.trim().to_ascii_lowercase();
+    SCALES
+        .iter()
+        .find(|(name, _)| *name == scale)
+        .map(|&(_, p)| p)
+        .or_else(|| scale.parse::<f64>().ok().filter(|p| (0.33..=1.0).contains(p)))
+        .unwrap_or(0.5)
+}
+
 /// The render size at an output `to_h` tall that renders about the rows
 /// `scale` rendered at an output `from_h` tall: the nearest, never past
 /// native. `scale` is a name or a number, as the game reads it; anything
 /// else reads as the default.
 pub fn scale_at(scale: &str, from_h: u32, to_h: u32) -> &'static str {
-    let scale = scale.trim().to_ascii_lowercase();
-    let part = SCALES
-        .iter()
-        .find(|(name, _)| *name == scale)
-        .map(|&(_, p)| p)
-        .or_else(|| scale.parse::<f64>().ok().filter(|p| (0.33..=1.0).contains(p)))
-        .unwrap_or(0.5);
+    let part = part_of(scale);
     let want = (part * f64::from(from_h) / f64::from(to_h.max(1))).min(1.0);
     SCALES
         .iter()
@@ -111,7 +117,7 @@ pub struct Around<'a> {
 /// else the menu's (F10's switch, or an earlier `larp setup`), else the
 /// card's memory as `larp setup` draws the line. Series S's own output is
 /// already 1920x1080 or less, and has no room for native there.
-fn series_x(s: &Settings, around: Around<'_>) -> bool {
+pub fn series_x(s: &Settings, around: Around<'_>) -> bool {
     console(s, around) == Some(true)
 }
 

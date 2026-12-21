@@ -222,7 +222,7 @@ impl App {
             },
             |ui| {
                 let intro = if ready {
-                    "Everything this PC needs is in place."
+                    firstrun::ready_words(&steps)
                 } else if steps_done {
                     "All found, but bin\\larp.exe is missing: keep ViceLarp.exe in the Larp folder next to bin\\."
                 } else {

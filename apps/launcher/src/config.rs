@@ -426,6 +426,9 @@ pub enum SwitchedOff {
     UpdateDownloads,
     /// The Discord status with no application ID: it never sent anything.
     DiscordStatus,
+    /// Autopilot, whose notices after each run had no switch: it starts off
+    /// for a player who had not let it make changes.
+    Autopilot,
 }
 
 impl SwitchedOff {
@@ -435,6 +438,7 @@ impl SwitchedOff {
             Self::PrepWhenAway => "Prepare shaders while I'm away",
             Self::UpdateDownloads => "Download new builds by themselves",
             Self::DiscordStatus => "Discord status",
+            Self::Autopilot => "Autopilot",
         }
     }
 
@@ -444,6 +448,7 @@ impl SwitchedOff {
             Self::PrepWhenAway => "A full shader build when the PC is idle after an update.",
             Self::UpdateDownloads => "Updates are now checked and said; you click to get one.",
             Self::DiscordStatus => "It needs your own app ID, which was not set.",
+            Self::Autopilot => "Offers one fix after a crash or a slow run.",
         }
     }
 
@@ -452,6 +457,7 @@ impl SwitchedOff {
             Self::PrepWhenAway => s.prep_when_away,
             Self::UpdateDownloads => s.github_updates == "download",
             Self::DiscordStatus => s.discord_status,
+            Self::Autopilot => s.autopilot,
         }
     }
 
@@ -472,6 +478,12 @@ impl SwitchedOff {
                 s.github_updates = if on { "download" } else { "check" }.into();
             }
             Self::DiscordStatus => s.discord_status = on,
+            Self::Autopilot => {
+                s.autopilot = on;
+                if !on {
+                    s.autopilot_apply = false;
+                }
+            }
         }
     }
 }
@@ -1033,6 +1045,10 @@ impl Settings {
             off.push(SwitchedOff::DiscordStatus);
         }
         self.autopilot = self.autopilot_apply;
+        // Said to a player who has had its notices: one with runs behind them.
+        if !self.autopilot && self.sessions > 0 {
+            off.push(SwitchedOff::Autopilot);
+        }
         self.asks_first = ASKS_FIRST;
         off
     }
@@ -2898,8 +2914,12 @@ mod tests {
         assert!(!s.autopilot, "Autopilot's notices had no switch: it starts off");
         assert_eq!(
             s.migrated,
-            [SwitchedOff::PrepWhenAway, SwitchedOff::UpdateDownloads, SwitchedOff::DiscordStatus]
+            [SwitchedOff::PrepWhenAway, SwitchedOff::UpdateDownloads, SwitchedOff::DiscordStatus, SwitchedOff::Autopilot]
         );
+        // Autopilot's notices stopping is said by itself too, and once.
+        let quiet = Settings::parse("[launcher]\ngithub_updates=check\n[stats]\nsessions=3\n");
+        assert_eq!(quiet.migrated, [SwitchedOff::Autopilot]);
+        assert!(Settings::parse(&quiet.to_ini()).migrated.is_empty());
         // A file with nothing on that acted by itself: nothing to say.
         let quiet = Settings::parse("[launcher]\nwelcome=short\n");
         assert!(quiet.migrated.is_empty() && !quiet.autopilot);
@@ -2927,7 +2947,7 @@ mod tests {
         // first save writes the change (and an older launcher sees it).
         let mut s = Settings::parse(OLDER);
         let (held, said) = s.as_read();
-        assert_eq!(said.len(), 3, "{said:?}");
+        assert_eq!(said.len(), 4, "{said:?}");
         assert!(s.migrated.is_empty(), "said once, not kept");
         assert_eq!(held.asks_first, 0);
         assert_ne!(held, s, "a change to write");

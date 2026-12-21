@@ -160,8 +160,9 @@ impl App {
         self.set_test(State::Starting { prepared: false });
         self.start_game(ctx);
         // Held before the gate (an update, a move, an import): the toast
-        // said why, and the card is as it was.
-        if self.test_starting() && !self.prepcard.waiting() && !self.game.phase().busy() {
+        // said why, and the card is as it was. Not while the Safe Mode
+        // question waits on the Play page: the test starts with its answer.
+        if self.test_starting() && !self.prepcard.waiting() && !self.askfirst.asks_safe() && !self.game.phase().busy() {
             let before = self.testpc.before.take().unwrap_or_default();
             self.set_test(before);
         }

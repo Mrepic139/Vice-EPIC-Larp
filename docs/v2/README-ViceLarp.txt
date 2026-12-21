@@ -628,8 +628,9 @@ goes into the quarantine folder and gets the same look and the same sheet
 as a library download, then the same install on trial with its checkpoint;
 your own file stays where it is. Its sign is always Not tested, and GitHub
 is never asked about it. A program or installer (.exe, .msi, .bat, .ps1
-and the like, or a program renamed to look like a mod), a .7z or .rar
-(unpack it yourself first), a DLL that only stands in for a Windows one
+and the like, or a 64-bit program renamed to look like a mod; a 32-bit
+file is marked as one the game cannot load), a .7z or .rar (unpack it
+yourself first), a DLL that only stands in for a Windows one
 (dinput8.dll and the like), or a file already in a mods folder is refused
 with the reason. A newer file of a mod you added (the same name without
 its version) takes the place of the one before: the sheet says so, and
