@@ -2156,7 +2156,7 @@ impl App {
                 setting(
                     ui,
                     "Moving background",
-                    "Glass's backdrop drifts and follows the pointer while this window is in front. Still while you play.",
+                    "It drifts while you use the window, then rests.",
                     |ui| {
                         toggle(ui, &mut self.settings.moving_background);
                     },
@@ -2164,15 +2164,6 @@ impl App {
             }
             divider(ui);
             self.look_row(ui);
-            divider(ui);
-            setting(
-                ui,
-                "Welcome at start",
-                "Two seconds on what changed since last time. Any click or key ends it; Play always works.",
-                |ui| {
-                    toggle(ui, &mut self.settings.welcome);
-                },
-            );
         });
 
         self.discord_card(ui);

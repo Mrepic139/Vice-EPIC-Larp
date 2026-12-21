@@ -1,10 +1,10 @@
-//! The welcome's window side (`crate::welcome`): a layer over the pages
-//! (never over the Play bar, so Play can be pressed from the first frame)
-//! that only paints. Any click, key or turn of the wheel ends it at once,
-//! and the page under it is held still and out of reach (`holds_page`)
-//! only until then, so a click that ends it presses nothing hidden. It
-//! plays once a start, asks for frames only while it runs, and draws
-//! nothing after.
+//! The welcome's window side (`crate::welcome`). It no longer plays: it
+//! held the page a second or two at every start, so a start opens straight
+//! on the page (`WelcomeView::starting`). The view stays for what it holds
+//! (the skyline, the bar's mark slot, this start's "What's new" entry, what
+//! this start saw for the next one). The reel below is kept as it was: a
+//! layer over the pages (never over the Play bar) that only paints, ended by
+//! any click, key or turn of the wheel, and drawing nothing once over.
 
 use std::sync::{Arc, Mutex};
 
@@ -49,10 +49,6 @@ pub struct WelcomeView {
     /// (a press there goes where the tip shows).
     words: Option<Words>,
     tip_rect: Option<Rect>,
-    /// The tip kept in the sidebar after the reel, on the page the reel
-    /// left open; `None` once it is followed, closed or that page left.
-    tip_page: Option<super::Page>,
-    tip_kept: bool,
     /// The newest "What's new" entry not seen yet, as this start found it.
     news: Option<String>,
 }
@@ -76,14 +72,20 @@ impl Default for WelcomeView {
             skyline: super::skyline::SkylineState::default(),
             words: None,
             tip_rect: None,
-            tip_page: None,
-            tip_kept: true,
             news: None,
         }
     }
 }
 
 impl WelcomeView {
+    /// The view a start opens with: the welcome never plays (it held the
+    /// page a second or two at every start), so the window opens straight
+    /// on the page. Kept for what it holds: the skyline, the bar's mark
+    /// slot and this start's "What's new" entry.
+    pub(super) fn starting(first_start: bool) -> Self {
+        Self { on: false, done: true, first_start, ..Self::default() }
+    }
+
     /// The welcome draws the mark and the name: the bar leaves them out.
     pub(super) fn owns_brand(&self, reduced: bool) -> bool {
         self.on && !self.done && !reduced && self.skipped_at.is_none()
@@ -136,16 +138,11 @@ const RISE: f32 = 10.0;
 const LIFT_UP: f32 = 18.0;
 
 impl App {
-    /// At start: whether it plays, and a thread for what takes a moment to
-    /// ask (the driver, the saves folder), so the window never waits.
+    /// At start: the view (it never plays, `WelcomeView::starting`), and a
+    /// thread for what takes a moment to ask (the driver, the saves
+    /// folder), so the window never waits.
     pub(super) fn welcome_at_start(&mut self, first_start: bool) {
-        #[allow(unused_mut)]
-        let mut v = WelcomeView {
-            on: self.settings.welcome,
-            done: !self.settings.welcome,
-            first_start,
-            ..WelcomeView::default()
-        };
+        let mut v = WelcomeView::starting(first_start);
         // What this build brings that was not seen yet (the card shows it
         // after the welcome; the reel names it).
         let entries = crate::whatsnew::parse(crate::whatsnew::BUILT_IN);
@@ -612,76 +609,6 @@ impl App {
         }
     }
 
-    /// The reel's tip, kept in the sidebar's free `room` once the reel is
-    /// over, so it can be read: "Tip", its words, "Show me" (the whole card
-    /// goes there) and a close button. Gone once followed, closed or the
-    /// page is left; not drawn when the room is too small for it.
-    pub(super) fn sidebar_tip(&mut self, ui: &mut egui::Ui, room: Rect) {
-        use super::glass::tokens::{CAPTION, FOOTNOTE, NEON, R_CONTROL, TEXT, TEXT_2, TEXT_3, TIDE, body, corner, fade, strong, white};
-        let ctx = ui.ctx().clone();
-        let Some(tip) = self.welcome.words.as_ref().map(|w| w.tip) else { return };
-        if !self.welcome.tip_kept {
-            return;
-        }
-        let shown = ctx.animate_bool_with_time(Id::unique("welcome-tip-kept"), self.welcome.done, if anim::reduced(&ctx) { 0.0 } else { 0.3 });
-        if !self.welcome.done {
-            return;
-        }
-        let page = *self.welcome.tip_page.get_or_insert(self.page);
-        if page != self.page {
-            self.welcome.tip_kept = false;
-            return;
-        }
-        let pad = 12.0;
-        let width = room.width();
-        let p = ui.painter();
-        let words = p.layout(tip.text.to_owned(), body(FOOTNOTE), fade(TEXT_2, shown), width - 2.0 * pad);
-        let show = tip.show.map(|_| p.layout_no_wrap("Show me".to_owned(), strong(FOOTNOTE), fade(TIDE, shown)));
-        let head = 20.0;
-        let height = pad + head + 8.0 + words.size().y + show.as_ref().map_or(0.0, |g| 8.0 + g.size().y) + pad;
-        if height > room.height() || shown <= 0.0 {
-            return;
-        }
-        let card = Rect::from_min_size(pos2(room.left(), room.bottom() - height), vec2(width, height));
-        let close = Rect::from_center_size(pos2(card.right() - pad - 6.0, card.top() + pad + head / 2.0), vec2(22.0, 22.0));
-        let whole = ui.interact(card, Id::unique("welcome-tip-card"), if tip.show.is_some() { egui::Sense::click() } else { egui::Sense::hover() });
-        let shut = ui.interact(close, Id::unique("welcome-tip-close"), egui::Sense::click()).on_hover_text("Close the tip");
-        let hot = whole.hovered() && !shut.hovered() && tip.show.is_some();
-        p.rect_filled(card, corner(R_CONTROL + 2.0), fade(white(if hot { 9 } else { 6 }), shown));
-        p.rect_stroke(card, corner(R_CONTROL + 2.0), egui::Stroke::new(1.0, fade(white(8), shown)), egui::StrokeKind::Inside);
-        let chip_g = p.layout_no_wrap("Tip".to_owned(), strong(CAPTION), fade(NEON, shown));
-        let chip = Rect::from_min_size(pos2(card.left() + pad, card.top() + pad), vec2(chip_g.size().x + 14.0, head));
-        p.rect_filled(chip, corner(head / 2.0), fade(NEON, 0.16 * shown));
-        p.galley(pos2(chip.left() + 7.0, chip.center().y - chip_g.size().y / 2.0), chip_g, fade(NEON, shown));
-        let ink = fade(if shut.hovered() { TEXT } else { TEXT_3 }, shown);
-        let (c, r) = (close.center(), 3.5);
-        p.line_segment([c + vec2(-r, -r), c + vec2(r, r)], egui::Stroke::new(1.4, ink));
-        p.line_segment([c + vec2(-r, r), c + vec2(r, -r)], egui::Stroke::new(1.4, ink));
-        let wy = chip.bottom() + 8.0;
-        let words_h = words.size().y;
-        p.galley(pos2(card.left() + pad, wy), words, fade(TEXT_2, shown));
-        if let Some(g) = show {
-            let at = pos2(card.left() + pad, wy + words_h + 8.0);
-            let (gw, gh) = (g.size().x, g.size().y);
-            p.galley(at, g, fade(TIDE, shown));
-            let c = pos2(at.x + gw + 8.0, at.y + gh / 2.0);
-            let s = egui::Stroke::new(1.5, fade(TIDE, shown));
-            p.line_segment([c + vec2(-2.0, -4.0), c + vec2(2.0, 0.0)], s);
-            p.line_segment([c + vec2(2.0, 0.0), c + vec2(-2.0, 4.0)], s);
-        }
-        if shut.clicked() {
-            self.welcome.tip_kept = false;
-        } else if hot {
-            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-            if whole.clicked()
-                && let Some(to) = tip.show
-            {
-                self.welcome.tip_kept = false;
-                self.reel_show(&ctx, to);
-            }
-        }
-    }
-
     /// The Glass look's welcome (`welcome::Reel`): a launch reel over the
     /// night that settles into the Play page's hero, the mark and the name
     /// going to their place in the sidebar. A click or a key jumps to its
@@ -1029,6 +956,21 @@ impl App {
 mod tests {
     use super::super::{cmdpal, qol};
     use crate::welcome::tips::{Show, TIPS};
+
+    #[test]
+    fn the_welcome_never_covers_the_window_at_start() {
+        // It held the page a second or two at every start: the window
+        // opens straight on the page, whatever the old switch says.
+        for first_start in [true, false] {
+            let v = super::WelcomeView::starting(first_start);
+            assert!(!v.covering() && !v.holds_page() && !v.played(), "{first_start}");
+            assert!(!v.owns_brand(false) && !v.owns_brand(true), "{first_start}");
+            assert_eq!(v.summary(), None);
+            assert_eq!(v.first_start, first_start);
+        }
+        // So no switch offers it: one that changes nothing is clutter.
+        assert!(!cmdpal::rows().iter().any(|r| r.title == "Welcome at start"));
+    }
 
     #[test]
     fn every_tip_shows_a_page_or_a_row_that_is_there() {

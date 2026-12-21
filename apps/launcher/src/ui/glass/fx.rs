@@ -11,20 +11,19 @@
 //!   across it once as the pointer comes in;
 //! - pressed: a ripple goes out from the exact point pressed, and the
 //!   control springs back a little past rest when let go;
-//! - a choice made: a flash that blooms and settles to a steady glow, a
-//!   burst of sparks in the accent flying clear of the control, a switch's
-//!   knob that stretches as it travels and squashes against the end as its
-//!   track fills like a wave, a segmented thumb that glides like liquid, a
-//!   value that rolls over and a check that draws itself in.
+//! - a choice made: a switch's knob that stretches as it travels and
+//!   squashes against the end as its track fills like a wave, a segmented
+//!   thumb that slides to the pick, a value that rolls over and a check
+//!   that draws itself in. Nothing flies off a control.
 //!
 //! Each moving effect runs once and asks for frames only while it runs, so
 //! a launcher at rest draws nothing. With Reduce motion nothing here moves:
-//! no ripple, sparks, flash, sheen, squash, lift or spring, and changes land
-//! at once; the light at rest and the halo stay.
+//! no ripple, sheen, squash, lift or spring, and changes land at once; the
+//! light at rest and the halo stay.
 //!
 //! Colours come from the callers, which pass the tokens their control
-//! already uses (Tide for a pick, Signal for on, a primary button's own
-//! fill), so a change of accent flows through.
+//! already uses (the accent for a pick, Signal for on, a primary button's
+//! own fill), so a change of accent flows through.
 //!
 //! The pieces, for a control drawn anywhere in Glass:
 //!
@@ -37,10 +36,9 @@
 //!   the light from above and the lip), [`spot`] (all but those), or one
 //!   at a time: [`spotlight`], [`sheen`], [`ripple`] (and `add_*` to add
 //!   them to a mesh of one's own);
-//! - glow: [`halo`] (steady), [`bloom`] and [`flare`] (a choice's flash,
-//!   [`flash`] says how much is left);
-//! - sparks: [`burst`] at a choice, then [`sparks`] each frame paints them
-//!   until they die (a [`Burst`] is the plain state of one);
+//! - glow: [`halo`] (steady); [`bloom`], [`flare`] and [`flash_at`], and
+//!   the sparks of a [`Burst`] ([`burst_mesh`]), are the welcome reel's
+//!   landing alone (the reel no longer plays at start);
 //! - motion: [`glide`] (a span moving like liquid), [`travel`] (a knob),
 //!   [`squash`], [`stretch`], [`impact`], [`lift`], [`rebound`], [`roll`]
 //!   and [`rolled`] (a value rolling over), [`tick`] and [`drawn_in`].
@@ -471,12 +469,6 @@ pub struct Live {
 impl Live {
     pub const NONE: Live = Live { light: Vec2::splat(0.5), spot: 0.0, sheen: None, ripple: None, rebound: None };
 
-    /// The same without the sheen (rows and lists, which would flicker with
-    /// one on every row the pointer crosses).
-    pub fn calm(self) -> Self {
-        Self { sheen: None, ..self }
-    }
-
     /// Whether anything of it still moves (and so wants frames).
     pub fn moving(&self) -> bool {
         self.sheen.is_some() || self.ripple.is_some() || self.rebound.is_some()
@@ -843,7 +835,7 @@ pub fn row_wash(ui: &Ui, id: Id, rect: Rect, t: f32) -> Shape {
     let wash = Shape::rect_filled(rect, corner(tokens::R_CONTROL), tokens::white((5.0 * t).round() as u8));
     let mut live = follow(ui, id, rect, t);
     live.spot *= 0.8;
-    Shape::Vec(vec![wash, Shape::mesh(spotlight(rect, tokens::R_CONTROL, &live, tokens::TIDE))])
+    Shape::Vec(vec![wash, Shape::mesh(spotlight(rect, tokens::R_CONTROL, &live, Color32::WHITE))])
 }
 
 // ---------------------------------------------------------------- glides ---
@@ -993,6 +985,9 @@ impl Burst {
         Self { at, ring: ring.max(0.0), since, tint, n, sparks }
     }
 
+    /// Whether any spark still flies at `now` (the welcome reel's landing
+    /// reads the sparks one by one; this is for its tests).
+    #[cfg(test)]
     pub fn alive(&self, now: f64) -> bool {
         let age = (now - self.since) as f32;
         (0.0..SPARK_LIFE).contains(&age) && self.n > 0
@@ -1017,34 +1012,6 @@ impl Burst {
         let bright = (1.0 - k) * (1.0 - k);
         Some((pos(age), pos(age - 0.09), bright, sp.size * (1.0 - 0.45 * k)))
     }
-}
-
-/// Starts a burst of sparks from `ring` out of `at` over the control `id`
-/// is (in `rect`), in `tint`: 12 to 16 of them. None with motion reduced.
-pub fn burst(ctx: &Context, id: Id, rect: Rect, at: Pos2, ring: f32, tint: Color32) {
-    if anim::reduced(ctx) {
-        return;
-    }
-    let now = anim::now(ctx);
-    let seed = id.value() ^ now.to_bits();
-    let count = 12 + (seed % 5) as usize;
-    let b = Burst::new(at - rect.min, ring, now, tint, count, seed);
-    ctx.data_mut(|d| d.insert_temp(id.with("g-sparks"), b));
-    ctx.request_repaint();
-}
-
-/// The sparks of the control `id` is (in `rect`), while its burst lives:
-/// each a short streak, bright at its head, as one mesh.
-pub fn sparks(p: &Painter, ctx: &Context, id: Id, rect: Rect) {
-    let key = id.with("g-sparks");
-    let Some(b) = ctx.data(|d| d.get_temp::<Burst>(key)) else { return };
-    let now = anim::now(ctx);
-    if !b.alive(now) || anim::reduced(ctx) {
-        ctx.data_mut(|d| d.remove::<Burst>(key));
-        return;
-    }
-    ctx.request_repaint();
-    p.add(Shape::mesh(burst_mesh(&b, (now - b.since) as f32, rect)));
 }
 
 /// The sparks of burst `b` at `age` over `rect`, as one mesh: each a short
@@ -1081,14 +1048,6 @@ pub fn burst_mesh(b: &Burst, age: f32, rect: Rect) -> Mesh {
         }
     }
     mesh
-}
-
-/// How much of the flash of a choice on the control `id` is left (1 at the
-/// choice, 0 after [`FLASH`]): it comes with the control's sparks, so none
-/// with motion reduced. Its frames are asked for by the sparks.
-pub fn flash(ctx: &Context, id: Id) -> f32 {
-    let Some(b) = ctx.data(|d| d.get_temp::<Burst>(id.with("g-sparks"))) else { return 0.0 };
-    flash_at((anim::now(ctx) - b.since) as f32)
 }
 
 /// The flash `age` seconds after a choice: up to 1 over its first 60 ms

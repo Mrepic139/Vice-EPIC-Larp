@@ -32,40 +32,60 @@ fn it_moves_only_in_front_with_the_game_away_motion_on_and_the_setting_on() {
         let bit = |n: u32| bits & (1 << n) != 0;
         let (focused, minimized, game_running, reduce_motion, moving) = (bit(0), bit(1), bit(2), bit(3), bit(4));
         let may = focused && !minimized && !game_running && !reduce_motion && moving;
-        for idle in [0.0, 5.0, SLOW_AFTER - 0.01, SLOW_AFTER, 600.0, f32::NAN] {
+        for idle in [0.0, 5.0, STILL_AFTER - 0.01, STILL_AFTER, 600.0, f32::NAN] {
             let w = Watch { focused, minimized, game_running, reduce_motion, moving, idle };
-            let want = if !may {
-                Pace::Still
-            } else if idle >= SLOW_AFTER {
-                Pace::Slow
-            } else {
-                Pace::Live
-            };
+            // Moving only while used: still once nothing has been touched
+            // for a few seconds.
+            let want = if may && idle < STILL_AFTER { Pace::Live } else { Pace::Still };
             assert_eq!(pace(w), want, "{w:?}");
         }
     }
-    // 30 frames a second, 10 once rested, none when still.
+    assert!((5.0..=6.0).contains(&STILL_AFTER));
+    // 30 frames a second while it moves, none when still.
     assert_eq!(Pace::Live.next_frame(), Some(Duration::from_secs_f32(1.0 / 30.0)));
-    assert_eq!(Pace::Slow.next_frame(), Some(Duration::from_secs_f32(0.1)));
     assert_eq!(Pace::Still.next_frame(), None);
 }
 
+/// Ticks `b` at 30 frames a second from `from` with nothing touched until
+/// it is still; gives the time it stood still at.
+fn rest(b: &mut Backdrop, from: f64, i: &Inputs) -> f64 {
+    let mut t = from;
+    while t < from + STILL_AFTER as f64 - 0.05 {
+        t += 1.0 / 30.0;
+        assert_eq!(b.tick(tick(t, false, Some(pos2(600.0, 400.0))), i), Pace::Live, "{t}");
+    }
+    t += 0.1;
+    let pace = b.tick(tick(t, false, None), i);
+    assert_eq!((pace, pace.next_frame()), (Pace::Still, None), "{t}");
+    t
+}
+
 #[test]
-fn it_slows_after_twenty_rested_seconds_and_wakes_at_a_touch() {
+fn it_stands_still_after_a_few_rested_seconds_and_wakes_at_a_touch_a_page_or_focus() {
     let mut b = Backdrop::default();
     let i = inputs(Sky::default());
     assert_eq!(b.tick(tick(0.0, true, Some(pos2(600.0, 400.0))), &i), Pace::Live);
-    let mut t = 0.0;
-    while t < SLOW_AFTER as f64 - 0.05 {
-        t += 1.0 / 30.0;
-        assert_eq!(b.tick(tick(t, false, Some(pos2(600.0, 400.0))), &i), Pace::Live, "{t}");
+    let t = rest(&mut b, 0.0, &i);
+    // Still: no frame asked for, and the clock stands.
+    let clock = b.clock;
+    for k in 1..60 {
+        assert_eq!(b.tick(tick(t + k as f64, false, None), &i), Pace::Still);
     }
-    t += 0.1;
-    assert_eq!(b.tick(tick(t, false, None), &i), Pace::Slow);
-    t += 0.1;
-    assert_eq!(b.tick(tick(t, false, None), &i), Pace::Slow);
+    assert_eq!(b.clock, clock);
     // A move, or a key, and it is back at once.
-    assert_eq!(b.tick(tick(t + 0.1, true, Some(pos2(10.0, 10.0))), &i), Pace::Live);
+    let t = t + 60.0;
+    assert_eq!(b.tick(tick(t, true, Some(pos2(10.0, 10.0))), &i), Pace::Live);
+    // A page picked (from the keys, say: nothing else touched): it moves,
+    // the blooms gliding to the page's pose.
+    let t = rest(&mut b, t, &i);
+    let next = Inputs { page: 3, ..i };
+    assert_eq!(b.tick(tick(t + 1.0, false, None), &next), Pace::Live);
+    assert_ne!(b.turn.at(t + 1.05), pose(3), "it glides to the page");
+    // The window back in front: it moves again.
+    let t = rest(&mut b, t + 1.0, &next);
+    assert_eq!(b.tick(Tick { focused: false, ..tick(t + 1.0, false, None) }, &next), Pace::Still);
+    assert_eq!(b.tick(tick(t + 2.0, false, None), &next), Pace::Live);
+    let t = rest(&mut b, t + 2.0, &next);
     // Each stop condition: still, whatever the pointer does.
     for (k, stop) in [
         Inputs { game_running: true, ..i },
@@ -81,6 +101,15 @@ fn it_slows_after_twenty_rested_seconds_and_wakes_at_a_touch() {
     assert_eq!(b.tick(away, &i), Pace::Still);
     let down = Tick { minimized: true, ..tick(t + 10.0, true, None) };
     assert_eq!(b.tick(down, &i), Pace::Still);
+}
+
+#[test]
+fn its_switch_says_it_moves_while_you_use_the_window() {
+    // "Moving background" means: it moves while you use the window and
+    // rests after; its line says so, in one short line.
+    let row = crate::ui::cmdpal::rows().iter().find(|r| r.title == "Moving background").expect("the row");
+    assert!(row.about.contains("while you use"), "{}", row.about);
+    assert!(row.about.chars().count() <= 60, "{} chars: {}", row.about.chars().count(), row.about);
 }
 
 #[test]

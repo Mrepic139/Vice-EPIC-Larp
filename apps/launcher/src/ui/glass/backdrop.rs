@@ -18,11 +18,12 @@
 //! and turns their hue, settling in about 600 ms. Its lights take the
 //! player's accent.
 //!
-//! What it costs ([`pace`]): it moves only while the window is in front and
-//! not minimized, the game is not running, motion is not reduced and
-//! `moving_background` is on: 30 frames a second, 10 once the pointer and
-//! the keys have rested 20 s. Otherwise it is one still picture and asks
-//! for no frame at all. While the game runs it sleeps: only the field, the
+//! What it costs ([`pace`]): it moves only while it is used (the pointer
+//! moved, a key, a page picked or the window back in front, within the last
+//! [`STILL_AFTER`] seconds), the window is in front and not minimized, the
+//! game is not running, motion is not reduced and `moving_background` is
+//! on: 30 frames a second. Otherwise it is one still picture and asks for
+//! no frame at all. While the game runs it sleeps: only the field, the
 //! hero's shade and the shade under the text are drawn, its lights are
 //! neither built nor drawn, and the shade is built again only when the
 //! page's text moves. The field is built once a size and sky; the moving
@@ -50,19 +51,17 @@ fn accent() -> Color32 {
 
 // ------------------------------------------------------------------ pace ---
 
-/// Frames a second while the backdrop moves, and once the pointer and the
-/// keys have rested [`SLOW_AFTER`] seconds.
+/// Frames a second while the backdrop moves.
 pub const LIVE_FPS: f32 = 30.0;
-pub const SLOW_FPS: f32 = 10.0;
-pub const SLOW_AFTER: f32 = 20.0;
+/// Seconds with nothing touched (no move of the pointer, no key, no page
+/// picked, the window not just back in front) before it stands still.
+pub const STILL_AFTER: f32 = 6.0;
 
 /// How the backdrop is drawn this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pace {
     /// Moving, [`LIVE_FPS`] frames a second.
     Live,
-    /// Moving, [`SLOW_FPS`]: nothing has been touched for a while.
-    Slow,
     /// One still picture; no frame is asked for.
     Still,
 }
@@ -72,7 +71,6 @@ impl Pace {
     pub fn next_frame(self) -> Option<Duration> {
         match self {
             Pace::Live => Some(Duration::from_secs_f32(1.0 / LIVE_FPS)),
-            Pace::Slow => Some(Duration::from_secs_f32(1.0 / SLOW_FPS)),
             Pace::Still => None,
         }
     }
@@ -87,21 +85,18 @@ pub struct Watch {
     pub reduce_motion: bool,
     /// `launcher.ini`'s `moving_background`.
     pub moving: bool,
-    /// Seconds since the pointer last moved or a key was pressed.
+    /// Seconds since the pointer last moved, a key was pressed, a page
+    /// was picked or the window came back in front.
     pub idle: f32,
 }
 
-/// The backdrop moves only in a window in front, not minimized, with the
-/// game not running, motion not reduced and the setting on; slower once
-/// nothing has been touched for [`SLOW_AFTER`] seconds.
+/// The backdrop moves only while it is used: in a window in front, not
+/// minimized, with the game not running, motion not reduced and the setting
+/// on, and until nothing has been touched for [`STILL_AFTER`] seconds.
 pub fn pace(w: Watch) -> Pace {
-    if !qol::in_front(w.minimized, w.focused) || w.game_running || w.reduce_motion || !w.moving {
-        Pace::Still
-    } else if w.idle >= SLOW_AFTER {
-        Pace::Slow
-    } else {
-        Pace::Live
-    }
+    let may = qol::in_front(w.minimized, w.focused) && !w.game_running && !w.reduce_motion && w.moving;
+    // An idle time that is not a number stands it still too.
+    if may && w.idle < STILL_AFTER { Pace::Live } else { Pace::Still }
 }
 
 // --------------------------------------------------------------- palette ---
@@ -1385,6 +1380,8 @@ pub struct Backdrop {
     springs: [Spring; KINDS],
     target: [f32; 2],
     page: Option<usize>,
+    /// Whether the window was in front last frame: coming back wakes it.
+    focused: bool,
     turn: Turn,
     pace: Pace,
     asleep: bool,
@@ -1410,6 +1407,7 @@ impl Default for Backdrop {
             springs: [Spring::default(); KINDS],
             target: [0.0, 0.0],
             page: None,
+            focused: false,
             turn: Turn::default(),
             pace: Pace::Still,
             asleep: false,
@@ -1420,12 +1418,15 @@ impl Default for Backdrop {
 impl Backdrop {
     /// One frame's clockwork: the pace, then (while it may move) the
     /// clock, the springs after the pointer and the page's turn. Gives the
-    /// pace.
+    /// pace. A touch, a page picked or the window back in front wakes it.
     pub fn tick(&mut self, t: Tick, inputs: &Inputs) -> Pace {
         let dt = self.last.map_or(0.0, |last| (t.now - last) as f32);
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
         self.last = Some(t.now);
-        if t.touched || self.touched_at > t.now {
+        let page_picked = self.page.is_some_and(|p| p != inputs.page);
+        let back_in_front = t.focused && !self.focused;
+        self.focused = t.focused;
+        if t.touched || page_picked || back_in_front || self.touched_at > t.now {
             self.touched_at = t.now;
         }
         let pace = pace(Watch {
