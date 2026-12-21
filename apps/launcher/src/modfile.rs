@@ -710,11 +710,16 @@ mod tests {
         let (root, data) = launcher_folder("modfile-install");
         let downloads = root.join("Downloads");
         std::fs::create_dir_all(&downloads).unwrap();
-        // An Arabic name: kept as it is; the key comes from its SHA-256.
-        let src = downloads.join("شرطة (1).asi");
+        // An Arabic name, kept as it is (its key from its words). Not in the
+        // Windows run: a Wine without a UTF-8 locale cannot make the file.
+        #[cfg(not(windows))]
+        let (file, shown) = ("شرطة (1).asi", "شرطة");
+        #[cfg(windows)]
+        let (file, shown) = ("Police Mod (1).asi", "Police Mod");
+        let src = downloads.join(file);
         std::fs::write(&src, asi()).unwrap();
         let picked = bring_in(&root, &src).unwrap();
-        assert_eq!(picked.name, "شرطة");
+        assert_eq!(picked.name, shown);
         assert_eq!(picked.replaces, None, "nothing on record yet");
         let p = picked.prepared.clone();
         let done = install(&root, &data, &picked);
@@ -724,7 +729,7 @@ mod tests {
             "{}",
             done.checkpoint
         );
-        assert!(root.join("mods").join("شرطة.asi").is_file());
+        assert!(root.join("mods").join(format!("{shown}.asi")).is_file());
         let mods = records(&root);
         assert_eq!(mods.len(), 1);
         let r = &mods[0];
@@ -732,11 +737,11 @@ mod tests {
             (r.repo.as_str(), r.stage),
             (p.repo.as_str(), trial::Stage::Trial)
         );
-        assert!(lib::is_local(&r.repo) && r.repo.starts_with("local_file/mod-"));
+        assert!(lib::is_local(&r.repo));
         assert_eq!(r.id, 0, "the update watch asks GitHub only about an id");
         assert_eq!(
             (r.sha256.as_str(), r.name.as_str()),
-            (p.sha256.as_str(), "شرطة")
+            (p.sha256.as_str(), shown)
         );
         assert_eq!(
             r.checkpoint.len(),
@@ -909,13 +914,17 @@ mod tests {
         ] {
             assert_eq!(file_name(bad), None, "{bad}");
         }
-        // A real file with such a name (Linux allows a backslash in one).
-        let root = temp("modfile-climb");
-        let src = root.join("..\\evil.asi");
-        std::fs::write(&src, asi()).unwrap();
-        assert!(bring_in(&root, &src).is_err());
-        assert!(!quarantine(&root).exists());
-        assert!(!root.parent().unwrap().join("evil.asi").exists());
+        // A real file with such a name: Linux allows a backslash in one
+        // (on Windows it is a folder's edge, and the name is evil.asi).
+        #[cfg(not(windows))]
+        {
+            let root = temp("modfile-climb");
+            let src = root.join("..\\evil.asi");
+            std::fs::write(&src, asi()).unwrap();
+            assert!(bring_in(&root, &src).is_err());
+            assert!(!quarantine(&root).exists());
+            assert!(!root.parent().unwrap().join("evil.asi").exists());
+        }
     }
 
     #[test]

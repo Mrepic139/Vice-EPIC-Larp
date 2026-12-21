@@ -1460,7 +1460,6 @@ mod tests {
     #[test]
     fn opening_the_page_starts_no_search() {
         let dir = temp("open");
-        let wake: Wake = Arc::new(|| {});
         // No cache at all, and one two days old: the two that used to start
         // a search by themselves.
         let mut none = ModLib::default();
@@ -1505,8 +1504,14 @@ mod tests {
         assert!(!searched(&new) && !new.old);
 
         // Refresh is the way: it does start one (the positive control).
-        old.refresh(wake);
-        assert!(searched(&old));
+        // Only in a preview build, where Refresh never asks GitHub: the
+        // Windows test run (no preview) must not start a real search.
+        #[cfg(feature = "preview")]
+        {
+            let wake: Wake = Arc::new(|| {});
+            old.refresh(wake);
+            assert!(searched(&old));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
