@@ -7,8 +7,9 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
+use super::pages::{KeyStamp, key_files_due};
 use super::widgets::{Icon, bad_line, button, divider, ok_line, segmented, setting};
-use super::{App, anim};
+use super::{App, less};
 use crate::keybind::{self, Saved, Sticks};
 
 #[derive(Default)]
@@ -24,8 +25,9 @@ pub(super) struct SticksEdit {
     last: Option<(PathBuf, Saved)>,
     /// The file could not be read: nothing is written over it.
     unreadable: bool,
-    /// When the file was last read (`anim::now`).
-    read_at: f64,
+    /// When the file was last read, as the page last looked (none until
+    /// the rows are first drawn).
+    read_at: Option<KeyStamp>,
 }
 
 const DEAD: [(&str, &str, Option<Icon>); 6] = [
@@ -71,9 +73,8 @@ const ROWS: [Row; 4] = [
 
 impl App {
     /// The sticks as `controls.ini` has them now, onto the page.
-    fn sticks_read(&mut self, now: f64) {
+    fn sticks_read(&mut self) {
         let path = self.paths.root.join("controls.ini");
-        self.sticks.read_at = now;
         let file = match keybind::read(&path) {
             Ok(bytes) => {
                 self.sticks.unreadable = false;
@@ -89,16 +90,27 @@ impl App {
         self.sticks.file = Some(file);
     }
 
-    /// The four rows and their Save, under Play with (Glass, a controller).
+    /// The four rows and their Save, under Play with (Glass, a controller):
+    /// advanced, so shown with "Show advanced options" or when set. Read
+    /// when first shown, and again while nothing is picked here as the page
+    /// is entered, as the window comes back to the front and as the key
+    /// sheet closes ([`key_files_due`]), so a change made elsewhere shows.
     pub(super) fn sticks_rows(&mut self, ui: &mut egui::Ui) {
-        // Read when first shown, and again every 2 s while nothing is
-        // picked here, so a change made elsewhere (the key sheet, the file
-        // by hand) shows.
-        let at = anim::now(ui.ctx());
-        let stale = !(0.0..2.0).contains(&(at - self.sticks.read_at));
-        if self.sticks.file.is_none() || (stale && self.sticks.file.as_ref() == Some(&self.sticks.now)) {
-            self.sticks_read(at);
+        let stamp = KeyStamp {
+            entered: self.page_since,
+            focused: ui.ctx().input(|i| i.focused),
+            sheet: self.keysheet.is_open(),
+        };
+        let untouched = self.sticks.file.as_ref() == Some(&self.sticks.now);
+        if self.sticks.file.is_none() || (untouched && key_files_due(self.sticks.read_at, stamp)) {
+            self.sticks_read();
         }
+        self.sticks.read_at = Some(stamp);
+        let set = !self.sticks.now.straight() || self.sticks.file.as_ref().is_some_and(|f| !f.straight());
+        if !less::shown(ui.ctx(), &["Stick settings"], set, self.settings.prefs.all_options) {
+            return;
+        }
+        divider(ui);
         let unreadable = self.sticks.unreadable;
         for (i, (index, title, about, options)) in ROWS.into_iter().enumerate() {
             if i > 0 {
@@ -163,7 +175,7 @@ impl App {
                     if let Some(saved) = saved {
                         self.sticks.last = Some((path, saved));
                     }
-                    self.sticks_read(at);
+                    self.sticks_read();
                     self.sticks.said =
                         Some(("Saved. The old file is kept as controls.ini.bak; the next start uses these.".to_owned(), false));
                 }
@@ -172,7 +184,7 @@ impl App {
         } else if undo && let Some((file, saved)) = self.sticks.last.take() {
             match keybind::undo(&file, &saved) {
                 Ok(()) => {
-                    self.sticks_read(at);
+                    self.sticks_read();
                     self.sticks.said = Some(("Put back as it was before the last save.".to_owned(), false));
                 }
                 Err(e) => {

@@ -1528,7 +1528,7 @@ impl App {
                     setting(
                         ui,
                         "Vehicle camera re-centers",
-                        "The camera swings back behind the car by itself (F8 cycles in game).",
+                        "The camera swings back behind the car (F8 in game).",
                         |ui| {
                             toggle(ui, &mut self.settings.vehicle_auto_center);
                         },
@@ -1538,7 +1538,7 @@ impl App {
                     setting(
                         ui,
                         "Adaptive triggers and light bar",
-                        "DualSense and DualShock 4 over USB or Bluetooth; no DS4Windows needed.",
+                        "DualSense and DualShock 4, USB or Bluetooth.",
                         |ui| {
                             toggle(ui, &mut self.settings.adaptive_triggers);
                         },
@@ -1556,12 +1556,13 @@ impl App {
                     widgets::icon_line(
                         ui,
                         Icon::Info,
-                        "The F10 menu's Controls tab decides (keyboard and mouse until a controller is used).",
+                        "F10 > Controls decides (keyboard and mouse until a controller is used).",
                         SOFT,
                     );
                 }
             }
             ui.add_space(10.0);
+            // Classic has no key sheet: the file is where keys are bound.
             let ini = self.paths.root.join("controls.ini");
             if button(ui, Some(Icon::Log), "Edit key bindings", false, true)
                 .on_hover_text(ini.display().to_string())
@@ -1570,111 +1571,52 @@ impl App {
                 run::edit(&ini);
             }
         });
-        let (controls_ini, kerosene_ini) = self.key_files(ui.ctx());
-        let launcher_driving = (self.settings.controls == "kbm").then_some(self.settings.keyboard_driving);
-        let reference = keyref::reference(controls_ini.as_deref(), launcher_driving);
-        card(ui, Icon::Keyboard, "Playing", |ui| {
-            if super::glass::on() {
-                glass_playing_keys(ui, &reference);
+        self.keys_card(ui);
+        // Glass hides the stick tuning and the raw file; Classic hides nothing here.
+        if super::glass::on() {
+            less::foot(ui, &mut self.settings.prefs.all_options);
+        }
+    }
+
+    /// Every key the game answers, in one card, folded: the keys you play
+    /// with (on foot, at the wheel, from controls.ini) and the menus'
+    /// hotkeys. The files are read only while it is open.
+    fn keys_card(&mut self, ui: &mut egui::Ui) {
+        card(ui, Icon::Keyboard, "Keys", |ui| {
+            if !widgets::disclosure(ui, egui::Id::unique("controls-all-keys"), "Show all keys") {
                 return;
             }
-            let source = if reference.from_file {
-                format!("{} keys from controls.ini, as the game reads it at start.", reference.layout.name())
-            } else {
-                "Classic PC keys, the defaults: there is no controls.ini yet.".to_owned()
-            };
-            ui.label(
-                RichText::new(format!("{source} F10 → Controls changes them."))
-                    .size(12.5)
-                    .color(WEAK),
-            );
-            ui.add_space(4.0);
-            let width = ui.available_width();
-            let gap = 32.0;
-            let col = ((width - gap) / 2.0).max(240.0);
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for (i, (title, lines)) in [("On foot", &reference.on_foot), ("At the wheel", &reference.driving)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    if i > 0 {
-                        ui.add_space(gap);
-                    }
-                    ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.set_width(col);
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(widgets::caps_job(title, display_strong(11.0), SOFT));
-                        ui.add_space(4.0);
-                        for line in lines.iter() {
-                            key_row(ui, &line.keys, line.sep, line.action, 128.0);
-                        }
-                    });
-                }
-            });
-        });
-        // Kerosene's menu, when it loads.
-        if self.settings.mod_menu && !self.mods_scanned {
-            self.refresh_mods();
-        }
-        let kerosene_on = crate::vetted::VETTED.iter().find(|v| v.name == "Kerosene").is_some_and(|v| {
-            crate::modlib::installed(&crate::modlib::files_of(v, &self.mods)) == crate::modlib::Installed::On
-        });
-        let kerosene = (self.settings.mod_menu && kerosene_on).then(|| keyref::kerosene_keys(kerosene_ini.as_deref()));
-        card(ui, Icon::Keyboard, "Menus and hotkeys", |ui| {
-            let mut rows: Vec<(Vec<String>, String, Option<String>)> = Vec::new();
-            let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
-            row(&["F10"], "Settings menu: graphics, controls, console, frame rate");
-            row(&["F11"], "GG Engine: performance and settings menu");
-            row(&["F9"], "GG Mod: player, vehicle, weapons, teleport, world, fun");
-            if let Some((menu, others)) = &kerosene {
-                let more = others.iter().map(|(what, key)| format!("{key}: {what}")).collect::<Vec<_>>().join("\n");
-                rows.push((vec![menu.clone()], "Kerosene menu".to_owned(), (!more.is_empty()).then(|| format!("Kerosene's other keys, from mods\\Kerosene\\settings.ini:\n{more}"))));
-            }
-            let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
-            row(&["F2"], "Overlay: frame rate, frame times, memory");
+            ui.add_space(6.0);
+            let (controls_ini, kerosene_ini) = self.key_files(ui.ctx());
+            let launcher_driving = (self.settings.controls == "kbm").then_some(self.settings.keyboard_driving);
+            let reference = keyref::reference(controls_ini.as_deref(), launcher_driving);
             if super::glass::on() {
-                row(&[larp_core::freezeclip::KEY_NAME], "Freeze clip: the last 10 s of frame times, for Send problems");
+                glass_playing_keys(ui, &reference);
+            } else {
+                classic_playing_keys(ui, &reference);
             }
-            row(&["F7"], "First-person camera");
-            row(&["F5"], "On-foot keys at the wheel, on and off");
-            row(&["F6"], "Free the mouse cursor, or take it back");
-            row(&["F8"], "Vehicle camera centring: auto, off, on");
-            row(&["[", "]"], "Mouse sensitivity down and up");
-            row(&["Alt", "Enter"], "Fullscreen on and off");
-            row(&["View", "Menu"], "Settings menu on a controller");
-            let glass = super::glass::on();
-            if glass {
-                ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(12.0);
+            // Kerosene's menu, when it loads.
+            if self.settings.mod_menu && !self.mods_scanned {
+                self.refresh_mods();
             }
-            for (i, (keys, what, tip)) in rows.iter().enumerate() {
-                // "[" and "]" are one each way; the rest are pressed together.
-                let sep = if keys.first().is_some_and(|k| k == "[") { keyref::Sep::Pair } else { keyref::Sep::Chord };
-                let r = if glass {
-                    if i > 0 {
-                        super::glass::rows::hairline(ui, 0.0);
-                    }
-                    // With the row's gap, the words start in line with
-                    // the Playing group's above them.
-                    glass_key_row(ui, keys, sep, what, 120.0, None)
-                } else {
-                    key_row(ui, keys, sep, what, 150.0)
-                };
-                if let Some(tip) = tip {
-                    r.on_hover_text(tip.as_str());
-                }
-            }
+            let kerosene_on = crate::vetted::VETTED.iter().find(|v| v.name == "Kerosene").is_some_and(|v| {
+                crate::modlib::installed(&crate::modlib::files_of(v, &self.mods)) == crate::modlib::Installed::On
+            });
+            let kerosene = (self.settings.mod_menu && kerosene_on).then(|| keyref::kerosene_keys(kerosene_ini.as_deref()));
+            menu_keys(ui, kerosene.as_ref());
         });
     }
 
     /// Glass's Play with group: the choice as a row with what it means, the
-    /// choice's own switches, and the key bindings' file.
+    /// choice's own switches, and the key bindings' sheet. The stick tuning
+    /// and the raw file are advanced.
     fn glass_play_with(&mut self, ui: &mut egui::Ui) {
         let mode = match self.settings.controls.as_str() {
             "kbm" => "Mouse look and driving keys, set below.",
-            "playstation" => "DualSense or DualShock 4, its triggers set below.",
+            "playstation" => "DualSense or DualShock 4, its triggers below.",
             "xbox" => "Pure controller mode: the mouse cursor stays free.",
-            _ => "F10 → Controls decides; keyboard and mouse until a controller is used.",
+            _ => "F10 > Controls decides, keyboard and mouse at first.",
         };
         let controls = &mut self.settings.controls;
         setting(ui, "Device", mode, |ui| {
@@ -1704,7 +1646,7 @@ impl App {
                 setting(
                     ui,
                     "Vehicle camera re-centers",
-                    "The camera swings back behind the car by itself (F8 cycles in game).",
+                    "The camera swings back behind the car (F8 in game).",
                     |ui| {
                         toggle(ui, &mut self.settings.vehicle_auto_center);
                     },
@@ -1715,7 +1657,7 @@ impl App {
                 setting(
                     ui,
                     "Adaptive triggers and light bar",
-                    "DualSense and DualShock 4 over USB or Bluetooth; no DS4Windows needed.",
+                    "DualSense and DualShock 4, USB or Bluetooth.",
                     |ui| {
                         toggle(ui, &mut self.settings.adaptive_triggers);
                     },
@@ -1723,14 +1665,11 @@ impl App {
             }
             _ => {}
         }
-        if self.settings.controls != "kbm" {
-            divider(ui);
-            self.sticks_rows(ui);
-        }
         divider(ui);
         let ini = self.paths.root.join("controls.ini");
+        let all = self.settings.prefs.all_options;
         let mut edit = false;
-        // An option row like the stick settings above it, so the rows are even.
+        // An option row like the switches above it, so the rows are even.
         setting(
             ui,
             "Key bindings",
@@ -1742,9 +1681,10 @@ impl App {
                 {
                     edit = true;
                 }
-                if button(ui, Some(Icon::Log), "Open file", false, true)
-                    .on_hover_text(ini.display().to_string())
-                    .clicked()
+                if all
+                    && button(ui, Some(Icon::Log), "Open file", false, true)
+                        .on_hover_text(ini.display().to_string())
+                        .clicked()
                 {
                     run::edit(&ini);
                 }
@@ -1753,25 +1693,36 @@ impl App {
         if edit {
             self.keys_sheet_open();
         }
+        // A controller's stick tuning, advanced (shown when set).
+        if self.settings.controls != "kbm" {
+            self.sticks_rows(ui);
+        }
     }
 
-    /// `controls.ini` and Kerosene's `settings.ini` as they are now, read
-    /// at most every 2 s while the Controls page is drawn (it is drawn only
-    /// when something changes).
+    /// `controls.ini` and Kerosene's `settings.ini` as they are now: read
+    /// as the page is entered, as the window comes back to the front and as
+    /// the key sheet closes ([`key_files_due`]); never on a timer.
     fn key_files(&self, ctx: &egui::Context) -> (Option<String>, Option<String>) {
-        type Read = (f64, Option<String>, Option<String>);
+        type Read = (KeyStamp, Option<String>, Option<String>);
         let id = egui::Id::unique("controls-key-files");
-        let now = anim::now(ctx);
-        if let Some((at, a, b)) = ctx.data(|d| d.get_temp::<Read>(id))
-            && now - at < 2.0
-            && now >= at
+        let stamp = KeyStamp {
+            entered: self.page_since,
+            focused: ctx.input(|i| i.focused),
+            sheet: self.keysheet.is_open(),
+        };
+        let last = ctx.data(|d| d.get_temp::<Read>(id));
+        if let Some((was, a, b)) = &last
+            && !key_files_due(Some(*was), stamp)
         {
-            return (a, b);
+            if *was != stamp {
+                ctx.data_mut(|d| d.insert_temp(id, (stamp, a.clone(), b.clone())));
+            }
+            return (a.clone(), b.clone());
         }
         let read = |p: std::path::PathBuf| std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
         let controls = read(self.paths.root.join("controls.ini"));
         let kerosene = read(self.mods_folder().join("Kerosene").join("settings.ini"));
-        ctx.data_mut(|d| d.insert_temp(id, (now, controls.clone(), kerosene.clone())));
+        ctx.data_mut(|d| d.insert_temp(id, (stamp, controls.clone(), kerosene.clone())));
         (controls, kerosene)
     }
 
@@ -2260,6 +2211,27 @@ impl App {
         }
     }
 
+    /// The look's switch (About, Tools, and Glass's sidebar): instant, on
+    /// the same page, kept in launcher.ini.
+    pub(super) fn look_row(&mut self, ui: &mut egui::Ui) {
+        setting(
+            ui,
+            "Look",
+            "Glass: a sidebar, depth and gentle motion. Classic: the orange-on-black look as it was.",
+            |ui| {
+                let mut look = self.settings.look.key().to_owned();
+                const OPTIONS: [(&str, &str, Option<Icon>); 2] = [
+                    (config::Look::Glass.key(), config::Look::Glass.name(), None),
+                    (config::Look::Classic.key(), config::Look::Classic.name(), None),
+                ];
+                if segmented(ui, "look", &mut look, &OPTIONS).changed() {
+                    self.settings.look = config::Look::parse(&look).unwrap_or_default();
+                }
+            },
+        );
+        self.look_extras(ui);
+    }
+
     pub(super) fn about_page(&mut self, ui: &mut egui::Ui) {
         header(
             ui,
@@ -2441,25 +2413,32 @@ impl App {
         }
     }
 
-    /// The look's switch (About, Tools, and Glass's sidebar): instant, on
-    /// the same page, kept in launcher.ini.
-    pub(super) fn look_row(&mut self, ui: &mut egui::Ui) {
-        setting(
-            ui,
-            "Look",
-            "Glass: a sidebar, depth and gentle motion. Classic: the orange-on-black look as it was.",
-            |ui| {
-                let mut look = self.settings.look.key().to_owned();
-                const OPTIONS: [(&str, &str, Option<Icon>); 2] = [
-                    (config::Look::Glass.key(), config::Look::Glass.name(), None),
-                    (config::Look::Classic.key(), config::Look::Classic.name(), None),
-                ];
-                if segmented(ui, "look", &mut look, &OPTIONS).changed() {
-                    self.settings.look = config::Look::parse(&look).unwrap_or_default();
-                }
-            },
-        );
-        self.look_extras(ui);
+}
+
+#[cfg(test)]
+mod op_tests {
+    use super::*;
+
+    /// The Controls page reads controls.ini and Kerosene's settings.ini as
+    /// it is entered, as the window comes back to the front and as the key
+    /// sheet closes (it may have written the file); never on a timer while
+    /// the page sits there.
+    #[test]
+    fn the_key_files_are_read_on_entering_and_on_coming_back_not_every_two_seconds() {
+        let at = |entered: f64, focused: bool, sheet: bool| KeyStamp { entered, focused, sheet };
+        assert!(key_files_due(None, at(5.0, true, false)), "the first look");
+        assert!(!key_files_due(Some(at(5.0, true, false)), at(5.0, true, false)), "sitting on the page");
+        assert!(key_files_due(Some(at(5.0, true, false)), at(30.0, true, false)), "entered again");
+        assert!(!key_files_due(Some(at(5.0, true, false)), at(5.0, false, false)), "the window went behind");
+        assert!(key_files_due(Some(at(5.0, false, false)), at(5.0, true, false)), "and came back");
+        assert!(!key_files_due(Some(at(5.0, true, false)), at(5.0, true, true)), "the key sheet opened");
+        assert!(key_files_due(Some(at(5.0, true, true)), at(5.0, true, false)), "and closed");
+        // Neither reader of controls.ini on the page keeps a clock.
+        let body = |src: &'static str, name: &str| src.split(name).nth(1).and_then(|b| b.split("\n    }\n").next()).unwrap_or_default();
+        let files = body(include_str!("pages.rs"), "fn key_files(");
+        assert!(files.contains("key_files_due(") && !files.contains("2.0"), "{files}");
+        let sticks = body(include_str!("sticks.rs"), "fn sticks_rows(");
+        assert!(sticks.contains("key_files_due(") && !sticks.contains("2.0"), "{sticks}");
     }
 }
 
@@ -2637,6 +2616,104 @@ fn glass_key_row(
         ui.painter().set(wash, egui::Shape::rect_filled(lit, corner(R_CONTROL), white((5.0 * t).round() as u8)));
     }
     ui.interact(rect, id.with("hover"), Sense::hover())
+}
+
+/// When the Controls page's key files were read: the page's entry, whether
+/// the window was in front and whether the key sheet was open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct KeyStamp {
+    pub(super) entered: f64,
+    pub(super) focused: bool,
+    pub(super) sheet: bool,
+}
+
+/// Whether the key files are read again, last read at `last`: on the
+/// page's first look, as it is entered again, as the window comes back to
+/// the front, and as the key sheet closes (it may have written the file).
+/// Nothing else: sitting on the page reads nothing.
+pub(super) fn key_files_due(last: Option<KeyStamp>, now: KeyStamp) -> bool {
+    last.is_none_or(|was| was.entered != now.entered || (now.focused && !was.focused) || (was.sheet && !now.sheet))
+}
+
+/// Classic's keys you play with: on foot and at the wheel, side by side.
+fn classic_playing_keys(ui: &mut egui::Ui, reference: &keyref::Reference) {
+    let source = if reference.from_file {
+        format!("{} keys from controls.ini, as the game reads it at start.", reference.layout.name())
+    } else {
+        "Classic PC keys, the defaults: there is no controls.ini yet.".to_owned()
+    };
+    ui.label(RichText::new(format!("{source} F10 → Controls changes them.")).size(12.5).color(WEAK));
+    ui.add_space(4.0);
+    let width = ui.available_width();
+    let gap = 32.0;
+    let col = ((width - gap) / 2.0).max(240.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (i, (title, lines)) in [("On foot", &reference.on_foot), ("At the wheel", &reference.driving)]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 {
+                ui.add_space(gap);
+            }
+            ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(col);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(widgets::caps_job(title, display_strong(11.0), SOFT));
+                ui.add_space(4.0);
+                for line in lines.iter() {
+                    key_row(ui, &line.keys, line.sep, line.action, 128.0);
+                }
+            });
+        }
+    });
+}
+
+/// The menus' hotkeys, with Kerosene's menu key (and its other keys on
+/// hover) when it loads.
+fn menu_keys(ui: &mut egui::Ui, kerosene: Option<&(String, Vec<(&'static str, String)>)>) {
+    let mut rows: Vec<(Vec<String>, String, Option<String>)> = Vec::new();
+    let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
+    row(&["F10"], "Settings menu: graphics, controls, console, frame rate");
+    row(&["F11"], "GG Engine: performance and settings menu");
+    row(&["F9"], "GG Mod: player, vehicle, weapons, teleport, world, fun");
+    if let Some((menu, others)) = kerosene {
+        let more = others.iter().map(|(what, key)| format!("{key}: {what}")).collect::<Vec<_>>().join("\n");
+        rows.push((vec![menu.clone()], "Kerosene menu".to_owned(), (!more.is_empty()).then(|| format!("Kerosene's other keys, from mods\\Kerosene\\settings.ini:\n{more}"))));
+    }
+    let mut row = |keys: &[&str], what: &str| rows.push((keys.iter().map(|k| (*k).to_owned()).collect(), what.to_owned(), None));
+    row(&["F2"], "Overlay: frame rate, frame times, memory");
+    if super::glass::on() {
+        row(&[larp_core::freezeclip::KEY_NAME], "Freeze clip: the last 10 s of frame times, for a report");
+    }
+    row(&["F7"], "First-person camera");
+    row(&["F5"], "On-foot keys at the wheel, on and off");
+    row(&["F6"], "Free the mouse cursor, or take it back");
+    row(&["F8"], "Vehicle camera centring: auto, off, on");
+    row(&["[", "]"], "Mouse sensitivity down and up");
+    row(&["Alt", "Enter"], "Fullscreen on and off");
+    row(&["View", "Menu"], "Settings menu on a controller");
+    let glass = super::glass::on();
+    if glass {
+        ui.spacing_mut().item_spacing.y = 0.0;
+    }
+    for (i, (keys, what, tip)) in rows.iter().enumerate() {
+        // "[" and "]" are one each way; the rest are pressed together.
+        let sep = if keys.first().is_some_and(|k| k == "[") { keyref::Sep::Pair } else { keyref::Sep::Chord };
+        let r = if glass {
+            if i > 0 {
+                super::glass::rows::hairline(ui, 0.0);
+            }
+            // With the row's gap, the words start in line with the keys
+            // you play with above them.
+            glass_key_row(ui, keys, sep, what, 120.0, None)
+        } else {
+            key_row(ui, keys, sep, what, 150.0)
+        };
+        if let Some(tip) = tip {
+            r.on_hover_text(tip.as_str());
+        }
+    }
 }
 
 /// Glass's Playing group: where the keys come from as a row, then on foot

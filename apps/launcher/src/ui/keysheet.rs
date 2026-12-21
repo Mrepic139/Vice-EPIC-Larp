@@ -40,6 +40,13 @@ pub(super) struct KeySheet {
     previewed: bool,
 }
 
+impl KeySheet {
+    /// The sheet is up: the key files are read again as it closes.
+    pub(super) fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+}
+
 /// What a click in the sheet asks for, done once it is drawn.
 enum Act {
     Capture(&'static str),
