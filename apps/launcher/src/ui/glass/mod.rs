@@ -12,11 +12,11 @@
 //! instant and keeps the page.
 //!
 //! Every animation Glass adds is listed in `docs/v2/glass-motion.md`. The
-//! light and motion over its controls (spotlight, sheen, ripple, sparks,
-//! the liquid glides) are `fx`.
+//! light and motion over its controls (spotlight, sheen, ripple, the
+//! glides) are `fx`; they answer a person's action and nothing else.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use eframe::egui::{
     self, Color32, FontData, FontFamily, Stroke, Vec2, epaint::text::VariationCoords,
@@ -110,10 +110,28 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// The accent egui's own widgets were last styled with (its place in
+/// `tokens::ACCENTS`; none until Glass is applied).
+static STYLED_ACCENT: AtomicUsize = AtomicUsize::new(usize::MAX);
+
 /// egui's own widgets (text fields, drop-down lists, scroll bars, popups,
-/// tooltips) in Glass: glass fills on the night, Tide for focus and
-/// selection, the radii of `tokens`, tinted shadows.
+/// tooltips) in Glass: glass fills on the night, the one accent for
+/// selection and focus, Tide for links, the radii of `tokens`, tinted
+/// shadows.
 fn style(ctx: &egui::Context) {
+    STYLED_ACCENT.store(accent_index(), Ordering::Relaxed);
+    style_with(ctx, accent());
+}
+
+/// Once a frame, after the accent is set: egui's own widgets styled again
+/// only when Glass is on and the player picked another accent.
+pub fn follow_accent(ctx: &egui::Context) {
+    if on() && STYLED_ACCENT.load(Ordering::Relaxed) != accent_index() {
+        style(ctx);
+    }
+}
+
+fn style_with(ctx: &egui::Context, accent: Color32) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = BAY_NIGHT;
     v.window_fill = Color32::from_rgb(0x1E, 0x1A, 0x33);
@@ -126,9 +144,9 @@ fn style(ctx: &egui::Context) {
     v.text_edit_bg_color = Some(Color32::from_rgb(0x17, 0x14, 0x2A));
     v.faint_bg_color = Color32::from_rgb(0x15, 0x12, 0x27);
     v.hyperlink_color = TIDE;
-    v.selection.bg_fill = TIDE.gamma_multiply(0.28);
-    v.selection.stroke = Stroke::new(1.5, TIDE);
-    v.text_cursor.stroke = Stroke::new(2.0, TIDE);
+    v.selection.bg_fill = accent.gamma_multiply(0.28);
+    v.selection.stroke = Stroke::new(1.5, accent);
+    v.text_cursor.stroke = Stroke::new(2.0, accent);
     v.warn_fg_color = SODIUM;
     v.error_fg_color = ALERT;
     v.override_text_color = None;
@@ -138,8 +156,8 @@ fn style(ctx: &egui::Context) {
         (&mut w.noninteractive, Color32::from_rgb(0x17, 0x14, 0x2A), white(8), TEXT_2),
         (&mut w.inactive, Color32::from_rgb(0x1E, 0x1B, 0x31), white(10), TEXT),
         (&mut w.hovered, Color32::from_rgb(0x26, 0x22, 0x3B), white(18), TEXT),
-        (&mut w.active, Color32::from_rgb(0x2A, 0x26, 0x40), TIDE, TEXT),
-        (&mut w.open, Color32::from_rgb(0x26, 0x22, 0x3B), TIDE.gamma_multiply(0.7), TEXT),
+        (&mut w.active, Color32::from_rgb(0x2A, 0x26, 0x40), accent, TEXT),
+        (&mut w.open, Color32::from_rgb(0x26, 0x22, 0x3B), accent.gamma_multiply(0.7), TEXT),
     ] {
         wv.bg_fill = fill;
         wv.weak_bg_fill = fill;
@@ -208,5 +226,28 @@ mod tests {
         assert_eq!(sentence(""), "");
         assert_eq!(sentence("éclat"), "Éclat");
         assert!(label_size(10.5) >= CAPTION && label_size(16.0) > 16.0);
+    }
+
+    #[test]
+    fn selection_and_focus_take_the_one_accent_and_links_stay_tide() {
+        // One accent in content: what is picked, the text cursor and a
+        // pressed or open control's edge are the accent (Sodium unless the
+        // player picks another); links keep Tide.
+        let ctx = egui::Context::default();
+        style(&ctx);
+        let v = ctx.style_of(egui::Theme::Dark).visuals.clone();
+        let a = accent();
+        assert_eq!(v.selection.stroke.color, a);
+        assert_eq!(v.selection.bg_fill, a.gamma_multiply(0.28));
+        assert_eq!(v.text_cursor.stroke.color, a);
+        assert_eq!(v.widgets.active.bg_stroke.color, a);
+        assert_eq!(v.widgets.open.bg_stroke.color, a.gamma_multiply(0.7));
+        assert_eq!(v.hyperlink_color, TIDE);
+        assert_eq!(v.error_fg_color, ALERT);
+        // Another accent picked: the same places follow it.
+        style_with(&ctx, NEON);
+        let v = ctx.style_of(egui::Theme::Dark).visuals.clone();
+        assert_eq!((v.selection.stroke.color, v.text_cursor.stroke.color), (NEON, NEON));
+        assert_eq!(v.hyperlink_color, TIDE);
     }
 }

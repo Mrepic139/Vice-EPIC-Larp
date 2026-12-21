@@ -1,7 +1,7 @@
-//! Glass's window: a sidebar of pages at the left (icon and name, a Tide
-//! pill sliding to the one picked, the card at its foot and the look's
-//! switch), the page in a column with its large title, which shrinks into
-//! a top bar as the page scrolls, and the bar at the foot with Play.
+//! Glass's window: a sidebar of pages at the left (icon and name, a pill
+//! sliding to the one picked; nothing at its foot), the page in a column
+//! with its large title, which shrinks into a top bar as the page scrolls,
+//! and the bar at the foot with Play.
 //! What the pages hold, and what the bar says, is Classic's code.
 
 use eframe::egui::{
@@ -151,8 +151,8 @@ impl App {
         backdrop::paint(ctx, ui.painter(), back, inputs);
     }
 
-    /// The sidebar: the dock (`dock`), with the mark and name, the pages,
-    /// and at the foot the card and the look's switch.
+    /// The sidebar: the dock (`dock`), with the mark and name and the
+    /// pages.
     fn sidebar(&mut self, ui: &mut Ui) {
         self.dock(ui);
     }

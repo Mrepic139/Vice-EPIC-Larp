@@ -1475,16 +1475,9 @@ impl App {
         {
             self.potato_card(ui);
         }
-        card(ui, Icon::Tools, "More options", |ui| {
-            setting(
-                ui,
-                "Show every option",
-                "Also the rows for one problem, a comparison or a log. A row you have set is always shown.",
-                |ui| {
-                    toggle(ui, &mut self.settings.prefs.all_options);
-                },
-            );
-        });
+        // The rare rows, for one problem, a comparison or a log (a row set
+        // is always shown): one switch at the page's foot.
+        less::foot(ui, &mut self.settings.prefs.all_options);
         self.undo_end(ui);
         super::cmdpal::clear_filter(ui.ctx());
     }
@@ -2157,7 +2150,7 @@ impl App {
                 setting(
                     ui,
                     "Moving background",
-                    "Glass's backdrop drifts and follows the pointer while this window is in front. Still while you play.",
+                    "It drifts while you use the window, then rests.",
                     |ui| {
                         toggle(ui, &mut self.settings.moving_background);
                     },
@@ -2165,15 +2158,6 @@ impl App {
             }
             divider(ui);
             self.look_row(ui);
-            divider(ui);
-            setting(
-                ui,
-                "Welcome at start",
-                "Two seconds on what changed since last time. Any click or key ends it; Play always works.",
-                |ui| {
-                    toggle(ui, &mut self.settings.welcome);
-                },
-            );
         });
 
         self.discord_card(ui);
@@ -2479,21 +2463,17 @@ impl App {
     }
 }
 
-/// A page's title, large and light, and what the page is for.
+/// A page's title, large and light, and what the page is for: one line,
+/// whole on hover when the window is too narrow for it.
 pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
     if super::glass::on() {
         // Glass: the large title is the window's (`glass::shell`); under it
-        // up to two lines in secondary text (whole on hover past that), so a
-        // long one is not cut mid-sentence at the usual window size.
+        // one line in secondary text.
         glass_subtitle(ui, |ui| {
-            let mut job = egui::text::LayoutJob::simple(
-                sub.to_owned(),
-                super::glass::tokens::body(super::glass::tokens::BODY),
-                super::glass::tokens::TEXT_2,
-                ui.available_width(),
-            );
-            job.wrap.max_rows = 2;
-            ui.add(egui::Label::new(job).wrap());
+            let sub = RichText::new(sub)
+                .font(super::glass::tokens::body(super::glass::tokens::BODY))
+                .color(super::glass::tokens::TEXT_2);
+            ui.add(egui::Label::new(sub).truncate());
         });
         return;
     }
@@ -2502,7 +2482,7 @@ pub(super) fn header(ui: &mut egui::Ui, title: &str, sub: &str) {
         ui.add(egui::Label::new(
             RichText::new(title).font(display_light(46.0)).color(TEXT),
         ));
-        ui.add(egui::Label::new(RichText::new(sub).size(14.5).color(SOFT)).wrap());
+        ui.add(egui::Label::new(RichText::new(sub).size(14.5).color(SOFT)).truncate());
     });
     ui.add_space(36.0);
 }

@@ -445,7 +445,7 @@ pub const TIPS: &[Tip] = &[
     // The launcher itself.
     tip(
         "look",
-        "Prefer the old look? Classic is at the foot of the sidebar, under Look.",
+        "Prefer the old look? Pick Classic under Look, on Tools.",
         Some(Row("tools", "Look")),
         Nothing,
     ),
@@ -475,14 +475,8 @@ pub const TIPS: &[Tip] = &[
     ),
     tip(
         "reduce-motion",
-        "Reduce motion stills the launcher's animations, this welcome included.",
+        "Reduce motion stills the launcher's animations.",
         Some(Row("tools", "Reduce motion")),
-        Nothing,
-    ),
-    tip(
-        "welcome-off",
-        "Welcome at start, on Tools, turns this welcome off.",
-        Some(Row("tools", "Welcome at start")),
         Nothing,
     ),
     tip(
@@ -571,6 +565,19 @@ mod tests {
             let mut r = super::super::Recent::default();
             r.note(None, Some(t.id));
             assert_eq!(r.tips, vec![t.id.to_owned()], "{} would not be kept", t.id);
+        }
+    }
+
+    #[test]
+    fn no_tip_points_at_what_the_launcher_no_longer_has() {
+        // The sidebar's foot (its Look switch, card and tip) is gone, and
+        // the welcome no longer plays.
+        for t in TIPS {
+            let words = t.text.to_lowercase();
+            for gone in ["sidebar", "this welcome", "welcome at start"] {
+                assert!(!words.contains(gone), "{}: {}", t.id, t.text);
+            }
+            assert_ne!(t.show, Some(Show::Row("tools", "Welcome at start")), "{}", t.id);
         }
     }
 

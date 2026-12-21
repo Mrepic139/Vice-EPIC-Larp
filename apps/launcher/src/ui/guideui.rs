@@ -1,17 +1,16 @@
-//! The options' guidance in the window (`crate::guide`): a small sign on
-//! each option's row, and under the row a panel that opens with why, what
-//! the option does and costs, and a drawn example (`diagram`). One panel is
-//! open at a time. `widgets::setting` finds a row's sign by its name, so
-//! the pages' rows are written as before.
+//! The options' guidance in the window (`crate::guide`): each option's
+//! sign for this PC, why, what it does and costs, and a drawn example
+//! (`diagram`), shown while the pointer rests on the option's name. The
+//! row itself carries no sign. `widgets::setting` finds a row's guidance by
+//! its name, so the pages' rows are written as before.
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Align, Id, Label, Layout, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
+use eframe::egui::{self, Id, Label, RichText};
 
 use super::theme::*;
-use super::{App, anim, diagram, widgets};
-use crate::guide::{self, Advice, Opt, Pc, Sign, Vendor};
-use crate::motion;
+use super::{App, diagram};
+use crate::guide::{self, Advice, Opt, Pc, Vendor};
 
 /// A row's guidance.
 #[derive(Clone)]
@@ -30,24 +29,6 @@ struct Table {
 
 fn table_id() -> Id {
     Id::unique("guide-table")
-}
-
-fn open_id() -> Id {
-    Id::unique("guide-open")
-}
-
-fn filter_id() -> Id {
-    Id::unique("guide-filter")
-}
-
-fn colour(sign: Sign) -> egui::Color32 {
-    match sign {
-        Sign::HighlyRecommended => ACCENT,
-        Sign::Recommended => GOOD,
-        Sign::Depends => SOFT,
-        Sign::Optional => WEAK,
-        Sign::NotImportant => FAINT,
-    }
 }
 
 impl App {
@@ -76,35 +57,34 @@ impl App {
                 .filter(|r| !r.compile_run() && !r.timing_run())
                 .map(|r| r.report.average_fps),
         };
-        // The preview opens a panel (by its row's name) or sets the filter,
-        // for pictures: `LARPCITY_PREVIEW_GUIDE`, `LARPCITY_PREVIEW_GUIDE_FILTER`.
-        #[cfg(feature = "preview")]
-        if ctx.data(|d| d.get_temp::<Arc<Table>>(table_id())).is_none() {
-            if let Ok(name) = std::env::var("LARPCITY_PREVIEW_GUIDE")
-                && let Some((opt, _)) = guide::OPTIONS.iter().find(|(_, n)| *n == name)
-            {
-                ctx.data_mut(|d| d.insert_temp(open_id(), Some(*opt)));
-            }
-            if std::env::var_os("LARPCITY_PREVIEW_GUIDE_FILTER").is_some() {
-                ctx.data_mut(|d| d.insert_temp(filter_id(), true));
-            }
-        }
         let runs = self.settings.runs.len();
         let fresh = ctx.data(|d| d.get_temp::<Arc<Table>>(table_id())).is_some_and(|t| t.pc == pc && t.runs == runs);
         if fresh {
             return;
         }
-        let rows = guide::OPTIONS
-            .iter()
-            .map(|&(opt, name)| {
-                let own = guide::switch_key(opt).and_then(|key| guide::own_runs(&self.settings.runs, key)).map(|((a, x), (b, y))| {
-                    Arc::from(format!("Your own runs: {x:.1} fps average with \"{a}\", then {y:.1} with \"{b}\", nothing else changed."))
-                });
-                (name, Entry { opt, advice: Arc::new(guide::advice(opt, &pc)), own })
-            })
-            .collect();
-        ctx.data_mut(|d| d.insert_temp(table_id(), Arc::new(Table { pc, runs, rows })));
+        install(ctx, pc, &self.settings.runs);
     }
+}
+
+/// Works out every option's sign for `pc` and keeps the table where the
+/// rows find it.
+fn install(ctx: &egui::Context, pc: Pc, runs: &[crate::runs::Run]) {
+    let rows = guide::OPTIONS
+        .iter()
+        .map(|&(opt, name)| {
+            let own = guide::switch_key(opt).and_then(|key| guide::own_runs(runs, key)).map(|((a, x), (b, y))| {
+                Arc::from(format!("Your own runs: {x:.1} fps average with \"{a}\", then {y:.1} with \"{b}\", nothing else changed."))
+            });
+            (name, Entry { opt, advice: Arc::new(guide::advice(opt, &pc)), own })
+        })
+        .collect();
+    let runs = runs.len();
+    ctx.data_mut(|d| d.insert_temp(table_id(), Arc::new(Table { pc, runs, rows })));
+}
+
+/// The sign's line over an option's name: "For this PC: Recommended".
+pub fn sign_words(e: &Entry) -> String {
+    format!("For this PC: {}", e.advice.sign.label())
 }
 
 /// The guidance for the row named `title`, if it has any.
@@ -113,183 +93,152 @@ pub fn find(ctx: &egui::Context, title: &str) -> Option<Entry> {
     table.rows.iter().find(|(name, _)| *name == title).map(|(_, e)| e.clone())
 }
 
-/// "Show: all / recommended for this PC", at the top of a page of options.
-pub fn filter(ui: &mut egui::Ui) {
-    let id = filter_id();
-    let only = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    let mut value = if only { "recommended" } else { "all" }.to_owned();
-    anim::entering(ui, |ui, _| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            ui.label(widgets::caps_job("Show", display_strong(10.5), WEAK));
-            widgets::segmented(ui, "guide-filter", &mut value, &[("all", "All", None), ("recommended", "Recommended for this PC", None)]);
-            ui.add_space(8.0);
-            let words = RichText::new("Each option carries a sign for this PC. Click a sign for why, what it costs and an example.")
-                .size(12.0)
-                .color(WEAK);
-            if super::glass::on() {
-                // Wrapped in the room the row leaves: a line wider than the
-                // window would widen every card under it past the edge.
-                ui.add(egui::Label::new(words).wrap());
-            } else {
-                ui.label(words);
-            }
-        });
-    });
-    ui.add_space(18.0);
-    ui.ctx().data_mut(|d| d.insert_temp(id, value == "recommended"));
+/// Once drew "Show: all / recommended for this PC" at the top of a page of
+/// options. Every option shows now, so it draws nothing; kept for the
+/// page's call.
+pub fn filter(_ui: &mut egui::Ui) {}
+
+/// Escape's: once closed the panel a sign opened. Signs open no panel now,
+/// so there is never one to close.
+pub fn close(_ctx: &egui::Context) -> bool {
+    false
 }
 
-/// How solid a row is drawn: the filter fades what is not recommended.
-pub fn dim(ctx: &egui::Context, e: &Entry) -> f32 {
-    let only = ctx.data(|d| d.get_temp::<bool>(filter_id())).unwrap_or(false);
-    let faded = only && !e.advice.sign.recommended();
-    1.0 - 0.72 * anim::toward(ctx, Id::unique(("guide-dim", e.opt)), faded, motion::MOVE)
-}
-
-/// Closes the sign panel that is open, if one is (Escape's); whether one
-/// was.
-pub fn close(ctx: &egui::Context) -> bool {
-    let open = ctx.data(|d| d.get_temp::<Option<Opt>>(open_id())).flatten().is_some();
-    if open {
-        ctx.data_mut(|d| d.insert_temp(open_id(), None::<Opt>));
-    }
-    open
-}
-
-fn is_open(ctx: &egui::Context, opt: Opt) -> bool {
-    ctx.data(|d| d.get_temp::<Option<Opt>>(open_id())).flatten() == Some(opt)
-}
-
-/// The sign on a row: a lamp in the sign's colour and its name, which opens
-/// the row's panel (and closes the one open before).
-pub fn chip(ui: &mut egui::Ui, e: &Entry) -> egui::Response {
-    let sign = e.advice.sign;
-    let open = is_open(ui.ctx(), e.opt);
-    if super::glass::on() {
-        let response = super::glass::rows::sign_chip(ui, sign.label(), glass_colour(sign), sign.recommended(), open);
-        return answer(ui, e, open, response);
-    }
-    let galley = ui.painter().layout_job(widgets::caps_job(sign.label(), display_strong(9.5), TEXT));
-    let size = vec2(galley.size().x + 12.0 + 16.0, 18.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let hover = anim::toward(ui.ctx(), response.id.with("hover"), response.hovered() || open, motion::FAST);
-    let turn = anim::toward(ui.ctx(), response.id.with("open"), open, motion::QUICK);
-    if ui.is_rect_visible(rect) {
-        let p = ui.painter();
-        let c = colour(sign);
-        let lamp = Rect::from_center_size(pos2(rect.left() + 3.0, rect.center().y), vec2(6.0, 6.0));
-        if sign.recommended() {
-            p.rect_filled(lamp, 1.0, c);
-        } else {
-            p.rect_stroke(lamp, 1.0, Stroke::new(1.0, c), StrokeKind::Inside);
-        }
-        let ink = lerp_colour(if sign.recommended() { SOFT } else { WEAK }, TEXT, hover);
-        widgets::paint_caps(p, pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, sign.label(), 9.5, ink);
-        // A small chevron that turns over as the panel opens.
-        let at = pos2(rect.right() - 6.0, rect.center().y);
-        let h = 2.0 * (1.0 - 2.0 * turn);
-        p.line(vec![at + vec2(-3.5, -h), at + vec2(0.0, h), at + vec2(3.5, -h)], Stroke::new(1.2, lerp_colour(FAINT, TEXT, hover)));
-    }
-    widgets::focus_ring(ui, &response, rect.expand2(vec2(4.0, 1.0)), 2.0);
-    answer(ui, e, open, response)
-}
-
-/// A sign's colour in Glass: Tide for the strongest, Signal for the
-/// recommended, the text's own for the rest.
-fn glass_colour(sign: Sign) -> egui::Color32 {
-    use super::glass::tokens as g;
-    match sign {
-        Sign::HighlyRecommended => g::TIDE,
-        Sign::Recommended => g::SIGNAL,
-        Sign::Depends => g::TEXT_2,
-        Sign::Optional | Sign::NotImportant => g::TEXT_3,
-    }
-}
-
-/// A sign's click opens its row's panel (and closes the one open before).
-fn answer(ui: &egui::Ui, e: &Entry, open: bool, response: egui::Response) -> egui::Response {
-    if response.clicked() {
-        let next = if open { None } else { Some(e.opt) };
-        ui.ctx().data_mut(|d| d.insert_temp(open_id(), next));
-    }
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(if open { "Close" } else { "Why, what it costs, and an example" })
-}
-
-/// The panel under a row, unfolding as it opens.
-pub fn panel(ui: &mut egui::Ui, e: &Entry) {
-    let ctx = ui.ctx().clone();
-    let id = Id::unique(("guide-panel", e.opt));
-    let t = anim::toward(&ctx, id, is_open(&ctx, e.opt), motion::MOVE);
-    if t <= 0.0 {
-        return;
-    }
-    let width = ui.available_width();
-    let known = ctx.data(|d| d.get_temp::<f32>(id.with("height"))).unwrap_or(150.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, (known + 10.0) * t), Sense::hover());
-    let full = Rect::from_min_size(rect.min + vec2(0.0, 8.0), vec2(width, known));
-    let mut child = ui.new_child(UiBuilder::new().id_salt(id).max_rect(full).layout(Layout::top_down(Align::Min)));
-    child.set_clip_rect(rect.intersect(ui.clip_rect()));
-    child.multiply_opacity(t);
-    let c = colour(e.advice.sign);
+/// What shows while the pointer rests on an option's name: its sign for
+/// this PC, why, what it does and costs, the player's own runs when they
+/// show it, and the drawn example.
+pub fn hover(ui: &mut egui::Ui, e: &Entry) {
     let glass = super::glass::on();
-    let radius = if glass { super::glass::tokens::R_CONTROL } else { 3.0 };
-    let inner = egui::Frame::new()
-        .fill(if glass { super::glass::tokens::white(5) } else { PANEL })
-        .stroke(Stroke::new(1.0, if glass { super::glass::tokens::white(9) } else { HAIRLINE }))
-        .corner_radius(radius)
-        .inner_margin(egui::Margin { left: 18, right: 14, top: 14, bottom: 14 })
-        .show(&mut child, |ui| {
-            let room = ui.available_width();
-            let beside = room >= 560.0;
-            let text_w = if beside { room - diagram::SIZE.x - 24.0 } else { room };
-            let words = |ui: &mut egui::Ui| {
-                ui.set_width(text_w);
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.label(widgets::caps_job(e.advice.sign.label(), display_strong(11.0), if e.advice.sign.recommended() { c } else { TEXT }));
-                    ui.label(widgets::caps_job("for this PC", display_strong(11.0), WEAK));
-                });
-                ui.add(Label::new(RichText::new(&e.advice.why).font(semibold(13.5)).color(TEXT)).wrap());
-                ui.add_space(2.0);
-                ui.label(widgets::caps_job("What it does, what it costs", display_strong(9.5), WEAK));
-                ui.add(Label::new(RichText::new(e.advice.what).size(12.5).color(SOFT)).wrap());
-                if let Some(own) = &e.own {
-                    ui.add_space(2.0);
-                    widgets::icon_line(ui, widgets::Icon::Check, own, SOFT);
-                }
-            };
-            if beside {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 24.0;
-                    ui.vertical(words);
-                    diagram::show(ui, e.advice.picture, id.with("picture"));
-                });
-            } else {
-                words(ui);
-                ui.add_space(8.0);
-                diagram::show(ui, e.advice.picture, id.with("picture"));
-            }
-        });
-    let frame = inner.response.rect;
-    // The sign's colour down the panel's left edge.
-    // (In Glass, a short pill inside its rounded corners.)
-    let bar = if glass {
-        Rect::from_min_size(frame.min + vec2(0.0, radius), vec2(2.0, (frame.height() - 2.0 * radius).max(2.0)))
+    let (good, ink, quiet) = if glass {
+        use super::glass::tokens as g;
+        (g::SIGNAL, g::TEXT, g::TEXT_2)
     } else {
-        Rect::from_min_size(frame.min, vec2(2.0, frame.height()))
+        (GOOD, TEXT, SOFT)
     };
-    child.painter().rect_filled(
-        bar,
-        if glass { egui::CornerRadius::same(1) } else { egui::CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 } },
-        if e.advice.sign.recommended() { c } else { EDGE_HI },
-    );
-    let measured = frame.height();
-    if (measured - known).abs() > 0.5 {
-        ctx.data_mut(|d| d.insert_temp(id.with("height"), measured));
-        ctx.request_repaint();
+    ui.set_max_width(diagram::SIZE.x + 120.0);
+    ui.spacing_mut().item_spacing.y = 6.0;
+    let sign = if e.advice.sign.recommended() { good } else { quiet };
+    ui.label(RichText::new(sign_words(e)).font(semibold(12.5)).color(sign));
+    ui.add(Label::new(RichText::new(&e.advice.why).font(semibold(13.0)).color(ink)).wrap());
+    ui.add(Label::new(RichText::new(e.advice.what).size(12.5).color(quiet)).wrap());
+    if let Some(own) = &e.own {
+        ui.add(Label::new(RichText::new(own.as_ref()).size(12.5).color(quiet)).wrap());
+    }
+    diagram::show(ui, e.advice.picture, Id::unique(("guide-hover", e.opt)));
+}
+
+/// For tests of the shared helpers: the signs for a plain PC, and frames
+/// drawn with the pointer where asked, read back as what they painted.
+#[cfg(test)]
+pub mod testing {
+    use eframe::egui::{self, Color32, Pos2, Rect, Shape};
+
+    /// The signs for a PC the launcher knows nothing of.
+    pub fn install(ctx: &egui::Context) {
+        super::install(ctx, crate::guide::Pc::default(), &[]);
+    }
+
+    /// What one frame painted: its words (and where each is), every filled
+    /// box and its colour, and how far each shape reaches.
+    #[derive(Default)]
+    pub struct Painted {
+        pub words: Vec<String>,
+        pub places: Vec<(String, Rect)>,
+        pub boxes: Vec<(Rect, Color32)>,
+        pub reach: Vec<Rect>,
+        pub circles: usize,
+    }
+
+    impl Painted {
+        pub fn says(&self, part: &str) -> bool {
+            let part = part.to_lowercase();
+            self.words.iter().any(|w| w.to_lowercase().contains(&part))
+        }
+    }
+
+    fn read(shape: &Shape, out: &mut Painted) {
+        if let Shape::Vec(v) = shape {
+            return v.iter().for_each(|s| read(s, out));
+        }
+        let r = shape.visual_bounding_rect();
+        if r.is_positive() {
+            out.reach.push(r);
+        }
+        match shape {
+            Shape::Text(t) => {
+                out.words.push(t.galley.text().to_owned());
+                out.places.push((t.galley.text().to_owned(), r));
+            }
+            Shape::Rect(r) => out.boxes.push((r.rect, r.fill)),
+            Shape::Circle(_) => out.circles += 1,
+            _ => {}
+        }
+    }
+
+    /// One frame of `add` for `input` on a 1000 by 800 screen, read back.
+    pub fn frame(ctx: &egui::Context, mut input: egui::RawInput, add: &mut impl FnMut(&mut egui::Ui)) -> Painted {
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 800.0)));
+        let mut pass = ctx.run_ui(input, |ui| add(ui));
+        pass.textures_delta.clear();
+        let mut out = Painted::default();
+        for clipped in &pass.shapes {
+            read(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    /// Draws `add` in frames a second apart, the pointer coming to rest at
+    /// `pointer` from the second (none: away), and reads the last one.
+    pub fn frames(ctx: &egui::Context, n: usize, pointer: Option<Pos2>, mut add: impl FnMut(&mut egui::Ui)) -> Painted {
+        let mut last = Painted::default();
+        for i in 0..n {
+            let mut input = egui::RawInput { time: Some(i as f64), ..Default::default() };
+            if let (Some(p), 1) = (pointer, i) {
+                input.events.push(egui::Event::PointerMoved(p));
+            }
+            last = frame(ctx, input, &mut add);
+        }
+        last
+    }
+
+    /// Clicks at `at` (pointer in, down, up) in frames 1/60 s apart from
+    /// `t`, then draws `after` more; what each frame from the click on
+    /// painted.
+    pub fn click(ctx: &egui::Context, t: f64, at: Pos2, after: usize, mut add: impl FnMut(&mut egui::Ui)) -> Vec<Painted> {
+        let step = 1.0 / 60.0;
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut out = Vec::new();
+        for (i, events) in [vec![egui::Event::PointerMoved(at)], vec![press(true)], vec![press(false)]]
+            .into_iter()
+            .chain(std::iter::repeat_with(Vec::new).take(after))
+            .enumerate()
+        {
+            let input = egui::RawInput { time: Some(t + step * i as f64), events, ..Default::default() };
+            let painted = frame(ctx, input, &mut add);
+            if i >= 2 {
+                out.push(painted);
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_reads_as_its_word_for_this_pc() {
+        let pc = Pc::default();
+        let entry = |opt| Entry { opt, advice: Arc::new(guide::advice(opt, &pc)), own: None };
+        // Borderless is always the safe pick.
+        assert_eq!(sign_words(&entry(guide::Opt::Window)), "For this PC: Recommended");
+        // With nothing known of the card, Potato mode depends.
+        assert_eq!(sign_words(&entry(guide::Opt::Potato)), "For this PC: Depends");
     }
 }

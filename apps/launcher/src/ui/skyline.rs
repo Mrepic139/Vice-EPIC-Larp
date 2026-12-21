@@ -1317,6 +1317,8 @@ pub struct SkylineState {
     pull: [f32; 2],
     target: [f32; 2],
     last_pointer: Option<Pos2>,
+    /// When the pointer last moved over the window.
+    moved_at: f64,
     clock: f32,
     /// When the last ambient frame was drawn (the clock steps by real time).
     ambient_at: f64,
@@ -1425,8 +1427,11 @@ impl SkylineState {
 }
 
 /// How often the scene's own slow life (stars, beacons, cars, ripples) is
-/// drawn while the pointer rests on it: 30 frames a second at most.
+/// drawn while the pointer is on it: 30 frames a second at most.
 const AMBIENT_FRAME: f32 = 1.0 / 30.0;
+/// Seconds the slow life goes on under a pointer that has stopped moving;
+/// then it rests until the pointer moves again.
+const AMBIENT_FOR: f32 = 6.0;
 
 /// How long the tilt takes to come in once the hero is in view.
 const TILT_IN: f32 = 0.6;
@@ -1442,16 +1447,19 @@ fn tilt_in(since: f32, reduce_motion: bool) -> f32 {
 
 /// When the scene's slow life draws its next frame: only with motion on,
 /// in a focused window, while loops may run (never while the game does)
-/// and the pointer is on the hero; then at 30 frames a second at most.
-fn ambient_frame(reduce_motion: bool, focused: bool, loops: bool, pointer_on: bool) -> Option<f32> {
-    (!reduce_motion && focused && loops && pointer_on).then_some(AMBIENT_FRAME)
+/// and the pointer is on the hero, until it has `rested` (not moved)
+/// [`AMBIENT_FOR`] seconds; then at 30 frames a second at most.
+fn ambient_frame(reduce_motion: bool, focused: bool, loops: bool, pointer_on: bool, rested: f32) -> Option<f32> {
+    // A rest that is not a number stands it still too.
+    (!reduce_motion && focused && loops && pointer_on && rested < AMBIENT_FOR).then_some(AMBIENT_FRAME)
 }
 
 /// The living skyline in `rect`: the Play page's hero. Moves with the
 /// pointer (eased, deeper layers less) and drifts for two seconds after its
-/// page appears. While the pointer rests on it, in a focused window, its
-/// slow life goes on at 30 frames a second; otherwise it is still and asks
-/// for no frame. With motion reduced it is always still.
+/// page appears. While the pointer is on it, in a focused window, its slow
+/// life goes on at 30 frames a second, until the pointer has not moved for
+/// [`AMBIENT_FOR`] seconds; otherwise it is still and asks for no frame.
+/// With motion reduced it is always still.
 pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_motion: bool) {
     #[cfg(feature = "preview")]
     let started = std::time::Instant::now();
@@ -1478,6 +1486,9 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
         let screen = ctx.content_rect();
         state.target = scene::pull((at.x, at.y), (screen.center().x, screen.center().y), (screen.width() * 0.5, screen.height() * 0.5));
     }
+    if pointer != state.last_pointer {
+        state.moved_at = now;
+    }
     state.last_pointer = pointer;
     if reduce_motion {
         state.target = [0.0, 0.0];
@@ -1488,9 +1499,11 @@ pub fn hero(ui: &mut egui::Ui, rect: Rect, state: &mut SkylineState, reduce_moti
     let since = (now - state.appeared) as f32;
     let drift = if reduce_motion { 0.0 } else { scene::drift(since) };
     let moving = state.pull != before || state.pull != state.target || drift > 0.0;
-    // The slow life: only under a resting pointer, in a focused window,
-    // and when loops may run at all (not while the game runs).
-    let frame = ambient_frame(reduce_motion, focused, super::anim::ambient(&ctx), pointer.is_some_and(|p| rect.contains(p)));
+    // The slow life: only under the pointer, a few seconds after it last
+    // moved, in a focused window, and when loops may run at all (not while
+    // the game runs).
+    let on = pointer.is_some_and(|p| rect.contains(p));
+    let frame = ambient_frame(reduce_motion, focused, super::anim::ambient(&ctx), on, (now - state.moved_at) as f32);
     if moving {
         state.clock += dt;
         ctx.request_repaint();
@@ -1799,12 +1812,17 @@ mod tests {
 
     #[test]
     fn the_slow_life_runs_only_under_the_pointer_and_at_30_frames_at_most() {
-        assert_eq!(ambient_frame(false, true, true, true), Some(AMBIENT_FRAME));
+        assert_eq!(ambient_frame(false, true, true, true, 0.0), Some(AMBIENT_FRAME));
+        assert_eq!(ambient_frame(false, true, true, true, AMBIENT_FOR - 0.1), Some(AMBIENT_FRAME));
+        // Rested (or a rest that is not a number): still.
+        for rested in [AMBIENT_FOR, 600.0, f32::NAN] {
+            assert_eq!(ambient_frame(false, true, true, true, rested), None, "{rested}");
+        }
         const _: () = assert!(AMBIENT_FRAME >= 1.0 / 30.0);
         // Motion reduced, the window not focused, loops off (the game
         // running: `anim::configure`), or the pointer off the hero: still.
         for (reduce, focused, loops, on) in [(true, true, true, true), (false, false, true, true), (false, true, false, true), (false, true, true, false)] {
-            assert_eq!(ambient_frame(reduce, focused, loops, on), None);
+            assert_eq!(ambient_frame(reduce, focused, loops, on, 0.0), None);
         }
         // The tilt comes in once the hero is in view, and never with motion
         // reduced.
@@ -1812,6 +1830,49 @@ mod tests {
         assert_eq!(tilt_in(TILT_IN, false), 1.0);
         assert!(tilt_in(TILT_IN * 0.5, false) > 0.0 && tilt_in(TILT_IN * 0.5, false) < 1.0);
         assert_eq!(tilt_in(5.0, true), 0.0);
+    }
+
+    #[test]
+    fn the_slow_life_rests_once_the_pointer_has_rested_a_few_seconds() {
+        // Motion answers what a person does: a pointer left on the hero
+        // keeps its slow life going a few seconds, then the window asks for
+        // no frame until the pointer moves again.
+        let ctx = egui::Context::default();
+        super::super::anim::configure(&ctx, false, true);
+        let mut state = SkylineState::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(480.0, 240.0));
+        let on = pos2(240.0, 120.0);
+        let mut frame = |t: f64, to: Option<Pos2>| {
+            let mut input = egui::RawInput { time: Some(t), focused: true, ..Default::default() };
+            input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)));
+            input.events.extend(to.map(egui::Event::PointerMoved));
+            let mut out = ctx.run_ui(input, |ui| hero(ui, rect, &mut state, false));
+            out.textures_delta.clear();
+            out.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay)
+        };
+        // The pointer comes onto the hero and moves a little, then rests.
+        let mut t = 0.0;
+        for k in 0..20 {
+            t = k as f64 * 0.1;
+            frame(t, Some(on + vec2(k as f32, 0.0)));
+        }
+        // Resting a few seconds (the drift and the pull long settled): the
+        // slow life still goes on.
+        let mut last = std::time::Duration::ZERO;
+        while t < 2.0 + 4.0 {
+            t += 0.1;
+            last = frame(t, None);
+        }
+        assert!(last <= std::time::Duration::from_secs_f32(AMBIENT_FRAME + 0.001), "{last:?}");
+        // Then it rests: no frame asked for but the next light of day
+        // (minutes away at least).
+        while t < 2.0 + AMBIENT_FOR as f64 + 0.5 {
+            t += 0.1;
+            last = frame(t, None);
+        }
+        assert!(last >= std::time::Duration::from_secs(60), "still asking after {t} s: {last:?}");
+        // A move on the hero wakes it.
+        assert!(frame(t + 0.1, Some(on + vec2(-5.0, 3.0))) < std::time::Duration::from_secs(1));
     }
 
     #[test]

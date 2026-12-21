@@ -424,19 +424,12 @@ fn big_time(p: &egui::Painter, at: Pos2, secs: u64, depth: Vec2, sun: &SunLight)
 /// Sodium for the primary) that lifts under the pointer with a spotlight
 /// following it and a sheen crossing once, sinks when pressed with a
 /// ripple from the point pressed, springs back past rest, and the sun's
-/// light on its edge. One that starts something (`sparks`) flashes and
-/// throws sparks as it is pressed. Every button of the hero is drawn here.
+/// light on its edge. Every button of the hero is drawn here.
 #[allow(clippy::too_many_arguments)]
-fn hero_button(ui: &mut Ui, id: Id, rect: Rect, icon: Option<Icon>, text: &str, keys: Option<&str>, primary: bool, enabled: bool, sparks: bool, sun: &SunLight) -> Response {
+fn hero_button(ui: &mut Ui, id: Id, rect: Rect, icon: Option<Icon>, text: &str, keys: Option<&str>, primary: bool, enabled: bool, sun: &SunLight) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let response = ui.interact(rect, id, sense);
     let t = touch::touch(ui, &response, enabled, 1.0);
-    let ctx = ui.ctx().clone();
-    let tint = if primary { accent() } else { TIDE };
-    if sparks && enabled && response.clicked() {
-        let at = response.interact_pointer_pos().unwrap_or(rect.center());
-        fx::burst(&ctx, id, rect, at, 10.0, tint);
-    }
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -448,8 +441,6 @@ fn hero_button(ui: &mut Ui, id: Id, rect: Rect, icon: Option<Icon>, text: &str, 
         (true, true) => (mix(accent(), accent_hi(), light), SODIUM_INK),
         (true, false) => (mix(panel_fill(BUTTON_ALPHA), white(16), 0.4 + 0.4 * light), TEXT),
     };
-    let flash = fx::flash(&ctx, id);
-    p.add(fx::bloom(r, 12.0, tint, flash));
     let glow = match (enabled, primary) {
         (false, _) => 0.0,
         (true, true) => 0.3 + 0.7 * light,
@@ -461,7 +452,6 @@ fn hero_button(ui: &mut Ui, id: Id, rect: Rect, icon: Option<Icon>, text: &str, 
         p.rect_stroke(r, corner(12.0), Stroke::new(1.0, white((8.0 + 14.0 * light) as u8)), egui::StrokeKind::Inside);
     }
     p.add(Shape::mesh(sun_rim(r, 12.0, sun, 0.35)));
-    p.add(fx::flare(r, 12.0, tint, flash));
     let clip = p.with_clip_rect(r.intersect(ui.clip_rect()));
     let font = strong(14.5);
     let g = clip.layout_no_wrap(text.to_owned(), font, ink);
@@ -476,8 +466,6 @@ fn hero_button(ui: &mut Ui, id: Id, rect: Rect, icon: Option<Icon>, text: &str, 
     if let Some(k) = keys_g {
         clip.galley(pos2(left + words_w + 10.0, r.center().y - k.size().y / 2.0), k, ink);
     }
-    // The sparks fly past the button, over the hero.
-    fx::sparks(p, &ctx, id, rect);
     super::widgets::focus_ring(ui, &response, rect, 12.0);
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
@@ -697,8 +685,7 @@ impl App {
             let r = Rect::from_min_size(pos2(x, s.actions.top()), vec2(bw, ACTIONS_H)).translate(vec2(0.0, 8.0 * (1.0 - intro(2 + i))));
             let response = ui.scope(|ui| {
                 ui.multiply_opacity(intro(2 + i));
-                let sparks = matches!(a, Action::Play | Action::Resume | Action::Prepare);
-                hero_button(ui, id.with(("button", a as usize)), r, icon, text, keys, primary, enabled, sparks, &sun)
+                hero_button(ui, id.with(("button", a as usize)), r, icon, text, keys, primary, enabled, &sun)
             });
             if response.inner.on_hover_text(tip).clicked() {
                 act = Some(a);

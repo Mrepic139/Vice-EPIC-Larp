@@ -945,13 +945,10 @@ fn setting_row(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
     if glass::on() {
         return glass::widgets::setting(ui, title, about, control);
     }
-    // Its sign for this PC, if it is an option with guidance (`guideui`).
+    // Its sign for this PC, if it is an option with guidance (`guideui`),
+    // shows while the pointer rests on its name.
     let guidance = super::guideui::find(ui.ctx(), title);
-    let solid = guidance.as_ref().map_or(1.0, |g| super::guideui::dim(ui.ctx(), g));
     hover_row(ui, title, |ui| anim::entering(ui, |ui, _| {
-        if solid < 1.0 {
-            ui.multiply_opacity(solid);
-        }
         let width = ui.available_width();
         let control_w = (width * 0.36).clamp(150.0, 300.0);
         ui.horizontal(|ui| {
@@ -960,20 +957,11 @@ fn setting_row(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
                 Layout::top_down(Align::Min),
                 |ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    match &guidance {
-                        Some(g) => {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = vec2(12.0, 2.0);
-                                ui.label(RichText::new(title).font(semibold(14.0)).color(TEXT));
-                                super::guideui::chip(ui, g);
-                            });
-                            ui.add_space(-3.0);
-                        }
-                        None => {
-                            ui.add(
-                                Label::new(RichText::new(title).font(semibold(14.0)).color(TEXT)).wrap(),
-                            );
-                        }
+                    let name = ui.add(
+                        Label::new(RichText::new(title).font(semibold(14.0)).color(TEXT)).wrap(),
+                    );
+                    if let Some(g) = &guidance {
+                        name.on_hover_ui(|ui| super::guideui::hover(ui, g));
                     }
                     if !about.is_empty() {
                         ui.add(Label::new(RichText::new(about).size(12.5).color(WEAK)).wrap());
@@ -983,20 +971,16 @@ fn setting_row(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
             ui.with_layout(Layout::right_to_left(Align::Center), control);
         });
     }));
-    if let Some(g) = &guidance {
-        super::guideui::panel(ui, g);
-    }
 }
 
-/// Buttons that act on the setting above them, in a line that wraps.
-/// Glass starts them where the setting's words start, past its icon;
-/// Classic at the card's edge, as before.
+/// Buttons that act on the setting above them, in a line that wraps,
+/// starting where the setting's words start.
 pub fn under_setting<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     if !glass::on() {
         return ui.horizontal_wrapped(add).inner;
     }
     ui.horizontal_top(|ui| {
-        ui.add_space(glass::rows::LEAD);
+        ui.add_space(glass::rows::SETTING_LEAD);
         ui.vertical(|ui| ui.horizontal_wrapped(add).inner).inner
     })
     .inner
@@ -2103,5 +2087,41 @@ mod tests {
         assert_eq!(split_unit("12"), ("12", ""));
         assert_eq!(split_unit("24 h 00 min"), ("24 h 00 min", ""));
         assert_eq!(split_unit("Empty"), ("Empty", ""));
+    }
+
+    #[test]
+    fn a_pages_line_under_its_title_is_one_line_whole_on_hover() {
+        use crate::ui::guideui::testing;
+        let ctx = eframe::egui::Context::default();
+        ctx.set_fonts(crate::ui::theme::classic_fonts());
+        let sub = "What this page is for, said at such length that it would run on to a second line and a third in a narrow window.";
+        let painted = testing::frames(&ctx, 3, None, |ui| {
+            ui.set_width(420.0);
+            crate::ui::pages::header(ui, "Graphics", sub);
+        });
+        let line = painted.places.iter().find(|(w, _)| w.starts_with("What this page")).expect("the line").1;
+        assert!(line.height() < 26.0, "one line: {line:?}");
+    }
+
+    #[test]
+    fn a_classic_row_shows_its_sign_only_on_its_names_hover() {
+        use crate::ui::guideui::testing;
+        let ctx = eframe::egui::Context::default();
+        ctx.set_fonts(crate::ui::theme::classic_fonts());
+        testing::install(&ctx);
+        let row = |ui: &mut eframe::egui::Ui| {
+            ui.set_width(640.0);
+            super::setting_row(ui, "Window", "Short.", |ui| {
+                ui.label("Borderless");
+            });
+        };
+        let away = testing::frames(&ctx, 3, None, row);
+        assert!(away.says("Window"));
+        assert!(!away.says("Recommended"), "{:?}", away.words);
+        let ctx = eframe::egui::Context::default();
+        ctx.set_fonts(crate::ui::theme::classic_fonts());
+        testing::install(&ctx);
+        let rested = testing::frames(&ctx, 5, Some(eframe::egui::pos2(24.0, 16.0)), row);
+        assert!(rested.says("For this PC: Recommended"), "{:?}", rested.words);
     }
 }
