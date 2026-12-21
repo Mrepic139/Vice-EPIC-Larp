@@ -16,6 +16,7 @@ use std::path::Path;
 
 use crate::modget::{self, Prepared};
 use crate::modlib::{self as lib, LOCAL_OWNER};
+use crate::trial;
 
 /// The longest file name taken, in bytes.
 const MAX_NAME: usize = 120;
@@ -28,6 +29,9 @@ pub struct Picked {
     /// Its shown name: the file's, without the browser's " (1)".
     pub name: String,
     pub prepared: Prepared,
+    /// A file added before under the same key, which this one takes the
+    /// place of: in words, for the sheet.
+    pub replaces: Option<String>,
 }
 
 /// Archives ViceLarp does not open: unpacked by you first.
@@ -52,13 +56,15 @@ pub fn refusal(name: &str, size: u64) -> Option<String> {
         .map_or_else(String::new, |(_, e)| e.to_ascii_lowercase());
     if modget::NEVER.contains(&ext.as_str()) {
         return Some(format!(
-            "{shown} is a program or installer. ViceLarp never runs one: add the mod's .asi or .dll file instead."
+            "{shown} is a program or installer. ViceLarp never runs one: \
+             add the mod's .asi or .dll file instead."
         ));
     }
     if modget::asset_kind(name).is_none() {
         if ARCHIVES.contains(&ext.as_str()) {
             return Some(
-                "ViceLarp opens .zip files only. Unpack it yourself, then add the .asi or .dll file from it."
+                "ViceLarp opens .zip files only. Unpack it yourself, \
+                 then add the .asi or .dll file from it."
                     .into(),
             );
         }
@@ -138,10 +144,9 @@ fn is_pre(t: &str) -> bool {
     })
 }
 
-/// The key's name part, from the file's stem: lower case letters, digits
-/// and `-`, a version at its end left off (so a newer file of the same mod
-/// is an update of it). Empty when nothing is left.
-pub fn slug_of(file: &str) -> String {
+/// The words of a file's stem, a version at its end left off (so a newer
+/// file of the same mod is an update of it).
+fn name_words(file: &str) -> Vec<&str> {
     let stem = without_copy_number(file.rsplit_once('.').map_or(file, |(stem, _)| stem));
     let mut words: Vec<&str> = stem
         .split([' ', '_', '-'])
@@ -156,8 +161,14 @@ pub fn slug_of(file: &str) -> String {
             break;
         }
     }
+    words
+}
+
+/// The key's name part, from [`name_words`]: lower case letters, digits
+/// and `-`. Empty when nothing is left.
+pub fn slug_of(file: &str) -> String {
     let mut out = String::new();
-    for c in words.join("-").chars() {
+    for c in name_words(file).join("-").chars() {
         if c.is_ascii_alphanumeric() {
             out.push(c.to_ascii_lowercase());
         } else if !out.is_empty() && !out.ends_with('-') {
@@ -173,18 +184,92 @@ fn sha_start(sha256: &str) -> String {
     sha256.get(..12).unwrap_or(sha256).to_ascii_lowercase()
 }
 
-/// The key a file is kept under: `local_file/<slug>`, or
-/// `local_file/mod-<its SHA-256's start>` when its name gives no slug.
+/// The key a file is kept under: `local_file/<slug>`. A name in another
+/// script gives `local_file/mod-<the start of its words' SHA-256>`, so a
+/// newer file of it keeps the key; a name with no letter or digit at all,
+/// `local_file/mod-<the start of the file's SHA-256>`.
 pub fn key(file: &str, sha256: &str) -> String {
-    match slug_of(file) {
-        slug if slug.is_empty() => format!("{LOCAL_OWNER}/mod-{}", sha_start(sha256)),
-        slug => format!("{LOCAL_OWNER}/{slug}"),
+    let slug = slug_of(file);
+    if !slug.is_empty() {
+        return format!("{LOCAL_OWNER}/{slug}");
     }
+    let words: String = name_words(file)
+        .iter()
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        })
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if words.is_empty() {
+        return format!("{LOCAL_OWNER}/mod-{}", sha_start(sha256));
+    }
+    use crate::update::sha256::{self, Sha256};
+    let mut h = Sha256::default();
+    h.update(words.as_bytes());
+    format!("{LOCAL_OWNER}/mod-{}", sha_start(&sha256::hex(&h.finish())))
 }
 
 /// Its tag: the start of its SHA-256.
 pub fn tag(sha256: &str) -> String {
     format!("file-{}", sha_start(sha256))
+}
+
+/// A file's SHA-256 (as [`modget::file_sha256`]), or `None` when it holds
+/// more than `most` bytes: a file that grows while it is read is not read
+/// on and on.
+fn sha256_capped(path: &Path, most: u64) -> std::io::Result<Option<String>> {
+    use crate::update::sha256::{self, Sha256};
+    use std::io::Read as _;
+    let mut f = std::fs::File::open(path)?.take(most.saturating_add(1));
+    let (mut h, mut buf, mut read) = (Sha256::default(), vec![0u8; 64 * 1024], 0u64);
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        read += n as u64;
+        if read > most {
+            return Ok(None);
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(Some(sha256::hex(&h.finish()).to_ascii_uppercase()))
+}
+
+/// Whether `path` is in a folder the game loads mods from: it loads as it
+/// is. Letter case aside, as Windows sees it.
+fn in_mods_folder(root: &Path, path: &Path) -> bool {
+    let lower = |p: &Path| -> Vec<String> {
+        p.components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect()
+    };
+    let path = lower(path);
+    crate::modman::mod_dirs(root)
+        .iter()
+        .map(|d| lower(d))
+        .any(|dir| path.len() > dir.len() && path.starts_with(&dir))
+}
+
+/// What a file added before under the same key, which `repo` takes the
+/// place of, is, in words; from the trial notes as they are (never
+/// written, nor set aside when damaged: only an install does that).
+fn replaces(notes: &Path, repo: &str) -> Option<String> {
+    let crate::config::IniRead::Text(text) = crate::config::read_ini(notes) else {
+        return None;
+    };
+    let state = trial::State::parse(&text).ok()?;
+    let r = &state.mods[state.find(0, repo)?];
+    Some(format!(
+        "It takes the place of {}, added {}: its files go to {}, not deleted.",
+        lib::plain(&r.asset),
+        crate::fmt::date(r.installed),
+        trial::REMOVED
+    ))
 }
 
 /// Copies `src` to a new `dst`, at most a byte more than a mod may be.
@@ -213,7 +298,7 @@ pub fn bring_in(root: &Path, src: &Path) -> Result<Picked, String> {
     if let Some(why) = refusal(&raw, meta.len()) {
         return Err(why);
     }
-    if src.starts_with(root.join("mods")) {
+    if in_mods_folder(root, src) {
         return Err(
             "It is in your mods folder already: it loads as it is, and Your mods switches it."
                 .into(),
@@ -222,7 +307,12 @@ pub fn bring_in(root: &Path, src: &Path) -> Result<Picked, String> {
     let name = file_name(&raw).ok_or_else(|| {
         "Its name is not one ViceLarp can keep: rename it, then add it again.".to_owned()
     })?;
-    let sha = modget::file_sha256(src).map_err(unreadable)?;
+    let sha = sha256_capped(src, modget::MAX_ASSET)
+        .map_err(unreadable)?
+        .ok_or_else(|| {
+            "It grew while it was read: is it still downloading? Add it again once it is done."
+                .to_owned()
+        })?;
     let (repo, tag) = (key(&name, &sha), tag(&sha));
     let dir = modget::quarantine_dir(root, &repo, &tag);
     let _ = std::fs::remove_dir_all(&dir);
@@ -248,25 +338,57 @@ pub fn bring_in(root: &Path, src: &Path) -> Result<Picked, String> {
         Ok(p) => p,
         Err(why) => return fail(why),
     };
+    // A program named like a mod: the game would not load it, and ViceLarp
+    // never puts one in.
+    let program = |f: &&modget::PreparedFile| {
+        f.facts
+            .as_ref()
+            .is_some_and(|x| x.kind == crate::modfacts::Kind::Program64)
+    };
+    if let Some(f) = prepared.files.iter().find(program) {
+        return fail(format!(
+            "{} is a program, not a mod's DLL: ViceLarp never installs one.",
+            lib::plain(modget::leaf(&f.rel))
+        ));
+    }
     if !prepared.sha256.eq_ignore_ascii_case(&sha) {
-        let why = "The file changed while it was copied: is it still downloading? Add it again once it is done.";
+        let why = "The file changed while it was copied: is it still downloading? \
+                   Add it again once it is done.";
         return fail(why.into());
     }
     Ok(Picked {
         name: shown_name(&name),
+        replaces: replaces(&trial::notes(root), &prepared.repo),
         prepared,
     })
+}
+
+/// Installs a file you added on trial ([`trial::install`]), unless the
+/// trial notes are damaged: they are never written over (a restart keeps
+/// them aside first, as the library's installs wait for).
+pub fn install(req: &trial::Request, p: &Prepared) -> Result<trial::Installed, String> {
+    if let crate::config::IniRead::Text(text) = crate::config::read_ini(req.file)
+        && trial::State::parse(&text).is_err()
+    {
+        return Err(format!(
+            "The trial notes ({}) are damaged. Restart the launcher: it keeps them aside, then try again.",
+            trial::FILE
+        ));
+    }
+    trial::install(req, p)
 }
 
 /// Where the sheet says it came from: a file of yours, or a GitHub
 /// repository's release.
 pub fn source_words(repo: &str) -> String {
     if lib::is_local(repo) {
-        "From a file you chose on this PC. ViceLarp has not read its code and cannot say where it came from."
+        "From a file you chose on this PC. ViceLarp has not read its code \
+         and cannot say where it came from."
             .into()
     } else {
         format!(
-            "From github.com/{repo}, as its author published it. ViceLarp has not read its code and did not build it."
+            "From github.com/{repo}, as its author published it. \
+             ViceLarp has not read its code and did not build it."
         )
     }
 }
@@ -496,11 +618,24 @@ mod tests {
             assert_eq!(k, format!("local_file/{slug}"));
             assert!(lib::valid_full_name(&k) && lib::is_local(&k), "{k}");
         }
-        // Nothing usable in the name: the SHA-256 names it.
-        for file in ["شرطة.asi", "!!!.asi"] {
-            assert_eq!(slug_of(file), "");
-            assert_eq!(key(file, &sha), "local_file/mod-3fa9c2e1b7d0");
-        }
+        // No letter or digit in the name: the file's SHA-256 names it.
+        assert_eq!(slug_of("!!!.asi"), "");
+        assert_eq!(key("!!!.asi", &sha), "local_file/mod-3fa9c2e1b7d0");
+        // A name in another script: its words without the version name the
+        // key, so a newer file of the same mod is an update of it, not a
+        // second copy loaded beside it.
+        let other = "0B1C".repeat(16);
+        assert_eq!(slug_of("شرطة v1.asi"), "");
+        let police = key("شرطة v1.asi", &sha);
+        assert!(police.starts_with("local_file/mod-"), "{police}");
+        assert!(lib::valid_full_name(&police) && lib::is_local(&police));
+        assert_ne!(
+            police, "local_file/mod-3fa9c2e1b7d0",
+            "not the file's SHA-256"
+        );
+        assert_eq!(key("شرطة_v2.0.asi", &other), police);
+        assert_eq!(key("شرطة.zip", &other), police);
+        assert_ne!(key("سيارة.asi", &sha), police);
         let long = format!("{}.asi", "x".repeat(200));
         assert_eq!(slug_of(&long).len(), MAX_SLUG);
         assert!(lib::valid_full_name(&key(&long, &sha)));
@@ -530,6 +665,257 @@ mod tests {
         assert_eq!(file_name("a:b.asi"), None);
         assert_eq!(shown_name("PoliceMod-v1.2.asi"), "PoliceMod-v1.2");
         assert_eq!(shown_name("Police Pack.zip"), "Police Pack");
+    }
+
+    /// The launcher's folder with one save, the way `trial`'s own tests
+    /// make it: (root, its saves' data folder).
+    fn launcher_folder(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = temp(tag);
+        let data = root.join("data");
+        let saves = data.join("5E1A2B3C").join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot0.sav"), b"before the mod").unwrap();
+        (root, data)
+    }
+
+    /// Installs `picked` on trial, as the sheet's Install does.
+    fn try_install(root: &Path, data: &Path, picked: &Picked) -> Result<trial::Installed, String> {
+        let (file, mods) = (trial::notes(root), root.join("mods"));
+        let req = trial::Request {
+            file: &file,
+            mods_dir: &mods,
+            root,
+            data,
+            name: &picked.name,
+            now: 1_800_000_000,
+            stamp: "20261221-100000",
+            on_now: Vec::new(),
+        };
+        super::install(&req, &picked.prepared)
+    }
+
+    fn install(root: &Path, data: &Path, picked: &Picked) -> trial::Installed {
+        try_install(root, data, picked).expect("it installs")
+    }
+
+    fn records(root: &Path) -> Vec<trial::Record> {
+        match trial::load(&trial::notes(root)) {
+            trial::Loaded::State(s) => s.mods,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_file_you_added_installs_on_trial_with_its_checkpoint() {
+        let (root, data) = launcher_folder("modfile-install");
+        let downloads = root.join("Downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        // An Arabic name: kept as it is; the key comes from its SHA-256.
+        let src = downloads.join("شرطة (1).asi");
+        std::fs::write(&src, asi()).unwrap();
+        let picked = bring_in(&root, &src).unwrap();
+        assert_eq!(picked.name, "شرطة");
+        assert_eq!(picked.replaces, None, "nothing on record yet");
+        let p = picked.prepared.clone();
+        let done = install(&root, &data, &picked);
+        assert_eq!(done.files, 1);
+        assert!(
+            done.checkpoint.contains("1 save file kept"),
+            "{}",
+            done.checkpoint
+        );
+        assert!(root.join("mods").join("شرطة.asi").is_file());
+        let mods = records(&root);
+        assert_eq!(mods.len(), 1);
+        let r = &mods[0];
+        assert_eq!(
+            (r.repo.as_str(), r.stage),
+            (p.repo.as_str(), trial::Stage::Trial)
+        );
+        assert!(lib::is_local(&r.repo) && r.repo.starts_with("local_file/mod-"));
+        assert_eq!(r.id, 0, "the update watch asks GitHub only about an id");
+        assert_eq!(
+            (r.sha256.as_str(), r.name.as_str()),
+            (p.sha256.as_str(), "شرطة")
+        );
+        assert_eq!(
+            r.checkpoint.len(),
+            1,
+            "a backup of the saves was made first"
+        );
+        modget::clear_quarantine(&root, &p.repo, &p.tag);
+        assert!(!quarantine(&root).exists());
+        assert!(src.is_file(), "your own file stays where it is");
+    }
+
+    #[test]
+    fn a_newer_file_of_the_same_mod_says_what_it_takes_the_place_of() {
+        let (root, data) = launcher_folder("modfile-update");
+        let first = root.join("PoliceMod-v1.0.asi");
+        std::fs::write(&first, asi()).unwrap();
+        let picked = bring_in(&root, &first).unwrap();
+        install(&root, &data, &picked);
+        modget::clear_quarantine(&root, &picked.prepared.repo, &picked.prepared.tag);
+
+        let newer = root.join("PoliceMod-v1.1.asi");
+        let bytes = Pe {
+            imports: vec![("KERNEL32.dll", vec!["GetModuleHandleW", "Sleep"])],
+            ..Pe::default()
+        }
+        .build();
+        std::fs::write(&newer, bytes).unwrap();
+        let picked = bring_in(&root, &newer).unwrap();
+        assert_eq!(picked.prepared.repo, "local_file/policemod");
+        let words = picked
+            .replaces
+            .clone()
+            .expect("the sheet says what it replaces");
+        assert!(words.contains("PoliceMod-v1.0"), "{words}");
+        assert!(words.contains(trial::REMOVED), "{words}");
+        assert!(words.len() <= 120, "{} characters: {words}", words.len());
+        // And the install does what the words say.
+        install(&root, &data, &picked);
+        assert!(!root.join("mods").join("PoliceMod-v1.0.asi").exists());
+        assert!(root.join("mods").join("PoliceMod-v1.1.asi").is_file());
+        assert!(root.join(trial::REMOVED).is_dir());
+        assert_eq!(records(&root).len(), 1);
+        modget::clear_quarantine(&root, &picked.prepared.repo, &picked.prepared.tag);
+    }
+
+    #[test]
+    fn damaged_trial_notes_are_not_touched_by_a_look() {
+        let root = temp("modfile-damaged");
+        let notes = trial::notes(&root);
+        std::fs::write(&notes, "not the launcher's notes\n").unwrap();
+        let src = root.join("Police.asi");
+        std::fs::write(&src, asi()).unwrap();
+        let picked = bring_in(&root, &src).unwrap();
+        assert_eq!(picked.replaces, None);
+        assert_eq!(
+            std::fs::read_to_string(&notes).unwrap(),
+            "not the launcher's notes\n",
+            "only an install may set them aside"
+        );
+        modget::clear_quarantine(&root, &picked.prepared.repo, &picked.prepared.tag);
+    }
+
+    #[test]
+    fn damaged_trial_notes_stop_an_install_and_stay_as_they_are() {
+        let (root, data) = launcher_folder("modfile-notes");
+        let notes = trial::notes(&root);
+        std::fs::write(&notes, "not the launcher's notes\n").unwrap();
+        let src = root.join("Police.asi");
+        std::fs::write(&src, asi()).unwrap();
+        let picked = bring_in(&root, &src).unwrap();
+        let why = try_install(&root, &data, &picked).unwrap_err();
+        assert!(
+            why.contains(trial::FILE) && why.contains("Restart"),
+            "{why}"
+        );
+        assert!(why.len() <= 120, "{} characters: {why}", why.len());
+        assert_eq!(
+            std::fs::read_to_string(&notes).unwrap(),
+            "not the launcher's notes\n"
+        );
+        assert!(!root.join("mods").join("Police.asi").exists());
+        // Readable notes: it goes in.
+        std::fs::remove_file(&notes).unwrap();
+        install(&root, &data, &picked);
+        assert!(root.join("mods").join("Police.asi").is_file());
+        modget::clear_quarantine(&root, &picked.prepared.repo, &picked.prepared.tag);
+    }
+
+    #[test]
+    fn a_program_named_like_a_mod_is_refused() {
+        let root = temp("modfile-program");
+        let program = Pe {
+            dll: false,
+            ..Pe::default()
+        }
+        .build();
+        let src = root.join("PoliceMod.asi");
+        std::fs::write(&src, &program).unwrap();
+        let why = bring_in(&root, &src).unwrap_err();
+        assert!(why.starts_with("PoliceMod.asi is a program"), "{why}");
+        assert!(!quarantine(&root).exists());
+        // In a zip, beside a real mod: the zip is refused whole.
+        let zip = root.join("Police.zip");
+        std::fs::write(
+            &zip,
+            zip_of(&[
+                ("Police/Police.asi", &asi()),
+                ("Police/Helper.dll", &program),
+            ]),
+        )
+        .unwrap();
+        let why = bring_in(&root, &zip).unwrap_err();
+        assert!(why.starts_with("Helper.dll is a program"), "{why}");
+        assert!(!quarantine(&root).exists());
+    }
+
+    #[test]
+    fn a_file_that_loads_already_is_refused_from_any_mods_folder() {
+        let root = temp("modfile-loads");
+        // bin\mods loads too, and Windows does not tell Mods from mods.
+        for dir in [root.join("bin").join("mods"), root.join("MODS")] {
+            std::fs::create_dir_all(&dir).unwrap();
+            let src = dir.join("Speedo.asi");
+            std::fs::write(&src, asi()).unwrap();
+            let why = bring_in(&root, &src).unwrap_err();
+            assert!(
+                why.contains("mods folder already"),
+                "{}: {why}",
+                src.display()
+            );
+        }
+        assert!(!quarantine(&root).exists());
+        // A folder that only starts like it is not one.
+        let near = root.join("mods-removed");
+        std::fs::create_dir_all(&near).unwrap();
+        std::fs::write(near.join("Speedo.asi"), asi()).unwrap();
+        let picked = bring_in(&root, &near.join("Speedo.asi")).unwrap();
+        modget::clear_quarantine(&root, &picked.prepared.repo, &picked.prepared.tag);
+    }
+
+    #[test]
+    fn the_look_reads_no_more_than_a_mod_may_be() {
+        let root = temp("modfile-capped");
+        let file = root.join("Police.asi");
+        std::fs::write(&file, b"0123456789").unwrap();
+        let whole = modget::file_sha256(&file).unwrap();
+        assert_eq!(
+            sha256_capped(&file, 10).unwrap().as_deref(),
+            Some(whole.as_str())
+        );
+        assert_eq!(
+            sha256_capped(&file, 9).unwrap(),
+            None,
+            "one byte more than allowed"
+        );
+        assert!(sha256_capped(&root.join("gone.asi"), 10).is_err());
+    }
+
+    #[test]
+    fn names_that_climb_out_are_never_kept() {
+        for bad in [
+            "..\\evil.asi",
+            "../evil.asi",
+            "a/../../evil.asi",
+            "C:\\evil.asi",
+            "evil.asi:ads",
+            "CON.asi",
+            "nul.dll",
+            "evil.asi.",
+        ] {
+            assert_eq!(file_name(bad), None, "{bad}");
+        }
+        // A real file with such a name (Linux allows a backslash in one).
+        let root = temp("modfile-climb");
+        let src = root.join("..\\evil.asi");
+        std::fs::write(&src, asi()).unwrap();
+        assert!(bring_in(&root, &src).is_err());
+        assert!(!quarantine(&root).exists());
+        assert!(!root.parent().unwrap().join("evil.asi").exists());
     }
 
     #[test]

@@ -450,7 +450,7 @@ impl Refused {
             Refused::TooDeep(n) => format!("A file in it sits too many folders deep ({}): not unpacked.", crate::modlib::plain(n)),
             Refused::NoMod => "It holds no .asi or .dll file: there is nothing in it the game could load.".into(),
             Refused::OnlyStandIn(n) => format!(
-                "Its only DLL, {}, stands in for a Windows DLL to load other mods. ViceLarp loads mods itself, so there is nothing to install.",
+                "Its only DLL, {}, stands in for a Windows DLL to load mods. ViceLarp loads mods itself: nothing to install.",
                 crate::modlib::plain(leaf(n))
             ),
         }
