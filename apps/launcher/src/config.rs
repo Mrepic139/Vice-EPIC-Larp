@@ -1481,7 +1481,10 @@ impl Settings {
 /// game's own (native size, should one run), the frame rate at 60, no HDR,
 /// AMD's frame generation swap chain and async queue off, FSR at the
 /// runtime's own versions, and no MFG Unlocker loaded even if one is in
-/// larp's folder. Existing variables only (docs/environment-variables.md).
+/// larp's folder. The shader list a normal start keeps (the warm manifest,
+/// one file that these values would name another build of) is left alone,
+/// as larp's own Safe Mode leaves it. Existing variables only
+/// (docs/environment-variables.md).
 pub const SAFE_VALUES: &[(&str, &str)] = &[
     ("LARP_FRAME_RATE", "60"),
     ("LARP_UPSCALER", "off"),
@@ -1493,6 +1496,7 @@ pub const SAFE_VALUES: &[(&str, &str)] = &[
     ("LARP_FG_ASYNC", "0"),
     ("LARP_HDR", "0"),
     ("LARP_MFG_UNLOCKER", "0"),
+    ("LARP_WARM_MANIFEST", "0"),
 ];
 
 /// The `NAME=value` lines of the extra variables, comments and malformed
@@ -2061,6 +2065,8 @@ mod tests {
             ("LARP_FG_ASYNC", "0".into()),
             ("LARP_HDR", "0".into()),
             ("LARP_MFG_UNLOCKER", "0".into()),
+            // The normal start's shader list is left alone.
+            ("LARP_WARM_MANIFEST", "0".into()),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v))
@@ -2127,6 +2133,20 @@ mod tests {
         assert!(offered(FSR_SWITCHES, value("LARP_FG_ASYNC")));
         assert_eq!((value("LARP_FRAME_RATE"), value("LARP_FRAME_GENERATION")), ("60", "off"));
         assert_eq!((value("LARP_UPSCALER"), value("LARP_HDR")), ("off", "0"));
+    }
+
+    /// The safe values name another build of the shader list larp keeps
+    /// (its warm manifest counts the upscaler and frame generation), and the
+    /// list is one file: a safe start wrote over the normal one, and the next
+    /// normal Play prepared every shader again. larp's own Safe Mode leaves
+    /// it alone the same way.
+    #[test]
+    fn a_safe_start_leaves_the_shader_list_of_a_normal_start_alone() {
+        let safe = Settings::default().safe_environment(&layout());
+        assert_eq!(get(&safe, "LARP_WARM_MANIFEST"), Some("0"));
+        assert_eq!(get(&Settings::default().environment(&layout()), "LARP_WARM_MANIFEST"), None);
+        let larp = include_str!("../../larp/src/safe_mode.rs");
+        assert!(larp.contains("const WARM_MANIFEST_VAR: &str = \"LARP_WARM_MANIFEST\";"));
     }
 
     #[test]
