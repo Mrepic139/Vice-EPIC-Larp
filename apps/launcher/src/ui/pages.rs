@@ -565,7 +565,6 @@ impl App {
         self.hero(ui);
         self.firstrun_card(ui);
         self.last_run_strip(ui);
-        self.photos_card(ui);
         // Glass's hero has the play time, the sessions and today's play.
         if !super::glass::on() {
             self.stats_row(ui);
