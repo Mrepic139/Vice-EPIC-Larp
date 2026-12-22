@@ -521,9 +521,11 @@ fn every_generated_picture_is_one_of_its_own_time_and_near_the_true_one() {
     let generator = Generator::new(&card, shared, size, render);
     let all = 1..=MOST as usize;
     for (name, how, floor, multipliers) in [
-        ("driving, turn", Interface::InPicture, 33.5, all),
+        ("driving, turn", Interface::InPicture, 35.4, all),
         ("interface", Interface::PutBack, 35.0, 3..=3),
         ("small dot", Interface::InPicture, 33.5, 2..=2),
+        // (35.3 while the wall past the picture's edge and what stands still were guessed from one place alone.)
+        ("on foot, turn", Interface::InPicture, 36.0, 2..=2),
     ] {
         let scene = super::scenes::all().into_iter().find(|s| s.name == name).expect(name);
         let drawn = Drawn::new(&scene, how, ROWS, &multipliers.clone().collect::<Vec<_>>(), 2);
