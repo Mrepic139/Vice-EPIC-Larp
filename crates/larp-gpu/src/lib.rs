@@ -55,6 +55,7 @@ mod pix;
 mod made;
 mod ahead;
 mod heaps;
+mod letgo;
 mod sparse;
 pub mod cardmem;
 mod hitchfeed;
