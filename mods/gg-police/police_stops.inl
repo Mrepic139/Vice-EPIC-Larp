@@ -63,6 +63,7 @@ struct Stop {
     uint16_t arms[kMaxArms] = {};  // rows of g_arms: what they carry
     int money = 0;
     Entity car;              // the vehicle they were told out of
+    uint64_t carModel = 0;   // ... and its model: the handle is only trusted while it names that
     Entity ride;             // the vehicle they were put in
     int blip = 0;            // on one who runs
     int pace = 0;
@@ -241,7 +242,8 @@ void letGo(Stop& s, const Entity& from = Entity{}) {
         n::CLEAR_PED_TASKS(e);
         if (riding) pn::TASK_LEAVE_ANY_VEHICLE(e);
         else if (from.valid() && g_can.flee) pn::TASK_FLEE_PED(e, from);
-        else if (s.car.valid() && g_can.drivers && exists(s.car) && n::IS_ENTITY_A_VEHICLE(s.car) && !n::IS_ENTITY_DEAD(s.car) &&
+        else if (s.car.valid() && g_can.drivers && exists(s.car) && n::IS_ENTITY_A_VEHICLE(s.car) &&
+                 n::GET_ENTITY_MODEL(s.car) == s.carModel && !n::IS_ENTITY_DEAD(s.car) &&
                  distTo(s.car, n::GET_ENTITY_COORDS(e)) < kBackInCar && !pn::IS_PED_IN_ANY_VEHICLE(e) && n::IS_VEHICLE_SEAT_FREE(s.car, -1))
             n::SET_PED_INTO_VEHICLE(e, s.car, -1);  // back in the vehicle they were told out of
     }
@@ -308,6 +310,7 @@ void startStop(const Entity& e, const Entity& p, const Entity& car, bool suspect
     setHeld(e, true);
     if (car.valid()) {
         s->car = car;
+        s->carModel = n::GET_ENTITY_MODEL(car);
         s->step = Step::GettingOut;
         s->until = g_clock + kGetOutSecs;
         pn::TASK_LEAVE_ANY_VEHICLE(e);

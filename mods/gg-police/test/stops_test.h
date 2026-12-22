@@ -745,6 +745,12 @@ void testDrivers() {
     W.vehs[0].exists = false;
     tap("Let go");
     ck(!ped(0).inCar && ped(0).untouched(), "their vehicle gone meanwhile: the same");
+    take(sOut);
+    seconds(2);
+    W.vehs[0].model ^= 0x77;  // the game gave the handle to another vehicle
+    W.vehs[0].seats.clear();
+    tap("Let go");
+    ck(!ped(0).inCar && ped(0).untouched(), "their vehicle's handle given to another vehicle meanwhile: they are not seated in that");
 
     street();
     W.vehs.push_back(carWith(3.f, 0.f, 9.f));
