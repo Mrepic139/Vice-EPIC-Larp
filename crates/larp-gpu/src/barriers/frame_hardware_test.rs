@@ -861,7 +861,7 @@ fn copied(host: &Host, list: &HostList, texture: &TitleTexture, sub: u32, what: 
             Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: placed },
         };
         let used = if what.is_ok() { D3D12_RESOURCE_STATE_COPY_DEST } else { D3D12_RESOURCE_STATE_COPY_SOURCE };
-        list.uses(texture.guest(), &texture.1, used.0 as u32);
+        list.uses_part(texture.guest(), &texture.1, Some(sub), used.0 as u32);
         match what {
             Ok(byte) => {
                 let (buffer, bytes) = list.upload(host, size).unwrap();
@@ -872,8 +872,7 @@ fn copied(host: &Host, list: &HostList, texture: &TitleTexture, sub: u32, what: 
                 let buffer = host.read_back_buffer(crate::hostmem::Pool::ReadBack, size).unwrap();
                 list.list.CopyTextureRegion(&rows_of(&buffer), 0, 0, 0, &part, None);
                 texels.resize(row as usize * rows as usize, 0xEE);
-                let pitch = placed.Footprint.RowPitch as usize;
-                list.defer_read_back(buffer, texels.as_mut_ptr(), [row as usize, rows as usize, pitch]);
+                list.defer_read_back(buffer, texels.as_mut_ptr(), [row as usize, rows as usize, row as usize]);
             }
         }
     }
@@ -950,6 +949,33 @@ fn draw_in_the_common_layout() {
         assert!(!texels.is_empty() && texels.iter().all(|byte| *byte == value), "not {value:#x}: {:x?}", &texels[..4]);
     }
     said_counts("textures left in the common layout behind any access");
+    // Two mips in two states: one written by the submission before, one here,
+    // left together, then one of them alone.
+    let chain = TitleTexture::new(
+        DXGI_FORMAT_R8G8B8A8_UNORM,
+        D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        2,
+        D3D12_RESOURCE_STATE_COMMON,
+    );
+    let mut read: [Vec<u8>; 3] = Default::default();
+    let [a, b, c] = &mut read;
+    host.execute(&[&run(&mut |list| copied(host, list, &chain, 0, Ok(0x71)))]);
+    host.execute(&[&run(&mut |list| {
+        copied(host, list, &chain, 0, Err(a));
+        copied(host, list, &chain, 1, Ok(0x72));
+        title_call(list, &[], &[chain.entry(ANY, COPY_FROM, 0)]);
+        copied(host, list, &chain, 1, Err(b));
+        title_call(list, &[], &[chain.entry(COPY_FROM, ANY, 0)]);
+        copied(host, list, &chain, 0, Ok(0x73));
+        copied(host, list, &chain, 1, Ok(0x74));
+        title_call(list, &[], &[part(chain.entry(ANY, COPY_FROM, 0), mip(0))]);
+        copied(host, list, &chain, 0, Err(c));
+        title_call(list, &[], &[part(chain.entry(COPY_FROM, ANY, 0), mip(0))]);
+    })]);
+    for (texels, value) in read.iter().zip([0x71u8, 0x72, 0x73]) {
+        assert!(!texels.is_empty() && texels.iter().all(|byte| *byte == value), "not {value:#x}: {:x?}", &texels[..4]);
+    }
+    said_counts("mips left in the common layout behind any access");
     scene.read_by_a_draw_in_the_common_layout(host);
     said_counts("one read there by a pixel shader");
     // SAFETY: a live device.

@@ -103,7 +103,7 @@ use crate::resource::HostTexture;
 use super::{
     ACCESS_COMMON, ACCESS_COPY_DEST, ACCESS_COPY_SOURCE, ACCESS_DEPTH_STENCIL_WRITE, ACCESS_NO_ACCESS,
     ACCESS_RENDER_TARGET, ACCESS_RTAS_READ, ACCESS_RTAS_WRITE, ACCESS_SHADER_RESOURCE, ACCESS_UNORDERED_ACCESS,
-    ALL_SUBRESOURCES, Global, LAYOUT_COMMON, LAYOUT_UNDEFINED, SYNC_ALL, SYNC_NONE, Texture,
+    ALL_SUBRESOURCES, Global, LAYOUT_COMMON, LAYOUT_UNDEFINED, SYNC_ALL, SYNC_NONE, Texture, WHOLE,
 };
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -425,29 +425,68 @@ fn promoted(t: &Texture, kind: &Kind) -> u32 {
     }
 }
 
-/// What D3D12 promoted a texture in the common layout to, as far as one list
-/// knows (`crate::host` `Named`).
-///
-/// An entry may leave the common layout behind any access, which says nothing
-/// of the state: it is then the list's own uses that do. A copy's write in the
-/// common state is COPY_DEST until a barrier says otherwise, past the end of
-/// the `ExecuteCommandLists` call as well, and COMMON is not right for it.
-/// Reads last to the end of the call. What lists ahead of this one left is not
-/// known while it is recorded, and is asked of the texture as it is submitted
-/// (`crate::resource::HostTexture::promoted`): a barrier ahead of the list
-/// then takes the texture back to COMMON ([`Common::ahead`]).
-///
-/// Kept for the whole texture: a state named for a subresource that is still
-/// in COMMON is right as well ([`promoted`]). Not told apart: subresources a
-/// list promoted to different states, all left behind any access.
+/// The legacy state D3D12 promoted each subresource of a texture in the common
+/// layout to, COMMON for none: one for all, or one each once they differ.
 #[derive(Default)]
-pub(crate) struct Common {
-    /// The state its uses since the last barrier of the whole of it come to.
-    state: u32,
-    /// An entry left the common layout behind any access.
-    asked: bool,
-    /// The list has an entry of it.
-    entered: bool,
+pub(crate) struct Promoted {
+    all: u32,
+    each: Vec<u32>,
+}
+
+impl Promoted {
+    fn of(&self, subresource: u32) -> u32 {
+        self.each.get(subresource as usize).copied().unwrap_or(self.all)
+    }
+
+    /// The states of the subresources `sub` of a texture of `shape`, each made
+    /// `to` of what it was.
+    fn change(&mut self, shape: [u32; 3], sub: [u32; 6], to: impl Fn(u32) -> u32) {
+        if covers(shape, sub) {
+            self.all = to(self.all);
+            self.each.iter_mut().for_each(|state| *state = to(*state));
+        } else {
+            if self.each.is_empty() {
+                self.each = vec![self.all; shape.iter().product::<u32>() as usize];
+            }
+            for index in subresources(shape, sub) {
+                self.each[index as usize] = to(self.each[index as usize]);
+            }
+        }
+        if let Some(&first) = self.each.first()
+            && self.each.iter().all(|&state| state == first)
+        {
+            self.all = first;
+            self.each.clear();
+        }
+    }
+
+    /// `t`, that leaves the common layout behind any access, names the state
+    /// its subresources are in; where they are in several, each that is not in
+    /// COMMON is taken back there by a barrier of its own in `ahead`.
+    fn named_by(&self, shape: [u32; 3], t: &mut Texture, ahead: &mut Vec<Texture>) {
+        let mut indices = subresources(shape, t.sub);
+        let first = if self.each.is_empty() { self.all } else { indices.next().map_or(COMMON, |index| self.of(index)) };
+        if self.each.is_empty() || indices.all(|index| self.of(index) == first) {
+            t.access[0] = access_of(first);
+            return;
+        }
+        for index in subresources(shape, t.sub).filter(|&index| self.of(index) != COMMON) {
+            ahead.push(back_to_common(t.resource, [index, 0, 0, 0, 0, 0], self.of(index)));
+        }
+    }
+}
+
+/// The barrier that takes the subresources `sub`, promoted to `state`, back to
+/// COMMON.
+fn back_to_common(resource: *mut core::ffi::c_void, sub: [u32; 6], state: u32) -> Texture {
+    Texture {
+        sync: [SYNC_ALL, SYNC_ALL],
+        access: [access_of(state), ACCESS_COMMON],
+        layout: [LAYOUT_COMMON, LAYOUT_COMMON],
+        resource,
+        sub,
+        flags: 0,
+    }
 }
 
 /// `state`, promoted, with a use that needs the states `used`.
@@ -467,75 +506,163 @@ fn promotes(copy: &HostTexture) -> bool {
     copy.rest().is_none() && copy.flags() & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0 as u32 == 0
 }
 
+fn any_access_in_common(t: &Texture) -> bool {
+    t.layout[0] == LAYOUT_COMMON && t.access[0] == ACCESS_COMMON
+}
+
+/// What one list has D3D12 promote a texture to in the common layout
+/// (`crate::host` `Named`).
+///
+/// An entry may leave the common layout behind any access, which says nothing
+/// of the state: it is then the list's own uses that do. A copy's write in the
+/// common state is COPY_DEST until a barrier says otherwise, past the end of
+/// the `ExecuteCommandLists` call as well, and COMMON is not right for it.
+/// Reads last to the end of the call. What lists ahead of this one left is not
+/// known while it is recorded, and is asked of the texture as it is submitted
+/// ([`Left`]): a barrier ahead of the list then takes the texture back to
+/// COMMON ([`Common::ahead`]).
+///
+/// Kept for each subresource. A shader's read counts for all of them, whatever
+/// its view shows: a read state named for one still in COMMON is right as well
+/// ([`promoted`]).
+#[derive(Default)]
+pub(crate) struct Common {
+    /// By the uses since the last barrier of each.
+    states: Promoted,
+    /// An entry left the common layout behind any access.
+    asked: bool,
+    /// The list has an entry of it.
+    entered: bool,
+}
+
 impl Common {
-    /// The list uses `copy` in a way that needs the states `needed`.
-    pub(crate) fn used(&mut self, copy: &HostTexture, needed: u32) {
+    /// The list uses the subresources `sub` of `copy` in a way that needs the
+    /// states `needed`.
+    pub(crate) fn used(&mut self, copy: &HostTexture, sub: [u32; 6], needed: u32) {
         if promotes(copy) {
-            self.state = also(self.state, needed);
+            self.states.change(copy.shape(), sub, |state| also(state, needed));
         }
     }
 
-    /// The list records the title's barrier `t` of `copy`.
+    /// The list records the title's barrier `t` of `copy`. (A shader's read
+    /// may be one of several of which the list notes the first, so that one
+    /// is taken to go on.)
     pub(crate) fn entered(&mut self, copy: &HostTexture, t: &Texture) {
         self.entered = true;
-        if covers(copy.shape(), t.sub) {
-            self.state = COMMON;
-        }
+        self.states.change(copy.shape(), t.sub, |state| state & SHADER_RESOURCE);
     }
 
-    /// `t` is about to be recorded: it names the promoted state where it
-    /// leaves the common layout behind any access.
-    pub(crate) fn left(&mut self, t: &mut Texture) {
-        if t.layout[0] == LAYOUT_COMMON && t.access[0] == ACCESS_COMMON {
-            t.access[0] = access_of(self.state);
+    /// `t` is about to be recorded: where it leaves the common layout behind
+    /// any access it names the promoted state, with what has to be recorded
+    /// ahead of it in `ahead` ([`Promoted::named_by`]).
+    pub(crate) fn left(&mut self, copy: &HostTexture, t: &mut Texture, ahead: &mut Vec<Texture>) {
+        if any_access_in_common(t) {
             self.asked = true;
+            self.states.named_by(copy.shape(), t, ahead);
         }
     }
 
-    /// The barriers that take `copy` back to COMMON ahead of the list, in
-    /// submission `number`, where lists ahead of it left it promoted: to a
-    /// copy's write, unless all this list does is write it again; to reads in
-    /// the same submission, if it leaves the common layout behind any access.
+    /// The barriers that take subresources of `copy` back to COMMON ahead of
+    /// the list, in submission `number`, where lists ahead of it left them
+    /// promoted: to a copy's write, if this list does anything but write them
+    /// again; to reads in the same submission, if it leaves the common layout
+    /// behind any access.
     pub(crate) fn ahead(&self, copy: &HostTexture, number: u64, barriers: &mut Vec<Texture>) {
-        let state = copy.promoted(Some(number));
-        let matters = if state == COPY_DEST { self.entered || self.state != COPY_DEST } else { self.asked };
-        if state == COMMON || !matters {
-            return;
-        }
-        for (sub, _) in copy.layouts().into_iter().filter(|&(_, layout)| layout == LAYOUT_COMMON) {
-            barriers.push(Texture {
-                sync: [SYNC_ALL, SYNC_ALL],
-                access: [access_of(state), ACCESS_COMMON],
-                layout: [LAYOUT_COMMON, LAYOUT_COMMON],
-                resource: copy.texture.as_raw(),
-                sub,
-                flags: 0,
-            });
-        }
-        copy.promote(COMMON, number);
+        let shape = copy.shape();
+        copy.left(|left| {
+            left.read_until(number);
+            if left.states.each.is_empty() && left.states.all == COMMON {
+                return;
+            }
+            let mut taken = Vec::new();
+            for (sub, layout) in copy.layouts() {
+                if layout != LAYOUT_COMMON {
+                    continue;
+                }
+                for index in subresources(shape, sub) {
+                    let state = left.states.of(index);
+                    let used = self.states.of(index);
+                    let matters = match state {
+                        COMMON => false,
+                        COPY_DEST => self.entered || !matches!(used, COMMON | COPY_DEST),
+                        _ => self.asked,
+                    };
+                    if matters {
+                        taken.push((index, state));
+                    }
+                }
+            }
+            // One barrier for all of them, where they are all in one state.
+            let all = taken.len() == shape.iter().product::<u32>() as usize && taken.iter().all(|t| t.1 == taken[0].1);
+            for &(index, state) in if all { &taken[..1] } else { &taken[..] } {
+                let sub = if all { WHOLE } else { [index, 0, 0, 0, 0, 0] };
+                barriers.push(back_to_common(copy.texture.as_raw(), sub, state));
+                left.states.change(shape, sub, |_| COMMON);
+            }
+        });
     }
 
     /// The list ran in submission `number`: what it leaves `copy` promoted to.
     pub(crate) fn submitted(&self, copy: &HostTexture, number: u64) {
-        let before = if self.entered { COMMON } else { copy.promoted(Some(number)) };
-        if self.entered || self.state != COMMON {
-            copy.promote(also(before, self.state), number);
+        if self.states.each.is_empty() && self.states.all == COMMON {
+            return;
         }
+        copy.left(|left| {
+            left.read_until(number);
+            left.number = number;
+            for index in 0..self.states.each.len() as u32 {
+                let used = self.states.of(index);
+                left.states.change(copy.shape(), [index, 0, 0, 0, 0, 0], |state| also(state, used));
+            }
+            if self.states.each.is_empty() {
+                left.states.change(copy.shape(), WHOLE, |state| also(state, self.states.all));
+            }
+        });
     }
 }
 
-/// Whether the lists submitted so far left `copy`, in layout `layout`,
-/// promoted to a copy's write: the common layout holds no other use then.
-pub(super) fn written_in_common(copy: &HostTexture, layout: u32) -> bool {
-    layout == LAYOUT_COMMON && copy.promoted(None) == COPY_DEST
+/// What the lists submitted so far left a texture promoted to in the common
+/// layout, and the last submission that had one do so
+/// (`crate::resource::HostTexture::left`).
+#[derive(Default)]
+pub(crate) struct Left {
+    states: Promoted,
+    number: u64,
+}
+
+impl Left {
+    /// Reads were over with their submission, if that was not `number`.
+    fn read_until(&mut self, number: u64) {
+        if self.number != number {
+            let written = |state: u32| if state == COPY_DEST { COPY_DEST } else { COMMON };
+            self.states.change([1, 1, 1], WHOLE, written);
+        }
+    }
+
+    /// Whether a subresource is promoted to a copy's write: the common layout
+    /// holds no other use of it then.
+    fn written(&self, shape: [u32; 3], sub: [u32; 6]) -> bool {
+        subresources(shape, sub).any(|index| self.states.of(index) == COPY_DEST)
+    }
+}
+
+/// Whether the common layout does not hold a use other than a copy's write of
+/// the subresources `sub` of `copy` behind the lists submitted so far.
+pub(super) fn written_in_common(copy: &HostTexture, sub: [u32; 6], layout: u32) -> bool {
+    layout == LAYOUT_COMMON && copy.left(|left| left.written(copy.shape(), sub))
 }
 
 /// `t`, the first of a bracket of the layer's own around a use of `copy`
 /// behind the lists submitted so far (`super::bracket`): it names what they
-/// left the texture promoted to, and the bracket's end leaves it in COMMON.
-pub(super) fn bracketed(copy: &HostTexture, t: &mut Texture) {
-    if t.layout[0] == LAYOUT_COMMON && t.access[0] == ACCESS_COMMON {
-        t.access[0] = access_of(copy.promoted(None));
+/// left the texture promoted to, with what has to be recorded ahead of it in
+/// `ahead`, and the bracket's end leaves it in COMMON.
+pub(super) fn bracketed(copy: &HostTexture, t: &mut Texture, ahead: &mut Vec<Texture>) {
+    if any_access_in_common(t) {
+        let shape = copy.shape();
+        copy.left(|left| {
+            left.states.named_by(shape, t, ahead);
+            left.states.change(shape, t.sub, |_| COMMON);
+        });
     }
 }
 
@@ -588,6 +715,7 @@ fn subresources(shape: [u32; 3], sub: [u32; 6]) -> impl Iterator<Item = u32> {
     let [mip, slice, plane] = spans(shape, sub).unwrap_or_else(|| match sub[0] {
         // (One index: a span of the first dimension, over the end of a row.)
         index if index < total => [index..index + 1, 0..1, 0..1],
+        ALL_SUBRESOURCES => [0..mips, 0..slices, 0..planes],
         _ => [0..0, 0..0, 0..0],
     });
     plane.flat_map(move |p| {
@@ -649,6 +777,15 @@ pub(crate) struct Counts {
     /// Aliasing barriers of a texture, and discards.
     pub(crate) aliases: u64,
     pub(crate) discards: u64,
+    /// Lists of the layer's own ahead of a title list, for what that one
+    /// could not know as it was recorded (`crate::host` `undefined_list`).
+    pub(crate) lists_ahead: u64,
+}
+
+/// One more of [`Counts::lists_ahead`].
+#[cfg(any(test, feature = "diagnostics"))]
+pub(crate) fn list_ahead() {
+    COUNTS.lock().unwrap_or_else(|e| e.into_inner()).lists_ahead += 1;
 }
 
 #[cfg(any(test, feature = "diagnostics"))]
@@ -662,6 +799,7 @@ static COUNTS: std::sync::Mutex<Counts> = std::sync::Mutex::new(Counts {
     stalls_for_shader_reads: 0,
     aliases: 0,
     discards: 0,
+    lists_ahead: 0,
 });
 
 #[cfg(any(test, feature = "diagnostics"))]

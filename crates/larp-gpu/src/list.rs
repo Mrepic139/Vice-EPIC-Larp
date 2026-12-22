@@ -1555,6 +1555,14 @@ pub(crate) fn uses(list: &crate::host::HostList, resource: This, state: u32) {
     }
 }
 
+/// [`uses`] of the one subresource a copy's side `location` names.
+#[cfg_attr(feature = "diagnostics", track_caller)]
+fn uses_part(list: &crate::host::HostList, location: &CopyLocation, state: u32) {
+    if let Some((copy, _)) = crate::resource::host_side(location.resource) {
+        list.uses_part(location.resource, &copy, copy_location_subresource(location), state);
+    }
+}
+
 const COPY_DEST: u32 = 0x400;
 const COPY_SOURCE: u32 = 0x800;
 
@@ -1903,10 +1911,10 @@ extern "system" fn copy_texture_region(
         if crate::texture::title_written(texture) {
             crate::texture::used(src.resource);
         }
-        uses(list, src.resource, COPY_SOURCE);
+        uses_part(list, &src, COPY_SOURCE);
         from.resource = texture.as_raw().cast_const().cast();
     }
-    uses(list, dst.resource, COPY_DEST);
+    uses_part(list, &dst, COPY_DEST);
     crate::texture::host_written(dst.resource);
     let mut to_location = dst;
     to_location.resource = to.as_raw().cast_const().cast();
@@ -2059,7 +2067,7 @@ fn read_back(
         if crate::texture::title_written(texture) {
             crate::texture::used(src.resource);
         }
-        uses(list, src.resource, COPY_SOURCE);
+        uses_part(list, &src, COPY_SOURCE);
         let mut from = src;
         from.resource = texture.as_raw().cast_const().cast();
         let mut to = dst;
@@ -2083,7 +2091,7 @@ fn read_back(
     if crate::texture::title_written(texture) {
         crate::texture::used(src.resource);
     }
-    uses(list, src.resource, COPY_SOURCE);
+    uses_part(list, &src, COPY_SOURCE);
     let mut from = src;
     from.resource = texture.as_raw().cast_const().cast();
     let mut to = dst;
@@ -2166,7 +2174,8 @@ pub(crate) fn copy_into_block(
                 let mut around =
                     crate::barriers::around(texture, [subresource, 0, 0, 0, 0, 0], l, crate::barriers::ACCESS_COPY_SOURCE);
                 if crate::barriers::legacy::on() {
-                    list.leaves_common(&copy, &mut around[0]);
+                    // (One subresource, so nothing goes ahead.)
+                    list.leaves_common(&copy, &mut around[0], &mut Vec::new());
                 }
                 Some(around)
             }

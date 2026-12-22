@@ -11323,6 +11323,8 @@ impl Host {
         if barriers.is_empty() {
             return None;
         }
+        #[cfg(any(test, feature = "diagnostics"))]
+        crate::barriers::legacy::list_ahead();
         self.ahead_list(number, "layer: textures taken out of their last layout", |list| {
             crate::barriers::record_textures(list, barriers);
             true
@@ -15908,6 +15910,19 @@ impl HostList {
     /// write after a read or another write, a read after a write, or the
     /// first ([`Named::last`]).
     pub(crate) fn uses(&self, resource: crate::object::This, copy: &std::sync::Arc<crate::resource::HostTexture>, wanted: u32) -> bool {
+        self.uses_part(resource, copy, None, wanted)
+    }
+
+    /// [`HostList::uses`] of subresource `sub` alone, where one is named:
+    /// told apart without enhanced barriers only.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
+    pub(crate) fn uses_part(
+        &self,
+        resource: crate::object::This,
+        copy: &std::sync::Arc<crate::resource::HostTexture>,
+        sub: Option<u32>,
+        wanted: u32,
+    ) -> bool {
         let legal = legal_for(copy.flags(), wanted);
         if copy.rest().is_some() {
             self.own_use(copy, wanted);
@@ -15937,7 +15952,7 @@ impl HostList {
             n.seen |= wanted;
             n.write |= write;
             if crate::barriers::legacy::on() {
-                n.common.used(copy, legal);
+                n.common.used(copy, sub.map_or(crate::barriers::WHOLE, |sub| [sub, 0, 0, 0, 0, 0]), legal);
             }
             (before, new)
         };
@@ -16067,14 +16082,16 @@ impl HostList {
     /// Without enhanced barriers: `barrier`, on `copy`, about to be recorded
     /// here. Where it leaves the common layout and names no access of its own,
     /// it names what this list did in it, by which D3D12 knows the state to
-    /// leave (`crate::barriers::legacy::Common`).
+    /// leave (`crate::barriers::legacy::Common`). `ahead` is given the barriers
+    /// to record before it.
     pub(crate) fn leaves_common(
         &self,
         copy: &std::sync::Arc<crate::resource::HostTexture>,
         barrier: &mut crate::barriers::Texture,
+        ahead: &mut Vec<crate::barriers::Texture>,
     ) {
         let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
-        named.entry(std::sync::Arc::as_ptr(copy) as usize).or_insert_with(|| Named::of(copy)).common.left(barrier);
+        named.entry(std::sync::Arc::as_ptr(copy) as usize).or_insert_with(|| Named::of(copy)).common.left(copy, barrier, ahead);
     }
 
     /// Behind [`HostList::leaves_common`], for a bracket of the layer's own in

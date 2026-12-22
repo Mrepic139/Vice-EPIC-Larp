@@ -1414,6 +1414,8 @@ pub(crate) struct HostTexture {
     /// layer records of its own on the texture at a submission brackets
     /// from it (`crate::barriers::bracket`).
     layouts: std::sync::Mutex<Layouts>,
+    /// [`HostTexture::left`]'s.
+    promoted: std::sync::Mutex<crate::barriers::legacy::Left>,
     /// Its mips, array slices (one for a volume) and planes.
     shape: [u32; 3],
     /// The bytes the host gives it.
@@ -1462,15 +1464,11 @@ pub(crate) struct HostTexture {
 struct Layouts {
     all: u32,
     each: Vec<u32>,
-    /// Without enhanced barriers only: the state the lists submitted so far
-    /// left it promoted to in the common layout, and the submission that did
-    /// ([`HostTexture::promoted`]).
-    promoted: (u32, u64),
 }
 
 impl Layouts {
     fn new(layout: u32) -> Self {
-        Self { all: layout, each: Vec::new(), promoted: (0, 0) }
+        Self { all: layout, each: Vec::new() }
     }
 
     fn ranges(&self) -> Vec<([u32; 6], u32)> {
@@ -2271,6 +2269,7 @@ impl HostTexture {
         HOST_TEXTURES[1].fetch_add(bytes, Relaxed);
         HostTexture {
             layouts: std::sync::Mutex::new(Layouts::new(layout)),
+            promoted: Default::default(),
             shape: shape_of(&texture, &desc),
             pooled: crate::poolheap::pooled(&texture),
             texture,
@@ -2342,20 +2341,11 @@ impl HostTexture {
         self.layouts.lock().unwrap_or_else(|e| e.into_inner()).stated(self.shape, sub, layout);
     }
 
-    /// Without enhanced barriers: the legacy state D3D12 has it promoted to
-    /// in the common layout by the lists submitted so far
-    /// (`crate::barriers::legacy::Common`), 0 for none. Reads are over with
-    /// their submission: not given for another one than `number`, where that
-    /// is named.
-    pub(crate) fn promoted(&self, number: Option<u64>) -> u32 {
-        const COPY_DEST: u32 = 0x400;
-        let (state, by) = self.layouts.lock().unwrap_or_else(|e| e.into_inner()).promoted;
-        if state == COPY_DEST || number.is_none_or(|number| number == by) { state } else { 0 }
-    }
-
-    /// [`HostTexture::promoted`] is `state` from submission `number` on.
-    pub(crate) fn promote(&self, state: u32, number: u64) {
-        self.layouts.lock().unwrap_or_else(|e| e.into_inner()).promoted = (state, number);
+    /// `f` of what the lists submitted so far left it promoted to in the
+    /// common layout (`crate::barriers::legacy::Common`), which nothing asks
+    /// with enhanced barriers.
+    pub(crate) fn left<T>(&self, f: impl FnOnce(&mut crate::barriers::legacy::Left) -> T) -> T {
+        f(&mut self.promoted.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Its mips, array slices and planes.
@@ -4171,11 +4161,17 @@ pub(crate) mod copyback_tests {
     }
 
     pub(crate) fn host_texture() -> Arc<HostTexture> {
+        host_texture_of([1; 3])
+    }
+
+    /// One of `shape` mips, slices and planes.
+    pub(crate) fn host_texture_of(shape: [u32; 3]) -> Arc<HostTexture> {
         HOST_TEXTURES[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Arc::new(HostTexture {
             texture: resource_interface(),
             layouts: std::sync::Mutex::new(Layouts::new(0)),
-            shape: [1; 3],
+            promoted: Default::default(),
+            shape,
             bytes: 0,
             flags: 0,
             filled: false,

@@ -423,7 +423,7 @@ pub(crate) fn bracket(texture: &crate::resource::HostTexture, access: u32) -> (V
     let mut there = Vec::new();
     let mut back = Vec::new();
     for (sub, layout) in texture.layouts() {
-        if holds(layout, access) && !(legacy::on() && legacy::written_in_common(texture, layout)) {
+        if holds(layout, access) && !(legacy::on() && legacy::written_in_common(texture, sub, layout)) {
             continue;
         }
         // Without enhanced barriers a move out of no layout can make the
@@ -434,13 +434,10 @@ pub(crate) fn bracket(texture: &crate::resource::HostTexture, access: u32) -> (V
         }
         let [mut to, from] = around(&texture.texture, sub, layout, access);
         if legacy::on() {
-            legacy::bracketed(texture, &mut to);
+            legacy::bracketed(texture, &mut to, &mut there);
         }
         there.push(to);
         back.push(from);
-    }
-    if legacy::on() && !there.is_empty() {
-        texture.promote(0, 0);
     }
     #[cfg(feature = "diagnostics")]
     stats::add(stats::BRACKETS, there.len() as u64);
@@ -1041,7 +1038,7 @@ impl Read {
                     Some(LAYOUT_UNDEFINED) => {}
                     Some(layout) => {
                         let mut left = undefined(&copy.texture, sub, layout);
-                        list.leaves_common(copy, &mut left);
+                        list.leaves_common(copy, &mut left, &mut back);
                         back.push(left);
                     }
                 }
@@ -1474,8 +1471,12 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         stated(list, read);
         if legacy::on() {
             read.leave_undefined(list);
+            let mut ahead = Vec::new();
             for (texture, &(at, ..)) in read.textures.iter_mut().zip(&read.says) {
-                list.leaves_common(&read.copies[at], texture);
+                list.leaves_common(&read.copies[at], texture, &mut ahead);
+            }
+            if !ahead.is_empty() {
+                record(&list.list7, &[], &ahead);
             }
         }
         for (texture, &(at, written, terminal)) in read.textures.iter().zip(&read.says) {
@@ -2746,7 +2747,7 @@ pub(crate) mod stats {
         );
         if super::legacy::on() {
             let old = super::legacy::take_counts();
-            let [calls, native, transitions, unordered, unordered_textures, stalls, reads, aliases, discards] = [
+            let [calls, native, transitions, unordered, unordered_textures, stalls, reads, aliases, discards, lists] = [
                 old.calls,
                 old.native,
                 old.transitions,
@@ -2756,13 +2757,15 @@ pub(crate) mod stats {
                 old.stalls_for_shader_reads,
                 old.aliases,
                 old.discards,
+                old.lists_ahead,
             ]
             .map(|n| n as f64 / frames);
             tracing::debug!(
                 "  the barriers as legacy ones per frame: {calls:.1} calls became {native:.1} ResourceBarrier calls \
                  of {transitions:.1} transitions, {unordered:.1} unordered access barriers of no resource and \
                  {unordered_textures:.1} of a texture, {stalls:.1} full stalls ({reads:.1} for shaders' reads behind \
-                 shaders' writes alone) and {aliases:.1} aliasing barriers of a texture, and {discards:.1} discards"
+                 shaders' writes alone) and {aliases:.1} aliasing barriers of a texture, and {discards:.1} discards; \
+                 {lists:.1} lists of the layer's own ahead of a title list, for states it could not know"
             );
         }
         {

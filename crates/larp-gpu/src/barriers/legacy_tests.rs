@@ -243,9 +243,7 @@ fn a_range_is_the_subresources_the_tracker_takes_it_for() {
         }
         for sub in ranges {
             let expected: Vec<u32> = (0..total).filter(|&i| subresource_in_range(shape, sub, i)).collect();
-            if sub != WHOLE {
-                assert_eq!(subresources(shape, sub).collect::<Vec<_>>(), expected, "{shape:?} {sub:?}");
-            }
+            assert_eq!(subresources(shape, sub).collect::<Vec<_>>(), expected, "{shape:?} {sub:?}");
             assert_eq!(covers(shape, sub), expected.len() == total as usize, "{shape:?} {sub:?}");
         }
     }
@@ -300,35 +298,48 @@ fn the_common_state_is_left_as_what_was_done_in_it() {
     assert_eq!(planned(&[], &[from(ACCESS_SHADER_RESOURCE, LAYOUT_DEPTH_STENCIL_WRITE)], depth, false), [whole(1, 0, 0x10)]);
 }
 
-/// Every run of four steps of the title's on a texture it keeps in the common
-/// layout, over the lists and submissions they may fall in, recorded before
-/// any is submitted: a copy's write (`W`), its read (`R`), a shader's read
-/// (`S`), and entries behind any access that take it to another layout and
-/// back (`B`) or leave it where it is (`C`). Each barrier must name the state
-/// D3D12 has the texture in, and each use find it in one it may be made in.
+/// A step of the title's on a texture of two mips it keeps in the common
+/// layout: a copy's write or read of one of them, a read of the first through
+/// a shader's view, or an entry behind any access.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Step {
+    Writes(u32),
+    Reads(u32),
+    Shows,
+    /// To another layout and back, all of it or one mip.
+    Leaves(Option<u32>),
+    /// From the common layout to itself.
+    Waits,
+}
+
+/// Every run of four such steps, over the lists and submissions they may fall
+/// in, recorded before any is submitted: each barrier names the state D3D12
+/// has the subresource in, and each use finds it in one it may be made in.
 #[test]
 fn a_texture_left_behind_any_access_is_left_from_the_state_it_is_in() {
-    const STEPS: [char; 5] = ['W', 'R', 'S', 'B', 'C'];
+    use Step::*;
+    const STEPS: [Step; 7] = [Writes(0), Writes(1), Reads(1), Shows, Leaves(Some(0)), Leaves(None), Waits];
     let mut judged = 0;
-    for run in 0..5usize.pow(4) * 3usize.pow(3) {
-        let steps: Vec<char> = (0..4).map(|i| STEPS[run / 27 / 5usize.pow(i) % 5]).collect();
+    for run in 0..STEPS.len().pow(4) * 27 {
+        let steps: Vec<Step> = (0..4).map(|i| STEPS[run / 27 / STEPS.len().pow(i) % STEPS.len()]).collect();
         // What comes between two steps: nothing, a new list, a new submission.
-        let breaks: Vec<usize> = (0..3).map(|i| run / 3usize.pow(i) % 3).collect();
         let mut submissions = vec![vec![vec![steps[0]]]];
-        for (&step, between) in steps[1..].iter().zip(&breaks) {
-            match between {
+        for (i, &step) in (0..3).zip(&steps[1..]) {
+            match run / 3usize.pow(i) % 3 {
                 0 => {}
                 1 => submissions.last_mut().unwrap().push(Vec::new()),
                 _ => submissions.push(vec![Vec::new()]),
             }
             submissions.last_mut().unwrap().last_mut().unwrap().push(step);
         }
-        // What the title may do: a write and what else it does with the
-        // texture in one submission have a barrier between them.
+        // What the title may do: a write of a mip and what else it does with
+        // that mip in one submission have a barrier of it between them.
         let allowed = submissions.iter().all(|lists| {
-            let steps: Vec<char> = lists.concat();
-            let of_a_scope = |scope: &[char]| !scope.contains(&'W') || scope.iter().all(|&step| step == 'W');
-            steps.split(|step| matches!(step, 'B' | 'C')).all(of_a_scope)
+            (0..2).all(|mip| {
+                let of_it: Vec<Step> = lists.concat().into_iter().filter(|step| touches(*step, mip)).collect();
+                let of_a_scope = |scope: &[Step]| !scope.contains(&Writes(mip)) || scope.iter().all(|&s| s == Writes(mip));
+                of_it.split(|step| matches!(step, Leaves(_) | Waits)).all(of_a_scope)
+            })
         });
         if allowed {
             judged += 1;
@@ -337,40 +348,62 @@ fn a_texture_left_behind_any_access_is_left_from_the_state_it_is_in() {
             }
         }
     }
-    assert!(judged > 1000, "{judged}");
+    assert!(judged > 10_000, "{judged}");
 }
 
-fn common_layout_judged(submissions: &[Vec<Vec<char>>]) -> Result<(), String> {
-    enum Step {
-        Uses(u32),
+fn touches(step: Step, mip: u32) -> bool {
+    match step {
+        Step::Writes(at) | Step::Reads(at) => at == mip,
+        Step::Shows => mip == 0,
+        Step::Leaves(at) => at.is_none_or(|at| at == mip),
+        Step::Waits => true,
+    }
+}
+
+fn common_layout_judged(submissions: &[Vec<Vec<Step>>]) -> Result<(), String> {
+    enum Done {
+        Uses(u32, u32),
         Records(Vec<Op>),
     }
-    let copy = crate::resource::copyback_tests::host_texture();
-    let entry = |layout| Texture { resource: copy.texture.as_raw(), ..entry_of(0, layout, WHOLE, 0) };
+    const SHAPE: [u32; 3] = [2, 1, 1];
+    let kind = of(0, SHAPE);
+    let copy = crate::resource::copyback_tests::host_texture_of(SHAPE);
+    let one = |mip: u32| [mip, 0, 0, 0, 0, 0];
     // Recorded, all of them, before any is submitted.
-    let recorded: Vec<Vec<(Common, Vec<Step>)>> = submissions
+    let recorded: Vec<Vec<(Common, Vec<Done>)>> = submissions
         .iter()
         .map(|lists| {
-            let list = |steps: &Vec<char>| {
+            let list = |steps: &Vec<Step>| {
                 let mut common = Common::default();
                 let mut out = Vec::new();
                 for step in steps {
-                    let (state, entries) = match step {
-                        'W' => (COPY_DEST, vec![]),
-                        'R' => (COPY_SOURCE, vec![]),
-                        'S' => (SHADER_RESOURCE, vec![]),
-                        'B' => (0, vec![[LAYOUT_COMMON, LAYOUT_SHADER_RESOURCE], [LAYOUT_SHADER_RESOURCE, LAYOUT_COMMON]]),
-                        _ => (0, vec![[LAYOUT_COMMON; 2]]),
+                    let away = [[LAYOUT_COMMON, LAYOUT_SHADER_RESOURCE], [LAYOUT_SHADER_RESOURCE, LAYOUT_COMMON]];
+                    let (sub, layouts) = match *step {
+                        Step::Writes(mip) => {
+                            common.used(&copy, one(mip), COPY_DEST);
+                            out.push(Done::Uses(mip, COPY_DEST));
+                            continue;
+                        }
+                        Step::Reads(mip) => {
+                            common.used(&copy, one(mip), COPY_SOURCE);
+                            out.push(Done::Uses(mip, COPY_SOURCE));
+                            continue;
+                        }
+                        Step::Shows => {
+                            common.used(&copy, WHOLE, SHADER_RESOURCE);
+                            out.push(Done::Uses(0, SHADER_RESOURCE));
+                            continue;
+                        }
+                        Step::Leaves(mip) => (mip.map_or(WHOLE, one), &away[..]),
+                        Step::Waits => (WHOLE, &[[LAYOUT_COMMON; 2]][..]),
                     };
-                    if state != 0 {
-                        common.used(&copy, state);
-                        out.push(Step::Uses(state));
-                    }
-                    for layout in entries {
-                        let mut t = entry(layout);
-                        common.left(&mut t);
+                    for &layout in layouts {
+                        let mut t = Texture { resource: copy.texture.as_raw(), ..entry_of(0, layout, sub, 0) };
+                        let mut ahead = Vec::new();
+                        common.left(&copy, &mut t, &mut ahead);
                         common.entered(&copy, &t);
-                        out.push(Step::Records(planned(&[], &[t], PLAIN, false)));
+                        out.push(Done::Records(planned(&[], &ahead, kind, false)));
+                        out.push(Done::Records(planned(&[], &[t], kind, false)));
                     }
                 }
                 (common, out)
@@ -378,36 +411,44 @@ fn common_layout_judged(submissions: &[Vec<Vec<char>>]) -> Result<(), String> {
             lists.iter().map(list).collect()
         })
         .collect();
-    let now = std::cell::Cell::new(COMMON);
+    let now = std::cell::Cell::new([COMMON; 2]);
     let reads = |state: u32| state & !(SHADER_RESOURCE | COPY_SOURCE) == 0;
-    let run = |step: &Step| match step {
-        Step::Uses(state) => {
-            let was = now.get();
+    let change = |mip: u32, to: u32| {
+        let mut states = now.get();
+        let was = std::mem::replace(&mut states[mip as usize], to);
+        now.set(states);
+        was
+    };
+    let run = |done: &Done| match done {
+        Done::Uses(mip, state) => {
+            let was = now.get()[*mip as usize];
             if was != COMMON && was != *state && !(reads(was) && reads(*state)) {
-                return Err(format!("used as {state:#x} in {was:#x}"));
+                return Err(format!("mip {mip} used as {state:#x} in {was:#x}"));
             }
-            now.set(was | state);
+            change(*mip, was | state);
             Ok(())
         }
-        Step::Records(ops) => ops.iter().try_for_each(|op| {
-            let Op::Transition { before, after, .. } = *op else { return Err(format!("{op:?}")) };
-            let was = now.replace(after);
-            let right = was == before || was == COMMON;
-            right.then_some(()).ok_or_else(|| format!("left as {before:#x}, in {was:#x}"))
+        Done::Records(ops) => ops.iter().try_for_each(|op| {
+            let Op::Transition { before, after, subresource, .. } = *op else { return Ok(()) };
+            (0..2).filter(|&mip| matches!(subresource, ALL_SUBRESOURCES) || subresource == mip).try_for_each(|mip| {
+                let was = change(mip, after);
+                // (Of the read states more may be named than it is in: a
+                // shader's view is taken to show every subresource.)
+                let right = was == before || was == COMMON || (reads(was) && reads(before) && was & !before == 0);
+                right.then_some(()).ok_or_else(|| format!("mip {mip} left as {before:#x}, in {was:#x}"))
+            })
         }),
     };
     for (number, lists) in (1..).zip(&recorded) {
         for (common, steps) in lists {
             let mut ahead = Vec::new();
             common.ahead(&copy, number, &mut ahead);
-            run(&Step::Records(planned(&[], &ahead, PLAIN, false)))?;
+            run(&Done::Records(planned(&[], &ahead, kind, false)))?;
             steps.iter().try_for_each(run)?;
             common.submitted(&copy, number);
         }
         // Reads are over with the call, a copy's write is not.
-        if reads(now.get()) {
-            now.set(COMMON);
-        }
+        now.set(now.get().map(|state| if reads(state) { COMMON } else { state }));
     }
     Ok(())
 }
@@ -569,6 +610,7 @@ fn the_counts_tell_the_stalls_apart() {
         stalls_for_shader_reads: 1,
         aliases: 1,
         discards: 1,
+        lists_ahead: 0,
     });
 }
 

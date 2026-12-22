@@ -189,7 +189,8 @@ pub(crate) fn before_target_draw(list: &HostList, target: This, pipeline: &HostP
     // title-owned presented textures, so `layout_now` is unchanged).
     let [mut to, back] = crate::barriers::around(texture, crate::barriers::WHOLE, layout, crate::barriers::ACCESS_COPY_SOURCE);
     if crate::barriers::legacy::on() {
-        list.leaves_common(&host_texture, &mut to);
+        // (One subresource, so nothing goes ahead.)
+        list.leaves_common(&host_texture, &mut to, &mut Vec::new());
         list.back_in_common(&host_texture, &back);
     }
     crate::barriers::record_textures(&list.list, std::slice::from_ref(&to));
