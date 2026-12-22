@@ -94,9 +94,14 @@ fn kept_idle(room: Option<u64>) -> u64 {
     (room.unwrap_or(0) / 8).min(KEPT_MOST)
 }
 
-/// What the layer's use of the card leaves under its target, as last looked at.
+/// The most chunks one look unmaps: where the room goes at once, what was kept goes over the next
+/// looks ([`KEPT_LOOK_US`]) and not in one submission, 128 MB of tiles of 64 KB in two seconds.
+const UNMAPS_A_LOOK: usize = 256;
+
+/// What the layer's use of the card leaves under its target, as last looked at: read with no lock,
+/// so that a look under way on another thread is not taken for a card without room.
 fn room() -> Option<u64> {
-    crate::cardmem::last_figures().map(|f| f.target().saturating_sub(f.used))
+    crate::cardmem::room().1
 }
 
 /// What a buffer is for, for the counts.
@@ -231,7 +236,18 @@ impl Idle {
         None
     }
 
-    /// When to look for one due again, from `now` ([`Self::due`] just said none is).
+    /// [`Self::due`], in a look that found `taken` of them so far: none past [`UNMAPS_A_LOOK`].
+    fn next_due(
+        &mut self,
+        taken: usize,
+        now: u64,
+        keep: u64,
+        rests_still: impl Fn(u64, u64, u32) -> Option<u64>,
+    ) -> Option<(u64, u32)> {
+        if taken < UNMAPS_A_LOOK { self.due(now, keep, rests_still) } else { None }
+    }
+
+    /// When to look for one due again, from `now` ([`Self::next_due`] just said none is).
     fn look_at(&self, now: u64) -> u64 {
         self.queue.front().map_or(u64::MAX, |&(at, ..)| (at + IDLE_US).max(now + KEPT_LOOK_US))
     }
@@ -258,7 +274,8 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
 static PENDING: AtomicBool = AtomicBool::new(false);
 
 /// When [`send`] looks for idle chunks to unmap next ([`crate::host::now_us`]'s microseconds;
-/// `u64::MAX`: none is idle): set under [`SPARSE`]'s lock, read without it.
+/// `u64::MAX`: none is idle): set under [`SPARSE`]'s lock, read without it. Relaxed: it says when
+/// to take the lock, and what the look then reads is under it.
 static LOOK_AT: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// The device's tiled resources tier, asked once (-1: not yet).
@@ -621,7 +638,7 @@ fn release(r: &mut Registry, id: u64, first: u32, last: u32) {
         if k.mapped {
             k.idle_at = Some(now);
             idle.rests(now, id, c, entry.chunk);
-            LOOK_AT.fetch_min(now + IDLE_US, Ordering::Release);
+            LOOK_AT.fetch_min(now + IDLE_US, Ordering::Relaxed);
         } else {
             entry.chunks.remove(&c);
             to_map.remove(&(id, c));
@@ -645,7 +662,7 @@ struct Op {
 /// mapped to NULL, its piece going back once this submission has finished (and an ended buffer
 /// with it).
 pub(crate) fn send(host: &crate::host::Host) {
-    let look_at = LOOK_AT.load(Ordering::Acquire);
+    let look_at = LOOK_AT.load(Ordering::Relaxed);
     let now = if look_at == u64::MAX { 0 } else { crate::host::now_us() };
     if !PENDING.load(Ordering::Acquire) && (look_at == u64::MAX || now < look_at) {
         return;
@@ -681,7 +698,7 @@ pub(crate) fn send(host: &crate::host::Host) {
                 let k = e.chunks.get(&c)?;
                 (k.mapped && k.users == 0 && k.idle_at == Some(at)).then_some(e.chunk)
             };
-            let Some((id, c)) = idle.due(now, keep, rests_still) else { break };
+            let Some((id, c)) = idle.next_due(unmaps.len(), now, keep, rests_still) else { break };
             let Some(e) = buffers.get_mut(&id) else { continue };
             let Some(k) = e.chunks.remove(&c) else { continue };
             let tiles = (e.chunk / TILE) as u32;
@@ -711,7 +728,7 @@ pub(crate) fn send(host: &crate::host::Host) {
         }
         PENDING.store(!to_map.is_empty() || !dead.is_empty(), Ordering::Release);
         if look_at <= now {
-            LOOK_AT.store(idle.look_at(now), Ordering::Release);
+            LOOK_AT.store(idle.look_at(now), Ordering::Relaxed);
         }
     }
     if !unmaps.is_empty() {
@@ -944,6 +961,28 @@ mod span_tests {
         assert_eq!(idle.due(IDLE_US + 3, 0, rests), Some((7, 2)));
         assert_eq!(idle.due(IDLE_US + 3, 0, rests), Some((7, 3)));
         assert_eq!((idle.due(IDLE_US + 3, 0, rests), idle.bytes, idle.look_at(0)), (None, 0, u64::MAX));
+    }
+
+    #[test]
+    fn what_was_kept_goes_over_several_looks_when_the_room_goes() {
+        let mut idle = Idle { queue: VecDeque::new(), bytes: 0 };
+        let chunks = (KEPT_MOST / TILE) as u32;
+        for c in 0..chunks {
+            idle.rests(0, 7, c, TILE);
+        }
+        let (mut now, mut looks, mut gone) = (IDLE_US, 0, 0);
+        while idle.look_at(now) != u64::MAX {
+            let mut taken = 0;
+            while idle.next_due(taken, now, 0, |_, _, _| Some(TILE)).is_some() {
+                taken += 1;
+            }
+            assert!(taken <= UNMAPS_A_LOOK, "{taken} in one look");
+            (looks, gone) = (looks + 1, gone + taken);
+            now = idle.look_at(now).min(now + KEPT_LOOK_US);
+        }
+        assert_eq!((gone, idle.bytes), (chunks as usize, 0), "all of it went");
+        assert_eq!(looks, 8);
+        assert!(now <= IDLE_US + 8 * KEPT_LOOK_US, "within two seconds");
     }
 
     #[test]

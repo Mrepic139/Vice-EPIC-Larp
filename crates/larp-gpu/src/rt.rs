@@ -1403,13 +1403,15 @@ fn live() -> Arc<Holds> {
         let replaced = refresh_parts(&mut parts, &mut names, m.as_ref().unwrap_or(&none), |s| !s.top, Part::of);
         (BOTTOMS.load(Ordering::Relaxed), replaced, before)
     };
-    drop((replaced, before));
     let holds = Arc::new(Holds {
         entries: parts.iter().map(|p| p.1.offsets.len()).sum(),
         parts: parts.iter().map(|p| p.1.clone()).collect(),
     });
     TABLES.fetch_add(1, Ordering::Relaxed);
     *kept = Some(Live { at, parts, holds: holds.clone() });
+    drop(kept);
+    // With no lock held: the last hold of a buffer or span may go with them.
+    drop((replaced, before));
     holds
 }
 
