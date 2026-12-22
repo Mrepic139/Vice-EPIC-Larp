@@ -73,10 +73,25 @@
 //! holds ([`Counts`] has how many there were, and how many a shader's
 //! resource read alone asked for).
 //!
-//! For the same reason the debug layer's record of a host buffer's state,
-//! which promotion sets at its first use in an `ExecuteCommandLists` call, is
-//! not what the title does with a range of it. A card keeps no state for a
-//! buffer; the debug layer may complain of one.
+//! # The rule the title's buffers break
+//!
+//! An open risk, which only such a card can settle. D3D12 promotes a buffer
+//! to the state of its first use in an `ExecuteCommandLists` call, and a use
+//! that state does not hold needs a transition. The stall is none: a host
+//! buffer whose range was read as indirect arguments and is then copied to is
+//! INDIRECT_ARGUMENT by the rule where the copy asks for COPY_DEST. The debug
+//! layer says so (INVALID_SUBRESOURCE_STATE, an error; seen on Windows' own
+//! software device, which draws the right picture all the same). The runtime
+//! does not check without that layer, and all work is finished and flushed at
+//! that point, but nothing documented promises what a driver makes of a use
+//! in the wrong state.
+//!
+//! The rule can be kept without a call of its own for each case: a second
+//! buffer over the same bytes of the same heap, used for copies' writes
+//! alone, is promoted by itself, and the stall already is the barrier D3D12
+//! asks for between two resources of the same memory. That takes placed
+//! buffers throughout and a third for shaders' writes, whose addresses would
+//! then differ from those the title's views were made with. Not done.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 

@@ -790,9 +790,11 @@ fn read_in_the_common_layout(host: &Host) {
 /// ([`said`]).
 ///
 /// The title's memory is written and read under one buffer of the layer's with
-/// waits that name no resource, so in the debug layer's books that buffer
-/// keeps the state of its first use in a call, with either kind of barrier
-/// (`legacy`'s notes, "Buffers"). Cards keep no such books.
+/// waits that name no resource, so with legacy barriers that buffer keeps the
+/// state of its first use in a call: D3D12's rule broken, and known
+/// (`legacy`'s notes, "The rule the title's buffers break"). Known is the one
+/// message that says so, INVALID_SUBRESOURCE_STATE; any other about that
+/// buffer is as good as one about anything else.
 const KNOWN: &str = "debug layer (known), ";
 const NEW: &str = "debug layer, ";
 
@@ -818,7 +820,7 @@ unsafe extern "system" fn said(
     let known = if ON_PURPOSE.load(Relaxed) {
         FOUND_BY_THE_CARD.fetch_or(text.contains("GPU-BASED VALIDATION"), Relaxed);
         "debug layer (made on purpose), "
-    } else if text.contains(DATA) {
+    } else if text.contains(DATA) && id == D3D12_MESSAGE_ID_INVALID_SUBRESOURCE_STATE {
         KNOWN
     } else {
         NEW
@@ -853,8 +855,8 @@ fn listened_to(barriers_are_legacy: bool, drawn: impl FnOnce()) {
     let host = host().expect("a D3D12 host");
     let queue = host.device.cast::<ID3D12InfoQueue1>().ok();
     eprintln!("listening: {}", if queue.is_some() { "yes" } else { "no debug layer on this host" });
+    let mut cookie = 0;
     if let Some(queue) = &queue {
-        let mut cookie = 0;
         // SAFETY: a callback that lives as long as the process.
         unsafe {
             queue.RegisterMessageCallback(
@@ -872,6 +874,15 @@ fn listened_to(barriers_are_legacy: bool, drawn: impl FnOnce()) {
     }
     legacy::take_counts();
     drawn();
+    if let Some(queue) = &queue {
+        // What the card found is said a little after the lists have run. At
+        // the process's end the layer lists the objects still alive: no word
+        // on what was drawn, and not listened to.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        // SAFETY: the callback registered above.
+        unsafe { queue.UnregisterMessageCallback(cookie) }.unwrap();
+        eprintln!("listened to the end");
+    }
 }
 
 /// Members of a pool that shares memory, one taken into use behind another.
