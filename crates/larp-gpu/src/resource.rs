@@ -2768,6 +2768,11 @@ fn host_texture(
     let mut casts = crate::formatviews::casts_for(d.format, d.flags, d.sample_count, title);
     if !casts.is_empty() && crate::formatviews::casting().is_none() {
         crate::formatviews::add(crate::formatviews::N::NoCap, 1);
+        if crate::barriers::legacy::on() {
+            for listed in title.iter().map(|&f| pc_format(f)).filter(|&f| family(f) != family(d.format)) {
+                crate::formatviews::say(crate::formatviews::Uncast::Listed, d.format, listed);
+            }
+        }
         casts.clear();
     }
     // SAFETY: the description has the host layout (checked size, same

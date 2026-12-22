@@ -133,7 +133,9 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
             Some(through) => through.clone(),
             None => {
                 let parts = alias_parts(&of_from);
+                let formats = (of_from.Format.0 as u32, of_to.Format.0 as u32);
                 if parts == 0 || parts > ALIAS_PARTS || parts != alias_parts(&of_to) {
+                    crate::formatviews::say(crate::formatviews::Uncast::NotCopied, formats.0, formats.1);
                     return false;
                 }
                 let mut rows = [(); 2]
@@ -170,6 +172,7 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
                             == (fb.Width, fb.Height, fb.Depth, fb.RowPitch)
                 });
                 if bytes[0] == 0 || bytes[0] != bytes[1] || !alike {
+                    crate::formatviews::say(crate::formatviews::Uncast::NotCopied, formats.0, formats.1);
                     return false;
                 }
                 let Some(buffer) = host.uav_buffer(crate::hostmem::Pool::Textures, bytes[0]) else {
@@ -191,6 +194,7 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
                     read_as = of_to.Format.0,
                     "alias copies: a view placed in the memory of a texture the host writes, in another format, is read from that texture by a copy on the host"
                 );
+                crate::formatviews::say(crate::formatviews::Uncast::Copied, formats.0, formats.1);
                 let [of_written, of_read] = rows;
                 let through = Arc::new(Through {
                     buffer,
