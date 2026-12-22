@@ -2830,6 +2830,9 @@ pub(crate) mod stats {
 mod scope_hardware_test;
 
 #[cfg(test)]
+mod frame_hardware_test;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
