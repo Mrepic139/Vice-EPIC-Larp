@@ -772,6 +772,7 @@
         "status.fg_aside": "Şu anda hiç üretmiyor: bir menü, yükleme ekranı ya da ölçekleyicisiz veya kamerasız kareler. Yalnızca oyunun kendi kareleri gösteriliyor.",
         "status.fg_ditto_active": "DittoSR her kare için {0} kare üretiyor ({1}x).",
         "status.fg_dlss_active": "DLSS her kare için {0} kare üretiyor ({1}x).",
+        "status.fg_failing": "Şu anda hiç üretmiyor: bu bilgisayarda başarısız oldu (nedeni günlükte). Yalnızca oyunun kendi kareleri gösteriliyor.",
         "status.fg_fsr_active": "FSR her kare için {0} kare üretiyor ({1}x), {2} ile.",
         "status.fg_more_mvfg": "3x–6x için kare üreticisi olarak MVFG'yi seçin (her kart).",
         "status.fg_most": "En fazla {0}x.",

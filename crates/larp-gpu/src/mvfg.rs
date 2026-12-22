@@ -89,6 +89,15 @@ mod hdr_tests {
     use super::*;
 
     #[test]
+    fn the_move_before_a_cut_is_not_taken_for_none() {
+        let turn = [[0.98, 0.0, 0.1, 0.0], [0.0, 1.0, 0.0, 0.0], [-0.1, 0.0, 0.98, 0.0]];
+        let now = Between { to_before: turn, from_before: turn };
+        assert_eq!(move_before(None, now), turn, "right behind a cut a turn goes on");
+        let known = Between::STILL.to_before;
+        assert_eq!(move_before(Some(known), now), known, "one known to have stood still did");
+    }
+
+    #[test]
     fn a_frame_with_and_one_without_the_interface_are_never_blended() {
         // Same kind as the frame before: generated between the two.
         assert!(!starts_anew(true, false, true, true));
@@ -191,6 +200,13 @@ impl Between {
         let same = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
         Between { to_before: same, from_before: same }
     };
+}
+
+/// The camera's move to the frame before, from the one before that: `known`, or where that is not known (a cut or the
+/// first frame came before) the move since, `now`: a turn under way goes on much as it went. Taken for a camera that
+/// stood still, the whole move of the picture was each thing's own, and was added to the camera's again.
+fn move_before(known: Option<[[f32; 4]; 3]>, now: Between) -> [[f32; 4]; 3] {
+    known.unwrap_or(now.to_before)
 }
 
 /// What one generation is given.
@@ -356,8 +372,8 @@ struct History {
     own: usize,
     render: [u32; 2],
     jitter: [f32; 2],
-    /// [`Between::to_before`] of that frame.
-    to_before: [[f32; 4]; 3],
+    /// [`Between::to_before`] of that frame; none where the camera's move to it was not known (the first, a cut).
+    to_before: Option<[[f32; 4]; 3]>,
     valid: bool,
     /// The picture kept was the title's without its interface ([`Frame::bare`]).
     bare: bool,
@@ -521,7 +537,7 @@ impl Context {
                 own: 0,
                 render: [0, 0],
                 jitter: [0.0, 0.0],
-                to_before: Between::STILL.to_before,
+                to_before: None,
                 valid: false,
                 bare: false,
             }),
@@ -577,7 +593,7 @@ impl Context {
             pad_a: [0, 0],
             to_a: between.to_before,
             to_b: between.from_before,
-            before_a: if history.valid { history.to_before } else { Between::STILL.to_before },
+            before_a: move_before(history.to_before.filter(|_| history.valid), between),
         };
 
         // The tables: one per generated frame, alike but for the output.
@@ -701,7 +717,7 @@ impl Context {
         history.render = f.render;
         history.own = 1 - history.own;
         history.jitter = f.jitter;
-        history.to_before = between.to_before;
+        history.to_before = f.camera.map(|camera| camera.to_before);
         history.valid = true;
         history.bare = f.bare;
         Ok(!anew)

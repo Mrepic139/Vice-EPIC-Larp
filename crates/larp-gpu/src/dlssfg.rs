@@ -383,7 +383,7 @@ pub fn status() -> String {
         // The title's own menus and loading screens, or a camera or an upscaler that gives nothing: no multiple is on
         // screen now, whatever is asked.
         said.push(' ');
-        said.push_str(larp_core::i18n::text("status.fg_aside"));
+        said.push_str(larp_core::i18n::text(if FAILING.load(Relaxed) { "status.fg_failing" } else { "status.fg_aside" }));
     } else if live {
         let hz = crate::dxgi::host_refresh();
         if let Some(made) = past_screen(crate::frame::target_fps(), count, hz) {
@@ -488,10 +488,26 @@ static RUNNING: AtomicU32 = AtomicU32::new(0);
 /// Which of the title's last 32 frames pictures were generated to: a bit each, the last frame's the lowest.
 static LATELY: AtomicU32 = AtomicU32::new(u32::MAX);
 
+/// Whether the last frame not generated to was one the generator failed on or was refused for, not one it had nothing
+/// to generate from: what the menu says of it.
+static FAILING: AtomicBool = AtomicBool::new(false);
+
+/// Whether a frame counted by `counter` failed ([`FAILED`]).
+fn counts_a_failure(counter: &AtomicU64) -> bool {
+    FAILED.iter().any(|failed| std::ptr::eq(failed, counter))
+}
+
 /// The title's frame presented now was generated to, or not.
 fn generated_to(made: bool) {
     // (Only the thread that presents writes it.)
     LATELY.store(LATELY.load(Relaxed) << 1 | u32::from(made), Relaxed);
+}
+
+/// Whether a frame is the first one `generator`'s context gets (`made`: it has one already), where the caller has to
+/// say so: AMD's generators then write the frame's own picture out again, and it was shown and counted as generated.
+/// MVFG says so itself ([`crate::mvfg::Context::generate`]).
+fn first_of_context(generator: Generator, made: bool) -> bool {
+    !made && matches!(generator, Generator::Fsr | Generator::Ditto)
 }
 
 /// Whether frame generation, though it is on, has generated to few of the title's last frames (`lately`, as
@@ -2214,6 +2230,18 @@ fn a_plan_gives_every_waiting_picture_its_own_time() {
 
 #[cfg(test)]
 #[test]
+fn a_new_context_of_amds_starts_anew_and_a_failure_is_no_menu() {
+    for generator in [Generator::Fsr, Generator::Ditto] {
+        assert!(first_of_context(generator, false), "a size changed: a context is made with this frame");
+        assert!(!first_of_context(generator, true));
+    }
+    assert!(!first_of_context(Generator::Mvfg, false) && !first_of_context(Generator::Dlss, false));
+    assert!(Generator::ALL.iter().all(|g| counts_a_failure(&FAILED[g.index()])));
+    assert!(!counts_a_failure(&NO_INPUTS) && !counts_a_failure(&NO_CAMERA) && !counts_a_failure(&STEPPED_ASIDE));
+}
+
+#[cfg(test)]
+#[test]
 fn the_menu_says_when_almost_no_frame_is_generated_to() {
     assert!(!stands_aside(u32::MAX), "all of the last frames");
     // One in a while started anew, or failed.
@@ -3478,6 +3506,7 @@ fn queue_shown(
     // Why this frame is presented as it is, if it is.
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
+        FAILING.store(counts_a_failure(counter), Relaxed);
         generated_to(false);
         p.anew = true;
         p.earlier = None;
@@ -3596,7 +3625,7 @@ fn queue_shown(
         || inputs.reset
         || p.earlier.is_none()
         || proxy_rect_changed
-        || (amd_path && feature.is_none())
+        || first_of_context(generator, feature.is_some())
         || cut;
     let earlier = p.earlier.unwrap_or(view);
     let mut made = None;
@@ -3907,6 +3936,7 @@ fn queue_shown(
                 );
             }
         }
+        FAILING.store(true, Relaxed);
         generated_to(false);
         // The title's picture is in ours: shown from there, once, by the
         // pacer, at once.
