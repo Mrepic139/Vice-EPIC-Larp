@@ -4596,6 +4596,38 @@ pub(crate) fn mesh_shaders_supported(device: &ID3D12Device) -> Option<bool> {
     asked.is_ok().then_some(model.HighestShaderModel.0 >= D3D_SHADER_MODEL_6_6.0)
 }
 
+/// Whether mesh programs run as compute programs and a vertex stage (`crate::draw::meshemu`): only on
+/// a device that reports no mesh shaders (`supported`, `None` if the query failed) and runs the
+/// shader model translations need (`model`), and only with `LARP_ALLOW_NO_RT` (`allowed`), as
+/// anything an old card is let run without.
+fn mesh_emulation(supported: Option<bool>, model: bool, allowed: bool) -> bool {
+    allowed && model && supported == Some(false)
+}
+
+/// Whether the device runs shader model 6.6.
+fn shader_model_6_6(device: &ID3D12Device) -> bool {
+    let mut model = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
+    // SAFETY: a plain query into a struct of its size.
+    let asked = unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, (&raw mut model).cast(), size_of_val(&model) as u32)
+    };
+    asked.is_ok() && model.HighestShaderModel.0 >= D3D_SHADER_MODEL_6_6.0
+}
+
+#[cfg(test)]
+#[test]
+fn mesh_shaders_are_emulated_only_where_missing_and_allowed() {
+    for model in [true, false] {
+        for allowed in [true, false] {
+            assert!(!mesh_emulation(Some(true), model, allowed), "a card with mesh shaders uses them");
+            assert!(!mesh_emulation(None, model, allowed), "an unread capability is not taken as missing");
+        }
+    }
+    assert!(!mesh_emulation(Some(false), true, false), "not without LARP_ALLOW_NO_RT");
+    assert!(!mesh_emulation(Some(false), false, true), "no translation runs below shader model 6.6");
+    assert!(mesh_emulation(Some(false), true, true));
+}
+
 /// Whether the device runs native 16-bit shader operations
 /// (`D3D12_OPTIONS4.Native16BitShaderOpsSupported`), `None` if the query
 /// fails.
@@ -4710,7 +4742,8 @@ const WINE_SHADER_CAPS: &str = " Under Wine/Proton these capabilities come from 
 
 /// The text a run refused for missing `SV_Barycentrics` and/or SM 6.6 mesh
 /// shaders stops with. Missing barycentrics are emulated unless
-/// `LARP_EMULATE_BARYCENTRICS` is off; mesh shaders have no fallback.
+/// `LARP_EMULATE_BARYCENTRICS` is off; missing mesh shaders are emulated with
+/// `LARP_ALLOW_NO_RT` alone ([`mesh_emulation`]), which the text does not offer.
 fn shader_caps_refusal(missing_barycentrics: bool, missing_mesh_shaders: bool, wine: bool) -> String {
     let missing = shader_cap_names(missing_barycentrics, missing_mesh_shaders);
     format!(
@@ -4755,13 +4788,17 @@ fn barycentrics_are_emulated_only_where_missing_or_asked() {
 /// without these capabilities are not told `LARP_ALLOW_NO_RT=1` can bypass
 /// them.
 fn require_shader_caps(device: &ID3D12Device) -> Result<(), String> {
-    // Barycentrics the translator emulates are not missing.
+    // Barycentrics and mesh shaders the translator emulates are not missing.
     let barycentrics = if larp_shader::emit::barycentrics_emulated() {
         Some(true)
     } else {
         barycentrics_supported(device)
     };
-    let mesh_shaders = mesh_shaders_supported(device);
+    let mesh_shaders = if larp_shader::emit::mesh_emulated() {
+        Some(true)
+    } else {
+        mesh_shaders_supported(device)
+    };
     match required_shader_caps(barycentrics, mesh_shaders) {
         RequiredShaderCaps::Supported => Ok(()),
         RequiredShaderCaps::Unknown {
@@ -5382,6 +5419,18 @@ fn create() -> windows::core::Result<Host> {
         let emulate = barycentrics_emulation(barycentrics, barycentrics_switch());
         tracing::info!(supported = ?barycentrics, emulated = emulate, "host device: barycentrics");
         larp_shader::emit::set_emulate_barycentrics(emulate);
+        let emulate = mesh_emulation(
+            mesh_shaders_supported(&device),
+            shader_model_6_6(&device),
+            larp_core::switch::on("LARP_ALLOW_NO_RT"),
+        );
+        if emulate {
+            tracing::warn!(
+                "host device: no mesh shaders, run anyway (LARP_ALLOW_NO_RT): each mesh draw is a compute dispatch and \
+                 an indexed draw. No such card is supported: expect a slow game"
+            );
+        }
+        larp_shader::emit::set_emulate_mesh(emulate);
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
@@ -5930,6 +5979,9 @@ pub(crate) struct HostList {
     mesh_bound: std::sync::atomic::AtomicBool,
     /// Number of times `crate::mesh_rest` replaced a mesh pipeline on this list.
     mesh_rests: std::sync::atomic::AtomicU64,
+    /// The barriers noted on the list since it was made, while mesh shaders are emulated only:
+    /// where a run of mesh draws ends (`crate::draw::meshemu`).
+    barriers: std::sync::atomic::AtomicU64,
     /// How often the last use of a texture the list had already named
     /// changed ([`HostList::uses_key`]), and how often to one that writes it
     /// ([`HostList::texture_writes`]).
@@ -11046,6 +11098,7 @@ impl Host {
                 pass_state: std::sync::atomic::AtomicBool::new(false),
                 mesh_bound: std::sync::atomic::AtomicBool::new(false),
                 mesh_rests: std::sync::atomic::AtomicU64::new(0),
+                barriers: std::sync::atomic::AtomicU64::new(0),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
                 texture_writes: std::sync::atomic::AtomicU64::new(0),
                 prelude,
@@ -16324,6 +16377,14 @@ impl HostList {
     /// Notes that a buffer or global barrier was recorded on this list.
     pub(crate) fn noted_barrier(&self) {
         self.has_barrier.store(true, Ordering::Relaxed);
+        when_mesh_emulated! {
+            self.barriers.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The barriers noted on the list so far, counted while mesh shaders are emulated.
+    pub(crate) fn barriers(&self) -> u64 {
+        self.barriers.load(Ordering::Relaxed)
     }
 
     /// Whether nothing recorded since the list was opened does any work:
@@ -26672,6 +26733,7 @@ pub(crate) mod pix_test_support {
             pass_state: std::sync::atomic::AtomicBool::new(false),
             mesh_bound: std::sync::atomic::AtomicBool::new(false),
             mesh_rests: std::sync::atomic::AtomicU64::new(0),
+            barriers: std::sync::atomic::AtomicU64::new(0),
             uses_changed: std::sync::atomic::AtomicU64::new(0),
             texture_writes: std::sync::atomic::AtomicU64::new(0),
             prelude: OnceLock::new(),
