@@ -8189,6 +8189,9 @@ struct Deferred {
     /// The bytes of the indirect scratch buffer the clamps of this
     /// recording wrote, from its start ([`HostList::indirect_slot`]).
     indirect_used: u64,
+    /// The scratch buffer the last clamp of this recording wrote, where
+    /// barriers are legacy ones ([`HostList::clamped_into`]); 0 before one.
+    indirect_fetched: usize,
     /// Buffer objects (`crate::bufobj`) the list used while a write lock
     /// on them was open, each once: their bytes go up at its submission.
     open_uses: Vec<std::sync::Arc<crate::bufobj::Object>>,
@@ -8248,6 +8251,7 @@ impl Deferred {
             readback_backs,
             budget_zeroed,
             indirect_used,
+            indirect_fetched,
             open_uses,
             at_close,
             #[cfg(feature = "diagnostics")]
@@ -8278,6 +8282,7 @@ impl Deferred {
         readback_backs.reuse();
         *budget_zeroed = false;
         *indirect_used = 0;
+        *indirect_fetched = 0;
         open_uses.reuse();
         at_close.reuse();
         #[cfg(feature = "diagnostics")]
@@ -17471,6 +17476,15 @@ impl HostList {
         let buffer = self.indirect_scratch(at.checked_add(size)?)?;
         self.deferred().indirect_used = at + size;
         Some((buffer, at))
+    }
+
+    /// Whether an earlier clamp of this recording wrote the scratch buffer
+    /// `scratch`, which is left to be fetched as indirect arguments then
+    /// (`crate::indirect`); one has from now on. (A buffer a bigger one
+    /// replaced lives until the reset: no other has its address before.)
+    pub(crate) fn clamped_into(&self, scratch: &ID3D12Resource) -> bool {
+        let scratch = scratch.as_raw() as usize;
+        std::mem::replace(&mut self.deferred().indirect_fetched, scratch) == scratch
     }
 
     /// The list uses the buffer object `object` (`crate::bufobj`) while a
