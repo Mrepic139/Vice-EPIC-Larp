@@ -13,6 +13,7 @@ mod autotune;
 mod bench;
 mod bestset;
 mod cachefind;
+mod cardcheck;
 mod cardtimes;
 mod config;
 mod costs;
@@ -133,6 +134,12 @@ fn main() -> eframe::Result {
     #[cfg(windows)]
     if let Some(folder) = fsrprobe::probe_folder(std::env::args_os()) {
         std::process::exit(fsrprobe::probe_main(folder.as_deref()));
+    }
+    // `ViceLarp.exe --card-check`: whether the cards can run the game
+    // (`cardcheck`), in the same way.
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|a| a == cardcheck::ARG) {
+        std::process::exit(cardcheck::check_main());
     }
     let exe_dir = std::env::current_exe()
         .ok()

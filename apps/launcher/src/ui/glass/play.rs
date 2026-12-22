@@ -12,6 +12,7 @@ use super::super::modwatch::{Act, Row as ModsRow};
 use super::super::{App, Page, anim, pick_folder, short_controls, widgets as classic};
 use super::tokens::*;
 use super::widgets::{self as glass, Status};
+use crate::cardcheck::Cannot;
 use crate::ready::{FSR_VERSIONS, Level};
 use crate::readysum::{Fix, Item, Shaders, Summary};
 use classic::Icon;
@@ -35,6 +36,8 @@ pub(in crate::ui) enum Do {
     Folder,
     Mods(Act),
     Controls,
+    /// The Graphics page, at Old graphics card.
+    OldCard,
 }
 
 /// A row of the Ready list.
@@ -68,6 +71,8 @@ pub(in crate::ui) struct ReadyFacts<'a> {
     pub larp_ok: bool,
     /// A DirectX 12 card was found.
     pub card: bool,
+    /// None of the PC's cards can run the game (`crate::cardcheck`).
+    pub cannot: Option<&'a Cannot>,
     /// The ready check and the shaders, summed up; `None` while the checks
     /// are made.
     pub summary: Option<&'a Summary>,
@@ -139,6 +144,11 @@ pub(in crate::ui) fn ready_rows(f: &ReadyFacts) -> Vec<ReadyRow> {
             more: "The game needs one with shader model 6.6 and ray tracing.".to_owned(),
             ..row(Icon::Chip, "Graphics card", "No DirectX 12 card was found", Status::Problem)
         });
+    } else if let Some(c) = f.cannot {
+        // The first row: with it, the others change nothing.
+        let button = c.option.then(|| ("Show option".to_owned(), Do::OldCard));
+        let r = ReadyRow { more: c.more(), button, ..row(Icon::Chip, "Graphics card", c.short(), Status::Problem) };
+        rows.insert(0, r);
     }
     if f.folder != Folder::Found || !f.larp_ok {
         return rows;
@@ -295,10 +305,12 @@ impl App {
                 n => format!("{n} on"),
             }
         };
+        let cannot = self.card_cannot();
         ready_rows(&ReadyFacts {
             folder,
             larp_ok: self.files_seen().1,
             card: self.card.is_some(),
+            cannot: cannot.as_ref(),
             summary: summary.as_ref(),
             mods: mods.as_ref(),
             mods_words: &mods_words,
@@ -328,6 +340,10 @@ impl App {
             Do::Mods(Act::Show) if !super::on() => {}
             Do::Mods(act) => self.modwatch_act(ctx, act),
             Do::Controls => self.go(Page::Controls, ctx),
+            Do::OldCard => {
+                self.go(Page::Graphics, ctx);
+                super::super::cmdpal::ask_goto(ctx, crate::cardcheck::OPTION);
+            }
         }
     }
 
@@ -424,7 +440,7 @@ mod tests {
     use crate::readysum;
 
     fn facts<'a>(folder: Folder, larp_ok: bool, summary: Option<&'a Summary>) -> ReadyFacts<'a> {
-        ReadyFacts { folder, larp_ok, card: true, summary, mods: None, mods_words: "2 on", controls: "Keyboard" }
+        ReadyFacts { folder, larp_ok, card: true, cannot: None, summary, mods: None, mods_words: "2 on", controls: "Keyboard" }
     }
 
     #[test]
@@ -523,6 +539,21 @@ mod tests {
         assert_eq!(hero_title(words.clone(), &rows), words);
         let rows = ready_rows(&ReadyFacts { card: false, ..facts(Folder::Found, true, Some(&clear)) });
         assert_eq!(hero_title(words, &rows), ("Almost ready".to_owned(), "Graphics card: No DirectX 12 card was found".to_owned()));
+        // A card that can't run the game comes first, whatever else is wrong.
+        let old = crate::cardcheck::tests_old_card();
+        for (folder, summary) in [(Folder::Found, Some(&clear)), (Folder::None, None)] {
+            let rows = ready_rows(&ReadyFacts { cannot: Some(&old), ..facts(folder, true, summary) });
+            assert_eq!((rows[0].title, rows[0].status), ("Graphics card", Status::Problem));
+            assert_eq!(rows[0].detail, "Can't run the game");
+            assert!(rows[0].more.starts_with("AMD Radeon RX 580 2048SP has no"), "{}", rows[0].more);
+            assert!(rows[0].more.contains("nothing is wrong with your files"), "{}", rows[0].more);
+            assert_eq!(rows[0].button, None, "nothing here fixes it");
+        }
+        // One without ray tracing alone is led to its option.
+        let gtx = crate::cardcheck::tests_no_ray_tracing();
+        let rows = ready_rows(&ReadyFacts { cannot: Some(&gtx), ..facts(Folder::Found, true, Some(&clear)) });
+        assert_eq!((rows[0].detail.as_str(), rows[0].status), ("Option is off", Status::Problem));
+        assert_eq!(rows[0].button, Some(("Show option".to_owned(), Do::OldCard)));
         // Not ready at all: the state's own words.
         let find = ("Let's find your game".to_owned(), "Pick the folder".to_owned());
         let rows = ready_rows(&facts(Folder::None, true, None));

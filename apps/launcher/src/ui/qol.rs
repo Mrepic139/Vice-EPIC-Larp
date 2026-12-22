@@ -1234,7 +1234,7 @@ mod chip_tests {
     use glass::widgets::Status;
 
     fn rows(folder: Folder, larp_ok: bool) -> Vec<glass::play::ReadyRow> {
-        ready_rows(&ReadyFacts { folder, larp_ok, card: true, summary: None, mods: None, mods_words: "", controls: "" })
+        ready_rows(&ReadyFacts { folder, larp_ok, card: true, cannot: None, summary: None, mods: None, mods_words: "", controls: "" })
     }
 
     #[test]

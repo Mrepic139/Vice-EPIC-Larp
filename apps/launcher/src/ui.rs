@@ -259,6 +259,9 @@ pub struct App {
     /// The FSR pre-check: which FSR versions AMD's runtime offers on the
     /// card, asked before the game starts (`crate::fsrprobe`).
     fsr_probe: crate::fsrprobe::Asker,
+    /// Whether a card of this PC can run the game at all, asked at the start
+    /// where it is not known (`crate::cardcheck`).
+    card_check: crate::cardcheck::Asker,
     /// "Find my saves": the Play page's notice and its search (`savebanner`).
     savefind: crate::savefind::Finder,
     /// The save timeline on the Tools page (`timeline`).
@@ -515,6 +518,7 @@ impl App {
             card_times_busy: Arc::new(AtomicBool::new(false)),
             upscaler_ran: Arc::new(Mutex::new(None)),
             fsr_probe: crate::fsrprobe::Asker::default(),
+            card_check: crate::cardcheck::Asker::default(),
             savefind: crate::savefind::Finder::default(),
             timeline: timeline::TimelineView::default(),
             hold: Default::default(),
@@ -622,6 +626,10 @@ impl App {
         app.updates_at_start(&cc.egui_ctx);
         // A run the launcher did not see end, then the problems waiting.
         app.problems_at_start();
+        // A card the game can't start on is said now, not after a Play.
+        if crate::cardcheck::worth_asking(app.card.as_ref(), app.settings.play_seconds, crate::autotune::on_wine()) {
+            app.card_check.start(app.wake.clone());
+        }
         // Nothing picked yet? Start sweeping the drives straight away, so a
         // suggestion is ready by the time the player looks at the Play page.
         if config::clean_path(&app.settings.game_dir).is_none() {
@@ -990,6 +998,12 @@ impl App {
         game && larp
     }
 
+    /// The card that can't run the game as the settings are
+    /// (`crate::cardcheck`); Play stays there, a wrong answer stops nobody.
+    fn card_cannot(&self) -> Option<crate::cardcheck::Cannot> {
+        self.card_check.cannot(self.settings.old_card)
+    }
+
     /// Whether larp.exe is in place: looked at when the ready check runs
     /// (every 20 s on the Play page, and at once after a download), never
     /// every frame.
@@ -1181,6 +1195,7 @@ impl App {
         }
         // Nothing is asked of the card while the game starts and runs.
         self.fsr_probe.stop();
+        self.card_check.stop();
         // Read now, as larp.exe takes them at its start: what the F10 menu
         // changes during the run counts for the next one.
         let mut switches = runs::switches_at_start(&self.settings, &self.paths, |k| std::env::var(k).ok());
@@ -1754,6 +1769,7 @@ impl eframe::App for App {
         // A prep or a check going is ended with the launcher.
         self.prepcard.end();
         self.fsr_probe.stop();
+        self.card_check.stop();
         // After an update the new launcher has started and has launcher.ini:
         // this one saved before starting it.
         if self.updates.handed_over() {
@@ -1999,7 +2015,10 @@ impl App {
     fn bar_state(&mut self, ctx: &egui::Context, phase: &Phase) -> Bar {
         let (lamp_colour, state, status) = match status_line(phase) {
             // Idle: whether there is a game to start is the state.
-            (_, "Idle", _) if self.ready() => (GOOD, "Ready", String::new()),
+            (_, "Idle", _) if self.ready() => match self.card_cannot() {
+                Some(c) => (WARN, c.title(), String::new()),
+                None => (GOOD, "Ready", String::new()),
+            },
             (_, "Idle", _) => (WARN, "Not ready", String::new()),
             // Safe mode and the mod hunt say so while their start runs.
             (colour, _, status) if phase.busy() && self.run_kind == RunKind::Safe => (colour, "Safe mode", status),

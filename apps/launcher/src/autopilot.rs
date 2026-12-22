@@ -445,20 +445,31 @@ pub fn read(e: &Ended) -> Option<Reading> {
         return Some(Reading::new(Cause::Crash, crash_words(e.code)));
     }
     if e.code == Some(UNSUPPORTED_GPU) {
-        let line = lines.iter().rev().find(|l| l.contains("unsupported GPU"));
-        return Some(Reading {
-            help: Some(
-                "This card lacks a feature larp needs; nothing in the settings changes that."
-                    .into(),
-            ),
-            ..Reading::new(
-                Cause::StartFailed,
-                line.map_or(
-                    "The card lacks a feature larp needs (exit 78).".into(),
-                    |l| sentence(l),
-                ),
+        // Three stops end with it (`larp_gpu::host`), told apart by larp's line.
+        let line = |words: &str| lines.iter().rev().find(|l| l.contains(words));
+        let needs = crate::cardcheck::NEEDS;
+        let (what, help) = if let Some(l) = line("the D3D12 device was made, but") {
+            (
+                sentence(l),
+                "The card itself is fine: update its driver and close other programs that use it, then start again.".to_owned(),
             )
-        });
+        } else if line("no usable D3D12 device").is_some() {
+            (
+                "No graphics card in this PC could start the game (exit 78).".to_owned(),
+                format!("{needs} If yours is one of those, update its driver."),
+            )
+        } else {
+            (
+                line("unsupported GPU").map_or_else(|| "The card lacks a feature larp needs (exit 78).".to_owned(), |l| sentence(l)),
+                // Its line names the variable only where that would start it.
+                if line("LARP_ALLOW_NO_RT").is_some() {
+                    format!("{} on the Graphics page starts the game without ray tracing. Not tested on such a card: it may freeze or crash.", crate::cardcheck::OPTION)
+                } else {
+                    format!("{needs} No setting or driver adds what this one lacks.")
+                },
+            )
+        };
+        return Some(Reading { help: Some(help), ..Reading::new(Cause::StartFailed, what) });
     }
     if let Some(error) = crate::run::setup_error(&e.lines.join("\n")) {
         return Some(Reading::new(Cause::StartFailed, sentence(&error)));
@@ -2073,6 +2084,25 @@ mod tests {
             r.what,
             "Host device: unsupported GPU: it does not support SV_Barycentrics and mesh shaders (SM 6.6)."
         );
+        assert!(r.help.unwrap().contains("Radeon RX 6000"));
+        // Ray tracing alone missing: the option that starts it anyway.
+        let rays = "2026-12-22T21:00:00.000Z ERROR larp_gpu::host: host device: unsupported GPU: it reports no DirectX ray tracing (DXR tier 0.0), and larp needs DXR (tier 1.1 for full lighting). LARP_ALLOW_NO_RT=1 starts the title anyway, with host ray tracing off.";
+        let help = crash(78, rays).unwrap().help.unwrap();
+        assert!(help.starts_with("Old graphics card on the Graphics page") && help.contains("Not tested"), "{help}");
+        // No adapter could be used: an old card, or an old driver on one that can.
+        let none = "2026-12-22T21:00:00.000Z ERROR larp_gpu::host: host device: no usable D3D12 device (the host device has no D3D12 enhanced barriers), so larp stops here";
+        let r = crash(78, none).unwrap();
+        assert_eq!(r.what, "No graphics card in this PC could start the game (exit 78).");
+        let help = r.help.unwrap();
+        assert!(help.contains("Radeon RX 6000") && help.contains("update its driver"), "{help}");
+        // The device was made and a later step failed: not the card's fault.
+        let step = "2026-12-22T21:00:00.000Z ERROR larp_gpu::host: host device: the D3D12 device was made, but creating the copy fence failed (The parameter is incorrect., HRESULT 0x80070057), so larp stops here.";
+        let r = crash(78, step).unwrap();
+        assert!(r.what.contains("creating the copy fence failed"), "{}", r.what);
+        let help = r.help.unwrap();
+        assert!(help.starts_with("The card itself is fine") && !help.contains("Radeon"), "{help}");
+        // Without larp's line, what the code alone says.
+        assert_eq!(crash(78, "").unwrap().what, "The card lacks a feature larp needs (exit 78).");
         assert_eq!(cause(crash(0xCFFF_FFFF_u32 as i32, "")), Cause::Hang);
         let panic = "\
             |larp: panic on thread Some(\"main\"): index out of bounds

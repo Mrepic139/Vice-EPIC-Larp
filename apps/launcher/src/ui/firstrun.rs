@@ -206,6 +206,8 @@ impl App {
         let missing = self.fresh_checks().map(|c| firstrun::missing(&c)).unwrap_or_default();
         let get_words = firstrun::get_words(&missing);
         let get = self.firstrun.get;
+        // (A card that only needs an option on is set up as any other.)
+        let cannot = self.card_cannot().filter(|c| !c.option);
         let potato = matches!(self.firstrun.pick, Some(Pick::Offered(_, true)));
         let mut act = None;
 
@@ -221,7 +223,9 @@ impl App {
                 }
             },
             |ui| {
-                let intro = if ready {
+                let intro = if cannot.is_some() {
+                    "This PC's graphics card can't run the game (see the top of the page), so there is no need to set up or download anything yet."
+                } else if ready {
                     firstrun::ready_words(&steps)
                 } else if steps_done {
                     "All found, but bin\\larp.exe is missing: keep ViceLarp.exe in the Larp folder next to bin\\."

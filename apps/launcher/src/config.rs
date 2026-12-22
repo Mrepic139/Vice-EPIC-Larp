@@ -188,6 +188,10 @@ pub struct Settings {
     /// until it is asked for: at high frame rates it only smears.
     pub motion_blur: bool,
     pub no_tearing: bool,
+    /// Start the game on a card without ray tracing, where larp.exe stops by
+    /// itself (`LARP_ALLOW_NO_RT=1`, `crate::cardcheck`). Off by default:
+    /// not tried on such a card.
+    pub old_card: bool,
     pub even_pacing: bool,
     pub direct_mouse: bool,
     pub keyboard_driving: bool,
@@ -514,6 +518,7 @@ impl Default for Settings {
             hdr: false,
             motion_blur: false,
             no_tearing: false,
+            old_card: false,
             even_pacing: false,
             direct_mouse: true,
             keyboard_driving: true,
@@ -722,6 +727,7 @@ const KNOWN_KEYS: &[&str] = &[
     "no_tearing",
     "not_mine",
     "offer_resume",
+    "old_card",
     "pc_test",
     "perf_profile",
     "phone_map",
@@ -873,6 +879,7 @@ impl Settings {
                 "hdr" => toggle(&mut s.hdr),
                 "motion_blur" => toggle(&mut s.motion_blur),
                 "no_tearing" => toggle(&mut s.no_tearing),
+                "old_card" => toggle(&mut s.old_card),
                 "even_pacing" => toggle(&mut s.even_pacing),
                 "direct_mouse" => toggle(&mut s.direct_mouse),
                 "keyboard_driving" => toggle(&mut s.keyboard_driving),
@@ -1107,6 +1114,7 @@ impl Settings {
         put("hdr", flag(self.hdr));
         put("motion_blur", flag(self.motion_blur));
         put("no_tearing", flag(self.no_tearing));
+        put("old_card", flag(self.old_card));
         put("even_pacing", flag(self.even_pacing));
         put("direct_mouse", flag(self.direct_mouse));
         put("keyboard_driving", flag(self.keyboard_driving));
@@ -1361,6 +1369,9 @@ impl Settings {
         if self.no_tearing {
             set("LARP_NO_TEARING", "1");
         }
+        if self.old_card {
+            set("LARP_ALLOW_NO_RT", "1");
+        }
         if self.even_pacing {
             set("LARP_EVEN_PACING", "1");
         }
@@ -1424,8 +1435,9 @@ impl Settings {
     /// The settings a start in safe mode uses, for that one start (nothing of
     /// them is kept). As the player has them: where the game is and how he
     /// plays (console, controls, language, the intro), the compiler threads
-    /// (Autopilot may have lowered them against a compiler crash) and the
-    /// save backups. Every mod out: the Mod Menu switch off, the runtime's
+    /// (Autopilot may have lowered them against a compiler crash), Old
+    /// graphics card (without it such a card starts nothing) and the save
+    /// backups. Every mod out: the Mod Menu switch off, the runtime's
     /// own plain game (`LARP_GG=off`, `LARP_NO_MODS=1`). Everything else at
     /// the launcher's default: the graphics, no "More variables" lines, no
     /// diagnostic run, the power plan left alone.
@@ -1441,6 +1453,7 @@ impl Settings {
             language: self.language.clone(),
             skip_intro: self.skip_intro,
             compile_threads: self.compile_threads.clone(),
+            old_card: self.old_card,
             backup_saves: self.backup_saves,
             backup_mirror: self.backup_mirror.clone(),
             minimize_while_playing: self.minimize_while_playing,
@@ -2376,6 +2389,19 @@ mod tests {
         // A last report that is not the launcher's line still loads and shows as it is.
         let odd = Settings::parse("last_report=something else\n");
         assert_eq!((odd.last_report.as_str(), odd.runs.len()), ("something else", 0));
+    }
+
+    #[test]
+    fn old_graphics_card_is_off_by_default_and_lets_the_game_start_without_ray_tracing() {
+        let on = Settings { old_card: true, ..Settings::default() };
+        assert!(!Settings::default().old_card);
+        assert_eq!(get(&Settings::default().environment(&layout()), "LARP_ALLOW_NO_RT"), None);
+        assert_eq!(get(&on.environment(&layout()), "LARP_ALLOW_NO_RT"), Some("1"));
+        assert!(Settings::parse(&on.to_ini()).old_card);
+        assert!(!Settings::parse(&Settings::default().to_ini()).old_card);
+        // Safe mode starts on that card too, and passes nothing on others.
+        assert_eq!(get(&on.safe_environment(&layout()), "LARP_ALLOW_NO_RT"), Some("1"));
+        assert_eq!(get(&Settings::default().safe_environment(&layout()), "LARP_ALLOW_NO_RT"), None);
     }
 
     #[test]

@@ -82,6 +82,7 @@ pub enum Opt {
     FgAsync,
     CompileThreads,
     SkipIntro,
+    OldCard,
     Console,
     PrepBeforePlay,
     PrepLowPriority,
@@ -116,6 +117,7 @@ pub const OPTIONS: &[(Opt, &str)] = &[
     (Opt::FgAsync, "Frame generation on async compute"),
     (Opt::CompileThreads, "Shader compile threads"),
     (Opt::SkipIntro, "Skip the intro movie"),
+    (Opt::OldCard, crate::cardcheck::OPTION),
     (Opt::Console, "Console profile"),
     (Opt::PrepBeforePlay, "Prepare automatically before Play"),
     (Opt::PrepLowPriority, "Low priority"),
@@ -349,6 +351,14 @@ pub fn advice(opt: Opt, pc: &Pc) -> Advice {
             "Goes straight to the title screen.",
             Picture::Window,
         ),
+        Opt::OldCard => {
+            let what = "Starts the game on a card with no ray tracing, where it stops by itself (exit 78). For: GTX 1650. Not needed: GTX 1660, RTX 20 or RX 6000 and newer. No help: RX 500, RX 5000, Vega and GTX 10, which have no mesh shaders, the way the game draws. Dark places stay too dark, and it may freeze or crash.";
+            if pc.rdna4 {
+                (NotImportant, "Your RX 9000 has ray tracing: this changes nothing on it.".into(), what, Picture::Slices)
+            } else {
+                (Depends, "On the card: only one that has mesh shaders but no ray tracing needs it.".into(), what, Picture::Slices)
+            }
+        }
         Opt::Console => {
             let what = "Which console the game believes it runs on: Series X draws more and needs more card memory than Series S.";
             if pc.vram_mb == 0 {
@@ -499,6 +509,7 @@ mod tests {
             (Opt::FgAsync, Optional),
             (Opt::CompileThreads, Recommended),
             (Opt::SkipIntro, NotImportant),
+            (Opt::OldCard, NotImportant),
             (Opt::Console, Recommended),
             (Opt::PrepBeforePlay, Recommended),
             (Opt::PrepLowPriority, Optional),

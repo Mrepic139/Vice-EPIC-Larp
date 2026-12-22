@@ -1600,6 +1600,10 @@ impl super::App {
         if let Some(words) = self.wait_words() {
             return words;
         }
+        // Before the folder and the downloads: none of them help then.
+        if let Some(c) = self.card_cannot() {
+            return (c.title().into(), c.line());
+        }
         if self.ready() {
             return ("Ready to play".into(), self.pace_words());
         }

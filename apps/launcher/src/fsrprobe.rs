@@ -615,23 +615,7 @@ fn ask(_dir: &Path, card: &str, _shared: &Shared) -> Option<Answer> {
 #[cfg(windows)]
 pub fn probe_main(folder: Option<&std::ffi::OsStr>) -> i32 {
     use std::io::Write as _;
-    use windows::Win32::System::Diagnostics::Debug::{
-        EXCEPTION_EXECUTE_HANDLER, EXCEPTION_POINTERS, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX,
-        SEM_NOOPENFILEERRORBOX, SetErrorMode, SetUnhandledExceptionFilter,
-    };
-    /// A crash ends the process there and then, with the crash's code.
-    unsafe extern "system" fn end_here(_: *const EXCEPTION_POINTERS) -> i32 {
-        EXCEPTION_EXECUTE_HANDLER
-    }
-    // A crash or a missing DLL ends the process with its code, never with a
-    // box of Windows' own waiting for a click, nor with a crash report or a
-    // debugger being started first: the launcher reads the code.
-    // SAFETY: a switch of this process's error mode, no pointers; the filter
-    // reads nothing.
-    unsafe {
-        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
-        SetUnhandledExceptionFilter(Some(end_here));
-    }
+    end_quietly_on_a_crash();
     let (text, code) = match folder {
         None => (error_line("no FSR folder named"), 2),
         Some(folder) => match probe::run(Path::new(folder)) {
@@ -643,6 +627,27 @@ pub fn probe_main(folder: Option<&std::ffi::OsStr>) -> i32 {
     let _ = out.write_all(text.as_bytes());
     let _ = out.flush();
     code
+}
+
+/// A crash or a missing DLL ends this process with its code, never with a
+/// box of Windows' own waiting for a click, nor with a crash report or a
+/// debugger being started first: the launcher reads the code.
+#[cfg(windows)]
+pub(crate) fn end_quietly_on_a_crash() {
+    use windows::Win32::System::Diagnostics::Debug::{
+        EXCEPTION_EXECUTE_HANDLER, EXCEPTION_POINTERS, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX,
+        SEM_NOOPENFILEERRORBOX, SetErrorMode, SetUnhandledExceptionFilter,
+    };
+    /// A crash ends the process there and then, with the crash's code.
+    unsafe extern "system" fn end_here(_: *const EXCEPTION_POINTERS) -> i32 {
+        EXCEPTION_EXECUTE_HANDLER
+    }
+    // SAFETY: a switch of this process's error mode, no pointers; the filter
+    // reads nothing.
+    unsafe {
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+        SetUnhandledExceptionFilter(Some(end_here));
+    }
 }
 
 /// The probe's work, on Windows. The layouts and numbers are AMD's public
@@ -658,12 +663,10 @@ mod probe {
     use std::path::Path;
 
     use windows::Win32::Foundation::{FreeLibrary, HMODULE};
-    use windows::Win32::Graphics::Direct3D::{D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_12_0};
+    use windows::Win32::Graphics::Direct3D::{D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_12_0};
     use windows::Win32::Graphics::Direct3D12::ID3D12Device;
-    use windows::Win32::System::LibraryLoader::{
-        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW,
-    };
-    use windows::core::{GUID, HRESULT, HSTRING, Interface, s};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
+    use windows::core::{HRESULT, HSTRING, Interface, s};
 
     /// `ffxReturnCode_t`: done.
     const OK: u32 = 0;
@@ -694,10 +697,6 @@ mod probe {
 
     /// `ffxQuery(ffxContext*, ffxQueryDescHeader*)`.
     type Query = unsafe extern "C" fn(*mut *mut c_void, *mut Header) -> u32;
-    /// `D3D12CreateDevice`, taken from Windows' own `d3d12.dll` when it is
-    /// needed: the launcher's window never loads Direct3D 12.
-    type CreateDevice =
-        unsafe extern "system" fn(*mut c_void, D3D_FEATURE_LEVEL, *const GUID, *mut *mut c_void) -> HRESULT;
 
     /// The effect libraries AMD's loader asks for by name alone (as
     /// `crates/larp-gpu/src/ffx.rs`'s `EFFECTS`).
@@ -729,15 +728,7 @@ mod probe {
         if !loader_path.is_file() {
             return Err(format!("no {LOADER} in the FSR folder"));
         }
-        // Windows' own d3d12.dll, never one beside the launcher. It stays
-        // loaded: the driver it brought in may still have threads ending.
-        // SAFETY: a system library by name.
-        let d3d12 = unsafe { LoadLibraryExW(&HSTRING::from("d3d12.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
-            .map_err(|e| format!("Windows' d3d12.dll could not be loaded (0x{:08X})", e.code().0 as u32))?;
-        // SAFETY: a loaded module and a terminated name.
-        let create = unsafe { GetProcAddress(d3d12, s!("D3D12CreateDevice")) }.ok_or("d3d12.dll has no D3D12CreateDevice")?;
-        // SAFETY: D3D12CreateDevice is of this signature (d3d12.h).
-        let create: CreateDevice = unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateDevice>(create) };
+        let create = crate::gpu::d3d12_create()?;
         let mut last = HRESULT(0);
         let mut device = None;
         for level in [D3D_FEATURE_LEVEL_12_0, D3D_FEATURE_LEVEL_11_0] {

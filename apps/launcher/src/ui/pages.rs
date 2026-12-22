@@ -1308,6 +1308,21 @@ impl App {
                     toggle(ui, &mut self.settings.skip_intro);
                 },
             );
+            // Shown on a card it is for (`crate::cardcheck::OPTION`, spelled
+            // out for the search's index).
+            let old_card = self.settings.old_card || self.card_check.option_helps();
+            if less::shown(ui.ctx(), &["Old graphics card"], old_card, every) {
+                divider(ui);
+                setting(
+                    ui,
+                    "Old graphics card",
+                    "No ray tracing, such as a GTX 1650. Not tested, may crash.",
+                    |ui| {
+                        toggle(ui, &mut self.settings.old_card);
+                    },
+                );
+                widgets::icon_line(ui, Icon::Info, crate::cardcheck::EXAMPLES, SOFT);
+            }
         });
         if !potato_top
             && super::cmdpal::row_shown(ui.ctx(), "Potato mode")

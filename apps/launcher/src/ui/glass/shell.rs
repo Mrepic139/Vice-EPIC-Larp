@@ -333,7 +333,7 @@ impl App {
         // The chip: what the game is doing, or, at rest, whether a start
         // can be made.
         let (chip_words, lamp) = match &phase {
-            Phase::Idle if self.ready() => ("Ready", SIGNAL),
+            Phase::Idle if self.ready() && self.card_cannot().is_none() => ("Ready", SIGNAL),
             Phase::Idle => (glass::Status::Problem.words(), ALERT),
             _ => (state, lamp),
         };

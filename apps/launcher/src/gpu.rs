@@ -87,9 +87,31 @@ pub fn detect() -> (Option<Card>, Option<u32>) {
 /// The preview's stand-in: an RX 9070 XT on a 165 Hz display, or with
 /// `LARPCITY_PREVIEW_CARD=4gb` an RX 6500 XT (4 GB) on a 60 Hz one, or
 /// with `LARPCITY_PREVIEW_CARD=laptop` a laptop card with a long name on a
-/// 240 Hz one.
+/// 240 Hz one, or with `LARPCITY_PREVIEW_CARD=old` an RX 580, which can't
+/// run the game (`crate::cardcheck`), or with `gtx1650` a GTX 1650, which
+/// needs an option on for it.
 #[cfg(not(windows))]
 pub fn detect() -> (Option<Card>, Option<u32>) {
+    if std::env::var("LARPCITY_PREVIEW_CARD").as_deref() == Ok("old") {
+        let card = Card {
+            name: "AMD Radeon RX 580 2048SP".into(),
+            vendor: AMD,
+            device: 0x6fdf,
+            vram_mb: 8_162,
+            driver: Some(PREVIEW_DRIVER),
+        };
+        return (Some(card), Some(60));
+    }
+    if std::env::var("LARPCITY_PREVIEW_CARD").as_deref() == Ok("gtx1650") {
+        let card = Card {
+            name: "NVIDIA GeForce GTX 1650".into(),
+            vendor: NVIDIA,
+            device: 0x1f82,
+            vram_mb: 3_996,
+            driver: Some(PREVIEW_DRIVER),
+        };
+        return (Some(card), Some(60));
+    }
     if std::env::var("LARPCITY_PREVIEW_CARD").as_deref() == Ok("4gb") {
         let card = Card {
             name: "AMD Radeon RX 6500 XT".into(),
@@ -170,14 +192,51 @@ fn first_card() -> Option<Card> {
 /// about (`crate::fsrprobe`).
 #[cfg(windows)]
 pub fn first_adapter() -> Option<(windows::Win32::Graphics::Dxgi::IDXGIAdapter1, Card)> {
+    adapters(1).pop()
+}
+
+/// `D3D12CreateDevice`.
+#[cfg(windows)]
+pub type CreateDevice = unsafe extern "system" fn(
+    *mut std::ffi::c_void,
+    windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL,
+    *const windows::core::GUID,
+    *mut *mut std::ffi::c_void,
+) -> windows::core::HRESULT;
+
+/// `D3D12CreateDevice` of Windows' own `d3d12.dll`, never of one beside the
+/// launcher; for the checks' own processes (`crate::fsrprobe`,
+/// `crate::cardcheck`): the launcher's window never loads Direct3D 12. The
+/// library stays loaded: a driver it brings in may still have threads
+/// ending.
+#[cfg(windows)]
+pub fn d3d12_create() -> Result<CreateDevice, String> {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    use windows::core::{HSTRING, s};
+    // SAFETY: a system library by name.
+    let d3d12 = unsafe { LoadLibraryExW(&HSTRING::from("d3d12.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
+        .map_err(|e| format!("Windows' d3d12.dll could not be loaded (0x{:08X})", e.code().0 as u32))?;
+    // SAFETY: a loaded module and a terminated name.
+    let create = unsafe { GetProcAddress(d3d12, s!("D3D12CreateDevice")) }.ok_or("d3d12.dll has no D3D12CreateDevice")?;
+    // SAFETY: D3D12CreateDevice is of this signature (d3d12.h).
+    Ok(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateDevice>(create) })
+}
+
+/// The PC's hardware adapters, the high-performance ones first as larp.exe
+/// goes through them, `max` at most.
+#[cfg(windows)]
+pub fn adapters(max: usize) -> Vec<(windows::Win32::Graphics::Dxgi::IDXGIAdapter1, Card)> {
     use windows::Win32::Graphics::Dxgi::{
         CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS,
         DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
     };
     use windows::core::Interface;
+    let mut found = Vec::new();
     // SAFETY: plain DXGI queries on objects this function owns.
     unsafe {
-        let factory: IDXGIFactory6 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).ok()?;
+        let Ok(factory) = CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) else {
+            return found;
+        };
         for i in 0..16 {
             let Ok(adapter) = factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(
                 i,
@@ -208,10 +267,13 @@ pub fn first_adapter() -> Option<(windows::Win32::Graphics::Dxgi::IDXGIAdapter1,
                 vram_mb: (desc.DedicatedVideoMemory >> 20) as u64,
                 driver,
             };
-            return Some((adapter, card));
+            found.push((adapter, card));
+            if found.len() >= max {
+                break;
+            }
         }
-        None
     }
+    found
 }
 
 /// The primary display's refresh rate now (also read by the Tools page's

@@ -8,6 +8,19 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-22.4 | Old graphics cards: told before Play, and one option
+[New]
+- ViceLarp asks the graphics card before the first Play whether it can run
+  the game, and says so on the Play page. Before, the game just closed
+  with exit code 78. Play still works: the check never blocks it.
+- Graphics, Start-up, "Old graphics card" (off): starts the game on a card
+  with no ray tracing, such as a GTX 1650. Dark places stay too dark, and
+  it may freeze or crash: it has not been tested on such a card. It does
+  not help an RX 500, RX 5000, Vega or GTX 10, which lack more than that.
+[Better]
+- After exit code 78 the launcher tells an old card, an old driver and a
+  card that is fine but failed to start apart, and says what to do.
+
 == 2026-12-22.3 | Cleaner in-between frames, and mods that say Update
 [New]
 - Mods says "Update" on a mod that came with an older ViceLarp and has
