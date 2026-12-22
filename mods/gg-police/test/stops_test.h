@@ -975,6 +975,39 @@ void testFaults(bool bridge) {
     ck(ped(0).doing == Doing::HandsUp, "and GG Police goes on");
     tap("Let go");
 
+    // ... but not left as they were: three people and two markers' worth of a stop, and a fault in the middle
+    const auto crowd = [] {
+        const bool cuffed = take(sCuffedStage);
+        W.peds.push_back(pedAt(0, 2));
+        W.peds.push_back(pedAt(30, 0));
+        W.aimed = handle(1);
+        tap("Stop");
+        W.aimed = 0;
+        tap("Request a callout");
+        ped(2).x = 14.f;  // close enough: they run
+        seconds(1);
+        W.aimed = handle(0);
+        press("Search");
+        return cuffed && ped(0).cuffed && ped(1).blocking && ped(2).blocking && ped(2).flee == 1 && W.blips.size() == 1;
+    };
+    bool set3 = crowd();
+    once = risk(SET_ENTITY_HEADING, 5);
+    W.faultIn = 0;
+    seconds(2);
+    ck(set3 && once && allFree(), "a fault with one cuffed, one with their hands up and a suspect running: all are let go after it, cuffs and markers off");
+    set3 = crowd();
+    once = risk(SET_ENTITY_HEADING, 5);
+    W.faultIn = CLEAR_PED_TASKS;  // and undoing it faults as well, every time
+    int before = W.faults;
+    for (int i = 0; i < 200; ++i) riskyTick();
+    const int again = W.faults - before;
+    W.faultIn = 0;
+    seconds(2);
+    bool off = W.blips.empty();
+    for (const Ped& p : W.peds) off = off && !p.blocking && !p.keep && !p.cuffed;
+    ckf(set3 && once && again == 3 && off, "undoing it faults too: once for each of the three (%d), never in a loop, and the rest of it is undone", again);
+    street();
+
     // those no one has seen work on a street's person
     struct Case {
         uint64_t native;

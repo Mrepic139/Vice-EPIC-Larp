@@ -397,104 +397,125 @@ void startCallout(const Entity& p) {
 }
 
 // ---- duty -----------------------------------------------------------------------------------------------------
-// What duty has changed in the game, kept where a fresh copy of this addon finds it: ViceHook's reload (Insert) and
-// Kerosene's switching off a faulty addon take it away without kerosene_addon_shutdown, and the copy that starts next
-// knows nothing of it. An environment variable of the game's process: gone with it, never on disk.
+// What duty has changed in the game and nobody has undone yet, kept where a fresh copy of this addon finds it: ViceHook's
+// reload (Insert) and Kerosene's switching off a faulty addon take it away without kerosene_addon_shutdown, and the copy
+// that starts next knows nothing of it. An environment variable of the game's process: gone with it, never on disk.
 constexpr char kLeftName[] = "GG_POLICE_LEFT";
 struct Left {
     struct One {
         uint64_t a = 0, b = 0, model = 0;
         int state = 0;  // 1 cuffed, 2 kept (Stop)
+        bool there() const { return a || b; }
         bool operator==(const One& o) const { return a == o.a && b == o.b && model == o.model && state == o.state; }
     };
+    // Room for a full set (the stops, the suspect, their markers and the vehicle's) of now and one of before a fault.
+    static constexpr int kPeople = 2 * (kMaxStops + 1), kBlips = 2 * (kMaxStops + 2);
     int max = -1;  // the wanted limit before duty; -1: not changed
-    int ignore = 0, car = 0, suspect = 0;  // police told to look away, the two markers
-    int posing = 0;  // your own animation
-    One people[kMaxStops];
-    int blips[kMaxStops] = {};
-    bool any() const {
-        if (max >= 0 || ignore || car || suspect || posing) return true;
-        for (int i = 0; i < kMaxStops; ++i)
-            if (people[i].a || people[i].b || blips[i]) return true;
-        return false;
+    int ignore = 0;   // police told to look away
+    int posing = 0;   // your own animation
+    One people[kPeople];
+    int blips[kBlips] = {};
+
+    void add(const One& o) {
+        for (One& x : people)
+            if (!x.there()) {
+                x = o;
+                return;
+            }
+    }
+    void addBlip(int blip) {
+        for (int& x : blips)
+            if (blip && !x) {
+                x = blip;
+                return;
+            }
+    }
+    void add(const Left& o) {
+        if (max < 0) max = o.max;
+        ignore |= o.ignore;
+        posing |= o.posing;
+        for (const One& x : o.people)
+            if (x.there()) add(x);
+        for (const int b : o.blips) addBlip(b);
     }
     bool operator==(const Left& o) const {
-        return max == o.max && ignore == o.ignore && car == o.car && suspect == o.suspect && posing == o.posing &&
-               std::equal(people, people + kMaxStops, o.people) && std::equal(blips, blips + kMaxStops, o.blips);
+        return max == o.max && ignore == o.ignore && posing == o.posing && std::equal(people, people + kPeople, o.people) &&
+               std::equal(blips, blips + kBlips, o.blips);
     }
+    bool any() const { return !(*this == Left{}); }
+    // "max ignore posing", the markers' "b<id>", the people's "p<reference>:<model>:<state>".
     static Left read() {
-        char buf[512] = "";
+        char buf[1024] = "";
         Left l;
         const DWORD k = GetEnvironmentVariableA(kLeftName, buf, sizeof buf);
-        if (!k || k >= sizeof buf) return l;
-        const char* at = buf;
         int used = 0;
-        if (sscanf(at, "%d %d %d %d %d%n", &l.max, &l.ignore, &l.car, &l.suspect, &l.posing, &used) != 5) return Left{};
-        for (int i = 0; i < kMaxStops; ++i) {
-            at += used;
+        if (!k || k >= sizeof buf || sscanf(buf, "%d %d %d%n", &l.max, &l.ignore, &l.posing, &used) != 3) return Left{};
+        for (const char* at = buf + used; *at; at += used) {
             unsigned long long a, b, m;
-            int state, blip;
-            if (sscanf(at, " %llx:%llx:%llx:%d:%d%n", &a, &b, &m, &state, &blip, &used) != 5) break;
-            l.people[i] = One{a, b, m, state};
-            l.blips[i] = blip;
+            int v;
+            if (sscanf(at, " b%d%n", &v, &used) == 1) l.addBlip(v);
+            else if (sscanf(at, " p%llx:%llx:%llx:%d%n", &a, &b, &m, &v, &used) == 4) l.add(One{a, b, m, v});
+            else break;
         }
         return l;
     }
     void write() const {
-        if (!any()) {
-            SetEnvironmentVariableA(kLeftName, nullptr);
-            return;
-        }
-        char buf[512];
+        char buf[1024];
         Line l(buf, sizeof buf);
-        l.add("%d %d %d %d %d", max, ignore, car, suspect, posing);
-        for (int i = 0; i < kMaxStops; ++i)
-            l.add(" %llx:%llx:%llx:%d:%d", (unsigned long long)people[i].a, (unsigned long long)people[i].b,
-                  (unsigned long long)people[i].model, people[i].state, blips[i]);
-        SetEnvironmentVariableA(kLeftName, buf);
+        l.add("%d %d %d", max, ignore, posing);
+        for (const int b : blips)
+            if (b) l.add(" b%d", b);
+        for (const One& o : people)
+            if (o.there()) l.add(" p%llx:%llx:%llx:%d", (unsigned long long)o.a, (unsigned long long)o.b, (unsigned long long)o.model, o.state);
+        SetEnvironmentVariableA(kLeftName, any() ? buf : nullptr);
     }
 };
-Left g_left;       // what an earlier copy left behind, still to undo
-Left g_noted;      // what is written there now
-void noteLeft() {  // after anything duty changes; written only when it differs
-    if (g_left.any()) return;
-    Left now;
+Left g_left;   // what an earlier copy, or this one before a fault, left behind: still to undo
+Left g_noted;  // what is written there now
+// The people stopped, the suspect and their markers.
+Left leftOfPeople() {
+    Left l;
+    for (const Stop& s : g_stops) {
+        if (s.any()) l.add(Left::One{s.who.a, s.who.b, s.model, int(s.cuffed) + 2 * int(s.kept)});
+        l.addBlip(s.blip);
+    }
+    // (A suspect who runs was told to ignore other events, as one stopped.)
+    if (g_call.on && g_call.running) l.add(Left::One{g_call.suspect.a, g_call.suspect.b, g_call.model, 0});
+    if (g_call.on) l.addBlip(g_call.blip);
+    return l;
+}
+void noteLeft() {  // around anything duty changes; written only when it differs
+    Left now = leftOfPeople();
     if (g_noWantedOn) now.max = g_savedMax > 0 ? std::min(g_savedMax, 5) : 5;
     now.ignore = g_ignoreOn;
-    now.car = g_carBlip;
-    now.suspect = g_call.on ? g_call.blip : 0;
     now.posing = g_posing.valid();
-    for (int i = 0; i < kMaxStops; ++i) {
-        const Stop& s = g_stops[i];
-        if (!s.any()) continue;
-        now.people[i] = Left::One{s.who.a, s.who.b, s.model, int(s.cuffed) + 2 * int(s.kept)};
-        now.blips[i] = s.blip;
-    }
-    // A suspect who runs was told to ignore other events: kept in a free place, as one stopped.
-    if (g_call.on && g_call.running)
-        for (Left::One& o : now.people)
-            if (!o.a && !o.b) {
-                o = Left::One{g_call.suspect.a, g_call.suspect.b, g_call.model, 0};
-                break;
-            }
+    now.addBlip(g_carBlip);
+    now.add(g_left);
     if (now == g_noted) return;
     now.write();
     g_noted = now;
 }
-// An earlier copy's changes undone, once, as soon as there is a player to undo them for.
+// What g_left holds undone, as soon as there is a player to undo it for. Each thing is struck off, there and in the note,
+// before it is touched: a fault on the way costs that one thing, and the next tick goes on with the rest.
 void undoLeft(const Entity& p) {
-    if (g_left.max >= 0) {
+    const auto strike = [](auto& at, auto none) {
+        const auto was = at;
+        at = none;
+        noteLeft();
+        return was;
+    };
+    if (const int max = strike(g_left.max, -1); max >= 0) {
         n::SET_DISABLE_PLAYER_WANTED_LEVEL(p, false);
-        n::SET_MAX_WANTED_LEVEL(g_left.max > 0 ? std::min(g_left.max, 5) : 5);
+        n::SET_MAX_WANTED_LEVEL(max > 0 ? std::min(max, 5) : 5);
     }
-    if (g_left.ignore) n::SET_POLICE_IGNORE_PLAYER(p, false);
-    if (g_left.posing && pn::IN_SCENARIO(p)) pn::END_SCENARIO(p);
-    removeBlip(&g_left.car);
-    removeBlip(&g_left.suspect);
-    for (int i = 0; i < kMaxStops; ++i) {
-        removeBlip(&g_left.blips[i]);
-        const Left::One& o = g_left.people[i];
-        if (!o.a && !o.b) continue;
+    if (strike(g_left.ignore, 0)) n::SET_POLICE_IGNORE_PLAYER(p, false);
+    if (strike(g_left.posing, 0) && pn::IN_SCENARIO(p)) pn::END_SCENARIO(p);
+    for (int& b : g_left.blips) {
+        int blip = strike(b, 0);
+        removeBlip(&blip);
+    }
+    for (Left::One& o : g_left.people) {
+        if (!o.there()) continue;
         Stop s;  // let go as any other, if they are still who they were
         s.who.a = o.a;
         s.who.b = o.b;
@@ -502,11 +523,13 @@ void undoLeft(const Entity& p) {
         s.cuffed = (o.state & 1) != 0;
         s.kept = (o.state & 2) != 0;
         s.step = o.state ? Step::InCar : Step::Held;  // under arrest: out of a vehicle too, if they sit in one
+        if (s.cuffed) {  // the cuffs on their own: a fault there must not cost the rest
+            strike(o.state, o.state & ~1);
+            if (s.kept ? sameOne(s.who, s.model) : there(s)) uncuff(s);
+        }
+        strike(o, Left::One{});
         letGo(s);
     }
-    g_left = Left{};
-    g_noted = Left{};
-    g_noted.write();
 }
 // Take back what duty applied, now. Kerosene's fiber; works with no player too (the player's own settings then wait
 // for nothing: the game makes them anew with the next player).
@@ -788,8 +811,8 @@ void holdNoWanted(const Entity& p) {
 }
 
 // The last tick ended in a fault (Kerosene caught it). The native it was in, if it is one no one had seen work, is never
-// called again, and its row says so; after any other the people stopped are forgotten, so the same thing can't happen
-// every frame.
+// called again, and its row says so. After any other the stops and the callout are over, so the same thing can't happen
+// every frame, and what was done to those people is handed to undoLeft.
 bool g_inTick = false;
 void afterFault() {
     for (pn::Untried* u : kUntried) {
@@ -806,7 +829,8 @@ void afterFault() {
         return;
     }
     if (!g_inTick) return;
-    logf("a fault in the last tick: the people stopped and the callout are forgotten");
+    logf("a fault in the last tick: the stops and the callout are over");
+    g_left.add(leftOfPeople());
     endWork();
     for (Stop& s : g_stops) s = Stop{};
     g_call = Callout{};
@@ -1118,7 +1142,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     g_haveBridge = larpbridge::find(api, &g_bridge);
     g_gg = g_gg ? g_gg : findGg();  // what larp offers decides which rows work
     checkNatives();
-    g_left = Left::read();
+    g_left = g_noted = Left::read();
     api->register_tick(c, onTick, nullptr);
     api->subscribe(c, KEROSENE_EVENT_EFFECTS_OFF, onEffectsOff, nullptr);
     api->subscribe(c, KEROSENE_EVENT_ENTITY_SPAWNED, onSpawned, nullptr);

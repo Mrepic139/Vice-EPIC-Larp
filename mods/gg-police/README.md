@@ -137,7 +137,7 @@ What you did yourself stays done: a gun taken, a fine paid, a person handed over
   that needs it is greyed out ("It faulted in this game"). That is all the watching does: a native that comes back and
   upsets the game a moment later, on another of its threads, can still crash it. That is why the handcuffs, which nobody
   has ever called in this build, have a row of their own that starts off.
-- After a fault anywhere else, the people stopped are forgotten, so it can't come back every frame.
+- After a fault anywhere else, the stops and the callout are over and undone, so it can't come back every frame.
 - Off duty, with no row pressed, GG Police calls no native at all.
 - If GG Police is switched off in Kerosene, pressing its rows only says so.
 
