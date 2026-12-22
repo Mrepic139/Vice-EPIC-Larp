@@ -867,7 +867,8 @@ fn end_at_write_with(
 }
 
 /// On a card without mesh shaders, ahead of the mesh draw `asked` recorded into list `this`: where
-/// its dispatches go (`crate::draw::meshemu`). The second draw of a run cuts the list. The part
+/// its dispatches go (`crate::draw::meshemu`). The second draw of a run cuts the list (without
+/// enhanced barriers the first does). The part
 /// before the cut stays open and takes the dispatches of the run from there on; what the title
 /// records goes into the part after it. So all of them run ahead of all the run's draws, with one
 /// wait between. An indirect draw's dispatch runs by what a pass before it writes, so for the
@@ -886,9 +887,12 @@ fn mesh_draw(this: This, asked: crate::draw::meshemu::Asked) {
         return;
     };
     let state = list.state.get_mut().unwrap_or_else(|e| e.into_inner());
-    if !state.mesh_run_takes(current, asked) {
+    let begins = !state.mesh_run_takes(current, asked);
+    if begins {
         end_mesh_run(&mut list.ahead, &mut list.earlier);
-        return;
+        if !state.mesh_run_may_begin_ahead(current, asked) {
+            return;
+        }
     }
     let cut = if list.ahead.is_empty() {
         // (Without another host list the draw is recorded as the run's first is.)
@@ -904,6 +908,21 @@ fn mesh_draw(this: This, asked: crate::draw::meshemu::Asked) {
         Asked::Indirect { .. } if list.ahead.len() < 2 => fresh_list(),
         _ => None,
     };
+    if crate::barriers::legacy::on()
+        && between.is_none()
+        && list.ahead.len() < 2
+        && matches!(asked, Asked::Indirect { .. })
+    {
+        // (No pass there may follow a dispatch: the draw is recorded where it is.)
+        if !list.ahead.is_empty() {
+            end_mesh_run(&mut list.ahead, &mut list.earlier);
+            state.mesh_run_ends();
+        }
+        return;
+    }
+    if begins {
+        state.mesh_run_begins(current);
+    }
     if let Some(between) = &between {
         between.goes_on_from(list.ahead.first().map_or(current, |part| &part.host));
         state.mesh_run_writes_in(between);
@@ -935,9 +954,9 @@ fn mesh_draw(this: This, asked: crate::draw::meshemu::Asked) {
 /// Ends the run of mesh draws whose dispatches the parts `ahead` take: each is closed behind the
 /// wait that what comes after it rests on. Before anything else closes a part of the list.
 fn end_mesh_run(ahead: &mut Vec<Part>, earlier: &mut Vec<Part>) {
-    let last = ahead.len();
+    let parts = ahead.len();
     for (i, part) in ahead.drain(..).enumerate() {
-        crate::draw::meshemu::end_run(&part.host, i + 1 == last);
+        crate::draw::meshemu::end_run(&part.host, i, parts);
         part.host.close();
         earlier.push(part);
     }
