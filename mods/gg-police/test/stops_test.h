@@ -83,7 +83,7 @@ void street() {  // calm(), and the addon has seen that nobody is left of the la
 bool allFree() {
     for (const Ped& p : W.peds)
         if (p.exists && p.ped && !p.dead && !p.untouched()) return false;
-    return W.pose == 0 && W.blips.empty();
+    return !posing() && W.blips.empty();
 }
 
 // Person 0 stopped, then taken to a step of the stop (they carry a pistol and $42, and stand 2 m from you).
@@ -93,6 +93,7 @@ const char* const kStageNames[kStages] = {"getting out", "hands up", "being sear
 bool take(Stage to) {
     street();
     mood(0);
+    W.pose = 0;
     if (to == sOut) {
         W.vehs.push_back(carWith(3.f, 0.f));
         W.aimed = handle(0);
@@ -824,7 +825,7 @@ void testBreaks() {
             W.who = kJason;
             seconds(2);
             const Ped& p = ped(0);
-            bool ok = W.pose == 0 && W.blips.empty();
+            bool ok = !posing() && W.blips.empty();
             if (w.left && !taken) ok = ok && p.exists && p.untouched();
             if (taken) ok = ok && !p.exists;
             if (!w.left && p.exists && !dead) ok = ok && p.cleared == was.cleared;  // dropped, never touched
@@ -859,9 +860,42 @@ void testBreaks() {
             if (st == sLeavingStage) seconds(31);
             seconds(9);  // getting out takes its time
             tap("Let go");
-            if (!still || !on || W.pose || !W.blips.empty() || (ped(0).exists && !ped(0).untouched())) bad += std::string(" (") + kStageNames[st] + ")";
+            if (!still || !on || posing() || !W.blips.empty() || (ped(0).exists && !ped(0).untouched())) bad += std::string(" (") + kStageNames[st] + ")";
         }
         ckf(bad.empty(), "no player for 3 s, at each step: nothing is done meanwhile, your animation ends, the stop goes on%s", bad.c_str());
+    }
+    // your own animation is only ended while it is still the one that was started
+    {
+        const auto ends = [] { return callsOf(CLEAR_PED_TASKS); };
+        take(sSearching);
+        resetCalls();
+        W.faded = false;  // a scene fades in, and has you do something else
+        seconds(1);
+        W.faded = true;
+        seconds(6);
+        const bool scene = W.pose == kSceneAnim && ends() == 0 && ped(0).blocking;
+        take(sSearching);
+        resetCalls();
+        seconds(1);
+        W.pose = 0;  // you moved: the game ended it
+        ticks(1);
+        W.pose = kSceneAnim;  // and the next moment you sat down
+        seconds(5);
+        const bool moved = W.pose == kSceneAnim && ends() == 0 && said("found");
+        take(sSearching);
+        W.pose = kSceneAnim;
+        W.loading = true;
+        ticks(1);
+        resetCalls();
+        set("On duty", 0.f);
+        g_f3Actions["End Duty"].first(g_f3Actions["End Duty"].second);
+        W.loading = false;
+        seconds(1);
+        const bool duty = W.pose == kSceneAnim && ped(0).untouched();
+        set("On duty", 1.f);
+        ticks(2);
+        ckf(scene && moved && duty, "a scene, or you, end your animation: what you do since is left alone (a fade %d, you moved %d, duty ended in it %d)", scene, moved, duty);
+        W.pose = 0;
     }
     take(sRiding);
     ped(0).pop = 7;
@@ -1002,7 +1036,7 @@ void testReloadAt(Stage st, KeroseneAddonInitFn fresh, KeroseneApiV1* api, std::
     if (fresh(api) != 0) *bad += " (no start)";
     W.faded = false;
     seconds(1);
-    const bool waits = !ped(0).untouched() || W.pose;
+    const bool waits = !ped(0).untouched() || posing();
     W.faded = true;
     seconds(3);
     if (!waits || !allFree()) *bad += std::string(" (") + kStageNames[st] + ")";
@@ -1021,7 +1055,8 @@ void testMissingNatives(KeroseneAddonInitFn init, KeroseneAddonShutdownFn shutdo
                              IS_PED_A_PLAYER, GET_PED_NEARBY_PEDS, GET_PED_NEARBY_VEHICLES, CLEAR_PED_TASKS, SET_PED_INTO_VEHICLE, IS_VEHICLE_SEAT_FREE,
                              GET_PLAYERS_LAST_VEHICLE, GET_ENTITY_SPEED, IS_ENTITY_IN_AIR, IS_PED_SWIMMING, IS_ENTITY_A_VEHICLE, IS_SCREEN_FADED_IN,
                              GET_IS_LOADING_SCREEN_ACTIVE, IS_PLAYER_SWITCH_IN_PROGRESS, GET_PERSCHAR_INDEX_FROM_PED_INDEX,
-                             GET_PERSCHAR_CHARACTER_HASH, SET_ENTITY_AS_NO_LONGER_NEEDED};
+                             GET_PERSCHAR_CHARACTER_HASH, SET_ENTITY_AS_NO_LONGER_NEEDED, IS_PED_USING_ANY_SCENARIO,
+                             PED_HAS_USE_SCENARIO_TASK};
     std::string bad;
     int greyed = 0;
     for (const uint64_t id : kAll) {
@@ -1149,6 +1184,9 @@ void testRandom(KeroseneAddonInitFn init, KeroseneAddonShutdownFn shutdown, Kero
             case 21: W.keepsPeople = roll(4) == 0; break;
             case 22: W.keepsGuns = roll(4) == 0; break;
             case 23: W.who = roll(2) ? kJason : kLucia; break;
+            case 24:
+                if (roll(4) == 0) W.pose = posing() ? 0 : kSceneAnim;  // one is left before another begins
+                break;
             default: break;
             }
         }

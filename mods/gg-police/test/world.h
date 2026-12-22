@@ -54,7 +54,8 @@ constexpr uint64_t kStanier = 0xBF0A70C52349C98Full, kBuzzard = 0x964E35F77D2E6F
 using gg::n::joaat;
 constexpr uint32_t kServicePistol = 0xC79AFBE5u, kCarbine = 0xB4CEB6BDu, kKnifeW = 0x6A3089E9u, kFlashlightW = 0xEBA4BBDEu,
                    kOddPistol = 0x5875B5DCu;  // a handgun the game carries as a long gun, made up to test the second try
-constexpr uint32_t kInspectAnim = 0xA1784D18u, kNotebookAnim = 0x34609DACu, kPhoneAnim = 0x924F0761u, kGuardAnim = 0x797321EBu;
+constexpr uint32_t kInspectAnim = 0xA1784D18u, kNotebookAnim = 0x34609DACu, kPhoneAnim = 0x924F0761u, kGuardAnim = 0x797321EBu,
+                   kSceneAnim = 0x5CE7E000u;  // what a scene, or you, had you do since
 
 // The cells each native takes, counted by hand from its line in ViceHook's natives.h (an entity or a vector is two).
 const std::map<uint64_t, int> kCells = {
@@ -72,7 +73,7 @@ const std::map<uint64_t, int> kCells = {
     {IS_PED_A_PLAYER, 2}, {GET_PED_NEARBY_PEDS, 4}, {GET_PED_NEARBY_VEHICLES, 3}, {GET_WEAPONTYPE_GROUP, 1}, {IS_ENTITY_IN_AIR, 2},
     {IS_PED_SWIMMING, 2}, {GET_ENTITY_SPEED, 2}, {IS_ENTITY_A_VEHICLE, 2}, {IS_SCREEN_FADED_IN, 0}, {GET_IS_LOADING_SCREEN_ACTIVE, 0},
     {IS_PLAYER_SWITCH_IN_PROGRESS, 0}, {GET_PERSCHAR_INDEX_FROM_PED_INDEX, 2}, {GET_PERSCHAR_CHARACTER_HASH, 2},
-    {SET_ENTITY_AS_NO_LONGER_NEEDED, 1},
+    {SET_ENTITY_AS_NO_LONGER_NEEDED, 1}, {IS_PED_USING_ANY_SCENARIO, 3}, {PED_HAS_USE_SCENARIO_TASK, 2},
 };
 
 // ---- the world ------------------------------------------------------------------------------------------------
@@ -144,6 +145,9 @@ struct World {
 } W;
 void* g_mainFiber = nullptr;  // where a faulting tick's fiber is left from
 
+// Whether you play one of the addon's own animations: the only ones it may end.
+bool posing() { return W.pose == kInspectAnim || W.pose == kNotebookAnim || W.pose == kPhoneAnim || W.pose == kGuardAnim; }
+
 float fl(uint64_t cell) {
     float f;
     std::memcpy(&f, &cell, 4);
@@ -204,6 +208,7 @@ void strict(uint64_t id, uint64_t who) {
     if (who == kPlayer) {  // you: only your own animation, the way you face and your seat
         if (W.dead || !among(id, {TASK_START_SCENARIO_IN_PLACE_HASH, CLEAR_PED_TASKS, SET_ENTITY_HEADING, SET_PED_INTO_VEHICLE}))
             complain("done to you", id, who, &W.badTouches);
+        if (id == CLEAR_PED_TASKS && !posing()) complain("ended what you do, which isn't the addon's", id, who, &W.badTouches);
         return;
     }
     const Ped* p = pedOf(who);
@@ -398,6 +403,8 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
     case TASK_START_SCENARIO_IN_PLACE_HASH:
         if (a[0] == kPlayer) W.pose = uint32_t(a[2]), ++W.poses;
         break;
+    case IS_PED_USING_ANY_SCENARIO:
+    case PED_HAS_USE_SCENARIO_TASK: ret[0] = a[0] == kPlayer && W.pose != 0; break;
     case SET_ENTITY_HEADING:
         if (a[0] == kPlayer) W.heading = fl(a[2]);
         break;
@@ -446,6 +453,7 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
 // A frame of the world's own: who was told to get out is out a moment later.
 void worldFrame() {
     if (W.dead) W.pose = 0;
+    if (W.pose && (!W.player || !W.faded || W.loading || W.switching)) W.pose = kSceneAnim;  // the scene has you do its own
     for (size_t i = 0; i < W.peds.size(); ++i) {
         Ped& p = W.peds[i];
         if (p.doing != Doing::Leave || --p.left > 0) continue;

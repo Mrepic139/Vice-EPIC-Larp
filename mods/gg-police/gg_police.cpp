@@ -486,7 +486,7 @@ void undoLeft(const Entity& p) {
         n::SET_MAX_WANTED_LEVEL(g_left.max > 0 ? std::min(g_left.max, 5) : 5);
     }
     if (g_left.ignore) n::SET_POLICE_IGNORE_PLAYER(p, false);
-    if (g_left.posing) pn::END_SCENARIO(p);
+    if (g_left.posing && pn::IN_SCENARIO(p)) pn::END_SCENARIO(p);
     removeBlip(&g_left.car);
     removeBlip(&g_left.suspect);
     for (int i = 0; i < kMaxStops; ++i) {
@@ -536,7 +536,8 @@ void undoDuty() {
     removeBlip(&g_carBlip);
     endCallout(nullptr);
     endWork();
-    if (player && !n::IS_ENTITY_DEAD(p)) standUp(p);
+    Entity you;
+    if (g_posing.valid() && gate(&you) == Gate::Play) standUp(you);
     g_posing = Entity{};
     letAllGo();
     g_duty = false;
@@ -839,13 +840,14 @@ void work(double, uint32_t cmds, uint32_t presses) {
         g_lastSlow = g_clock;
         if (cmds) notify(gt == Gate::Dead ? "not while you're down" : "wait until you can play");  // dropped, not kept for later
         endWork();
+        g_posing = Entity{};  // what you do after a scene, a fade or a loading screen isn't ours to end
+        g_left.posing = 0;
         clearOffer();
         if (gt == Gate::Dead) {  // the callout ends and the people stopped go
             endCallout(g_call.on ? "over: you went down" : nullptr);
             letAllGo();
-            g_posing = Entity{};
-            noteLeft();
         }
+        noteLeft();
         return;
     }
     g_waiting = false;
@@ -912,7 +914,7 @@ void checkNatives() {
     g_can.combat = have({TASK_COMBAT_PED});
     g_can.flee = have({TASK_FLEE_PED});
     g_can.stand = have({TASK_STAND_STILL});
-    g_can.pose = have({TASK_START_SCENARIO_IN_PLACE_HASH});
+    g_can.pose = have({TASK_START_SCENARIO_IN_PLACE_HASH, IS_PED_USING_ANY_SCENARIO, PED_HAS_USE_SCENARIO_TASK});
     g_can.heading = have({SET_ENTITY_HEADING});
     g_can.footing = have({IS_ENTITY_IN_AIR, IS_PED_SWIMMING});
     g_can.drivers = car && have({TASK_LEAVE_ANY_VEHICLE, GET_VEHICLE_PED_IS_USING, GET_ENTITY_SPEED, GET_PED_IN_VEHICLE_SEAT,

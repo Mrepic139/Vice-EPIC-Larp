@@ -55,6 +55,8 @@ constexpr uint64_t TASK_STAND_STILL = 0x126CE6A66E641EC1ull;
 constexpr uint64_t TASK_FOLLOW_TO_OFFSET_OF_ENTITY = 0xCA847381CFB51BD1ull;
 constexpr uint64_t TASK_LEAVE_ANY_VEHICLE = 0xC090DDB8AFB2AB20ull;
 constexpr uint64_t TASK_START_SCENARIO_IN_PLACE_HASH = 0xEDD6EAB0ADB4ABC9ull;
+constexpr uint64_t IS_PED_USING_ANY_SCENARIO = 0x7F07AEBCA854B5CFull;
+constexpr uint64_t PED_HAS_USE_SCENARIO_TASK = 0x37863328D6A1C331ull;
 constexpr uint64_t GET_PED_IN_VEHICLE_SEAT = 0x8F49AC9944BF22DDull;
 constexpr uint64_t HAS_PED_GOT_WEAPON = 0x770BD74372134FD0ull;
 constexpr uint64_t IS_WEAPON_VALID = 0xA30CCB4C6C838EE9ull;
@@ -107,6 +109,10 @@ inline void TASK_LEAVE_ANY_VEHICLE(Entity p) { call<void>(id::TASK_LEAVE_ANY_VEH
 // One of the game's scenario animations, where they stand, until their tasks are cleared. In game (Animations page).
 inline void TASK_START_SCENARIO_IN_PLACE_HASH(Entity p, uint32_t scenario) {
     call<void>(id::TASK_START_SCENARIO_IN_PLACE_HASH, p, scenario, -1, true, 0u, -1.0f, false);
+}
+// Whether they play one, or are about to (the task is there before the animation). In game (Kerosene's lab asks both).
+inline bool IN_SCENARIO(Entity p) {
+    return call<bool>(id::PED_HAS_USE_SCENARIO_TASK, p) || call<bool>(id::IS_PED_USING_ANY_SCENARIO, p, false);
 }
 inline void END_SCENARIO(Entity p) { call<void>(id::CLEAR_PED_TASKS, p, true, false); }  // as that page's Stop Animation
 inline Entity GET_PED_IN_VEHICLE_SEAT(Entity v, int seat) { return call<Entity>(id::GET_PED_IN_VEHICLE_SEAT, v, seat); }  // in game

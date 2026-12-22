@@ -87,7 +87,13 @@ struct Work {
     int tries = 0;
     bool on() const { return stop >= 0; }
 } g_work;
-Entity g_posing;  // you, while a scenario animation we started may still play
+// Your animation: a scenario the game plays until it is ended. It is ended only while it is still the one started here:
+// you were seen in one every frame since, and the game was playable throughout (work() forgets it when it isn't). Which
+// one can't be asked: the native that would tell has never been called here.
+Entity g_posing;  // you, while it may still play
+double g_poseAt = 0.0;
+bool g_poseSeen = false;
+constexpr double kPoseStarts = 1.0;  // how long it may take to be seen
 
 // What this game build has of the natives a stop can do without (checkNatives); what it can't do without greys rows.
 struct Can {
@@ -216,11 +222,18 @@ bool workingOn(const Stop& s) { return g_work.on() && &g_stops[g_work.stop] == &
 void endWork() {
     g_work = Work{};  // g_posing stays: standUp() ends the animation when it may
 }
+// Whether you are still in it. One you left, or that never came, is forgotten.
+bool stillPosing(const Entity& p) {
+    if (!g_posing.valid()) return false;
+    const bool in = g_posing == p && pn::IN_SCENARIO(p);  // (not the character you switched to since)
+    if (in) g_poseSeen = true;
+    else if (g_posing != p || g_poseSeen || g_clock - g_poseAt > kPoseStarts) g_posing = Entity{};
+    return in;
+}
 void standUp(const Entity& p) {
-    if (g_work.on() || !g_posing.valid()) return;
-    const bool you = g_posing == p;  // not the character you switched to since
+    if (g_work.on() || !stillPosing(p)) return;
     g_posing = Entity{};
-    if (you) pn::END_SCENARIO(p);
+    pn::END_SCENARIO(p);
 }
 void drop(Stop& s) {
     if (workingOn(s)) endWork();
@@ -518,6 +531,8 @@ void beginWork(Act a, Stop& s, const Entity& p, const Vec3& at) {
     if (g_can.pose) {
         pn::TASK_START_SCENARIO_IN_PLACE_HASH(p, t.scenario);
         g_posing = p;
+        g_poseAt = g_clock;
+        g_poseSeen = false;
     }
     g_work.act = a;
     g_work.stop = int(&s - g_stops);
@@ -707,7 +722,8 @@ bool stopsHurry() {
 }
 void stopsFrame(const Entity& p) {
     if (g_duty && !armsReady()) readArms(16);
-    standUp(p);
+    if (g_work.on()) stillPosing(p);  // every frame: you can't leave it for another unseen
+    else standUp(p);
     for (Stop& s : g_stops) {
         if (!s.any() || (s.scan < 0 && s.reactAt <= 0.0)) continue;
         const bool decides = s.step == Step::Held && s.reactAt > 0.0 && g_clock >= s.reactAt && armsReady();
