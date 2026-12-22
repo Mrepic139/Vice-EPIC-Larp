@@ -291,6 +291,14 @@ int main(int argc, char** argv) {
     W.peds = {pedAt(30, 0)};
     press("Request a callout");
     ticks(1);
+    ped(0).pop = 7;  // a mission took them over
+    W.x = 20.f;
+    seconds(1);
+    ck(W.blips.empty() && said("gone") && !ped(0).flee && !ped(0).blocking, "a mission takes the suspect over: the callout ends, and nothing is done to them");
+    calm();
+    W.peds = {pedAt(30, 0)};
+    press("Request a callout");
+    ticks(1);
     press("Let go");
     ticks(1);
     ck(W.blips.empty() && said("ended"), "Let go ends a callout");

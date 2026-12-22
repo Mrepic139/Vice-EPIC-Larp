@@ -796,6 +796,7 @@ void testBreaks() {
         {"they die", [] { ped(0).dead = true; }, false},
         {"the handle is given to a thing", [] { ped(0).ped = false; }, false},
         {"the handle is given to someone else", [] { ped(0).model ^= 0x55; }, false},
+        {"a mission takes them over", [] { ped(0).pop = 7; }, false},
         {"you die", [] { W.dead = true; }, true},
         {"a loading screen, and the street is another", [] { W.loading = true; seconds(1); vanish(0); W.loading = false; }, false},
         {"you are far away", [] { W.x = -400.f; }, true},
@@ -862,6 +863,10 @@ void testBreaks() {
         }
         ckf(bad.empty(), "no player for 3 s, at each step: nothing is done meanwhile, your animation ends, the stop goes on%s", bad.c_str());
     }
+    take(sRiding);
+    ped(0).pop = 7;
+    tap("Hand over");
+    ck(ped(0).exists && said("gone"), "Hand over about someone a mission took over that moment: they stay in the world");
     // two at once, one goes in the middle of the other's search
     take(sHeldUp);
     W.peds.push_back(pedAt(0, 2));

@@ -122,7 +122,7 @@ What you did yourself stays done: a gun taken, a fine paid, a person handed over
 - Nothing runs with no player, a dead player, a fade, a loading screen or a character switch. A press made then is
   dropped (you are told), not done later. *No wanted level on duty* pauses too and picks up again after.
 - Every handle GG Police keeps is checked again before each use: a person stopped or chased must still be alive, not a
-  player, and of the same model; the patrol vehicle a vehicle of the model Kerosene made; a map marker still there. One
+  player, of the same model, and the street's own (not taken over by a mission since); the patrol vehicle a vehicle of the model Kerosene made; a map marker still there. One
   that fails is dropped without being touched (a marker the game dropped is made again).
 - Stops and callouts leave alone animals, players, the dead, police officers, story characters, and anyone a story
   mission or scene owns. A
@@ -192,7 +192,8 @@ bridge) and with the bridge (`../gg-extras/test/fakekerosene.cpp`). The street i
 isn't there, and anything done to someone who is dead, gone or to be left alone, fails the run. It checks, among others:
 
 - every step of a stop, the prompt's words and presses, what each sound is, and every refusal with its reason;
-- each of 14 steps broken off in 11 ways: they vanish, die, or their handle is given to a thing or to someone else; you
+- each of 14 steps broken off in 12 ways: they vanish, die, their handle is given to a thing or to someone else, or a
+  mission takes them over; you
   die, are far away, or play someone else; a loading screen; duty ending, Turn Everything Off, F3's End Duty; and once
   more by a reload, with everyone let go by the fresh copy;
 - two stops at once, one of them gone in the middle of the other's search, and four at most;

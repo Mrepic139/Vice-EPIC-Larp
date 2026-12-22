@@ -362,8 +362,7 @@ void showStatus() {
 }
 
 // ---- callouts -------------------------------------------------------------------------------------------------
-// Still the suspect dispatch named: a living person, and the same model behind the reference.
-bool suspectThere() { return isPerson(g_call.suspect) && (!g_can.model || n::GET_ENTITY_MODEL(g_call.suspect) == g_call.model); }
+bool suspectThere() { return stillThem(g_call.suspect, g_call.model); }  // still the one dispatch named
 void endCallout(const char* why) {
     if (!g_call.on) return;
     removeBlip(&g_call.blip);

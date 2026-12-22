@@ -10,8 +10,8 @@
 // Every way out of it is one of three:
 //   letGo()     they are there: all that was done to them is undone (cuffs, flags, tasks), they go their way;
 //   takeAway()  handed over: they leave the world as with Kerosene's Delete;
-//   drop()      they are not there any more (dead, removed, streamed out, or the reference names someone else): only
-//               forgotten, never touched.
+//   drop()      they are not there any more (dead, removed, streamed out, the reference names someone else) or not the
+//               street's any more (a mission took them over): only forgotten, never touched.
 // there() is asked before every use of a person kept from an earlier frame.
 
 // The game's scenario animations for you, by the hash Kerosene's list has beside these names (src/animations_data.inc).
@@ -199,8 +199,18 @@ int stopCount() {
     for (const Stop& s : g_stops) k += s.any();
     return k;
 }
-// Still the person who was stopped: alive, not a player, and the same model behind the reference.
-bool there(const Stop& s) { return isPerson(s.who) && (!g_can.model || n::GET_ENTITY_MODEL(s.who) == s.model); }
+// Only the street's own people (population types 1 to 5, as Kerosene's Play as NPC allows): 7 is a story mission's cast,
+// 8 a scene the game runs.
+bool ofTheStreet(const Entity& e) {
+    const uint32_t type = pn::GET_ENTITY_POPULATION_TYPE(e);
+    return type >= 1 && type <= 5;
+}
+// Still who `e` was: alive, not a player, the same model behind the reference, and still the street's. One a mission or a
+// scene took over since is its own, and nothing more is done to them.
+bool stillThem(const Entity& e, uint64_t model) {
+    return isPerson(e) && (!g_can.model || n::GET_ENTITY_MODEL(e) == model) && ofTheStreet(e) && !pn::STORY_CHARACTER_OF(e);
+}
+bool there(const Stop& s) { return stillThem(s.who, s.model); }
 
 bool workingOn(const Stop& s) { return g_work.on() && &g_stops[g_work.stop] == &s; }
 void endWork() {
@@ -267,10 +277,7 @@ const char* leftAlone(const Entity& e, const Entity& p) {
     if (n::IS_PED_A_PLAYER(e)) return "that's a player";
     if (!pn::IS_PED_HUMAN(e)) return "that's an animal";  // animals are peds too
     if (n::IS_ENTITY_DEAD(e)) return "they're dead";
-    // Only the street's own people (population types 1 to 5, as Kerosene's Play as NPC allows): 7 is a story mission's
-    // cast, 8 a scene the game runs.
-    const uint32_t pop = pn::GET_ENTITY_POPULATION_TYPE(e);
-    if (pop < 1 || pop > 5) return "they're part of a mission or scene: left alone";
+    if (!ofTheStreet(e)) return "they're part of a mission or scene: left alone";
     if (pn::STORY_CHARACTER_OF(e)) return "that's a story character: left alone";
     if (g_can.cops && pn::GET_PED_RELATIONSHIP_GROUP_HASH(e) == pn::kCops) return "that's a fellow officer";
     return nullptr;
