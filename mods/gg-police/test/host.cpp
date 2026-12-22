@@ -675,7 +675,7 @@ int main(int argc, char** argv) {
     W.maxWanted = 5;
     ck(init(&a) == 0, "once more");
     set("On duty", 1.f);
-    testFaults(bridge);
+    testFaults(bridge, init, &a);
     shutdown();
 
     ck(g_closest == 0, "GET_CLOSEST_VEHICLE and GET_CLOSEST_PED are never called");

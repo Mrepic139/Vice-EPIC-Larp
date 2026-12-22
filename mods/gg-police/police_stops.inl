@@ -338,15 +338,15 @@ void startStop(const Entity& e, const Entity& p, const Entity& car, bool suspect
     beginScan(*s);
     ++g_stopTimes;
     ++g_score.stops;
+    s->step = car.valid() ? Step::GettingOut : Step::Held;
+    noteLeft();  // before anything is done to them
     setHeld(e, true);
     if (car.valid()) {
         s->car = car;
         s->carModel = n::GET_ENTITY_MODEL(car);
-        s->step = Step::GettingOut;
         s->until = g_clock + kGetOutSecs;
         pn::TASK_LEAVE_ANY_VEHICLE(e);
     } else {
-        s->step = Step::Held;
         s->until = g_clock + kHoldSecs;
         s->renew = g_clock + kHoldRenew;
         s->reactAt = suspect ? 0.0 : g_clock + kReactSecs;

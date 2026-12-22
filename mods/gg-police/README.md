@@ -110,6 +110,9 @@ Every change has a way back:
 - Kerosene's **Turn Everything Off** does the same and also switches **On duty** off in F9.
 - Switching GG Police off in Kerosene's Addon Settings does the same. After ViceHook's reload (**Insert**), which takes
   the addon away with no word, the fresh copy does it as soon as you can play.
+- **After three faults in half a minute Kerosene switches an addon off, and doesn't tell it.** The wanted limit, the
+  police, the markers and the people then stay as they were. Switch GG Police on again in Kerosene (F3 > Addons): it
+  undoes all of that as soon as you can play, and duty starts off.
 - **Put back my weapons** undoes the police loadout for the character who took it (going off duty does not). Each
   character has their own note, kept until the game closes, and never gets another one's weapons. It goes as far as Kerosene's Loadouts can: it swaps only the kinds you
   carried before. A kind the police set gave you and you had none of (a long gun, say) stays, and thrown weapons are
@@ -139,7 +142,9 @@ What you did yourself stays done: a gun taken, a fine paid, a person handed over
   has ever called in this build, have a row of their own that starts off.
 - After a fault anywhere else, the stops and the callout are over and undone, so it can't come back every frame.
 - Off duty, with no row pressed, GG Police calls no native at all.
-- If GG Police is switched off in Kerosene, pressing its rows only says so.
+- If GG Police is switched off in Kerosene, pressing its rows only says so. If Kerosene hasn't run it for three seconds
+  (switched off after faults, or the game stands still), a press says that, and the rows are greyed out with it until
+  Kerosene runs it again.
 
 ## What is known to work
 

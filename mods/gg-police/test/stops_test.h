@@ -955,7 +955,7 @@ void testBreaks() {
 }
 
 // A native that faults: Kerosene catches it, and it is never called again. (Run last: it stays so while the game runs.)
-void testFaults(bool bridge) {
+void testFaults(bool bridge, KeroseneAddonInitFn init, KeroseneApiV1* api) {
     const auto risk = [](uint64_t native, int frames) {
         const int before = W.faults;
         W.faultIn = native;
@@ -1006,6 +1006,49 @@ void testFaults(bool bridge) {
     bool off = W.blips.empty();
     for (const Ped& p : W.peds) off = off && !p.blocking && !p.keep && !p.cuffed;
     ckf(set3 && once && again == 3 && off, "undoing it faults too: once for each of the three (%d), never in a loop, and the rest of it is undone", again);
+    street();
+
+    // Three faults in half a minute, and Kerosene switches the addon off: no tick any more, and no goodbye either.
+    const auto greyed = [] {
+        bool all = true;
+        for (const Control& c : g_controls) all = all && (c.kind == 3 || c.why.find("Not running") != std::string::npos);
+        return all;
+    };
+    const auto usable = [] { return whyOf("Stop").empty() && whyOf("On duty").empty() && whyOf("Prompt").empty() && whyOf("Sound volume").empty(); };
+    W.maxWanted = 4;
+    set("No wanted level on duty", 1.f);
+    set("Police ignore you on duty", 1.f);
+    ticks(2);
+    set3 = crowd() && W.maxWanted == 0 && W.ignored;
+    once = risk(SET_ENTITY_HEADING, 5);  // the third, say
+    W.faultIn = 0;
+    Sleep(3300);
+    g_note.clear();
+    press("Let go");
+    const bool told = said("switched off") && greyed();
+    ck(set3 && once && told && ped(0).cuffed && W.maxWanted == 0, "switched off by Kerosene after faults: a press says so, and so does every row");
+    ck(init(api) == 0 && valueOf("On duty") == 0.f && usable(), "switched on again: off duty, the rows usable");
+    seconds(2);
+    ck(allFree() && W.maxWanted == 4 && !W.wantedOff && !W.ignored, "and all it left is undone: the wanted limit, the police, the people, the markers");
+    set("On duty", 1.f);
+    street();
+    W.peds = {pedAt(2, 0)};
+    press("Stop");
+    once = risk(TASK_HANDS_UP, 5);  // the fault in the very tick that began the stop
+    W.faultIn = 0;
+    const bool begun = ped(0).blocking;
+    ck(init(api) == 0 && (seconds(2), once && begun && ped(0).untouched()), "one whose stop only just began is let go as well");
+    // No tick for a while (a long load, a pause) is no more than that.
+    set("On duty", 1.f);
+    ticks(2);
+    Sleep(3300);
+    g_note.clear();
+    press("Stop");
+    const bool said1 = said("isn't running") && greyed();
+    ticks(2);
+    ck(said1 && usable() && textOf("Duty").rfind("On duty", 0) == 0, "no tick for a while: said too, and the rows are back with the next one, duty still on");
+    set("No wanted level on duty", 0.f);
+    set("Police ignore you on duty", 0.f);
     street();
 
     // those no one has seen work on a street's person

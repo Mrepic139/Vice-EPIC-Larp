@@ -74,6 +74,7 @@ double g_clock = 0.0;    // seconds of play, added up from Kerosene's frame time
 const char kNeedsBridge[] = "Needs the Kerosene that comes with ViceLarp";
 const char kNeedsPrompt[] = "Needs a ViceLarp with GG API 5: use the rows below";
 const char kFaulted[] = "It faulted in this game: off until the game restarts";
+const char kStopped[] = "Not running in Kerosene: switch it on in F3 > Addons";
 const char kNoNative[] = "Not in this game build (a native is missing)";
 bool g_haveCore = false;  // the player, alive and in plain play can be asked: without it GG Police does nothing
 
@@ -243,22 +244,22 @@ const int kPickSize[kPickCount] = {GGP_COUNT(kCars), GGP_COUNT(kMelee), GGP_COUN
 const int kPickFirst[kPickCount] = {0, 0, 0, 0, 1};  // what each choice starts as
 constexpr float kFirstVolume = 60.f;
 
-std::atomic<bool> g_live{false};        // GG Police is on in Kerosene (its tick runs)
+std::atomic<bool> g_live{false};        // GG Police is on in Kerosene: started, and not told to stop
+std::atomic<uint64_t> g_tickAt{0};      // when Kerosene last ran it, in Windows' own milliseconds
+std::atomic<bool> g_saidStopped{false};  // the rows say it isn't running: the next tick makes them usable again
 std::atomic<bool> g_want[kFlagCount];   // the F9 switches, as larp last called back
 std::atomic<int> g_pick[kPickCount];    // the F9 choices
 std::atomic<uint32_t> g_cmds{0};        // F9 buttons pressed, not yet run
 std::atomic<uint32_t> g_presses{0};     // the prompt's presses, not yet run: 1 what it says, 2 the other
 std::atomic<bool> g_fixDutyRow{false};  // a kept "On duty" came back: show 0 again (the tick does it)
 std::atomic<int32_t> g_dutyCtl{-1};     // the On duty row, for its callback on larp's thread
-int32_t g_mod = -1, g_statusCtl = -1, g_lastCtl = -1, g_soundCtl = -1;
-int32_t g_flagCtl[kFlagCount];
-int32_t g_pickCtl[kPickCount];
+int32_t g_mod = -1, g_statusCtl = -1, g_lastCtl = -1;
+std::atomic<int32_t> g_soundCtl{-1}, g_flagCtl[kFlagCount], g_pickCtl[kPickCount], g_cmdCtl[kCmdCount];  // the rows
 // Why a row can't be used here (null: it can), found when GG Police starts: a native this game build lacks, or the
 // bridge stock Kerosene doesn't have. Such a row is greyed out with the reason and never acted on.
 const char* g_flagWhy[kFlagCount];
 const char* g_pickWhy[kPickCount];
 const char* g_cmdWhy[kCmdCount];
-int32_t g_cmdCtl[kCmdCount];
 const char* g_soundWhy = nullptr;
 bool g_canPrompt = false;  // larp's table has the prompt (version 5), and this game build can stop people
 
@@ -301,27 +302,41 @@ void grey(int32_t id, const char* why) {
     if (id >= 0 && why && canGrey()) g_gg->set_disabled(id, why);
 }
 
-void offNotice() {
-    if (g_gg) g_gg->notify("GG Police is switched off in Kerosene (F3 > Addons): switch it on to use this");
+// Whether Kerosene runs it. After three faults in half a minute Kerosene switches an addon off without a word to it:
+// only the ticks stop. (So they do for a while when the game's scripts stand still: then the next one makes it right.)
+constexpr uint64_t kNoTickMs = 3000;
+bool running() { return g_live.load() && GetTickCount64() - g_tickAt.load() < kNoTickMs; }
+template <typename F>
+void eachRow(F&& f) {  // each row with why it can't be used, if it can't
+    for (int i = 0; i < kFlagCount; ++i) f(g_flagCtl[i].load(), g_flagWhy[i]);
+    for (int i = 0; i < kPickCount; ++i) f(g_pickCtl[i].load(), g_pickWhy[i]);
+    for (int i = 0; i < kCmdCount; ++i) f(g_cmdCtl[i].load(), g_cmdWhy[i]);
+    f(g_soundCtl.load(), g_soundWhy);
 }
 // larp's "gg-mods" thread: only atomics here (and larp's own table, which larp lets a callback use).
+void offNotice() {
+    if (!g_gg) return;
+    eachRow([](int32_t id, const char*) { grey(id, kStopped); });
+    g_saidStopped.store(true);
+    g_gg->notify("GG Police isn't running: switched off in Kerosene (F3 > Addons), or the game stands still. On again, it undoes what it left");
+}
 void onGgFlag(int32_t v, void* u) {
     const int f = untag(u);
     if (f < 0 || f >= kFlagCount) return;
+    const bool pressed = g_gg && g_gg->menu_open();  // (a value larp hands back comes with the menu closed)
     if (f == fDuty && v) {
         // Duty starts only from a press in the open menu, and only while the row shows it on: a value kept from the last
         // run that larp hands back (menu closed, or after GG Police put the row back to 0) is not a press.
         const int32_t ctl = g_dutyCtl.load();
-        const bool press = g_live.load() && g_gg && ctl >= 0 && g_gg->menu_open() && g_gg->get_value(ctl) >= 0.5f;
-        if (!press) {
+        if (!running() || !pressed || ctl < 0 || g_gg->get_value(ctl) < 0.5f) {
             g_want[fDuty].store(false);
             g_fixDutyRow.store(true);
-            if (!g_live.load() && g_gg && g_gg->menu_open()) offNotice();
+            if (!running() && pressed) offNotice();
             return;
         }
     }
     g_want[f].store(v != 0);
-    if (v && !g_live.load()) offNotice();
+    if (!running() && pressed) offNotice();
 }
 void onGgPick(int32_t v, void* u) {
     const int k = untag(u);
@@ -329,13 +344,13 @@ void onGgPick(int32_t v, void* u) {
 }
 void onGgButton(void* u) {
     const int c = untag(u);
-    if (!g_live.load()) return offNotice();
+    if (!running()) return offNotice();
     if (c >= 0 && c < kCmdCount) g_cmds.fetch_or(uint32_t(1) << c);
 }
 
 void onVolume(float v, void*) { sound::volume(int(std::lround(v))); }
 void onPrompt(int32_t which, void*) {
-    if (g_live.load() && (which == 0 || which == 1)) g_presses.fetch_or(uint32_t(1) << which);
+    if (running() && (which == 0 || which == 1)) g_presses.fetch_or(uint32_t(1) << which);
 }
 
 bool carThere();                   // the patrol vehicle, asked again (below)
@@ -607,6 +622,8 @@ void syncDuty(const Entity& p) {
     if (noWanted != g_noWantedOn) {
         if (noWanted) {
             g_savedMax = n::GET_MAX_WANTED_LEVEL();
+            g_noWantedOn = true;
+            noteLeft();  // before it is done: a fault in the middle leaves nothing a fresh copy can't undo
             n::SET_MAX_WANTED_LEVEL(0);
             n::CLEAR_PLAYER_WANTED_LEVEL(p);
             n::SET_DISABLE_PLAYER_WANTED_LEVEL(p, true);
@@ -618,6 +635,8 @@ void syncDuty(const Entity& p) {
     }
     const bool ignore = wantIgnore();
     if (ignore != g_ignoreOn) {
+        g_ignoreOn = g_ignoreOn || ignore;
+        noteLeft();
         n::SET_POLICE_IGNORE_PLAYER(p, ignore);
         g_ignoreOn = ignore;
     }
@@ -793,9 +812,10 @@ void halfSecond(const Entity& p) {
             } else {
                 follow(&g_call.blip, s);
                 if (!g_call.running && g_call.dist < kSuspectRuns) {
+                    g_call.running = true;
+                    noteLeft();
                     setHeld(g_call.suspect, true);
                     pn::TASK_FLEE_PED(g_call.suspect, p);
-                    g_call.running = true;
                     notify("the suspect is running");
                 }
             }
@@ -843,7 +863,12 @@ void work(double dt, uint32_t cmds, uint32_t presses);
 // around you for the prompt four times, or at once for a press or a switch changed; every frame only while someone has
 // just been stopped or you are at work (and No wanted level's two natives).
 void KEROSENE_CALL onTick(void*, double dt) {
+    g_tickAt.store(GetTickCount64());
     if (std::isfinite(dt)) g_clock += std::min(std::max(dt, 0.0), 0.25);
+    if (g_saidStopped.exchange(false) && canGrey())
+        eachRow([](int32_t id, const char* why) {
+            if (id >= 0) g_gg->set_disabled(id, why);  // usable again, or its own reason
+        });
     if (!g_gg || g_mod < 0 || !g_live.load() || !g_haveCore) return;
     if (g_fixDutyRow.exchange(false) && g_flagCtl[fDuty] >= 0) g_gg->set_value(g_flagCtl[fDuty], 0.f);
     const uint32_t cmds = g_cmds.exchange(0), presses = g_presses.exchange(0);
@@ -1045,7 +1070,7 @@ void ggRegister() {
         g_want[f].store(false);
         g_flagCtl[f] = -1;
     }
-    for (int32_t& c : g_cmdCtl) c = -1;
+    for (auto& c : g_cmdCtl) c = -1;
     for (int k = 0; k < kPickCount; ++k) {
         g_pick[k].store(kPickFirst[k]);
         g_pickCtl[k] = -1;
@@ -1057,6 +1082,8 @@ void ggRegister() {
     g_mod = g_gg->register_mod("GG Police", "2.0.0", "LarpCity",
                                "Go on duty: stop and search anyone, ID, arrests, patrol vehicle, callouts. Off by default.");
     if (g_mod < 0) return;
+    g_tickAt.store(GetTickCount64());
+    g_saidStopped.store(false);
     g_live.store(true);  // before the rows: larp may call a row back as soon as it is added
     g_gg->set_page(g_mod, "Police");
     g_statusCtl = g_gg->add_label(g_mod, "Duty", "Off duty");
