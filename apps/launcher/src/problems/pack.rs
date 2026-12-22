@@ -2,8 +2,9 @@
 //! waiting to be sent, stripped once more, in a zip saved in Downloads
 //! (`problems-<stamp>.zip`; `logs\` when there is no Downloads folder) for
 //! the player to drop into a chat, with the freeze clips Scroll Lock kept in game
-//! (`larp_core::freezeclip`, the newest few) under `freeze-clips/`. The
-//! token is never in it: it is not in `logs\`, and anything that reads as
+//! (`larp_core::freezeclip`, the newest few) under `freeze-clips/`, and the
+//! last two runs' own logs ([`RUN_LOGS`]) under `logs/`: a run that was only
+//! slow logs no problem, and what it says of why is there alone. The token is never in it: it is not in `logs\`, and anything that reads as
 //! one is stripped.
 
 use std::path::{Path, PathBuf};
@@ -19,6 +20,41 @@ pub const TESTS_DIR: &str = "test-my-pc";
 pub const TESTS_KEPT: usize = 2;
 /// The name in the zip of every run kept (`runs::all_kept`).
 pub const RUNS_FILE: &str = "runs.txt";
+
+/// The folder in the zip the runs' own logs go in.
+pub const LOGS_DIR: &str = "logs";
+/// The logs of the last run and the one before it, as they are named in
+/// `logs`; the frame times only when their switch was on.
+pub const RUN_LOGS: [&str; 5] =
+    ["play.log", "play.prev.log", larp_core::hitches::FILE, larp_core::hitches::FILE_BEFORE, "frametimes.csv"];
+/// Of a log longer than both together, its first and its last bytes: how the
+/// run began and how it ended.
+pub const HEAD_MAX: u64 = 1 << 20;
+pub const TAIL_MAX: u64 = 12 << 20;
+
+/// The file at `path`, or the `head` and the `tail` of a longer one, in whole
+/// lines, with a line between them that says what was left out. None for a
+/// file that is not there or empty.
+fn ends(path: &Path, head: u64, tail: u64) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let mut out = Vec::new();
+    if len <= head + tail {
+        f.take(head + tail).read_to_end(&mut out).ok()?;
+        return (!out.is_empty()).then_some(out);
+    }
+    f.by_ref().take(head).read_to_end(&mut out).ok()?;
+    out.truncate(out.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1));
+    f.seek(SeekFrom::Start(len - tail)).ok()?;
+    let mut last = Vec::new();
+    f.take(tail).read_to_end(&mut last).ok()?;
+    let from = last.iter().position(|b| *b == b'\n').map_or(last.len(), |i| i + 1);
+    let left = len.saturating_sub((out.len() + last.len() - from) as u64);
+    out.extend_from_slice(format!("[{left} bytes left out here by the report]\n").as_bytes());
+    out.extend_from_slice(&last[from..]);
+    Some(out)
+}
 
 /// The newest Test my PC reports in `logs` (`vicelarp-test-<stamp>.txt`,
 /// the stamp sorting by time), newest first, at most [`TESTS_KEPT`].
@@ -143,6 +179,11 @@ pub fn save(
     }
     if let Some(runs) = runs {
         files.push((RUNS_FILE.to_owned(), clean(runs.as_bytes().to_vec())));
+    }
+    for name in RUN_LOGS {
+        if let Some(text) = ends(&logs.join(name), HEAD_MAX, TAIL_MAX) {
+            files.push((format!("{LOGS_DIR}/{name}"), clean(text)));
+        }
     }
     if files.is_empty() {
         return Err("No problem, run or Test my PC report is kept yet: play once, then send.".into());
@@ -274,7 +315,6 @@ mod tests {
         let clip = |at: u64| larp_core::freezeclip::file_name(at, 1);
         std::fs::write(logs.join(clip(1_797_400_000)), "clip=1\nlog=read C:\\Users\\Sam\\x\n").unwrap();
         std::fs::write(logs.join(clip(1_797_400_100)), "clip=1\n").unwrap();
-        std::fs::write(logs.join("freezes.txt"), "not taken").unwrap();
         // No problem logged, but a clip: the zip is made.
         let path = save(&logs, &downloads, &private(), &[], 1_797_400_200, None).unwrap();
         let (mut z, entries) = Zip::open(&path).unwrap();
@@ -287,5 +327,49 @@ mod tests {
         let old = String::from_utf8(z.read(&entries[1], 1 << 20).unwrap()).unwrap();
         assert!(!old.contains("Sam"), "{old}");
         let _ = std::fs::remove_dir_all(&logs);
+    }
+
+    /// A run that was only slow: nothing crashed, so its own log is all that
+    /// says why. It goes in, the run before's with it, stripped.
+    #[test]
+    fn the_zip_takes_the_last_two_runs_own_logs_stripped() {
+        let logs = scratch("pack-run-logs");
+        let downloads = logs.join("Downloads");
+        let secret = format!("{}{}", "ghp_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
+        let slow = format!("INFO larp: read C:\\Users\\Sam\\Games\\x {secret}\n15.2 fps, 65.8 ms on the GPU\n");
+        std::fs::write(logs.join("play.log"), &slow).unwrap();
+        std::fs::write(logs.join("play.prev.log"), "the run before\n").unwrap();
+        std::fs::write(logs.join("freezes.txt"), "freeze=1\n").unwrap();
+        std::fs::write(logs.join("frametimes.csv"), "").unwrap();
+        std::fs::write(logs.join("something-else.txt"), "not taken").unwrap();
+        let path = save(&logs, &downloads, &private(), &[&secret], 1_797_400_200, None).unwrap();
+        let (mut z, entries) = Zip::open(&path).unwrap();
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["logs/play.log", "logs/play.prev.log", "logs/freezes.txt"]);
+        let text = String::from_utf8(z.read(&entries[0], 1 << 20).unwrap()).unwrap();
+        assert!(!text.contains("Sam") && !text.contains(&secret), "{text}");
+        assert!(text.contains("15.2 fps, 65.8 ms on the GPU"), "{text}");
+        let _ = std::fs::remove_dir_all(&logs);
+    }
+
+    #[test]
+    fn a_long_log_keeps_its_start_and_its_end_in_whole_lines() {
+        let dir = scratch("pack-ends");
+        let path = dir.join("play.log");
+        let lines: String = (0..1000).map(|i| format!("line {i:04}\n")).collect();
+        std::fs::write(&path, &lines).unwrap();
+        assert_eq!(ends(&path, 5000, 5000).unwrap(), lines.as_bytes(), "whole when it fits");
+        let text = String::from_utf8(ends(&path, 25, 35).unwrap()).unwrap();
+        assert_eq!(
+            text,
+            "line 0000\nline 0001\n[9950 bytes left out here by the report]\nline 0997\nline 0998\nline 0999\n"
+        );
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(ends(&path, 25, 35), None);
+        assert_eq!(ends(&dir.join("none"), 25, 35), None);
+        // One line longer than both ends: only the note.
+        std::fs::write(&path, "x".repeat(500)).unwrap();
+        assert_eq!(ends(&path, 25, 35).unwrap(), b"[500 bytes left out here by the report]\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

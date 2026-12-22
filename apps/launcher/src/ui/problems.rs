@@ -600,8 +600,8 @@ enum Act {
 /// (Scroll Lock), the runs kept and the Test my PC reports it takes, when
 /// there are some.
 fn send_words(clips: usize, runs: usize, tests: usize) -> String {
-    let mut text = "Saves the log and the problems waiting, your details taken out, in a zip in Downloads \
-                    and opens the folder: drop it into the chat."
+    let mut text = "Saves your last two runs' game logs and the problems logged, your details taken out, in a zip \
+                    in Downloads and opens the folder: drop it into the chat."
         .to_owned();
     match clips {
         0 => {}

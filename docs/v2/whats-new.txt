@@ -8,6 +8,12 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-22.1 | A report that says why a run was slow
+[Fixed]
+- Tools, Help, "Make a report" left out the game's own log: after a run
+  that was slow but did not crash, the zip held only its averages. The last
+  two runs' logs and their freezes are in it now, your details taken out.
+
 == 2026-12-21.1 | A new launcher, and sharp motion
 [New]
 - Play fills the window: the city, one big Play button, your checks in a
