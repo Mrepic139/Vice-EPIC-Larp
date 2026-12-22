@@ -306,6 +306,12 @@ mod tests {
         recording(|| mesh_programs::mesh(kind, emulated))
     }
 
+    /// The kind of shader a program is (`D3D_SHADER_VERSION_TYPE`).
+    fn version(s: &HostShader) -> u32 {
+        let c = Container::parse(&s.dxil).expect("container");
+        crate::dxbc::u32_at(c.part(FourCC::DXIL).expect("DXIL").data, 0).expect("version") >> 16
+    }
+
     fn signature(dxil: &[u8], part: FourCC) -> Vec<SigElement> {
         let c = Container::parse(dxil).expect("container");
         super::super::signature(c.part(part).expect("signature part").data).expect("signature")
@@ -319,10 +325,6 @@ mod tests {
         let mesh_ops = ["setMeshOutputCounts", "emitIndices", "storeVertexOutput.f32", "storePrimitiveOutput.f32"];
         for kind in KINDS {
             let (native, ops) = mesh(kind, false);
-            let version = |s: &HostShader| {
-                let c = Container::parse(&s.dxil).expect("container");
-                crate::dxbc::u32_at(c.part(FourCC::DXIL).expect("DXIL").data, 0).expect("version") >> 16
-            };
             assert_eq!(version(&native), 13, "{kind:?}: a mesh shader");
             for op in &mesh_ops[..if kind.per_primitive { 4 } else { 3 }] {
                 assert!(ops.iter().any(|o| o == op), "{kind:?}: {op} natively");
@@ -348,6 +350,17 @@ mod tests {
                 assert!(signature(&emulated.dxil, part).is_empty(), "a compute shader has no signature");
             }
         }
+    }
+
+    /// The programs the tests of the recording draw and dispatch with ([`validate`] is part of
+    /// making each).
+    #[test]
+    fn the_other_test_programs_are_valid() {
+        for emulated in [false, true] {
+            assert_eq!(mesh_shape(&mesh_programs::reading_mesh(KINDS[0], emulated).dxil).is_some(), emulated);
+        }
+        assert_eq!(version(&mesh_programs::plain_vertex()), 1);
+        assert_eq!(version(&mesh_programs::writer()), 5);
     }
 
     /// Off, the translation is the one of a translator without the emulation: nothing it
