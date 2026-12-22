@@ -22,7 +22,11 @@ pub(crate) const WAIT: u64 = 90;
 /// The bytes that may wait, `most` at most: half the card's room under its target at the last look, and none where
 /// the system reports no figures. Reads one atomic.
 pub(crate) fn may_wait(most: u64) -> u64 {
-    crate::cardmem::room().1.map_or(0, |room| (room / 2).min(most))
+    waits_with(crate::cardmem::room().1, most)
+}
+
+fn waits_with(room: Option<u64>, most: u64) -> u64 {
+    room.map_or(0, |room| (room / 2).min(most))
 }
 
 /// Things a pool turned away, the oldest first: each with its bytes and the frame it came on.
@@ -196,15 +200,10 @@ mod tests {
 
     #[test]
     fn what_may_wait_follows_the_cards_room() {
-        crate::cardmem::set_room(None);
-        assert_eq!(may_wait(128 * MB), 0);
-        crate::cardmem::set_room(Some(0));
-        assert_eq!(may_wait(128 * MB), 0);
-        crate::cardmem::set_room(Some(64 * MB));
-        assert_eq!(may_wait(128 * MB), 32 * MB);
-        crate::cardmem::set_room(Some(8 << 30));
-        assert_eq!(may_wait(128 * MB), 128 * MB);
-        crate::cardmem::set_room(None);
+        assert_eq!(waits_with(None, 128 * MB), 0);
+        assert_eq!(waits_with(Some(0), 128 * MB), 0);
+        assert_eq!(waits_with(Some(64 * MB), 128 * MB), 32 * MB);
+        assert_eq!(waits_with(Some(8 << 30), 128 * MB), 128 * MB);
     }
 
     /// Says on which thread it went.
