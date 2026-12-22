@@ -48,7 +48,8 @@ offers what fits: the gun first if they have one, an arrest if there is a reason
 | Search | 4 seconds. **Their guns, knives and cash are the real ones** they carry, asked of the game. Drugs, a pocket knife and stolen goods are made up by the mod, once per person: search again, or stop them again, and they are the same |
 | Check ID | 3 seconds on the phone. A made-up name and age, and a record: clean, or wanted and for what |
 | Take the gun | After a search that found one. It is really taken off them, and checked: if the game keeps it, you are told |
-| Cuff and arrest | Handcuffed, they stand until you lead them. If the game says the cuffs didn't take, they keep their hands up instead |
+| Cuff and arrest | They are under arrest and stay, with their hands up, until you lead them |
+| Handcuffs | **Off by default: nobody has ever tried the game's handcuffs in this build.** On, an arrest puts them in handcuffs and they stand. If the game says the cuffs didn't take, they keep their hands up instead |
 | Lead them | They walk beside you. Again: they wait |
 | Put in the vehicle | Into a back seat of your patrol vehicle, or of the vehicle you last drove, within 8 m. Again: they get out |
 | Hand over | Into custody: they leave the street, at once from a vehicle, else once you have walked off (or after 30 seconds). You are told if it was a good arrest |
@@ -73,7 +74,7 @@ The stops, the callout, the patrol vehicle and the loadout need you on duty. Get
 Clear wanted level work off duty too.
 
 A stop ends by itself: someone with their hands up is let go after two minutes of nothing, or when you are more than 30 m
-away; someone cuffed after ten minutes or 60 m; someone who runs has got away after a minute and a half or 150 m. If
+away; someone under arrest after ten minutes or 60 m; someone who runs has got away after a minute and a half or 150 m. If
 they die or the game takes them away, the stop is over and nothing is done to them. A callout ends after three minutes,
 when the suspect is more than 250 m away or gone, or when you go down.
 
@@ -131,10 +132,12 @@ What you did yourself stays done: a gun taken, a fine paid, a person handed over
   nothing is allocated each frame. The sounds are made and played on a thread of their own.
 - People and vehicles are read from the game's own lists of what is near you, checked before they are read, at most 64
   at a time. GG Police never uses the "closest ped / closest vehicle" natives, which can crash while the world loads.
-- The natives no one has seen work on a person of the street (below) are watched: if one faults, Kerosene catches it,
-  and GG Police never calls that one again while the game runs. The stop goes on without it, and a row that needs it is
-  greyed out ("It faulted in this game"). After a fault anywhere else, the people stopped are forgotten, so it can't
-  come back every frame.
+- The natives no one has seen work on a person of the street (below) are watched. If one faults while GG Police calls it,
+  Kerosene catches that, and GG Police doesn't call it again while the game runs; the stop goes on without it, and a row
+  that needs it is greyed out ("It faulted in this game"). That is all the watching does: a native that comes back and
+  upsets the game a moment later, on another of its threads, can still crash it. That is why the handcuffs, which nobody
+  has ever called in this build, have a row of their own that starts off.
+- After a fault anywhere else, the people stopped are forgotten, so it can't come back every frame.
 - Off duty, with no row pressed, GG Police calls no native at all.
 - If GG Police is switched off in Kerosene, pressing its rows only says so.
 
@@ -149,7 +152,7 @@ game.
 | Your animations: looking them over (*Stand Inspect*), writing (*Write Notebook*), calling it in (*Stand Cellphone*), standing guard (*Police Guard*) | The game's scenario animations, by the hashes of Kerosene's list; it plays them on you in game. How these four look beside a person is not checked |
 | Standing still | Kerosene calls it; not noted as checked |
 | Asking what they carry, taking a gun, their cash | The same natives work on the player. On other people they are not checked. A weapon whose name isn't in GG Police's list is not found |
-| Handcuffs | Three natives with known names and arguments that nobody has called in this game build. If they do nothing, people keep their hands up instead |
+| Handcuffs (off by default) | Three natives with known names and arguments that nobody has called in this game build |
 | Handing over | The way Kerosene deletes a person, which works in game |
 
 ## What is not possible, and why

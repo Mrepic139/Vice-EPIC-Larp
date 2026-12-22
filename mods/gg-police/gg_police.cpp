@@ -33,8 +33,10 @@
 //   - map markers are removed by the address of their cell, never by the bare id;
 //   - every handle kept (the people stopped, the suspect, the vehicles, a marker) is checked again before each use;
 //   - every native is looked up when GG Police starts: a row whose natives this game build lacks is greyed out with
-//     the reason and never called. Those no one has seen work on a street's person here (the handcuffs' three, their
-//     weapons and cash) are called through pn::Untried: one fault, which Kerosene catches, and never again.
+//     the reason and never called. The handcuffs' three, which nobody has called in this game build, only run with the
+//     Handcuffs row on, which starts off. They and those no one has seen work on a street's person here (their weapons
+//     and cash) go through pn::Untried: one fault during the call, which Kerosene catches, and never again. (A native
+//     that only upsets the game later, on a thread of its own, is past anyone's catching.)
 // None of it has been checked in game yet: rows are marked EXP.
 #define NOMINMAX
 #include "kerosene_addon.h"
@@ -195,7 +197,7 @@ const char* const kActNames[kActs] = {"Stop them",         "Search them",  "Chec
                                       "Cuff and arrest",   "Lead them",    "Put them in the vehicle", "Hand them over",
                                       "Write a fine",      "Warn and let go", "Let them go",          "Send them off",
                                       "Tell them to wait", "Get them out", "Break off"};
-enum Flag : int { fDuty, fNoWanted, fIgnore, fCarBlip, kFlagCount };
+enum Flag : int { fDuty, fNoWanted, fIgnore, fCarBlip, fCuffs, kFlagCount };
 enum Pick : int { pCar, pMelee, pPrompt, pKeys, pMood, kPickCount };
 // A button of an act has the act's number; the others follow.
 enum Cmd : int { cClearWanted = kRowActs, cSpawn, cGetIn, cRepair, cLoadout, cPutBack, cCallout, kCmdCount };
@@ -797,6 +799,10 @@ void afterFault() {
             g_cmdWhy[u->act] = kFaulted;
             grey(g_cmdCtl[u->act], kFaulted);
         }
+        if (u == &g_cuff || u == &g_uncuff) {
+            g_flagWhy[fCuffs] = kFaulted;
+            grey(g_flagCtl[fCuffs], kFaulted);
+        }
         return;
     }
     if (!g_inTick) return;
@@ -923,7 +929,7 @@ void checkNatives() {
     const bool lead = have({TASK_FOLLOW_TO_OFFSET_OF_ENTITY, GET_ENTITY_SPEED});
     g_can.putIn = car && have({SET_PED_INTO_VEHICLE, IS_VEHICLE_SEAT_FREE, GET_PED_IN_VEHICLE_SEAT, TASK_LEAVE_ANY_VEHICLE});
     const auto offer = [&](pn::Untried& u, std::initializer_list<uint64_t> ids) { u.missing = !have(ids); };
-    offer(g_cuff, {CUFF_PED, UNCUFF_PED});  // cuffs that can't come off are never put on
+    offer(g_cuff, {CUFF_PED, UNCUFF_PED});  // handcuffs that can't come off are never put on
     offer(g_uncuff, {CUFF_PED, UNCUFF_PED});
     offer(g_isCuffed, {IS_PED_CUFFED});
     offer(g_askArms, {HAS_PED_GOT_WEAPON, IS_WEAPON_VALID, GET_WEAPONTYPE_GROUP});
@@ -951,6 +957,7 @@ void checkNatives() {
     for (const int a : {aStop, aSearch, aCheckId, aArrest, aFine, aWarn}) g_cmdWhy[a] = why(stops);
     g_cmdWhy[aLetGo] = why(people);
     const auto untried = [&](const pn::Untried& u) { return !stops || u.missing ? kNoNative : u.bad ? kFaulted : nullptr; };
+    g_flagWhy[fCuffs] = untried(g_cuff) ? untried(g_cuff) : untried(g_uncuff);
     g_cmdWhy[aTakeGun] = untried(g_askArms) ? untried(g_askArms) : untried(g_takeArms);
     g_cmdWhy[aLead] = why(stops && lead);
     g_cmdWhy[aPutIn] = why(stops && g_can.putIn);
@@ -1041,7 +1048,8 @@ void ggRegister() {
     buttonRow(aSearch, "Search", "EXP: 4 s beside them. Guns and cash are their real ones.");
     buttonRow(aCheckId, "Check ID", "EXP: 3 s. Clean, or wanted: then arrest them.");
     buttonRow(aTakeGun, "Take the gun", "EXP: after a search. Really taken off them.");
-    buttonRow(aArrest, "Cuff and arrest", "EXP: cuffed, they stay until you lead them.");
+    buttonRow(aArrest, "Cuff and arrest", "EXP: they stay, hands up, until you lead them.");
+    flagRow(fCuffs, "Handcuffs", "Never tried in this game build. Off: hands up instead.");
     buttonRow(aLead, "Lead them", "EXP: they walk with you. Again: they wait.");
     buttonRow(aPutIn, "Put in the vehicle", "EXP: yours, within 8 m. Again: they get out.");
     buttonRow(aHandOver, "Hand over", "EXP: into custody. They leave the street.");

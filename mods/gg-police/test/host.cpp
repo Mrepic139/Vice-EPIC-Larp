@@ -130,10 +130,10 @@ int main(int argc, char** argv) {
         if (c.about.size() > 60) shortAbout = false;
         if (c.why.size() > 60) shortWhy = false;
     }
-    ck(onPage && g_controls.size() == 31, "31 rows, all on the Police page (F9 > Addons > Police)");
+    ck(onPage && g_controls.size() == 32, "32 rows, all on the Police page (F9 > Addons > Police)");
     ck(shortAbout && shortWhy, "helper texts and reasons are 60 characters or fewer");
     bool allOff = true;
-    for (const char* t : {"On duty", "No wanted level on duty", "Police ignore you on duty", "Patrol vehicle on map"})
+    for (const char* t : {"On duty", "No wanted level on duty", "Police ignore you on duty", "Patrol vehicle on map", "Handcuffs"})
         if (!control(t) || control(t)->initial != 0.f) allOff = false;
     ck(allOff, "every switch starts off");
     const char* const kBridgeRows[] = {"Spawn patrol vehicle", "Police loadout", "Put back my weapons"};
@@ -675,7 +675,7 @@ int main(int argc, char** argv) {
     W.maxWanted = 5;
     ck(init(&a) == 0, "once more");
     set("On duty", 1.f);
-    testFaults();
+    testFaults(bridge);
     shutdown();
 
     ck(g_closest == 0, "GET_CLOSEST_VEHICLE and GET_CLOSEST_PED are never called");

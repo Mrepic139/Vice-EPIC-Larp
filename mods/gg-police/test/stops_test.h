@@ -112,6 +112,7 @@ bool take(Stage to) {
         }
         return false;
     }
+    set("Handcuffs", 1.f);
     W.vehs.push_back(Vehicle{});
     W.vehs[0].x = 4.f;
     W.lastVehicle = kVehBase;
@@ -534,6 +535,34 @@ void testSearch() {
 
 // ---- cuffs, leading, the vehicle, handing over, fine and warning
 void testArrest(bool bridge) {
+    // as it comes: the handcuffs are off, and none of their natives is called
+    ck(valueOf("Handcuffs") == 0.f && callsOf(CUFF_PED) + callsOf(UNCUFF_PED) + callsOf(IS_PED_CUFFED) == 0, "Handcuffs starts off");
+    street();
+    W.vehs.push_back(Vehicle{});
+    W.vehs[0].x = 4.f;
+    W.lastVehicle = kVehBase;
+    someone(2.f, 0.f, wantedPerson);
+    tap("Stop");
+    seconds(1);
+    resetCalls();
+    tap("Cuff and arrest");
+    seconds(15);
+    const bool up = ped(0).doing == Doing::HandsUp && ped(0).blocking && said("arrest");
+    tap("Lead them");
+    seconds(1);
+    const bool led = ped(0).doing == Doing::Follow;
+    tap("Lead them");
+    const bool stays = ped(0).doing == Doing::HandsUp;
+    tap("Put in the vehicle");
+    const bool in = ped(0).inCar;
+    tap("Let go");
+    seconds(2);
+    ck(up && led && stays && in && ped(0).untouched() && callsOf(CUFF_PED) + callsOf(UNCUFF_PED) + callsOf(IS_PED_CUFFED) == 0,
+       "with Handcuffs off an arrest holds them with their hands up, and none of the three natives is called at any step");
+    take(sCuffedStage);
+    set("Handcuffs", 0.f);
+    tap("Let go");
+    ck(ped(0).untouched(), "switched off with someone in them: they still come off");
     take(sHeldUp);
     int mark = played();
     tap("Lead them");
@@ -926,7 +955,7 @@ void testBreaks() {
 }
 
 // A native that faults: Kerosene catches it, and it is never called again. (Run last: it stays so while the game runs.)
-void testFaults() {
+void testFaults(bool bridge) {
     const auto risk = [](uint64_t native, int frames) {
         const int before = W.faults;
         W.faultIn = native;
@@ -958,8 +987,8 @@ void testFaults() {
         {GET_PED_MONEY, "GET_PED_MONEY", sHeldUp, "Search", nullptr},
         {IS_PED_CUFFED, "IS_PED_CUFFED", sHeldUp, "Cuff and arrest", nullptr},
         {REMOVE_PED_WEAPONS_OF_TYPE, "_REMOVE_PED_WEAPONS_OF_TYPE", sHeldUp, "Take the gun", "Take the gun"},
-        {UNCUFF_PED, "UNCUFF_PED", sCuffedStage, "Let go", nullptr},
-        {CUFF_PED, "CUFF_PED", sHeldUp, "Cuff and arrest", nullptr},
+        bridge ? Case{UNCUFF_PED, "UNCUFF_PED", sCuffedStage, "Let go", "Handcuffs"}  // either ends the use of both
+               : Case{CUFF_PED, "CUFF_PED", sHeldUp, "Cuff and arrest", "Handcuffs"},
         {DELETE_PED, "DELETE_PED", sRiding, "Hand over", "Hand over"},
         {HAS_PED_GOT_WEAPON, "HAS_PED_GOT_WEAPON", sHeldUp, "Search", "Take the gun"},
     };
@@ -978,7 +1007,7 @@ void testFaults() {
         ok = ok && held && W.faults == faults && callsOf(c.native) == 0 && (!c.greyed || whyOf(c.greyed).find("faulted") != std::string::npos);
         W.peds[0].cuffed = false;  // (UNCUFF_PED faulted: nothing can take them off)
         ok = ok && allFree();
-        ckf(ok, "%s faults once: never called again, the stop goes on without it%s", c.what, c.greyed ? ", its row says why" : "");
+        ckf(ok, "%s faults once: never called again, the stop goes on without it%s", c.what, c.greyed ? ", the row that needs it says why" : "");
         W.faultIn = 0;
     }
     street();
@@ -1070,6 +1099,7 @@ void testMissingNatives(KeroseneAddonInitFn init, KeroseneAddonShutdownFn shutdo
         setAnyway("No wanted level on duty", 1.f);
         setAnyway("Police ignore you on duty", 1.f);
         setAnyway("Patrol vehicle on map", 1.f);
+        setAnyway("Handcuffs", 1.f);
         ticks(30);
         for (int m = 0; m < 3; ++m) {
             setAnyway("How people react", float(m));
@@ -1131,15 +1161,16 @@ void testRandom(KeroseneAddonInitFn init, KeroseneAddonShutdownFn shutdown, Kero
     for (int i = 0; i < 14; ++i) W.peds.push_back(pedAt(float(roll(20)) - 10.f, float(roll(20)) - 10.f));
     for (int i = 0; i < 4; ++i) W.vehs.push_back(carWith(float(roll(16)) - 8.f, float(roll(16)) - 8.f));
     set("On duty", 1.f);
+    set("Handcuffs", 1.f);
     int presses = 0, stops = 0, cuffed = 0, handed = 0;
     const char* const kPolice[] = {"Stop", "Search", "Cuff and arrest", "Lead them"};
-    const char* const kFlags[] = {"No wanted level on duty", "Police ignore you on duty", "Patrol vehicle on map"};
+    const char* const kFlags[] = {"Handcuffs", "No wanted level on duty", "Police ignore you on duty", "Patrol vehicle on map"};
     while (presses < 10000) {
         const uint32_t r = roll(100);
         if (r < 45) presses += (g_prompt.first != "Break off" || roll(8) == 0) && promptPress(roll(4) == 0);
         else if (r < 60) press(kPolice[roll(4)]), ++presses;
         else if (r < 88) press(kButtons[roll(sizeof kButtons / sizeof kButtons[0])]), ++presses;
-        else if (r < 90) set(kFlags[roll(3)], float(roll(2))), ++presses;
+        else if (r < 90) set(kFlags[roll(4)], float(roll(2))), ++presses;
         else if (r < 92) set("How people react", float(roll(3))), ++presses;
         else if (r == 92) set("Prompt", float(roll(3))), ++presses;
         else if (r == 93 && roll(6) == 0) set("On duty", float(roll(2))), ++presses;

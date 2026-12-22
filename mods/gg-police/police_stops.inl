@@ -6,6 +6,7 @@
 //                  v  | shouted at again
 //          Running or Fighting (the share the menu says)
 //                Held -> Cuffed <-> Led -> InCar -> Leaving (handed over) -> gone
+// (Cuffed is under arrest: in handcuffs only with that row on, else with their hands up.)
 //
 // Every way out of it is one of three:
 //   letGo()     they are there: all that was done to them is undone (cuffs, flags, tasks), they go their way;
@@ -244,7 +245,7 @@ void setHeld(const Entity& e, bool on) {
     pn::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(e, on);
     pn::SET_PED_KEEP_TASK(e, on);
 }
-void stayPut(const Stop& s, const Entity& p) {  // cuffed: they stand; else (or if the cuffs are loose) hands up
+void stayPut(const Stop& s, const Entity& p) {  // in handcuffs: they stand; else (or if those are loose) hands up
     if (s.cuffed && !s.loose && g_can.stand) pn::TASK_STAND_STILL(s.who, -1);
     else pn::TASK_HANDS_UP(s.who, kHandsUpMs, p);
 }
@@ -559,6 +560,8 @@ int cashOf(const Stop& s) {
     g_askMoney.run([&] { v = pn::GET_PED_MONEY(s.who); });
     return v;
 }
+// The Handcuffs row is on, and neither the native that puts them on nor the one that takes them off is missing or faulted.
+bool cuffsWanted() { return g_want[fCuffs].load() && !g_flagWhy[fCuffs] && !g_cuff.off() && !g_uncuff.off(); }
 void finishWork(const Entity& p) {
     const Act a = g_work.act;
     Stop& s = g_stops[g_work.stop];
@@ -608,19 +611,20 @@ void finishWork(const Entity& p) {
         break;
     }
     case aArrest: {
-        const Entity e = s.who;
-        if (g_cuff.run([&] { pn::CUFF_PED(e); })) {
-            s.cuffed = true;
-            s.cuffAsk = g_clock + 1.5;
-        }
         s.step = Step::Cuffed;
+        if (cuffsWanted()) {
+            s.cuffed = true;  // written down before it is done: a fresh copy takes them off
+            s.cuffAsk = g_clock + 1.5;
+            noteLeft();
+            if (!g_cuff.run([&] { pn::CUFF_PED(s.who); })) s.cuffed = false;
+        }
         s.until = g_clock + kCuffedSecs;
         s.renew = g_clock + kHoldRenew;
         stayPut(s, p);
         ++g_score.arrests;
-        sound::play(sound::kCuffs);
+        sound::play(s.cuffed ? sound::kCuffs : sound::kDone);
         notify(reasonFor(s) ? "under arrest. Lead them to your vehicle, or hand them over"
-                            : "cuffed, with nothing against them yet: search them or check their ID");
+                            : "under arrest, with nothing against them yet: search them or check their ID");
         break;
     }
     case aFine: {
