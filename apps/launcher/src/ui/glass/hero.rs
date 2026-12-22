@@ -126,6 +126,40 @@ pub fn actions(launch: Launch, shaders: Option<ShaderState>, resume: bool) -> Ve
     out
 }
 
+/// How long the hero's buttons take no click after others came in their
+/// place: the second click of a double click on Play is not one on what
+/// comes up under the pointer.
+const SETTLE: f64 = 0.6;
+
+/// The hero's buttons as they were last drawn, and when they became these.
+#[derive(Clone, Default)]
+struct Shown {
+    set: Vec<Action>,
+    since: f64,
+    pass: u64,
+}
+
+impl Shown {
+    /// `set` is drawn at `now`: others than in the last frame start the
+    /// wait; a page just opened does not.
+    fn draw(&mut self, set: Vec<Action>, now: f64, pass: u64) {
+        if set != self.set {
+            let changed = !self.set.is_empty() && pass.saturating_sub(self.pass) <= 2;
+            self.since = if changed { now } else { f64::NEG_INFINITY };
+            self.set = set;
+        }
+        self.pass = pass;
+    }
+
+    fn settled(&self, now: f64) -> bool {
+        now - self.since >= SETTLE
+    }
+}
+
+fn shown_id() -> Id {
+    Id::unique("g-hero-shown")
+}
+
 /// The buttons while Play waits for the shaders.
 const WAITS: [Action; 2] = [Action::Skip, Action::StopWait];
 
@@ -183,6 +217,8 @@ impl App {
         let waits = self.play_waits();
         let stopping = waits && self.prep_stopping();
         let all = if waits { WAITS.to_vec() } else { actions(launch, shaders, resume.is_some()) };
+        let (time, pass) = (ctx.input(|i| i.time), ctx.cumulative_pass_nr());
+        ctx.data_mut(|d| d.get_temp_mut_or_default::<Shown>(shown_id()).draw(all.clone(), time, pass));
         all.into_iter()
             .map(|a| {
                 let look = match a {
@@ -271,8 +307,12 @@ impl App {
             .collect()
     }
 
-    /// Does what a hero button says.
+    /// Does what a hero button says, once the buttons have stood a moment.
     pub(in crate::ui) fn hero_act(&mut self, ctx: &egui::Context, a: Action) {
+        let time = ctx.input(|i| i.time);
+        if !ctx.data(|d| d.get_temp::<Shown>(shown_id())).is_none_or(|s| s.settled(time)) {
+            return;
+        }
         match a {
             Action::Play => self.start_game(ctx),
             Action::Resume => self.launch_resume(ctx),
@@ -322,6 +362,25 @@ mod tests {
         // The primary button: its ink on Sodium, at rest and lit.
         assert!(contrast(rgb(SODIUM_INK), rgb(SODIUM)) >= 4.5);
         assert!(contrast(rgb(SODIUM_INK), rgb(SODIUM_HI)) >= 4.5);
+    }
+
+    #[test]
+    fn a_double_click_never_lands_on_the_buttons_that_came_after() {
+        let mut s = Shown::default();
+        // The page opens: its buttons work at once.
+        s.draw(vec![Action::Play, Action::Safe], 10.0, 1);
+        assert!(s.settled(10.0));
+        // Play was clicked; Skip and Cancel stand where it was.
+        s.draw(WAITS.to_vec(), 12.0, 2);
+        assert!(!s.settled(12.0) && !s.settled(12.4));
+        s.draw(WAITS.to_vec(), 12.7, 3);
+        assert!(s.settled(12.7));
+        // And back, on Cancel.
+        s.draw(vec![Action::Play, Action::Safe], 13.0, 4);
+        assert!(!s.settled(13.2));
+        // Another page meanwhile, and back to it with other buttons.
+        s.draw(WAITS.to_vec(), 14.0, 90);
+        assert!(s.settled(14.0));
     }
 
     #[test]

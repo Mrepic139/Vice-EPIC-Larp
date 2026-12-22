@@ -180,13 +180,13 @@ fn two_runs(ui: &mut egui::Ui, kept: &[Run], new: &Run, at: usize, old: &Run, no
             .width(360.0)
             .selected_text(RichText::new(run_name(old, now)).color(g::TEXT))
             .icon(widgets::chevron_icon(open))
-            .show_ui(ui, |ui| {
+            .show_ui(ui, |ui| super::super::padnav::follows(ui, |ui| {
                 for (i, run) in kept.iter().enumerate().rev().skip(1) {
                     if ui.selectable_label(i == at, picker_name(run, now)).clicked() {
                         pick = Some(i);
                     }
                 }
-            });
+            }));
         if shown.inner.is_none() {
             widgets::folded(ui, open);
         }

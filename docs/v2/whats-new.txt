@@ -42,8 +42,10 @@
 - Autopilot has one switch, off; the screen fit, frame-rate cap, first
   profile and shader prep while away now ask first. Settings from older
   builds that did act alone are turned off once, and the launcher says
-  so. One thing still acts alone, and says so: a render size Series S has
-  no memory for is lowered before a start, as the game would crash.
+  so. Two things still act alone before a start, and say so: a render size
+  Series S has no memory for is lowered, as the game would crash; and once
+  the output was fitted to your screen, picking another console or "Game
+  default" gives your render size back.
 - Fewer options in sight. "Show advanced options" at the foot of a page
   brings back the rest, and a row with a value of yours always shows.
 - Play asks before starting the game's own Safe Mode after a run that did

@@ -384,13 +384,22 @@ fn settle<T: Clone + PartialEq>(now: &T, new: Option<&T>, last: Option<&T>, own:
 /// goes back to the player's own ([`Store::own`]). When no profile in
 /// `store` describes the setup now, or a setting of the player's own is
 /// about to change, the setup is kept as [`MINE`] first, unless a profile of
-/// the player's has it already. The caller saves `settings` and `store`.
+/// the player's has it already or its mods are the last profile's. The
+/// caller saves `settings` and `store`.
 pub fn apply(profile: &Profile, mods: &[ModEntry], settings: &mut Settings, store: &mut Store) -> Applied {
     let mut done = Applied::default();
     let all = store.all();
     // What a profile of the player's own holds is the player's: only the
     // launcher's put values there that are not.
     let last = all.iter().find(|p| p.builtin && p.name == store.active);
+    let mine = store.custom.iter().find(|p| p.name == MINE).cloned();
+    // A file of an older build has no `own`: "My setup" is what is known.
+    if let Some(m) = &mine {
+        let own = &mut store.own;
+        own.frame_rate = own.frame_rate.take().or_else(|| m.frame_rate.clone());
+        own.upscaler_scale = own.upscaler_scale.take().or_else(|| m.upscaler_scale.clone());
+        own.skip_intro = own.skip_intro.or(m.skip_intro);
+    }
     let (rate, rate_yours) = settle(
         &settings.frame_rate,
         profile.frame_rate.as_ref(),
@@ -423,18 +432,15 @@ pub fn apply(profile: &Profile, mods: &[ModEntry], settings: &mut Settings, stor
         || (skip_yours && skip != settings.skip_intro);
     let described = all.iter().any(|p| matches(p, mods, settings));
     let saved = store.custom.iter().any(|p| matches(p, mods, settings));
-    if (own_goes || !described) && !saved {
+    // While the mods are still as the launcher's profile in use put them,
+    // the setup kept before it stays the one kept.
+    let its = last.is_some_and(|p| plan(p, mods).is_empty() && p.mod_menu.is_none_or(|v| settings.mod_menu == v));
+    if (own_goes || !described) && !saved && !(its && mine.is_some()) {
         let mut now = capture(MINE, mods, settings);
         // What the profile in use put there is not the player's.
         now.frame_rate.clone_from(&store.own.frame_rate);
         now.upscaler_scale.clone_from(&store.own.upscaler_scale);
         now.skip_intro = store.own.skip_intro;
-        // Nor are its mods: the ones kept before it stay kept.
-        let mods_its = last.is_some_and(|p| plan(p, mods).is_empty() && p.mod_menu.is_none_or(|v| settings.mod_menu == v));
-        if let Some(mine) = store.custom.iter().find(|p| p.name == MINE).filter(|_| mods_its) {
-            now.mods.clone_from(&mine.mods);
-            now.mod_menu = mine.mod_menu;
-        }
         store.keep(now);
         done.kept_mine = true;
     }
@@ -715,6 +721,30 @@ mod tests {
             apply(&by_name(then), &t.mods(), &mut s, &mut store);
         }
         assert_eq!((s.frame_rate.as_str(), s.upscaler_scale.as_str()), ("144", "quality"));
-        assert_eq!(store.custom.iter().find(|p| p.name == MINE).map(|p| &p.mods), Some(&mine.mods));
+        assert_eq!(store.custom.iter().find(|p| p.name == MINE), Some(&mine));
+    }
+
+    /// The file as the builds before `own_*` wrote it, a profile of the
+    /// launcher's in use: "My setup" stays whole, and your own cap comes
+    /// back from it.
+    #[test]
+    fn an_older_profiles_file_keeps_my_setup_whole() {
+        for (first, then) in [("Speedrun", "Cinematic"), ("Cinematic", "Speedrun"), ("Speedrun", "Chaos"), ("Speedrun", "Vanilla")] {
+            let t = Temp::new(&format!("older-{first}-{then}"));
+            for n in ["ViceHook.dll", "Kerosene.asi", "Other.asi", "Achievements.dll.off"] {
+                t.put(n);
+            }
+            let mut s = Settings { frame_rate: "144".into(), upscaler_scale: "balanced".into(), mod_menu: true, skip_intro: false, ..Settings::default() };
+            let mut store = Store::default();
+            apply(&by_name(first), &t.mods(), &mut s, &mut store);
+            store.own = Own::default();
+            let mut store = Store::parse(&store.to_text());
+            let mine = store.custom.iter().find(|p| p.name == MINE).cloned().expect("kept");
+            apply(&by_name(then), &t.mods(), &mut s, &mut store);
+            assert_eq!(store.custom.iter().find(|p| p.name == MINE), Some(&mine), "{first}, {then}");
+            if then == "Chaos" || then == "Vanilla" {
+                assert_eq!((s.frame_rate.as_str(), s.skip_intro), ("144", false), "{first}, {then}");
+            }
+        }
     }
 }

@@ -188,7 +188,7 @@ fn profile_combo(ui: &mut egui::Ui, current: Profile, recommended: Profile, m: &
         .height(360.0)
         .selected_text(RichText::new(words(current)).color(TEXT))
         .icon(widgets::chevron_icon(open))
-        .show_ui(ui, |ui| {
+        .show_ui(ui, |ui| super::padnav::follows(ui, |ui| {
             for (i, p) in ALL.into_iter().enumerate() {
                 let t = widgets::unfold(ui, open, i);
                 ui.scope(|ui| {
@@ -199,7 +199,7 @@ fn profile_combo(ui: &mut egui::Ui, current: Profile, recommended: Profile, m: &
                     }
                 });
             }
-        });
+        }));
     if inner.inner.is_none() {
         widgets::folded(ui, open);
     }

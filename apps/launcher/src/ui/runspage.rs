@@ -730,7 +730,7 @@ fn comparison(
             .width(360.0)
             .selected_text(RichText::new(run_name(old, now)).color(TEXT))
             .icon(widgets::chevron_icon(open))
-            .show_ui(ui, |ui| {
+            .show_ui(ui, |ui| super::padnav::follows(ui, |ui| {
                 // Newest first; the latest is left out, as it is the one compared.
                 for (row, (i, run)) in kept.iter().enumerate().rev().skip(1).enumerate() {
                     let t = widgets::unfold(ui, open, row);
@@ -744,7 +744,7 @@ fn comparison(
                         }
                     });
                 }
-            });
+            }));
         if shown.inner.is_none() {
             widgets::folded(ui, open);
         }

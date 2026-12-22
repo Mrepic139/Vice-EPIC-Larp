@@ -264,7 +264,7 @@ pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[(&str, &str)]
         .icon(move |ui, rect, _, _| {
             ui.ctx().data_mut(|d| d.insert_temp(icon_at, rect));
         })
-        .show_ui(ui, |ui| {
+        .show_ui(ui, |ui| super::super::padnav::follows(ui, |ui| {
             layer = Some(ui.layer_id());
             let drawn = fx::drawn_in(ui.ctx(), check, true, STATE);
             for (v, words) in choices {
@@ -277,7 +277,7 @@ pub fn combo(ui: &mut Ui, id: &str, value: &mut String, choices: &[(&str, &str)]
                     }
                 }
             }
-        });
+        }));
     ui.set_style(style);
     let mut r = inner.response;
     let ctx = ui.ctx().clone();

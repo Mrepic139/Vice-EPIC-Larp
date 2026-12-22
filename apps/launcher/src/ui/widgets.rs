@@ -880,7 +880,7 @@ pub fn combo(
         .height(360.0)
         .selected_text(RichText::new(config::label(choices, value)).color(TEXT))
         .icon(chevron_icon(open))
-        .show_ui(ui, |ui| {
+        .show_ui(ui, |ui| super::padnav::follows(ui, |ui| {
             for (i, (v, words)) in choices.iter().enumerate() {
                 let t = unfold(ui, open, i);
                 ui.scope(|ui| {
@@ -888,7 +888,7 @@ pub fn combo(
                     ui.selectable_value(value, (*v).to_owned(), *words);
                 });
             }
-        });
+        }));
     if inner.inner.is_none() {
         folded(ui, open);
     }

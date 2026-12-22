@@ -239,13 +239,13 @@ impl App {
                     .width(300.0)
                     .selected_text(RichText::new(words).color(g::TEXT))
                     .icon(widgets::chevron_icon(open))
-                    .show_ui(ui, |ui| {
+                    .show_ui(ui, |ui| super::super::padnav::follows(ui, |ui| {
                         for (i, r) in kept.iter().enumerate().rev().filter(|(i, _)| *i != at) {
                             if ui.selectable_label(Some(i) == other, picker_name(r, now)).clicked() {
                                 acts.against = Some(i);
                             }
                         }
-                    });
+                    }));
                 if shown.inner.is_none() {
                     widgets::folded(ui, open);
                 }

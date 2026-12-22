@@ -1970,9 +1970,9 @@ impl App {
                     });
                 });
                 ui.add_space(8.0);
-                egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.6).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.6).show(ui, |ui| super::padnav::follows(ui, |ui| {
                     self.timeline_rows(ui, data);
-                });
+                }));
             });
         open && !modal.should_close()
     }

@@ -445,7 +445,11 @@ pub(super) fn follows<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R
     if !elsewhere
         && let Some((layer, rect)) = focus_drawn(&ctx)
         && layer == ui.layer_id()
-        && !super::qol::in_view(ui.clip_rect(), ctx.content_rect(), rect)
+        && !match layer.order {
+            egui::Order::Background => super::qol::in_view(ui.clip_rect(), ctx.content_rect(), rect),
+            // A list or a sheet stands over the bars.
+            _ => ui.clip_rect().y_range().contains(rect.top()) && ui.clip_rect().y_range().contains(rect.bottom()),
+        }
     {
         ui.scroll_to_rect(rect, Some(egui::Align::Center));
     }
