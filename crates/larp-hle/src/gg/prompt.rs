@@ -1,0 +1,348 @@
+//! A mod's prompt (the GG API's version-5 entry, `prompt`): two lines at the
+//! top of the screen while no menu is open, what they are about and what the
+//! next press does, and the two presses themselves. A press is a key of the
+//! mod's choice, or RB and the d-pad's right (the first) or left (the
+//! second) on a controller, beside the chords that open the two GG menus
+//! (RB + d-pad up and down). It reaches the mod on the "gg-mods" thread, as a
+//! button's does, and the title never sees it.
+//!
+//! A mod says its prompt again while it lasts: [`LASTS`] after the last time
+//! it is over, so a mod that stops leaves neither lines nor taken keys.
+//! While there is none, a poll of the input reads one flag here.
+
+use std::ffi::{c_char, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use super::api::{Call, OnInt, call_later, text};
+use super::paint::{ToastKind, ToastView};
+use crate::modules::gameinput::{LastInput, last_input};
+
+/// How long a prompt lasts after the mod last said it.
+const LASTS: Duration = Duration::from_secs(1);
+
+/// The pad's right bumper (`modules::gameinput`'s bits), held for both presses.
+const RB: u32 = 0x800;
+/// The d-pad's right and left: the first press and the second.
+const SIDES: [u32; 2] = [0x200, 0x100];
+
+struct Prompt {
+    about: String,
+    /// What each press does; the second may do nothing (empty).
+    does: [String; 2],
+    /// Each press's key, 0 for none (a controller only).
+    keys: [u8; 2],
+    call: Call,
+    until: Instant,
+}
+
+/// What a poll keeps from the title: keys (0 for none) and the d-pad's bits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Taken {
+    pub keys: [u8; 2],
+    pub pads: u32,
+}
+
+/// The two presses over the polls.
+#[derive(Default)]
+struct Watch {
+    /// A prompt was there at the last poll.
+    live: bool,
+    /// Held since before the prompt came up: the title's, not a press.
+    old: [bool; 2],
+    down: [bool; 2],
+    /// Taken by a press: kept from the title until let go, prompt or not.
+    held: Taken,
+}
+
+impl Watch {
+    /// One poll with the keys of the prompt there now (none: no prompt), `pads`
+    /// the pad buttons held and `vks` the keys held: which press was made,
+    /// and what the title must not see.
+    fn poll(&mut self, keys: Option<[u8; 2]>, pads: u32, vks: &[u8]) -> (Option<usize>, Taken) {
+        for k in &mut self.held.keys {
+            if !vks.contains(k) {
+                *k = 0;
+            }
+        }
+        self.held.pads &= pads;
+        let Some(keys) = keys else {
+            self.live = false;
+            return (None, self.held);
+        };
+        let arrived = !std::mem::replace(&mut self.live, true);
+        let mut pressed = None;
+        for i in 0..2 {
+            let key = keys[i] != 0 && vks.contains(&keys[i]);
+            let pad = pads & RB != 0 && pads & SIDES[i] != 0;
+            if arrived {
+                self.old[i] = key || pad;
+            }
+            if !(key || pad) {
+                self.old[i] = false;
+                self.down[i] = false;
+                continue;
+            }
+            if self.old[i] {
+                continue;
+            }
+            if key {
+                self.held.keys[i] = keys[i];
+            }
+            if pad {
+                self.held.pads |= SIDES[i];
+            }
+            if !std::mem::replace(&mut self.down[i], true) {
+                pressed.get_or_insert(i);
+            }
+        }
+        (pressed, self.held)
+    }
+}
+
+struct State {
+    prompt: Option<Prompt>,
+    watch: Watch,
+}
+
+static STATE: Mutex<State> = Mutex::new(State {
+    prompt: None,
+    watch: Watch { live: false, old: [false; 2], down: [false; 2], held: Taken { keys: [0; 2], pads: 0 } },
+});
+/// A prompt is there, or a press of the last one is still held.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn lock() -> MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether prompts show and take presses: no menu over the game, and larp's
+/// panels not hidden (photo mode).
+fn on_screen() -> bool {
+    !crate::settings::is_open() && !larp_gpu::overlay::hidden()
+}
+
+/// A poll's share: `pads` the pad buttons held, `vks` the keys held; `blocked`
+/// when a menu has this poll. What the title must not see of it.
+pub fn input(pads: u32, vks: &[u8], blocked: bool) -> Taken {
+    if !ACTIVE.load(Ordering::Acquire) {
+        return Taken::default();
+    }
+    let shows = !blocked && on_screen();
+    let mut state = lock();
+    let State { prompt, watch } = &mut *state;
+    if prompt.as_ref().is_some_and(|p| Instant::now() >= p.until) {
+        *prompt = None;
+    }
+    let keys = prompt.as_ref().filter(|_| shows).map(|p| p.keys);
+    let (pressed, taken) = watch.poll(keys, pads, vks);
+    // The second press only where it does something.
+    let call = pressed.and_then(|i| prompt.as_ref().filter(|p| !p.does[i].is_empty()).map(|p| (p.call, i)));
+    if prompt.is_none() && taken == Taken::default() {
+        ACTIVE.store(false, Ordering::Release);
+    }
+    drop(state);
+    if let Some((call, i)) = call {
+        call_later(call, i as f32);
+    }
+    taken
+}
+
+/// A key's name on its cap.
+fn key_name(vk: u8) -> String {
+    match vk {
+        b'0'..=b'9' | b'A'..=b'Z' => char::from(vk).to_string(),
+        0x60..=0x69 => format!("Num {}", vk - 0x60),
+        0x70..=0x7B => format!("F{}", vk - 0x6F),
+        _ => format!("Key {vk:02X}"),
+    }
+}
+
+/// How press `i` is made on the device used last (`with`), the keys' where
+/// nothing was used yet or the press has a key alone.
+fn press_name(i: usize, keys: [u8; 2], with: Option<LastInput>) -> String {
+    let bumper = match with {
+        Some(LastInput::PlayStationPad) => "R1",
+        Some(LastInput::NintendoPad) => "R",
+        Some(LastInput::Pad) => "RB",
+        Some(LastInput::KeyboardMouse) | None if keys[i] != 0 => return key_name(keys[i]),
+        _ => "RB",
+    };
+    format!("{bumper} + D-pad {}", if i == 0 { "right" } else { "left" })
+}
+
+/// The prompt's lines, as `press_name` names the presses: `[Y]  Search      [N]  More`.
+fn lines_of(about: &str, does: &[String; 2], keys: [u8; 2], with: Option<LastInput>) -> Vec<ToastView> {
+    let view = |text: String, kind| ToastView { text, kind, shown: 1.0 };
+    let mut out = Vec::new();
+    if !about.is_empty() {
+        out.push(view(about.to_owned(), ToastKind::Info));
+    }
+    let mut action = format!("[{}]  {}", press_name(0, keys, with), does[0]);
+    if !does[1].is_empty() {
+        action += &format!("      [{}]  {}", press_name(1, keys, with), does[1]);
+    }
+    out.push(view(action, ToastKind::Done));
+    out
+}
+
+/// What the painting thread shows under the notices while no menu is open.
+pub(super) fn lines(now: Instant) -> Vec<ToastView> {
+    if !ACTIVE.load(Ordering::Acquire) || !on_screen() {
+        return Vec::new();
+    }
+    said(now)
+}
+
+/// The lines of the prompt there at `now`, wherever they may show.
+fn said(now: Instant) -> Vec<ToastView> {
+    match &lock().prompt {
+        Some(p) if now < p.until => lines_of(&p.about, &p.does, p.keys, last_input()),
+        _ => Vec::new(),
+    }
+}
+
+/// Says prompt `about` with what the two presses do, or takes it away (no
+/// first press); whether it is there now, and whether anything to show changed.
+fn say(about: String, does: [String; 2], keys: [u8; 2], call: Call, now: Instant) -> (bool, bool) {
+    let mut state = lock();
+    if does[0].is_empty() {
+        return (false, state.prompt.take().is_some());
+    }
+    let same = state
+        .prompt
+        .as_ref()
+        .is_some_and(|p| now < p.until && p.about == about && p.does == does && p.keys == keys);
+    state.prompt = Some(Prompt { about, does, keys, call, until: now + LASTS });
+    ACTIVE.store(true, Ordering::Release);
+    (true, !same)
+}
+
+pub(super) unsafe extern "C" fn c_prompt(
+    about: *const c_char,
+    first: *const c_char,
+    second: *const c_char,
+    key_first: i32,
+    key_second: i32,
+    on_press: OnInt,
+    user: *mut c_void,
+) -> i32 {
+    if !super::enabled() {
+        return 0;
+    }
+    // SAFETY: the header asks for NUL-terminated strings or null.
+    let (about, first, second) = unsafe { (text(about), text(first), text(second)) };
+    let key = |k: i32| u8::try_from(k).unwrap_or(0);
+    let call = on_press.map_or(Call::None, |f| Call::Int(f, user as usize));
+    let (there, changed) = say(
+        about.unwrap_or_default(),
+        [first.unwrap_or_default(), second.unwrap_or_default()],
+        [key(key_first), key(key_second)],
+        call,
+        Instant::now(),
+    );
+    if changed {
+        super::wake();
+    }
+    i32::from(there)
+}
+
+/// A prompt's lines for the pictures of the menus (`paint`'s sample).
+#[cfg(all(windows, test))]
+pub(super) fn sample() -> Vec<ToastView> {
+    let does = ["Take the gun".to_owned(), "Other: Cuff and arrest".to_owned()];
+    lines_of("Dana Reyes, 34, WANTED: missed court. Found: Service Pistol, unlabelled pills, $42", &does, *b"YN", None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const Y: u8 = b'Y';
+    const N: u8 = b'N';
+    const KEYS: Option<[u8; 2]> = Some([Y, N]);
+
+    #[test]
+    fn a_press_is_told_once_and_kept_from_the_title_until_let_go() {
+        let mut w = Watch::default();
+        let took_y = Taken { keys: [Y, 0], pads: 0 };
+        assert_eq!(w.poll(KEYS, 0, b"W"), (None, Taken::default()), "other keys are the title's");
+        assert_eq!(w.poll(KEYS, 0, &[b'W', Y]), (Some(0), took_y));
+        assert_eq!(w.poll(KEYS, 0, &[Y]), (None, took_y), "held: no second press");
+        // The prompt went (the press was acted on): still the prompt's Y.
+        assert_eq!(w.poll(None, 0, &[Y]), (None, took_y));
+        assert_eq!(w.poll(None, 0, &[]), (None, Taken::default()));
+        assert_eq!(w.poll(None, 0, &[Y]), (None, Taken::default()), "no prompt: the title's");
+    }
+
+    #[test]
+    fn a_key_held_from_before_the_prompt_is_the_titles_until_pressed_again() {
+        let mut w = Watch::default();
+        assert_eq!(w.poll(KEYS, 0, &[N]), (None, Taken::default()));
+        assert_eq!(w.poll(KEYS, 0, &[N]), (None, Taken::default()));
+        assert_eq!(w.poll(KEYS, 0, &[]), (None, Taken::default()));
+        assert_eq!(w.poll(KEYS, 0, &[N]), (Some(1), Taken { keys: [0, N], pads: 0 }));
+    }
+
+    #[test]
+    fn a_controller_presses_with_the_right_bumper_held() {
+        let (right, left, up) = (SIDES[0], SIDES[1], 0x40);
+        let mut w = Watch::default();
+        assert_eq!(w.poll(KEYS, right, &[]), (None, Taken::default()), "the d-pad alone is the title's");
+        assert_eq!(w.poll(KEYS, 0, &[]), (None, Taken::default()));
+        assert_eq!(w.poll(KEYS, RB, &[]), (None, Taken::default()));
+        assert_eq!(w.poll(KEYS, RB | up, &[]), (None, Taken::default()), "the menus' chord");
+        assert_eq!(w.poll(KEYS, RB | right, &[]), (Some(0), Taken { keys: [0; 2], pads: right }));
+        // The bumper let go first: the d-pad stays taken until it is up.
+        assert_eq!(w.poll(KEYS, right, &[]), (None, Taken { keys: [0; 2], pads: right }));
+        assert_eq!(w.poll(KEYS, 0, &[]), (None, Taken::default()));
+        assert_eq!(w.poll(KEYS, RB | left, &[]), (Some(1), Taken { keys: [0; 2], pads: left }));
+        // No keys at all: a controller still can.
+        let mut w = Watch::default();
+        assert_eq!(w.poll(Some([0, 0]), 0, &[0]), (None, Taken::default()));
+        assert_eq!(w.poll(Some([0, 0]), RB | left, &[]), (Some(1), Taken { keys: [0; 2], pads: left }));
+    }
+
+    #[test]
+    fn the_lines_name_the_device_used_last() {
+        let does = ["Search them".to_owned(), "More".to_owned()];
+        let action = |keys, with| lines_of("Hands up", &does, keys, with)[1].text.clone();
+        let keys = [Y, N];
+        assert_eq!(lines_of("Hands up", &does, keys, None)[0].text, "Hands up");
+        assert_eq!(action(keys, None), "[Y]  Search them      [N]  More");
+        assert_eq!(action(keys, Some(LastInput::KeyboardMouse)), action(keys, None));
+        assert!(action(keys, Some(LastInput::Pad)).starts_with("[RB + D-pad right]  Search them"));
+        assert!(action(keys, Some(LastInput::PlayStationPad)).contains("[R1 + D-pad left]  More"));
+        assert!(action([0, 0], Some(LastInput::KeyboardMouse)).starts_with("[RB + D-pad right]"), "no key of its own");
+        let one = lines_of("", &["Stop them".to_owned(), String::new()], keys, None);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].text, "[Y]  Stop them");
+    }
+
+    #[test]
+    fn a_prompt_not_said_again_is_over_and_one_with_no_first_press_is_none() {
+        let t0 = Instant::now();
+        let does = |a: &str| [a.to_owned(), String::new()];
+        // (The only test on the shared state.)
+        assert_eq!(say("x".into(), does("Stop"), [Y, N], Call::None, t0), (true, true));
+        assert_eq!(say("x".into(), does("Stop"), [Y, N], Call::None, t0), (true, false), "said again");
+        assert_eq!(say("x".into(), does("Search"), [Y, N], Call::None, t0), (true, true));
+        assert_eq!(said(t0).len(), 2);
+        assert!(said(t0 + LASTS).is_empty(), "over a second after it was last said");
+        assert_eq!(say(String::new(), does(""), [0, 0], Call::None, t0), (false, true));
+        assert_eq!(say(String::new(), does(""), [0, 0], Call::None, t0), (false, false));
+        assert!(said(t0).is_empty());
+        assert_eq!(input(0, &[Y], false), Taken::default());
+        assert!(!ACTIVE.load(Ordering::Acquire), "a poll finds nothing left to look after");
+    }
+
+    #[test]
+    fn keys_have_names() {
+        assert_eq!(key_name(b'U'), "U");
+        assert_eq!(key_name(b'7'), "7");
+        assert_eq!(key_name(0x70), "F1");
+        assert_eq!(key_name(0x7B), "F12");
+        assert_eq!(key_name(0x65), "Num 5");
+    }
+}

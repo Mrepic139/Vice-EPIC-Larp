@@ -1172,7 +1172,7 @@ impl Hub {
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
         stats::poll_begins();
-        let (pads, keys) = {
+        let (mut pads, keys) = {
             let asked = Instant::now();
             let mut source = lock(&self.source);
             let wait = asked.elapsed();
@@ -1197,15 +1197,20 @@ impl Hub {
         // menu next (F9, RB + d-pad down; opening one closes the other), then
         // the settings menu, which always sees the poll: it keeps track of
         // what is held, and F10 hands over from one menu to the other.
-        let (gg, gg_mod) = {
-            let (held, pad_buttons, raw_vks) = menu_poll_state(&pads, &keys);
-            let gg = crate::gg::input(held, pad_buttons, &raw_vks);
-            (gg, crate::gg::mod_input(held, pad_buttons, &raw_vks))
-        };
+        let (held, pad_buttons, raw_vks) = menu_poll_state(&pads, &keys);
+        let gg = crate::gg::input(held, pad_buttons, &raw_vks);
+        let gg_mod = crate::gg::mod_input(held, pad_buttons, &raw_vks);
         let f10 = menu_input(&pads, &keys);
+        // A mod's prompt last, where no menu has the poll: its presses are not the title's.
+        let taken = crate::gg::prompt_input(pad_buttons, &raw_vks, gg || gg_mod || f10);
+        if taken.pads != 0 {
+            for pad in pads.iter_mut().flatten() {
+                pad.buttons &= !taken.pads;
+            }
+        }
         // The title never sees the GG menus' keys.
         let (gg_key, gg_mod_key) = (crate::gg::key_vk(), crate::gg::mod_key_vk());
-        keys.retain(|k| k.virtual_key != gg_key && k.virtual_key != gg_mod_key);
+        keys.retain(|k| k.virtual_key != gg_key && k.virtual_key != gg_mod_key && !taken.keys.contains(&k.virtual_key));
         // Neutralise mapped mouse buttons as well as host keys/pads while
         // a menu over the game or pipeline prewarm owns input.
         let blocked = gg || gg_mod || f10 || larp_gpu::pipeline::holding_input();
