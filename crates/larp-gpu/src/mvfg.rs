@@ -10,8 +10,8 @@
 //! screen, text outside the interface plane).
 //!
 //! It is given what FSR's generation is given ([`Frame`]) and keeps the rest itself: the frame before's picture,
-//! depth and motion vectors, copied at the end of each generation into textures of its own. The first frame after it
-//! is made, or after a reset, has no frame before: the generated frames are the title's picture.
+//! copied at the end of each generation, and its depth and motion vectors as the passes read them. The first frame after
+//! it is made, or after a reset, has no frame before: nothing is generated to it, and [`Context::generate`] says so.
 //!
 //! The passes are recorded on [`crate::dlssfg`]'s list, with a root signature, pipelines and a shader-visible heap of
 //! their own; the shaders are compiled by `D3DCompile` when the first context is made (`crate::host::compile`,
@@ -33,19 +33,23 @@ const SOURCE: &str = include_str!("mvfg.hlsl");
 /// The most frames generated to one of the title's.
 pub(crate) const MOST: u32 = 5;
 
-/// Pyramid levels below the render size (7 textures in all).
-const LEVELS: usize = 6;
+/// Pyramid levels below the render size (6 textures in all): the coarsest cell is 32 render pixels wide. (Of a
+/// 853x480 render, 3 give the same pictures as 6.)
+const LEVELS: usize = 5;
 
-/// Descriptors in one generated frame's table: t0-t5, then u0 (dilated motion), u1 (keys), u2-u8 (the levels),
-/// u9 (the output).
-const TABLE: u32 = 16;
-const SRVS: u32 = 6;
+/// Descriptors in one generated frame's table: t0-t3 (the two pictures, the depth and the motion vectors), then u0
+/// (dilated motion), u1 (keys), u2-u7 (the levels), u8 (the output), u9 and u10 (what is kept of the two frames), u11
+/// (what stands still on the screen).
+const TABLE: u32 = OUTPUT + 4;
+const SRVS: u32 = 4;
+/// Where the output is in a table.
+const OUTPUT: u32 = SRVS + 2 + LEVELS as u32 + 1;
 
 /// Tables in our heap, used as a ring: each lasts until its list has run.
 const TABLES: u32 = 96;
 
 /// The constants' 32-bit values (`Constants` in the shader).
-const CONSTANTS: u32 = 16;
+const CONSTANTS: u32 = 56;
 
 /// The passes, by the shader's PASS number.
 const CLEAR: usize = 0;
@@ -56,12 +60,13 @@ const DOWN: usize = 4;
 const UP: usize = 5;
 const RESOLVE: usize = 6;
 const INTERFACE: usize = 7;
-const PASSES: usize = 8;
+const STILL: usize = 8;
+const PASSES: usize = 9;
 
 // The shader's flags.
 const F_DEPTH_INVERTED: u32 = 1;
 const F_HDR: u32 = 2;
-const F_SHOW_B: u32 = 4;
+const F_ANEW: u32 = 4;
 const F_PQ: u32 = 512;
 
 fn pq_with(format: DXGI_FORMAT, hdr_active: bool) -> bool {
@@ -71,6 +76,11 @@ fn pq_with(format: DXGI_FORMAT, hdr_active: bool) -> bool {
 fn pq(format: DXGI_FORMAT) -> bool {
     pq_with(format, crate::hdr::hdr_active())
 }
+
+#[cfg(test)]
+mod pictures;
+#[cfg(test)]
+mod scenes;
 
 #[cfg(test)]
 mod hdr_tests {
@@ -149,15 +159,39 @@ struct Constants {
     rsz_a: [u32; 2],
     osz: [u32; 2],
     vscale: [f32; 2],
-    vscale_a: [f32; 2],
     t: f32,
     level: u32,
     flags: u32,
     near: f32,
     far: f32,
+    /// Keeps `jitter` and the maps where the shader has them.
     pad: u32,
+    jitter: [f32; 2],
+    jitter_a: [f32; 2],
+    pad_a: [u32; 2],
+    to_a: [[f32; 4]; 3],
+    to_b: [[f32; 4]; 3],
+    before_a: [[f32; 4]; 3],
 }
 const _: () = assert!(size_of::<Constants>() == CONSTANTS as usize * 4);
+
+/// The camera's move between two frames, for what stands still in the world. A point is given by its place in the
+/// picture (`x` and `y` from -1 to 1, `y` up) and its distance `z` along the view; each row of a map times
+/// `(x * z, y * z, z, 1)` is one of its `x * z`, `y * z` and `z` in the other frame.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Between {
+    /// From this frame to the one before, and back.
+    pub to_before: [[f32; 4]; 3],
+    pub from_before: [[f32; 4]; 3],
+}
+
+impl Between {
+    /// The camera stood still.
+    const STILL: Between = {
+        let same = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        Between { to_before: same, from_before: same }
+    };
+}
 
 /// What one generation is given.
 pub(crate) struct Frame<'a> {
@@ -173,6 +207,11 @@ pub(crate) struct Frame<'a> {
     /// The part of the depth and motion vectors in use, and the vectors' scale to its pixels.
     pub render: [u32; 2],
     pub vectors_scale: [f32; 2],
+    /// The offset of the depth's and motion vectors' samples, in their pixels, as the title gives it to its upscaler:
+    /// what is at `x` in the picture is at `x` plus it there.
+    pub jitter: [f32; 2],
+    /// What the camera did since the frame before; none where that is not known.
+    pub camera: Option<Between>,
     /// The two plane distances, in the title's order.
     pub planes: [f32; 2],
     pub depth_inverted: bool,
@@ -182,9 +221,9 @@ pub(crate) struct Frame<'a> {
     pub bare: bool,
 }
 
-/// Whether a generation starts anew (shows the frame's own picture, `F_SHOW_B`): no frame before it, the title
-/// asked, or the frame before was given with its interface and this one without it, or the other way round (the
-/// two are never blended).
+/// Whether a generation starts anew (nothing is generated, `F_ANEW`): no frame before it, the title asked, or the
+/// frame before was given with its interface and this one without it, or the other way round (the two are never
+/// blended).
 fn starts_anew(valid: bool, reset: bool, was_bare: bool, bare: bool) -> bool {
     !valid || reset || was_bare != bare
 }
@@ -207,11 +246,12 @@ unsafe impl Sync for Shared {}
 
 fn shared(device: &ID3D12Device) -> Result<&'static Shared, String> {
     static SHARED: OnceLock<Result<Shared, String>> = OnceLock::new();
-    SHARED.get_or_init(|| Shared::new(device)).as_ref().map_err(Clone::clone)
+    SHARED.get_or_init(|| Shared::new(device, SOURCE)).as_ref().map_err(Clone::clone)
 }
 
 impl Shared {
-    fn new(device: &ID3D12Device) -> Result<Shared, String> {
+    /// The passes of `shader` ([`SOURCE`]) on `device`.
+    fn new(device: &ID3D12Device, shader: &str) -> Result<Shared, String> {
         let range = |kind, count, at| D3D12_DESCRIPTOR_RANGE {
             RangeType: kind,
             NumDescriptors: count,
@@ -279,7 +319,7 @@ impl Shared {
         let started = std::time::Instant::now();
         let mut pipelines = Vec::with_capacity(PASSES);
         for pass in 0..PASSES {
-            let source = format!("#define PASS {pass}\n{SOURCE}");
+            let source = format!("#define PASS {pass}\n{shader}");
             let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
                 .map_err(|e| format!("its pass {pass} did not compile ({e})"))?;
             // SAFETY: the description points at the live code and root signature through the call.
@@ -309,14 +349,15 @@ impl Shared {
     }
 }
 
-/// The frame before: our copies of its picture, depth and motion vectors, the part of the latter in use and their
-/// scale; `valid` once a generation has copied them.
+/// The frame before: our copy of its picture, which of [`Context::own`] has its motion and depth, and the part of that
+/// in use; `valid` once a generation has kept them.
 struct History {
     picture: ID3D12Resource,
-    depth: Option<ID3D12Resource>,
-    vectors: Option<ID3D12Resource>,
+    own: usize,
     render: [u32; 2],
-    vectors_scale: [f32; 2],
+    jitter: [f32; 2],
+    /// [`Between::to_before`] of that frame.
+    to_before: [[f32; 4]; 3],
     valid: bool,
     /// The picture kept was the title's without its interface ([`Frame::bare`]).
     bare: bool,
@@ -324,10 +365,16 @@ struct History {
 
 /// A frame generation context: for pictures of one size and format, and inputs of one render size at most.
 pub(crate) struct Context {
+    device: ID3D12Device,
+    shared: &'static Shared,
     size: [u32; 2],
     format: DXGI_FORMAT,
     render: [u32; 2],
     dilated: ID3D12Resource,
+    /// The motion and depth of a frame as the passes read them: this frame's and the one's before, in turn.
+    own: [ID3D12Resource; 2],
+    /// Where the picture stands still on the screen against its motion.
+    still: ID3D12Resource,
     keys: ID3D12Resource,
     levels: Vec<ID3D12Resource>,
     level_size: Vec<[u32; 2]>,
@@ -345,16 +392,23 @@ fn heap_default() -> D3D12_HEAP_PROPERTIES {
     D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
 }
 
-fn make_resource(desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES, what: &str) -> Result<ID3D12Resource, String> {
-    let host = crate::host::host().ok_or("no host device")?;
+fn make_resource(
+    device: &ID3D12Device,
+    desc: &D3D12_RESOURCE_DESC,
+    state: D3D12_RESOURCE_STATES,
+    what: &str,
+) -> Result<ID3D12Resource, String> {
     let heap = heap_default();
     let mut made: Option<ID3D12Resource> = None;
     // SAFETY: plain creation of a resource.
-    unsafe { host.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, desc, state, None, &mut made) }
+    unsafe { device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, desc, state, None, &mut made) }
         .map_err(|e| format!("{what} could not be made ({e})"))?;
     let made = made.ok_or_else(|| format!("{what} could not be made"))?;
-    crate::hostmem::committed(crate::hostmem::Pool::FrameGen, &heap, &made);
-    crate::residency::set_resource(&host.device, &made, crate::residency::Priority::Critical);
+    // (The tests' device is not the host's, and is in no account.)
+    if crate::host::host_if_initialized().is_some_and(|host| host.device == *device) {
+        crate::hostmem::committed(crate::hostmem::Pool::FrameGen, &heap, &made);
+        crate::residency::set_resource(device, &made, crate::residency::Priority::Critical);
+    }
     Ok(made)
 }
 
@@ -405,10 +459,23 @@ impl Context {
     /// A context for pictures of `size` and `format`, from inputs of `render` at most.
     pub(crate) fn make(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2]) -> Result<Context, String> {
         let host = crate::host::host().ok_or("no host device")?;
-        shared(&host.device)?;
+        Context::make_on(&host.device, shared(&host.device)?, size, format, render)
+    }
+
+    /// [`Context::make`] on `device`, with the passes made on it.
+    fn make_on(
+        device: &ID3D12Device,
+        shared: &'static Shared,
+        size: [u32; 2],
+        format: DXGI_FORMAT,
+        render: [u32; 2],
+    ) -> Result<Context, String> {
+        let make_resource = |desc: &_, state, what: &str| make_resource(device, desc, state, what);
         let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         let state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         let dilated = make_resource(&texture_desc(render, DXGI_FORMAT_R16G16B16A16_FLOAT, uav), state, "the dilated motion")?;
+        let own_desc = texture_desc(render, DXGI_FORMAT_R16G16B16A16_FLOAT, uav);
+        let own = [make_resource(&own_desc, state, "the kept motion")?, make_resource(&own_desc, state, "the kept motion")?];
         let elements = u64::from(render[0].max(1)) * u64::from(render[1].max(1));
         let keys_desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -434,21 +501,27 @@ impl Context {
             level_size.push(s);
         }
         let picture = make_resource(&texture_desc(size, format, D3D12_RESOURCE_FLAG_NONE), HISTORY_REST, "the picture before")?;
-        let memory = 8 * u64::from(render[0]) * u64::from(render[1]) * 2 + elements * 4 + 4 * u64::from(size[0]) * u64::from(size[1]);
+        let still = make_resource(&texture_desc(size, DXGI_FORMAT_R8_UINT, uav), state, "the still places")?;
+        // (The levels together are a third more than the finest.)
+        let memory = elements * (8 * 3 + 8 * 4 / 3 + 4) + (4 + 1) * u64::from(size[0]) * u64::from(size[1]);
         Ok(Context {
+            device: device.clone(),
+            shared,
             size,
             format,
             render,
             dilated,
+            own,
+            still,
             keys,
             levels,
             level_size,
             history: Mutex::new(History {
                 picture,
-                depth: None,
-                vectors: None,
+                own: 0,
                 render: [0, 0],
-                vectors_scale: [0.0, 0.0],
+                jitter: [0.0, 0.0],
+                to_before: Between::STILL.to_before,
                 valid: false,
                 bare: false,
             }),
@@ -457,11 +530,10 @@ impl Context {
     }
 
     /// Records the generation of `f.outputs.len()` frames between the frame before and `f`'s picture on `list`,
-    /// at even steps; Err: what failed.
-    pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
-        let host = crate::host::host().ok_or("no host device")?;
-        let device = &host.device;
-        let shared = shared(device)?;
+    /// at even steps. False where it starts anew ([`starts_anew`]): there is nothing to generate between, the outputs
+    /// are left as they were, and only what the next generation needs of this frame is kept. Err: what failed.
+    pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<bool, String> {
+        let (device, shared) = (&self.device, self.shared);
         if f.size != self.size || f.format != self.format || f.render[0] > self.render[0] || f.render[1] > self.render[1] {
             return Err(format!(
                 "the frame ({}x{} format {}, render {}x{}) does not fit the context",
@@ -470,34 +542,10 @@ impl Context {
         }
         let count = f.outputs.len().min(MOST as usize);
         if count == 0 {
-            return Ok(());
+            return Ok(false);
         }
         let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
-        // Our copies of the frame's depth and motion vectors for the next generation: like the inputs, made again
-        // when theirs change.
-        let like = |r: &ID3D12Resource| {
-            // SAFETY: a live resource.
-            let mut d = unsafe { r.GetDesc() };
-            d.Alignment = 0;
-            d.Flags &= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-            d
-        };
-        let fits = |ours: &Option<ID3D12Resource>, theirs: &ID3D12Resource| {
-            ours.as_ref().is_some_and(|o| {
-                // SAFETY: live resources.
-                let (a, b) = unsafe { (o.GetDesc(), theirs.GetDesc()) };
-                (a.Width, a.Height, a.Format) == (b.Width, b.Height, b.Format)
-            })
-        };
-        if !fits(&history.depth, f.depth) || !fits(&history.vectors, f.vectors) {
-            history.depth = Some(make_resource(&like(f.depth), HISTORY_REST, "the depth before")?);
-            history.vectors = Some(make_resource(&like(f.vectors), HISTORY_REST, "the motion vectors before")?);
-            history.valid = false;
-        }
-        let (Some(depth_a), Some(vectors_a)) = (history.depth.clone(), history.vectors.clone()) else {
-            return Err("no copies of the frame before".to_owned());
-        };
-        let show_b = starts_anew(history.valid, f.reset, history.bare, f.bare);
+        let anew = starts_anew(history.valid, f.reset, history.bare, f.bare);
         let mut flags = switches();
         if f.depth_inverted {
             flags |= F_DEPTH_INVERTED;
@@ -507,23 +555,29 @@ impl Context {
         } else if pq(f.format) {
             flags |= F_PQ;
         }
-        if show_b {
-            flags |= F_SHOW_B;
+        if anew {
+            flags |= F_ANEW;
         }
         let a_render = if history.valid { history.render } else { f.render };
-        let a_scale = if history.valid { history.vectors_scale } else { f.vectors_scale };
+        let a_jitter = if history.valid { history.jitter } else { f.jitter };
+        let between = f.camera.unwrap_or(Between::STILL);
         let base = Constants {
             rsz: [f.render[0].max(1), f.render[1].max(1)],
             rsz_a: [a_render[0].max(1), a_render[1].max(1)],
             osz: f.size,
             vscale: f.vectors_scale,
-            vscale_a: a_scale,
             t: 0.5,
             level: 0,
             flags,
             near: f.planes[0],
             far: f.planes[1],
             pad: 0,
+            jitter: f.jitter,
+            jitter_a: a_jitter,
+            pad_a: [0, 0],
+            to_a: between.to_before,
+            to_b: between.from_before,
+            before_a: if history.valid { history.to_before } else { Between::STILL.to_before },
         };
 
         // The tables: one per generated frame, alike but for the output.
@@ -561,9 +615,7 @@ impl Context {
             srv(f.picture, f.format, cpu(1));
             srv(f.depth, format_of(f.depth), cpu(2));
             srv(f.vectors, format_of(f.vectors), cpu(3));
-            srv(&depth_a, format_of(&depth_a), cpu(4));
-            srv(&vectors_a, format_of(&vectors_a), cpu(5));
-            uav_tex(&self.dilated, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu(6));
+            uav_tex(&self.dilated, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu(SRVS));
             let keys = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: DXGI_FORMAT_R32_UINT,
                 ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
@@ -576,11 +628,14 @@ impl Context {
                 },
             };
             // SAFETY: a live buffer and a slot of our heap.
-            unsafe { device.CreateUnorderedAccessView(&self.keys, None::<&ID3D12Resource>, Some(&keys), cpu(7)) };
+            unsafe { device.CreateUnorderedAccessView(&self.keys, None::<&ID3D12Resource>, Some(&keys), cpu(SRVS + 1)) };
             for (l, level) in self.levels.iter().enumerate() {
-                uav_tex(level, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu(8 + l as u32));
+                uav_tex(level, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu(SRVS + 2 + l as u32));
             }
-            uav_tex(&f.outputs[k], write_format(f.format), cpu(15));
+            uav_tex(&f.outputs[k], write_format(f.format), cpu(OUTPUT));
+            uav_tex(&self.own[1 - history.own], DXGI_FORMAT_R16G16B16A16_FLOAT, cpu(OUTPUT + 1));
+            uav_tex(&self.own[history.own], DXGI_FORMAT_R16G16B16A16_FLOAT, cpu(OUTPUT + 2));
+            uav_tex(&self.still, DXGI_FORMAT_R8_UINT, cpu(OUTPUT + 3));
             tables.push(D3D12_GPU_DESCRIPTOR_HANDLE { ptr: shared.gpu + u64::from(slot * shared.step) });
         }
 
@@ -606,26 +661,27 @@ impl Context {
             };
             list.SetDescriptorHeaps(&[Some(shared.views.clone())]);
             list.SetComputeRootSignature(&shared.root);
-            if !show_b {
-                dispatch(PREP, tables[0], &base, f.render);
+            // (Also what the next generation needs of this frame; and, of the frame before, what this one does, which
+            // may be of another size.)
+            dispatch(PREP, tables[0], &base, [0, 1].map(|i| base.rsz[i].max(base.rsz_a[i])));
+            if !anew {
+                dispatch(STILL, tables[0], &base, f.size);
             }
-            for (k, &table) in tables.iter().enumerate() {
+            for (k, &table) in tables.iter().enumerate().take(if anew { 0 } else { count }) {
                 let mut c = base;
                 c.t = (k + 1) as f32 / (count + 1) as f32;
-                if !show_b {
-                    dispatch(CLEAR, table, &c, self.level_size[0]);
-                    dispatch(KEYS, table, &c, f.render);
-                    dispatch(SCATTER, table, &c, f.render);
-                    for l in 0..LEVELS {
-                        c.level = l as u32;
-                        dispatch(DOWN, table, &c, self.level_size[l + 1]);
-                    }
-                    for l in (0..LEVELS).rev() {
-                        c.level = l as u32;
-                        dispatch(UP, table, &c, self.level_size[l]);
-                    }
-                    c.level = 0;
+                dispatch(CLEAR, table, &c, self.level_size[0]);
+                dispatch(KEYS, table, &c, f.render);
+                dispatch(SCATTER, table, &c, f.render);
+                for l in 0..LEVELS {
+                    c.level = l as u32;
+                    dispatch(DOWN, table, &c, self.level_size[l + 1]);
                 }
+                for l in (0..LEVELS).rev() {
+                    c.level = l as u32;
+                    dispatch(UP, table, &c, self.level_size[l]);
+                }
+                c.level = 0;
                 dispatch(RESOLVE, table, &c, f.size);
             }
             // This frame becomes the frame before.
@@ -641,14 +697,14 @@ impl Context {
                 ]);
             };
             copy(f.picture, &history.picture);
-            copy(f.depth, &depth_a);
-            copy(f.vectors, &vectors_a);
         }
         history.render = f.render;
-        history.vectors_scale = f.vectors_scale;
+        history.own = 1 - history.own;
+        history.jitter = f.jitter;
+        history.to_before = between.to_before;
         history.valid = true;
         history.bare = f.bare;
-        Ok(())
+        Ok(!anew)
     }
 }
 
@@ -671,8 +727,21 @@ pub(crate) fn interface(
     format: DXGI_FORMAT,
 ) -> Result<(), String> {
     let host = crate::host::host().ok_or("no host device")?;
-    let device = &host.device;
-    let shared = shared(device)?;
+    interface_on(&host.device, shared(&host.device)?, list, picture, hudless, outputs, size, format)
+}
+
+/// [`interface`] on `device`, with the passes made on it.
+#[allow(clippy::too_many_arguments)]
+fn interface_on(
+    device: &ID3D12Device,
+    shared: &Shared,
+    list: &ID3D12GraphicsCommandList,
+    picture: &ID3D12Resource,
+    hudless: &ID3D12Resource,
+    outputs: &[ID3D12Resource],
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+) -> Result<(), String> {
     // SAFETY: live resources.
     let (a, b) = unsafe { (picture.GetDesc(), hudless.GetDesc()) };
     if (a.Width, a.Height) != (b.Width, b.Height) || read_format(a.Format) != read_format(b.Format) {
@@ -691,7 +760,7 @@ pub(crate) fn interface(
         flags |= F_PQ;
     }
     let constants = Constants { osz: size, flags, ..Default::default() };
-    // One table a frame: t0 the picture, t1 the one without the interface, u9 the frame; the pass reads no other.
+    // One table a frame: t0 the picture, t1 the one without the interface, u8 the frame; the pass reads no other.
     let first = shared.next.fetch_add(outputs.len() as u32, Relaxed);
     let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: read_format(format),
@@ -714,7 +783,7 @@ pub(crate) fn interface(
         unsafe {
             device.CreateShaderResourceView(picture, Some(&srv), cpu(0));
             device.CreateShaderResourceView(hudless, Some(&srv), cpu(1));
-            device.CreateUnorderedAccessView(output, None::<&ID3D12Resource>, Some(&uav), cpu(15));
+            device.CreateUnorderedAccessView(output, None::<&ID3D12Resource>, Some(&uav), cpu(OUTPUT));
         }
         tables.push(D3D12_GPU_DESCRIPTOR_HANDLE { ptr: shared.gpu + u64::from(slot * shared.step) });
     }
