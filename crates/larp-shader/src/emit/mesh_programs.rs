@@ -1,12 +1,14 @@
 //! Console mesh programs and pixel programs for the tests of the mesh emulation, here and in
 //! `larp-gpu`: no part of a build without the `host` feature, nor of any shader cache key.
 
-use super::bitcode::{Attr, Bin, Term};
+use super::bitcode::{Attr, Bin, Cast, Term, pred};
 use super::container::SigElement;
 use super::mesh_cs::TEST_EMULATE_MESH;
 use super::shader::Shader;
 use super::{EMULATED_BARYCENTRICS, EMULATED_CORNER, HostShader, lower, validator};
-use crate::native::{HwStage, MeshIo, NativeProgram, RootParam, RootType, StageIo, Usage, VsOutput};
+use crate::native::{
+    ComputeIo, HwStage, MeshIo, NativeProgram, ResourceType, RootParam, RootType, StageIo, Usage, UsedResource, VsOutput,
+};
 use crate::{io, ir, resource, structure};
 
 /// Lanes of the test programs' groups, their vertices, and their primitives.
@@ -62,14 +64,34 @@ const ADD_U: u32 = 0x25;
 const CVT_F32_U32: u32 = 0x06;
 const LSHL_ADD: u32 = 0x346;
 
+/// The root parameter whose buffer [`reading_mesh`] reads and [`writer`] writes.
+pub const READ_SLOT: u8 = 1;
+
+/// A raw buffer descriptor of 256 bytes in s[to] to s[to + 3], at the address in s[from] and
+/// the next.
+fn buffer_words(to: u32, from: u32) -> Vec<u32> {
+    let mov = |to: u32, src: u32| 0xBE80_0300 | to << 16 | src; // s_mov_b32
+    vec![mov(to, from), mov(to + 1, from + 1), mov(to + 2, LITERAL), 256, mov(to + 3, LITERAL), 0x3101_4FAC]
+}
+
 /// Lane n of group g is corner n % 4 of quad `16 g + n / 4`, whose cell in a grid of 8 by
 /// 8 over the target is its number modulo 64: groups past the fourth draw over earlier
 /// ones. Its depth in w grows with the corner, so interpolation is perspective. Primitive
 /// p is a half of quad p / 2. User data: vertices, primitives, a dword whose bit 31 is set
 /// where every eighth primitive is culled, and a float added to the third colour channel
 /// (which draw a texel is of).
-fn words(kind: Kind) -> Vec<u32> {
+///
+/// With `reads` the float is the first word of the buffer at root parameter
+/// [`READ_SLOT`] (its address in s12 and s13) instead.
+fn words(kind: Kind, reads: bool) -> Vec<u32> {
     let mut w = Vec::new();
+    let mut tint = 11;
+    if reads {
+        assert!(!kind.shrink, "s12 and s13 are the address");
+        w.extend(buffer_words(20, 12));
+        w.extend([0x3D << 26 | 0x08 << 18 | 24 << 6 | 20 >> 1, 125 << 25]); // s_buffer_load_dword s24, s[20:23], 0
+        tint = 24;
+    }
     // v0: the lane (the wave's number in bits 24 to 27 of s3)
     w.push(sop2(0x20, 16, 3, k(24)));
     w.extend(vop3(0x365, 0, [193, 128, 0]));
@@ -131,7 +153,7 @@ fn words(kind: Kind) -> Vec<u32> {
     w.push(vop2(MUL_F, 27, 240, 24));
     w.extend(exp(12, true, 0xF, [25, 26, 27, 24]));
     // the vertex's colour: corner, quad number plus the draw's tint, w
-    w.push(vop2(ADD_F, 19, 11, 19));
+    w.push(vop2(ADD_F, 19, tint, 19));
     w.extend(exp(32, false, 0xF, [22, 23, 19, 24]));
 
     // the primitive: v28 its half, v29 the quad's first vertex
@@ -179,7 +201,25 @@ pub(super) fn element(name: &str, kind: u8, interp: u8, row: u32) -> SigElement 
     }
 }
 
-fn native(kind: Kind) -> NativeProgram {
+fn parameter(root: RootType, sgprs: u32, user_data: u8, slot: u8) -> RootParam {
+    RootParam { root, table_offset_dwords: 0, sgprs, base_register: 0, user_data, slot }
+}
+
+/// The buffer at root parameter [`READ_SLOT`], behind the four constants.
+fn buffer(kind: ResourceType) -> UsedResource {
+    UsedResource {
+        kind,
+        root: RootType::Descriptor,
+        table_offset_dwords: 0,
+        lower_bound: 0,
+        stride: 0,
+        dwords: 4,
+        user_data: 4,
+        slot: READ_SLOT,
+    }
+}
+
+fn native(kind: Kind, reads: bool) -> NativeProgram {
     let out = |row, param| VsOutput { usage: Usage::Generic, row, param, fp16: false, pack2: false };
     let mut outputs = vec![out(1, 0)];
     if kind.per_primitive {
@@ -189,15 +229,10 @@ fn native(kind: Kind) -> NativeProgram {
         stage: HwStage::Ms,
         wave64: false,
         vgprs: 40,
-        layout: vec![RootParam {
-            root: RootType::Constants,
-            table_offset_dwords: 0,
-            sgprs: 4,
-            base_register: 0,
-            user_data: 0,
-            slot: 0,
-        }],
-        used: Vec::new(),
+        layout: std::iter::once(parameter(RootType::Constants, 4, 0, 0))
+            .chain(reads.then(|| parameter(RootType::Descriptor, 2, 4, READ_SLOT)))
+            .collect(),
+        used: reads.then(|| buffer(ResourceType::Cbv)).into_iter().collect(),
         io: StageIo::Ms(MeshIo {
             outputs,
             clip_cntl: 0,
@@ -207,7 +242,7 @@ fn native(kind: Kind) -> NativeProgram {
             topology: 2,
             lds_bytes: if kind.shared_memory { 4 * LANES } else { 0 },
         }),
-        code: words(kind).iter().flat_map(|w| w.to_le_bytes()).collect(),
+        code: words(kind, reads).iter().flat_map(|w| w.to_le_bytes()).collect(),
     }
 }
 
@@ -241,9 +276,78 @@ pub fn emulating<T>(emulated: bool, f: impl FnOnce() -> T) -> T {
 
 /// The program translated for a host with mesh shaders or, `emulated`, without.
 pub fn mesh(kind: Kind, emulated: bool) -> HostShader {
+    translated(kind, false, emulated)
+}
+
+/// [`mesh`] whose tint is the first word of a title buffer, a root constant buffer view at
+/// [`READ_SLOT`].
+pub fn reading_mesh(kind: Kind, emulated: bool) -> HostShader {
+    translated(kind, true, emulated)
+}
+
+fn translated(kind: Kind, reads: bool, emulated: bool) -> HostShader {
     let outputs = vec![element("SV_Position", 3, 4, 0), element("COLOR", 0, 2, 1)];
     let prims = if kind.per_primitive { vec![element("FACET", 0, 1, 2)] } else { Vec::new() };
-    emulating(emulated, || lowered(&native(kind), Vec::new(), outputs, prims, LANES))
+    emulating(emulated, || lowered(&native(kind, reads), Vec::new(), outputs, prims, LANES))
+}
+
+/// A compute program of one lane that writes the first of its root constants to the first word
+/// of the buffer at [`READ_SLOT`], a root unordered access view.
+pub fn writer() -> HostShader {
+    let mut w = buffer_words(8, 4);
+    w.push(vop1(0x01, 1, 0)); // v_mov_b32 v1, s0
+    w.extend([0x38 << 26 | 0x1C << 18, k(0) << 24 | 2 << 16 | 1 << 8]); // buffer_store_dword v1, s[8:11], 0
+    w.push(0xBF81_0000);
+    let native = NativeProgram {
+        stage: HwStage::Cs,
+        wave64: false,
+        vgprs: 4,
+        layout: vec![
+            parameter(RootType::Constants, 4, 0, 0),
+            parameter(RootType::Descriptor, 2, 4, READ_SLOT),
+        ],
+        used: vec![buffer(ResourceType::Uav)],
+        io: StageIo::Cs(ComputeIo { rsrc2: 6 << 1, threads: [1, 1, 1] }),
+        code: w.iter().flat_map(|w| w.to_le_bytes()).collect(),
+    };
+    lowered(&native, Vec::new(), Vec::new(), Vec::new(), 0)
+}
+
+/// A vertex program without vertex buffers, for [`Pixel::Colour`]: vertices 0 to 2 are a triangle
+/// over the target's lower left half, 3 to 5 one over its upper right half, of one colour each.
+pub fn plain_vertex() -> HostShader {
+    let mut s = Shader::new(false);
+    s.inputs = vec![SigElement { comp: 5, cols: 1, usage: 1, ..element("SV_VertexID", 1, 0, 0) }];
+    s.outputs = vec![
+        SigElement { usage: 15, ..element("SV_Position", 3, 4, 0) },
+        SigElement { usage: 15, ..element("COLOR", 0, 2, 1) },
+    ];
+    let b = s.entry;
+    let args = [s.m.i32(0), s.m.i32(0), s.m.i8(0), s.m.undef(s.t.i32)];
+    let vertex = s.op(b, "loadInput.i32", Attr::ReadNone, s.t.i32, 4, &args);
+    // x is right for vertices 1, 3 and 5, y is up for 2, 4 and 5
+    let one_of = |s: &mut Shader, bits: u32| {
+        let (set, one) = (s.m.i32(bits), s.m.i32(1));
+        let bit = s.m.bin(b, Bin::LShr, set, vertex);
+        let bit = s.m.bin(b, Bin::And, bit, one);
+        s.m.cmp(b, pred::EQ, bit, one)
+    };
+    let (right, up) = (one_of(&mut s, 0b10_1010), one_of(&mut s, 0b11_0100));
+    let (low, high) = (s.m.f32((-1f32).to_bits()), s.m.f32(1f32.to_bits()));
+    let (zero, half) = (s.m.f32(0), s.m.f32(0.5f32.to_bits()));
+    let three = s.m.i32(3);
+    let second = s.m.cmp(b, pred::UGE, vertex, three);
+    let position = [s.m.select(b, right, high, low), s.m.select(b, up, high, low), half, high];
+    let number = s.m.cast(b, Cast::UiToFp, vertex, s.t.f32);
+    let colour = [s.m.select(b, second, high, half), number, zero, high];
+    for (id, values) in [position, colour].into_iter().enumerate() {
+        for (c, value) in values.into_iter().enumerate() {
+            let args = [s.m.i32(id as u32), s.m.i32(0), s.m.i8(c as u8), value];
+            s.op(b, "storeOutput.f32", Attr::NoUnwind, s.t.void, 5, &args);
+        }
+    }
+    s.m.terminate(b, Term::Ret);
+    generated(HwStage::Vs, s.finish(), Vec::new())
 }
 
 /// `native` translated with these signatures.

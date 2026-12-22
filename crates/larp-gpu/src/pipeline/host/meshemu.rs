@@ -182,14 +182,20 @@ pub(crate) mod test_support {
     use crate::object::{Object, This};
 
     /// A title pipeline of `stages` over one target of `format`, made on this thread for the
-    /// host the thread's translations are for. It is never let go.
+    /// host the thread's translations are for. It is never let go. A compute program with a root
+    /// unordered access view counts as one that stores.
     pub(crate) fn title_pipeline(stages: Vec<(&'static str, HostShader)>, format: DXGI_FORMAT) -> Option<This> {
         static NUMBER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let shaders: Vec<_> = stages
             .into_iter()
             .map(|(stage, host)| {
                 let n = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                layer_stage(stage, format!("test-{n:011}"), host)
+                let stores = stage == "compute" && !host.root_uavs.is_empty();
+                let mut shader = layer_stage(stage, format!("test-{n:011}"), host);
+                if let Some(Some(t)) = Arc::get_mut(&mut shader).and_then(|s| s.translated.get_mut()) {
+                    t.stores = stores;
+                }
+                shader
             })
             .collect();
         let mut g = GraphicsState { topology: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE, ..Default::default() };

@@ -854,6 +854,11 @@ impl State {
         self.input_copies.clear();
         // The staged slots its lists named may be given back.
         self.live.end();
+        when_mesh_emulated! {
+            if let Some(side) = self.mesh_side() {
+                side.tables_done();
+            }
+        }
         if self.tables_gone && self.dynamic.is_empty() {
             return;
         }
@@ -3341,7 +3346,9 @@ impl State {
         *input_vertex = None;
         *input_index = None;
         input_copies.reuse();
-        *mesh = None;
+        if let Some(mesh) = mesh {
+            mesh.clear();
+        }
         *recycled_clean = false;
     }
 
@@ -3350,6 +3357,11 @@ impl State {
     pub(crate) fn upload_block(&mut self, at: u64, len: u64) {
         if len > 0 {
             self.upload_blocks.push(UploadBlock { start: at, len, copy: None });
+        }
+        when_mesh_emulated! {
+            if let Some(side) = self.mesh_side() {
+                side.upload_block(at, len);
+            }
         }
     }
 
@@ -3407,6 +3419,11 @@ impl State {
         }
         self.quad_mask = None;
         self.quad_classed = None;
+        when_mesh_emulated! {
+            if let Some(side) = self.mesh_side() {
+                side.set_pipeline(pipeline);
+            }
+        }
     }
 
     /// The title's quad sample mask (slot 142, vt+0x470): sixteen bits of
@@ -3465,8 +3482,10 @@ impl State {
         if self.quad_mask.is_none() {
             return false;
         }
+        // (Where mesh shaders are emulated, the title's mesh program is a stage of its own pipeline.)
+        let first = p.emulated.as_ref().map_or(&p.stages, |e| &e.compute.stages).first();
         let out = matches!(self.quad_class(p), Quad::Pixels(0, _))
-            && !p.stages.first().is_some_and(|s| s.translated().stores || s.translated().stores_images);
+            && !first.is_some_and(|s| s.translated().stores || s.translated().stores_images);
         #[cfg(feature = "diagnostics")]
         if out {
             quad_count(QuadN::Skipped, 1);
@@ -3543,6 +3562,11 @@ impl State {
                 self.heaps[usize::from(samplers)] = h as usize;
             }
         }
+        when_mesh_emulated! {
+            if let Some(side) = self.mesh_side() {
+                side.set_heaps(heaps);
+            }
+        }
     }
 
     fn roots(&mut self, compute: bool) -> &mut Vec<Root> {
@@ -3569,7 +3593,8 @@ impl State {
             slots.resize_with(s + 1, SlotTable::default);
         }
         let at = &mut slots[s];
-        if let Some(layout) = crate::tablefill::noted(handle) {
+        let filled = crate::tablefill::noted(handle);
+        if let Some(layout) = filled {
             // (Whether the list of the fill before stands: a build from it.)
             at.built.prior = at.built.made;
             (at.table, at.described, at.built.made) = (handle, Described::Transient(layout), false);
@@ -3577,10 +3602,20 @@ impl State {
             (at.table, at.described, at.built.made) = (handle, crate::tablefill::unfilled(handle), false);
         }
         set(self.roots(compute), slot, Root::Table(handle));
+        when_mesh_emulated! {
+            if !compute {
+                self.mesh_side_table(slot, handle, filled.is_some());
+            }
+        }
     }
 
     pub(crate) fn set_view(&mut self, compute: bool, slot: u32, address: u64, size: u64) {
         set(self.roots(compute), slot, Root::View(address, size));
+        when_mesh_emulated! {
+            if !compute && let Some(side) = self.mesh_side() {
+                side.set_view(true, slot, address, size);
+            }
+        }
     }
 
     pub(crate) fn set_constants(&mut self, compute: bool, slot: u32, values: &[u32], offset: u32) {
@@ -3595,6 +3630,11 @@ impl State {
                 c.resize(end, 0);
             }
             c[offset as usize..end].copy_from_slice(values);
+        }
+        when_mesh_emulated! {
+            if !compute && let Some(side) = self.mesh_side() {
+                side.set_constants(true, slot, values, offset);
+            }
         }
     }
 
@@ -4020,11 +4060,12 @@ impl State {
 
     /// Brings the host list up to date for a draw.
     fn prepare(&mut self, list: &HostList, indexed: bool) -> Prepare {
-        self.prepare_for(list, indexed, false)
+        self.prepare_for(list, indexed, false, None)
     }
 
-    /// As [`State::prepare`], for draws (`mesh` false) or mesh dispatches.
-    fn prepare_for(&mut self, list: &HostList, indexed: bool, mesh: bool) -> Prepare {
+    /// As [`State::prepare`], for draws (`mesh` false) or mesh dispatches, which on a card
+    /// without mesh shaders are recorded into `ahead` if given ([`meshemu`]).
+    fn prepare_for(&mut self, list: &HostList, indexed: bool, mesh: bool, ahead: Option<&HostList>) -> Prepare {
         if crate::pipeline::is_skipped(self.pipeline as This) {
             return Prepare::Dropped;
         }
@@ -4054,7 +4095,7 @@ impl State {
         }
         let p = self.quad_pipeline(p);
         if let Some(e) = &p.emulated
-            && !self.mesh_dispatches(list, p, e)
+            && !self.mesh_dispatches(list, ahead, p, e)
         {
             return Prepare::Dropped;
         }
@@ -6144,8 +6185,9 @@ impl State {
     }
 
     /// Runs a mesh dispatch of `x` groups on the host (the title's mesh
-    /// programs are one-dimensional).
-    pub(crate) fn dispatch_mesh(&mut self, list: &HostList, x: u32) {
+    /// programs are one-dimensional). `ahead`: the open host list that runs before `list`, for
+    /// what stands for it on a card without mesh shaders ([`meshemu`]); none on any other.
+    pub(crate) fn dispatch_mesh(&mut self, list: &HostList, ahead: Option<&HostList>, x: u32) {
         if self.masked_out() {
             return;
         }
@@ -6163,7 +6205,7 @@ impl State {
         when_mesh_emulated! {
             self.mesh_work(meshemu::Work::Groups(x));
         }
-        let prepared = self.prepare_for(list, false, true);
+        let prepared = self.prepare_for(list, false, true, ahead);
         if prepared == Prepare::MaskedOut {
             return;
         }
@@ -8161,7 +8203,7 @@ impl State {
                         records: max,
                     });
                 }
-                self.prepare_for(list, false, true)
+                self.prepare_for(list, false, true, None)
             }
             DISPATCH => {
                 if self.bind(list, p, true) {

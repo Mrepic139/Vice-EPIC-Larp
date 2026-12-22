@@ -5419,11 +5419,10 @@ fn create() -> windows::core::Result<Host> {
         let emulate = barycentrics_emulation(barycentrics, barycentrics_switch());
         tracing::info!(supported = ?barycentrics, emulated = emulate, "host device: barycentrics");
         larp_shader::emit::set_emulate_barycentrics(emulate);
-        let emulate = mesh_emulation(
-            mesh_shaders_supported(&device),
-            shader_model_6_6(&device),
-            larp_core::switch::on("LARP_ALLOW_NO_RT"),
-        );
+        // (The device is asked nothing more without the option.)
+        let allowed = larp_core::switch::on("LARP_ALLOW_NO_RT");
+        let emulate =
+            allowed && mesh_emulation(mesh_shaders_supported(&device), shader_model_6_6(&device), allowed);
         if emulate {
             tracing::warn!(
                 "host device: no mesh shaders, run anyway (LARP_ALLOW_NO_RT): each mesh draw is a compute dispatch and \
@@ -5979,9 +5978,10 @@ pub(crate) struct HostList {
     mesh_bound: std::sync::atomic::AtomicBool,
     /// Number of times `crate::mesh_rest` replaced a mesh pipeline on this list.
     mesh_rests: std::sync::atomic::AtomicU64,
-    /// The barriers noted on the list since it was made, while mesh shaders are emulated only:
-    /// where a run of mesh draws ends (`crate::draw::meshemu`).
-    barriers: std::sync::atomic::AtomicU64,
+    /// What the list recorded since it was made that ends a run of mesh draws
+    /// (`crate::draw::meshemu`): barriers, and work that is no draw. Counted while mesh shaders
+    /// are emulated only.
+    mesh_breaks: std::sync::atomic::AtomicU64,
     /// How often the last use of a texture the list had already named
     /// changed ([`HostList::uses_key`]), and how often to one that writes it
     /// ([`HostList::texture_writes`]).
@@ -11098,7 +11098,7 @@ impl Host {
                 pass_state: std::sync::atomic::AtomicBool::new(false),
                 mesh_bound: std::sync::atomic::AtomicBool::new(false),
                 mesh_rests: std::sync::atomic::AtomicU64::new(0),
-                barriers: std::sync::atomic::AtomicU64::new(0),
+                mesh_breaks: std::sync::atomic::AtomicU64::new(0),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
                 texture_writes: std::sync::atomic::AtomicU64::new(0),
                 prelude,
@@ -16377,14 +16377,31 @@ impl HostList {
     /// Notes that a buffer or global barrier was recorded on this list.
     pub(crate) fn noted_barrier(&self) {
         self.has_barrier.store(true, Ordering::Relaxed);
+        self.breaks_mesh_run();
+    }
+
+    /// Something other than a draw is recorded: a mesh draw after it may read what it writes.
+    /// (Nothing where the card has mesh shaders.)
+    pub(crate) fn breaks_mesh_run(&self) {
         when_mesh_emulated! {
-            self.barriers.fetch_add(1, Ordering::Relaxed);
+            #[cfg(test)]
+            if crate::draw::meshemu::RUNS.get() == crate::draw::meshemu::Runs::Endless {
+                return;
+            }
+            self.mesh_breaks.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    /// The barriers noted on the list so far, counted while mesh shaders are emulated.
-    pub(crate) fn barriers(&self) -> u64 {
-        self.barriers.load(Ordering::Relaxed)
+    /// How often [`HostList::breaks_mesh_run`] was said of the list.
+    pub(crate) fn mesh_breaks(&self) -> u64 {
+        self.mesh_breaks.load(Ordering::Relaxed)
+    }
+
+    /// The list goes on where `before` was cut: the layouts `before` leaves its textures in are
+    /// the ones they have here ([`HostList::layout_of_now`]).
+    pub(crate) fn goes_on_from(&self, before: &HostList) {
+        let entries = before.entries.lock().unwrap_or_else(|e| e.into_inner());
+        self.entries.lock().unwrap_or_else(|e| e.into_inner()).extend(entries.iter().cloned());
     }
 
     /// Whether nothing recorded since the list was opened does any work:
@@ -26733,7 +26750,7 @@ pub(crate) mod pix_test_support {
             pass_state: std::sync::atomic::AtomicBool::new(false),
             mesh_bound: std::sync::atomic::AtomicBool::new(false),
             mesh_rests: std::sync::atomic::AtomicU64::new(0),
-            barriers: std::sync::atomic::AtomicU64::new(0),
+            mesh_breaks: std::sync::atomic::AtomicU64::new(0),
             uses_changed: std::sync::atomic::AtomicU64::new(0),
             texture_writes: std::sync::atomic::AtomicU64::new(0),
             prelude: OnceLock::new(),
