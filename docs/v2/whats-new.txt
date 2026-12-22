@@ -8,6 +8,18 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-22.3 | Cleaner in-between frames, and mods that say Update
+[New]
+- Mods says "Update" on a mod that came with an older ViceLarp and has
+  changed since. One click puts the new one in, on or off as yours is.
+  Before, an old copy stayed and nothing said so: if you installed GG
+  Police before 2.0, press Update there.
+[Better]
+- Frame generation 3x to 6x on AMD: turning the camera no longer shows
+  thin lines in walls and a narrow strip at the sides of the picture, and
+  the edges of people, cars and posts are cleaner. Measured on drawn
+  scenes, where it takes no longer than before; not in the game yet.
+
 == 2026-12-22.2 | Police 2.0, lighter ray tracing, better in-between frames
 [New]
 - GG Police 2.0: stop anyone on the street, search them, check their ID,
