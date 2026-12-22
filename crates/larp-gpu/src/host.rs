@@ -5737,16 +5737,94 @@ fn the_card_line_names_the_card_its_driver_and_its_memory() {
     );
 }
 
+/// The barriers an adapter's device records ([`choose_adapter`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Barriers {
+    /// Enhanced ones: what the layer is made for ([`enhanced_barriers`]).
+    Enhanced,
+    /// Legacy ones alone, and `LARP_ALLOW_NO_RT` lets such a card run
+    /// (`crate::barriers::legacy`, [`legacy_barriers`]).
+    Legacy,
+}
+
+/// The adapter to run on, of those found in the system's order of
+/// preference, which are asked only as far as it takes: the first with
+/// enhanced barriers. One without is held back until every other was asked.
+/// It loses to a later one that has all the layer uses (`complete`) and not
+/// to one that lacks something else: that is the integrated graphics beside
+/// an old card. `complete` is asked only where an old card was found first.
+fn choose_adapter<D>(
+    adapters: impl IntoIterator<Item = (Barriers, D)>,
+    complete: impl Fn(&D) -> bool,
+) -> Option<(Barriers, D)> {
+    let mut old = None;
+    for (barriers, device) in adapters {
+        match barriers {
+            Barriers::Enhanced if old.is_none() || complete(&device) => return Some((barriers, device)),
+            Barriers::Enhanced => {}
+            Barriers::Legacy => old = old.or(Some((barriers, device))),
+        }
+    }
+    old
+}
+
+#[cfg(test)]
+#[test]
+fn an_adapter_with_enhanced_barriers_wins_over_an_old_card() {
+    use Barriers::{Enhanced, Legacy};
+    // An adapter: its barriers, whether it has the rest, its name.
+    let chosen = |adapters: &[(Barriers, bool, &'static str)]| {
+        let asked = std::cell::Cell::new(0);
+        let found = adapters.iter().inspect(|_| asked.set(asked.get() + 1)).map(|&(b, all, name)| (b, (all, name)));
+        let chosen = choose_adapter(found, |&(all, _)| all).map(|(b, (_, name))| (b, name));
+        (chosen, asked.get())
+    };
+    // Without an old card (none is offered with the option off): the first
+    // with enhanced barriers, no other asked, whatever else it lacks.
+    assert_eq!(chosen(&[(Enhanced, true, "a"), (Enhanced, true, "b")]), (Some((Enhanced, "a")), 1));
+    assert_eq!(chosen(&[(Enhanced, false, "a"), (Enhanced, true, "b")]), (Some((Enhanced, "a")), 1));
+    assert_eq!(chosen(&[]), (None, 0));
+    // An old card in front of one with everything, and behind it.
+    assert_eq!(chosen(&[(Legacy, false, "old"), (Enhanced, true, "new")]), (Some((Enhanced, "new")), 2));
+    assert_eq!(chosen(&[(Enhanced, true, "new"), (Legacy, false, "old")]), (Some((Enhanced, "new")), 1));
+    // Beside graphics that lack something else, by the system's order.
+    assert_eq!(chosen(&[(Legacy, false, "old"), (Enhanced, false, "integrated")]), (Some((Legacy, "old")), 2));
+    assert_eq!(chosen(&[(Enhanced, false, "integrated"), (Legacy, false, "old")]), (Some((Enhanced, "integrated")), 1));
+    assert_eq!(
+        chosen(&[(Legacy, false, "old"), (Enhanced, false, "integrated"), (Enhanced, true, "new")]),
+        (Some((Enhanced, "new")), 3)
+    );
+    // Alone, and the first of two.
+    assert_eq!(chosen(&[(Legacy, false, "old")]), (Some((Legacy, "old")), 1));
+    assert_eq!(chosen(&[(Legacy, false, "old"), (Legacy, false, "older")]), (Some((Legacy, "old")), 2));
+}
+
 /// Selects the first high-performance hardware D3D12 adapter that supports
 /// enhanced barriers (`#852`), so hybrid-GPU laptops do not stall on an iGPU
 /// that lacks `D3D12_OPTIONS12.EnhancedBarriersSupported`. Falls back to the
-/// default adapter if `IDXGIFactory6` enumeration yields none.
+/// default adapter if `IDXGIFactory6` enumeration yields none. With
+/// `LARP_ALLOW_NO_RT` a card without them is taken where there is no better
+/// ([`choose_adapter`]), and the layer's barriers are legacy ones from here on.
 unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
-    let mut last_err: Option<windows::core::Error> = None;
-    if let Ok(factory) = unsafe { CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) } {
-        let mut idx = 0u32;
+    /// An adapter's device, with what the system says of the adapter; the
+    /// default adapter's has nothing.
+    struct Found {
+        device: ID3D12Device,
+        picked: Option<Picked>,
+    }
+    struct Picked {
+        desc: Option<DXGI_ADAPTER_DESC1>,
+        name: String,
+        vendor: u32,
+        vram_mb: usize,
+    }
+    let allowed = larp_core::switch::on("LARP_ALLOW_NO_RT");
+    let last_err: std::cell::RefCell<Option<windows::core::Error>> = std::cell::RefCell::new(None);
+    let factory = unsafe { CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) }.ok();
+    let mut idx = 0u32;
+    let by_preference = std::iter::from_fn(|| {
         while let Ok(adapter) = unsafe {
-            factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(idx, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)
+            factory.as_ref()?.EnumAdapterByGpuPreference::<IDXGIAdapter1>(idx, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)
         } {
             idx += 1;
             let desc = unsafe { adapter.GetDesc1() }.ok();
@@ -5768,23 +5846,10 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
             let created = unsafe { D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut candidate) }
                 .and_then(|()| candidate.ok_or_else(windows::core::Error::empty));
             match created {
-                Ok(dev) => match enhanced_barriers(&dev) {
+                Ok(device) => match enhanced_barriers(&device) {
                     Ok(()) => {
-                        record_host_vendor(vendor);
-                        if let Some(ref d) = desc {
-                            crate::mfg::set_device_adapter(d.AdapterLuid);
-                        } else {
-                            // SAFETY: live D3D12 device.
-                            crate::mfg::set_device_adapter(unsafe { dev.GetAdapterLuid() });
-                        }
-                        tracing::info!(
-                            adapter = %name,
-                            vendor = format_args!("{vendor:#06x}"),
-                            is_intel = intel_for(vendor, on_wine()).0,
-                            vram_mb,
-                            "host device: selected high-performance adapter"
-                        );
-                        return Ok(dev);
+                        let picked = Some(Picked { desc, name, vendor, vram_mb });
+                        return Some((Barriers::Enhanced, Found { device, picked }));
                     }
                     Err(e) => {
                         tracing::info!(
@@ -5794,7 +5859,11 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
                             error = %e,
                             "host device: skipping adapter without enhanced barriers"
                         );
-                        last_err = Some(e);
+                        *last_err.borrow_mut() = Some(e);
+                        if allowed && legacy_barriers(&device) {
+                            let picked = Some(Picked { desc, name, vendor, vram_mb });
+                            return Some((Barriers::Legacy, Found { device, picked }));
+                        }
                     }
                 },
                 Err(e) => {
@@ -5805,21 +5874,97 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
                         error = %e,
                         "host device: skipping adapter (D3D12CreateDevice failed)"
                     );
-                    last_err = Some(e);
+                    *last_err.borrow_mut() = Some(e);
                 }
             }
         }
+        None
+    });
+    // The default adapter, once every one above was asked. The first error
+    // stands: of the last adapter asked, else of this one.
+    let by_default = std::iter::once_with(|| {
+        let failed = |e: windows::core::Error| {
+            last_err.borrow_mut().get_or_insert(e);
+        };
+        let mut device: Option<ID3D12Device> = None;
+        if let Err(e) = unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) } {
+            failed(e);
+            return None;
+        }
+        let Some(device) = device else {
+            failed(windows::core::Error::empty());
+            return None;
+        };
+        let barriers = match enhanced_barriers(&device) {
+            Ok(()) => Barriers::Enhanced,
+            Err(e) => {
+                failed(e);
+                if !(allowed && legacy_barriers(&device)) {
+                    return None;
+                }
+                Barriers::Legacy
+            }
+        };
+        Some((barriers, Found { device, picked: None }))
+    })
+    .flatten();
+    let complete = |found: &Found| {
+        mesh_shaders_supported(&found.device) == Some(true) && raytracing_tier(&found.device) >= Some(D3D12_RAYTRACING_TIER_1_1.0)
+    };
+    let Some((barriers, Found { device, picked })) = choose_adapter(by_preference.chain(by_default), complete) else {
+        return Err(last_err.take().unwrap_or_else(windows::core::Error::empty));
+    };
+    match picked {
+        Some(Picked { desc, name, vendor, vram_mb }) => {
+            record_host_vendor(vendor);
+            if let Some(ref d) = desc {
+                crate::mfg::set_device_adapter(d.AdapterLuid);
+            } else {
+                // SAFETY: live D3D12 device.
+                crate::mfg::set_device_adapter(unsafe { device.GetAdapterLuid() });
+            }
+            tracing::info!(
+                adapter = %name,
+                vendor = format_args!("{vendor:#06x}"),
+                is_intel = intel_for(vendor, on_wine()).0,
+                vram_mb,
+                "host device: selected high-performance adapter"
+            );
+        }
+        None => {
+            // SAFETY: live D3D12 device.
+            crate::mfg::set_device_adapter(unsafe { device.GetAdapterLuid() });
+            // (The default adapter: its vendor is asked by the device's LUID where the host is made,
+            // `record_host_vendor` there, as for an adapter picked above.)
+            tracing::info!("host device: default adapter (none picked by GPU preference)");
+        }
     }
-    let mut device: Option<ID3D12Device> = None;
-    unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) }.map_err(|e| last_err.clone().unwrap_or(e))?;
-    let device = device.ok_or_else(|| last_err.clone().unwrap_or_else(windows::core::Error::empty))?;
-    enhanced_barriers(&device).map_err(|e| last_err.unwrap_or(e))?;
-    // SAFETY: live D3D12 device.
-    crate::mfg::set_device_adapter(unsafe { device.GetAdapterLuid() });
-    // (The default adapter: its vendor is asked by the device's LUID where the host is made,
-    // `record_host_vendor` there, as for an adapter picked above.)
-    tracing::info!("host device: default adapter (none picked by GPU preference)");
+    if barriers == Barriers::Legacy {
+        crate::barriers::legacy::turn_on();
+        tracing::warn!(
+            "host device: no D3D12 enhanced barriers, run anyway (LARP_ALLOW_NO_RT): the layer records legacy \
+             barriers. No such card is supported: expect wrong pictures, a slow game or a crash"
+        );
+    }
     Ok(device)
+}
+
+/// Whether a device [`enhanced_barriers`] refuses can record legacy barriers
+/// in their place (`crate::barriers::legacy`): it says it has no enhanced
+/// ones, rather than lacking the runtime for them, and its lists are
+/// `ID3D12GraphicsCommandList7` all the same, which the layer's lists are held
+/// as (the runtime's interface, not the card's: only its `Barrier` goes
+/// unused).
+fn legacy_barriers(device: &ID3D12Device) -> bool {
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
+    // SAFETY: writes `options` of the given size.
+    let asked = unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, (&raw mut options).cast(), size_of_val(&options) as u32)
+    };
+    asked.is_ok()
+        && !options.EnhancedBarriersSupported.as_bool()
+        && crate::allocators::closed_list(crate::allocators::DIRECT, device)
+            .is_ok_and(|list| list.cast::<ID3D12GraphicsCommandList7>().is_ok())
 }
 
 /// What the host device must have for the layer's barriers: D3D12 enhanced
@@ -5828,7 +5973,8 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
 /// barrier groups and the layer's own waits go to the host as enhanced
 /// barriers (`crate::barriers`), and a title texture's host texture is
 /// made in the layout the title names, which `ID3D12Device10` takes. The
-/// error names the missing one; a device without it is no host device.
+/// error names the missing one; a device without it is no host device, but
+/// for an old card the player lets run ([`legacy_barriers`]).
 fn enhanced_barriers(device: &ID3D12Device) -> windows::core::Result<()> {
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
     // SAFETY: writes `options` of the given size.
