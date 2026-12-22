@@ -686,5 +686,7 @@ int main(int argc, char** argv) {
     ckf(W.badRemoves == 0 && W.badMoves == 0, "and no marker moved by a stale id or removed by a bare one");
 
     std::printf("%d checks, %d failed\n", g_checks, g_fails);
-    return g_fails ? 1 : 0;
+    // Without taking the test's own lists down first: the addon's sound thread may still be adding to them.
+    std::fflush(stdout);
+    std::_Exit(g_fails ? 1 : 0);
 }
