@@ -56,6 +56,24 @@ constexpr uint32_t kServicePistol = 0xC79AFBE5u, kCarbine = 0xB4CEB6BDu, kKnifeW
                    kOddPistol = 0x5875B5DCu;  // a handgun the game carries as a long gun, made up to test the second try
 constexpr uint32_t kInspectAnim = 0xA1784D18u, kNotebookAnim = 0x34609DACu, kPhoneAnim = 0x924F0761u, kGuardAnim = 0x797321EBu;
 
+// The cells each native takes, counted by hand from its line in ViceHook's natives.h (an entity or a vector is two).
+const std::map<uint64_t, int> kCells = {
+    {PLAYER_PED_ID, 0}, {DOES_ENTITY_EXIST, 2}, {IS_ENTITY_DEAD, 2}, {IS_ENTITY_A_PED, 2}, {GET_ENTITY_COORDS, 3}, {GET_ENTITY_MODEL, 2},
+    {SET_ENTITY_HEADING, 3}, {SET_MAX_WANTED_LEVEL, 1}, {GET_MAX_WANTED_LEVEL, 0}, {CLEAR_PLAYER_WANTED_LEVEL, 2},
+    {SET_DISABLE_PLAYER_WANTED_LEVEL, 3}, {SET_POLICE_IGNORE_PLAYER, 3}, {BLIP_ADD_FOR_COORDS, 3}, {DOES_BLIP_EXIST, 1}, {SET_BLIP_COORDS, 3},
+    {REMOVE_BLIP, 1}, {GET_VEHICLE_PED_IS_USING, 3}, {SET_VEHICLE_FIXED, 2}, {SET_VEHICLE_ENGINE_HEALTH, 3}, {SET_VEHICLE_BODY_HEALTH, 3},
+    {SET_VEHICLE_PETROL_TANK_HEALTH, 3}, {SET_VEHICLE_DIRT_LEVEL, 3}, {GET_ENTITY_PLAYER_IS_FREE_AIMING_AT, 2}, {GET_ENTITY_POPULATION_TYPE, 2},
+    {IS_PED_IN_ANY_VEHICLE, 5}, {IS_PED_HUMAN, 2}, {IS_PED_MALE, 2}, {GET_PED_RELATIONSHIP_GROUP_HASH, 2},
+    {SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, 3}, {SET_PED_KEEP_TASK, 3}, {TASK_HANDS_UP, 7}, {TASK_FLEE_PED, 6}, {TASK_COMBAT_PED, 8},
+    {TASK_STAND_STILL, 3}, {TASK_FOLLOW_TO_OFFSET_OF_ENTITY, 14}, {TASK_LEAVE_ANY_VEHICLE, 4}, {TASK_START_SCENARIO_IN_PLACE_HASH, 8},
+    {GET_PED_IN_VEHICLE_SEAT, 3}, {HAS_PED_GOT_WEAPON, 5}, {IS_WEAPON_VALID, 1}, {REMOVE_PED_WEAPONS_OF_TYPE, 4}, {GET_PED_MONEY, 2},
+    {SET_PED_MONEY, 3}, {SET_ENTITY_AS_MISSION_ENTITY, 4}, {DELETE_PED, 1}, {CUFF_PED, 2}, {UNCUFF_PED, 2}, {IS_PED_CUFFED, 2},
+    {CLEAR_PED_TASKS, 4}, {SET_PED_INTO_VEHICLE, 5}, {IS_VEHICLE_SEAT_FREE, 3}, {GET_PLAYERS_LAST_VEHICLE, 0}, {GET_PLAYER_INDEX, 0},
+    {IS_PED_A_PLAYER, 2}, {GET_PED_NEARBY_PEDS, 4}, {GET_PED_NEARBY_VEHICLES, 3}, {GET_WEAPONTYPE_GROUP, 1}, {IS_ENTITY_IN_AIR, 2},
+    {IS_PED_SWIMMING, 2}, {GET_ENTITY_SPEED, 2}, {IS_ENTITY_A_VEHICLE, 2}, {IS_SCREEN_FADED_IN, 0}, {GET_IS_LOADING_SCREEN_ACTIVE, 0},
+    {IS_PLAYER_SWITCH_IN_PROGRESS, 0},
+};
+
 // ---- the world ------------------------------------------------------------------------------------------------
 enum class Doing { Own, HandsUp, Flee, Combat, Stand, Follow, Leave };
 struct Ped {
@@ -114,7 +132,7 @@ struct World {
     std::map<int, Blip> blips;
     int nextBlip = 100, blipRemoves = 0, badRemoves = 0, badMoves = 0, fixed = 0;
     std::map<uint64_t, int> calls;
-    int badAsks = 0, badTouches = 0;
+    int badAsks = 0, badTouches = 0, badCells = 0;
     bool cuffsHold = true, keepsGuns = false, keepsPeople = false;
     uint64_t faultIn = 0;  // the native that faults (the tick never comes back from it)
     int faults = 0;
@@ -216,7 +234,9 @@ void retE(uint64_t* ret, uint64_t e) {
 }
 void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
     ++W.calls[id];
-    (void)count;
+    const auto cells = kCells.find(id);
+    if ((cells == kCells.end() || cells->second != count) && ++W.badCells <= 5)
+        std::printf("      native %016llX called with %d cells, natives.h has %d\n", (unsigned long long)id, count, cells == kCells.end() ? -1 : cells->second);
     if (id == GET_CLOSEST_VEHICLE || id == GET_CLOSEST_PED) ++g_closest;
     if (W.faultIn == id && g_mainFiber) {  // the fault: this tick is never gone on with, as when Kerosene caught it
         ++W.faults;

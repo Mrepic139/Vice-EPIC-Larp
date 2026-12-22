@@ -106,8 +106,11 @@ inline Entity GET_PED_IN_VEHICLE_SEAT(Entity v, int seat) { return call<Entity>(
 inline bool HAS_PED_GOT_WEAPON(Entity p, uint32_t w) { return call<bool>(id::HAS_PED_GOT_WEAPON, p, w, 0, false); }  // in game (on you)
 inline bool IS_WEAPON_VALID(uint32_t w) { return call<bool>(id::IS_WEAPON_VALID, w); }                                // in game
 // Takes away (not dropped, not stored) the first weapon on the body of a carry class: 1 melee, 2 handguns, 3 long guns.
-// In game on you (Kerosene's Loadouts), with these two cells.
-inline void REMOVE_PED_WEAPONS_OF_TYPE(Entity p, int carryClass) { call<void>(id::REMOVE_PED_WEAPONS_OF_TYPE, p, carryClass); }
+// natives.h lists a third argument nobody has named: 0 is passed for it. Kerosene's Loadouts, in game on you, leave it
+// out, so what it reads there is whatever the cell held.
+inline void REMOVE_PED_WEAPONS_OF_TYPE(Entity p, int carryClass) {
+    call<void>(id::REMOVE_PED_WEAPONS_OF_TYPE, p, carryClass, uint64_t(0));
+}
 // A person's own 16-bit cash, apart from your wallet. In game (Kerosene's lab, on you).
 inline int GET_PED_MONEY(Entity p) { return int(call<uint32_t>(id::GET_PED_MONEY, p) & 0xFFFFu); }
 inline void SET_PED_MONEY(Entity p, int v) { call<void>(id::SET_PED_MONEY, p, v); }

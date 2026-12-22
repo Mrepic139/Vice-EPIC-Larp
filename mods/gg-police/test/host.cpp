@@ -672,6 +672,7 @@ int main(int argc, char** argv) {
 
     ck(g_closest == 0, "GET_CLOSEST_VEHICLE and GET_CLOSEST_PED are never called");
 
+    ckf(W.badCells == 0, "every native called with as many cells as natives.h has for it (%d weren't)", W.badCells);
     ckf(W.badAsks == 0, "the whole run: nothing asked of anyone who isn't there (%d)", W.badAsks);
     ckf(W.badTouches == 0, "and nothing done to anyone who is to be left alone, dead or gone (%d)", W.badTouches);
     ckf(W.badRemoves == 0 && W.badMoves == 0, "and no marker moved by a stale id or removed by a bare one");
