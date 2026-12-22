@@ -3971,9 +3971,9 @@ impl State {
         if kind == USER_QUAD_MASK {
             return self.quad_bits;
         }
-        // Which index list an emulated mesh program writes ([`meshemu`]).
-        if kind == larp_shader::emit::USER_MESH_CORNERS {
-            return u32::from(self.mesh_corners());
+        // What an emulated mesh program writes, and where ([`meshemu`]).
+        if kind == larp_shader::emit::USER_MESH_OUTPUT {
+            return self.mesh_output();
         }
         if kind == USER_MEMORY_BASE {
             return memory.map_or(0, |m| m.base);
@@ -4065,7 +4065,7 @@ impl State {
 
     /// As [`State::prepare`], for draws (`mesh` false) or mesh dispatches, which on a card
     /// without mesh shaders are recorded into `ahead` if given ([`meshemu`]).
-    fn prepare_for(&mut self, list: &HostList, indexed: bool, mesh: bool, ahead: Option<&HostList>) -> Prepare {
+    fn prepare_for(&mut self, list: &HostList, indexed: bool, mesh: bool, ahead: Option<meshemu::Ahead>) -> Prepare {
         if crate::pipeline::is_skipped(self.pipeline as This) {
             return Prepare::Dropped;
         }
@@ -6187,7 +6187,7 @@ impl State {
     /// Runs a mesh dispatch of `x` groups on the host (the title's mesh
     /// programs are one-dimensional). `ahead`: the open host list that runs before `list`, for
     /// what stands for it on a card without mesh shaders ([`meshemu`]); none on any other.
-    pub(crate) fn dispatch_mesh(&mut self, list: &HostList, ahead: Option<&HostList>, x: u32) {
+    pub(crate) fn dispatch_mesh(&mut self, list: &HostList, ahead: Option<meshemu::Ahead>, x: u32) {
         if self.masked_out() {
             return;
         }
@@ -7967,6 +7967,7 @@ impl State {
     pub(crate) fn execute_indirect(
         &mut self,
         list: &HostList,
+        ahead: Option<meshemu::Ahead>,
         (kind, stride, max): (u32, u32, u32),
         arguments: u64,
         count: Option<u64>,
@@ -8138,9 +8139,11 @@ impl State {
             None
         };
         let (bounded, at) = {
-            args.refresh(list, arguments, len, Ask::sized(Who::Indirect, len));
+            // (An emulated mesh draw's are read ahead of the draw: [`meshemu`].)
+            let reads = ahead.filter(|_| emulated).map_or(list, |ahead| ahead.made);
+            args.refresh(reads, arguments, len, Ask::sized(Who::Indirect, len));
             if let Some((s, at)) = &counter {
-                s.refresh(list, *at, 4, Ask::sized(Who::Indirect, 4));
+                s.refresh(reads, *at, 4, Ask::sized(Who::Indirect, 4));
             }
             // The title's own record is executed where it is, in its host
             // copy: an indirect execution as the title made it. By the
@@ -8196,14 +8199,15 @@ impl State {
                 when_mesh_emulated! {
                     // SAFETY: live buffers' addresses.
                     let gpu = |buffer: &ID3D12Resource, at: u64| unsafe { buffer.GetGPUVirtualAddress() } + at;
-                    self.mesh_work(meshemu::Work::Indirect {
+                    self.mesh_work(meshemu::Work::Indirect(meshemu::Indirect {
+                        title: arguments,
                         arguments: gpu(&bounded, at),
                         count: counter.as_ref().map(|(s, at)| gpu(&s.buffer, s.offset(*at))),
                         stride,
                         records: max,
-                    });
+                    }));
                 }
-                self.prepare_for(list, false, true, None)
+                self.prepare_for(list, false, true, ahead)
             }
             DISPATCH => {
                 if self.bind(list, p, true) {
@@ -8405,10 +8409,14 @@ fn split_report(frames: f64) {
 /// group (`larp_shader::emit::USER_GROUP_BASE`): the root parameter of
 /// its user data and the dword in it.
 fn group_base(p: &crate::pipeline::host::HostPipeline) -> Option<(u32, u32)> {
+    host_dword(p, larp_shader::emit::USER_GROUP_BASE)
+}
+
+/// Where a compute pipeline's program takes the host's dword `kind`, as [`group_base`].
+fn host_dword(p: &crate::pipeline::host::HostPipeline, kind: u32) -> Option<(u32, u32)> {
     let stage = p.stages.first().filter(|_| p.compute)?;
     let (param, _) = stage.user_data?;
-    let base = RootType::Other(larp_shader::emit::USER_GROUP_BASE);
-    let word = stage.translated().host.user_data.iter().find(|u| u.root == base)?;
+    let word = stage.translated().host.user_data.iter().find(|u| u.root == RootType::Other(kind))?;
     Some((param, word.index))
 }
 

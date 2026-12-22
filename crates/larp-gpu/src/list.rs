@@ -120,9 +120,9 @@ struct List {
     /// The parts of the recording before `host`, in order, each closed: the
     /// list is cut at its waits for memory values ([`cut`]).
     earlier: Vec<Part>,
-    /// On a card without mesh shaders: the part right before `host`, still open, which takes the
-    /// dispatches of the mesh draws recorded into `host` ([`mesh_draw`]).
-    ahead: Option<Part>,
+    /// On a card without mesh shaders: the parts right before `host`, still open, which take the
+    /// dispatches of the mesh draws recorded into `host` ([`mesh_draw`]). None, one or two.
+    ahead: Vec<Part>,
     /// The waits recorded before the first work of `host`: the queue stands
     /// at them before it runs `host`.
     gate: Vec<ValueWait>,
@@ -170,7 +170,7 @@ impl Drop for List {
             if let Some(host) = self.host.take() {
                 kept.push(Idle(host, 0));
             }
-            for part in std::mem::take(&mut self.earlier).into_iter().chain(self.ahead.take()) {
+            for part in std::mem::take(&mut self.earlier).into_iter().chain(std::mem::take(&mut self.ahead)) {
                 kept.push(Idle(part.host, 0));
             }
             if !kept.is_empty() {
@@ -228,16 +228,20 @@ fn with_draw_state(this: This, f: impl FnOnce(&crate::host::HostList, &mut crate
     with_state_raw(this, true, f);
 }
 
-/// [`with_draw_state`] for a mesh draw, with the part that takes its dispatches if it is not the
-/// host list itself ([`mesh_draw`]).
+/// [`with_draw_state`] for a mesh draw, with the parts that take its dispatches if the host list
+/// does not itself ([`mesh_draw`]).
 fn with_mesh_state(
     this: This,
-    f: impl FnOnce(&crate::host::HostList, Option<&crate::host::HostList>, &mut crate::draw::State),
+    f: impl FnOnce(&crate::host::HostList, Option<crate::draw::meshemu::Ahead>, &mut crate::draw::State),
 ) {
     with_draw_state(this, |host, state| {
         // SAFETY: one of our lists, whose host list is `host`; the call records it on this thread.
         let ahead = unsafe { &(*this.cast::<List>()).ahead };
-        f(host, ahead.as_ref().map(|part| &part.host), state);
+        let ahead = ahead
+            .first()
+            .zip(ahead.last())
+            .map(|(made, written)| crate::draw::meshemu::Ahead { made: &made.host, written: &written.host });
+        f(host, ahead, state);
     });
 }
 
@@ -862,13 +866,17 @@ fn end_at_write_with(
     write(WRITE_ENDED);
 }
 
-/// On a card without mesh shaders, ahead of a mesh draw of `groups` groups recorded into list
-/// `this` (none: not known now): where its dispatch goes (`crate::draw::meshemu`). The second
-/// draw of a run cuts the list. The part before the cut stays open and takes the dispatches of
-/// the run from there on; what the title records goes into the part after it. So all of them run
-/// ahead of all the run's draws, with one wait between.
-fn mesh_draw(this: This, groups: Option<u32>) {
-    if !larp_shader::emit::mesh_emulated() || this.is_null() || groups == Some(0) {
+/// On a card without mesh shaders, ahead of the mesh draw `asked` recorded into list `this`: where
+/// its dispatches go (`crate::draw::meshemu`). The second draw of a run cuts the list. The part
+/// before the cut stays open and takes the dispatches of the run from there on; what the title
+/// records goes into the part after it. So all of them run ahead of all the run's draws, with one
+/// wait between. An indirect draw's dispatch runs by what a pass before it writes, so for the
+/// first of those another part goes between the two: it takes the dispatches from there on, and
+/// the one before it the passes.
+fn mesh_draw(this: This, asked: crate::draw::meshemu::Asked) {
+    use crate::draw::meshemu::Asked;
+    use crate::mesh_counts::{What, count};
+    if !larp_shader::emit::mesh_emulated() || this.is_null() || matches!(asked, Asked::Groups(0)) {
         return;
     }
     // SAFETY: the title passes one of our lists; a list is recorded by one
@@ -878,40 +886,58 @@ fn mesh_draw(this: This, groups: Option<u32>) {
         return;
     };
     let state = list.state.get_mut().unwrap_or_else(|e| e.into_inner());
-    if !groups.is_some_and(|groups| state.mesh_run_takes(current, groups)) {
+    if !state.mesh_run_takes(current, asked) {
         end_mesh_run(&mut list.ahead, &mut list.earlier);
         return;
     }
-    if list.ahead.is_some() {
-        return;
-    }
-    // (Without another host list the draw is recorded as the run's first is.)
-    let Some(fresh) = fresh_list() else {
-        return;
+    let cut = if list.ahead.is_empty() {
+        // (Without another host list the draw is recorded as the run's first is.)
+        let Some(fresh) = fresh_list() else { return };
+        Some(fresh)
+    } else {
+        None
     };
-    // The title's queries open here go on in the next part.
-    let open = crate::query::hand_over(current);
-    fresh.goes_on_from(current);
-    let waits = std::mem::take(&mut list.gate);
-    let Some(host) = list.host.replace(fresh) else {
-        return;
+    // (Without this one the part before the draws takes the passes and the dispatches.)
+    let between = match asked {
+        #[cfg(test)]
+        _ if crate::draw::meshemu::RUNS.get() == crate::draw::meshemu::Runs::InTwo => None,
+        Asked::Indirect { .. } if list.ahead.len() < 2 => fresh_list(),
+        _ => None,
     };
-    state.mesh_run_cut(&host);
-    list.ahead = Some(Part { waits, host });
-    list.cut_units = 0;
-    if let Some(host) = list.host.as_ref() {
-        state.replay(host);
-        crate::query::take_over(host, open);
-        state.mesh_run_goes_on_in(host);
-        replay_open_pix_if(list, host, crate::pix::forward_enabled());
+    if let Some(between) = &between {
+        between.goes_on_from(list.ahead.first().map_or(current, |part| &part.host));
+        state.mesh_run_writes_in(between);
+        count(What::Lists, 1);
     }
+    if let Some(fresh) = cut {
+        // The title's queries open here go on in the next part.
+        let open = crate::query::hand_over(current);
+        fresh.goes_on_from(current);
+        if between.is_none() {
+            state.mesh_run_writes_in(current);
+        }
+        state.replay(&fresh);
+        crate::query::take_over(&fresh, open);
+        state.mesh_run_goes_on_in(&fresh);
+        count(What::Lists, 1);
+        list.cut_units = 0;
+        let waits = std::mem::take(&mut list.gate);
+        if let Some(host) = list.host.replace(fresh) {
+            list.ahead.push(Part { waits, host });
+        }
+        if let Some(host) = list.host.as_ref() {
+            replay_open_pix_if(list, host, crate::pix::forward_enabled());
+        }
+    }
+    list.ahead.extend(between.map(|host| Part { waits: Vec::new(), host }));
 }
 
-/// Ends the run of mesh draws whose dispatches the part `ahead` takes: closed behind the wait
-/// that the draws recorded since rest on. Before anything else closes a part of the list.
-fn end_mesh_run(ahead: &mut Option<Part>, earlier: &mut Vec<Part>) {
-    if let Some(part) = ahead.take() {
-        crate::draw::meshemu::end_run(&part.host);
+/// Ends the run of mesh draws whose dispatches the parts `ahead` take: each is closed behind the
+/// wait that what comes after it rests on. Before anything else closes a part of the list.
+fn end_mesh_run(ahead: &mut Vec<Part>, earlier: &mut Vec<Part>) {
+    let last = ahead.len();
+    for (i, part) in ahead.drain(..).enumerate() {
+        crate::draw::meshemu::end_run(&part.host, i + 1 == last);
         part.host.close();
         earlier.push(part);
     }
@@ -1201,7 +1227,7 @@ fn new_list(
             std::sync::Mutex::new(state)
         },
         earlier: Vec::new(),
-        ahead: None,
+        ahead: Vec::new(),
         gate: Vec::new(),
         taken: std::sync::atomic::AtomicBool::new(false),
         worked: std::sync::atomic::AtomicBool::new(false),
@@ -1266,7 +1292,7 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
         // into it nor submits it during its reset.
         let list = unsafe { &mut *this.cast_mut().cast::<List>() };
         list.earlier.clear();
-        list.ahead = None;
+        list.ahead.clear();
         list.gate.clear();
         list.taken.store(false, std::sync::atomic::Ordering::Relaxed);
         list.worked.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -3075,7 +3101,7 @@ mod state {
             ONCE.call_once(|| tracing::warn!(x, y, z, "mesh dispatches: one with y or z groups; only x is run (said once)"));
         }
         super::maybe_cut(this, super::list_cut_mesh());
-        super::mesh_draw(this, Some(x));
+        super::mesh_draw(this, crate::draw::meshemu::Asked::Groups(x));
         super::with_mesh_state(this, |list, ahead, s| s.dispatch_mesh(list, ahead, x));
     }
     /// `DispatchMeshX(x, flags, indirect arguments, payload)`.
@@ -3096,7 +3122,7 @@ mod state {
             return;
         }
         super::maybe_cut(this, super::list_cut_mesh());
-        super::mesh_draw(this, Some(x));
+        super::mesh_draw(this, crate::draw::meshemu::Asked::Groups(x));
         super::with_mesh_state(this, |list, ahead, s| s.dispatch_mesh(list, ahead, x));
     }
     pub(super) extern "system" fn draw_indexed(
@@ -3193,13 +3219,13 @@ extern "system" fn execute_indirect(
         let kind = if *kind == DISPATCH_SINGLE { DISPATCH } else { *kind };
         maybe_cut(this, if kind == MESH { list_cut_mesh() } else { 4 });
         if kind == MESH {
-            mesh_draw(this, None);
+            mesh_draw(this, crate::draw::meshemu::Asked::Indirect { arguments: address, records: max });
         }
-        with_draw_state(this, |list, s| {
+        with_mesh_state(this, |list, ahead, s| {
             if kind == DISPATCH {
                 list.breaks_mesh_run();
             }
-            outcome = s.execute_indirect(list, (kind, stride, max), address, counter);
+            outcome = s.execute_indirect(list, ahead, (kind, stride, max), address, counter);
             // Match direct draws: zero-pixel quad-masked indirect draws are
             // neither recorded nor dropped, so they do not update occlusion queries.
             if kind != DISPATCH && outcome != crate::draw::Prepare::MaskedOut {
@@ -3824,7 +3850,7 @@ mod pix_table_tests {
             host: Some(host),
             state: Default::default(),
             earlier: Vec::new(),
-            ahead: None,
+            ahead: Vec::new(),
             gate: Vec::new(),
             taken: std::sync::atomic::AtomicBool::new(false),
             worked: std::sync::atomic::AtomicBool::new(false),

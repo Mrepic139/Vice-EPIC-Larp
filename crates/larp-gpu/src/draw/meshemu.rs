@@ -19,21 +19,32 @@
 //!   mesh draw `crate::list` cuts the title's list, and the part before the cut takes the run's
 //!   dispatches from there on (`crate::list`'s `mesh_draw`). They are bound in a draw state of
 //!   their own there ([`State::mesh_side`]), so that the title's stays as the draws need it.
-//! - for an indirect draw one more, for the arguments [`prepare`] writes, and it goes into no
-//!   part before the cut: its dispatches and waits are recorded where it is.
+//! - with indirect draws two more ([`State::mesh_indirect`]), in the first of them and for all the
+//!   others: a pass of the layer's ([`prepare`]) makes a draw's arguments, and its dispatch runs
+//!   by them. So the run takes a third part between the two: the first ([`Ahead::made`]) takes the
+//!   passes from there on, the second ([`Ahead::written`]) the dispatches of all draws.
 //!
 //! The arena is the direct queue's alone (no other queue draws), whose lists run in the order
 //! of their submission: since each run waits for everything before it, lists recorded side by
 //! side can all use it from its start.
 //!
+//! # Places
+//!
+//! A direct draw's place is given when it is recorded, from the arena's start up. An indirect
+//! draw's groups are known to the card alone, so the card gives the places: the pass that makes
+//! its arguments counts its groups, takes that much of the arena by an atomic add
+//! ([`TAKEN`]) and leaves where in a header the program reads
+//! (`larp_shader::emit::USER_MESH_OUTPUT`). Direct draws of such a run have the first quarter
+//! ([`SHARE`]), the indirect ones share the rest.
+//!
 //! # What does not fit
 //!
-//! A direct draw larger than the arena is made in pieces, each a run of its own. The groups of
-//! an indirect one are not known when it is recorded: those past its place are dropped, counted
-//! by the card, and said once ([`say_dropped`]).
+//! A direct draw larger than the arena is made in pieces, each a run of its own. An indirect draw
+//! joins a run if what all of them may ask for (`crate::mesh_counts`, from what they did before)
+//! fits; one that nothing is known of has a run and the arena for itself. Groups that find no
+//! place are not drawn, and counted.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, ID3DBlob};
@@ -41,36 +52,82 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32_UINT;
 use windows::core::s;
 
-use super::{Arg, InputKey, Root, SlotTable, State, UploadBlock, emit_topology, group_base, host_signature, set};
+use super::{
+    Arg, InputKey, Root, SlotTable, State, UploadBlock, emit_topology, group_base, host_dword, host_signature, set,
+};
 use crate::barriers::{Wait, sync_wait, wait};
 use crate::host::{HostList, host};
 use crate::hostmem::Pool;
+use crate::mesh_counts::{self, What, count};
 use crate::pipeline::host::HostPipeline;
 use crate::pipeline::host::meshemu::Emulated;
+
+/// Notes for [`order`] what was just recorded into a host list. Nothing outside tests.
+#[cfg(test)]
+macro_rules! noted {
+    ($list:expr, $event:expr) => {
+        order::note($list, $event)
+    };
+}
+#[cfg(not(test))]
+macro_rules! noted {
+    ($list:expr, $event:expr) => {};
+}
 
 /// The bytes of the arena: records and indices of the dispatches of one run. A group of 64
 /// vertices with eight outputs and 126 triangles takes 10 KiB.
 const ARENA: u64 = if cfg!(test) { 4 << 20 } else { 128 << 20 };
-/// The most of it one indirect draw's place takes.
-const INDIRECT_MOST: u64 = ARENA / 2;
-/// The most records of one indirect execution that are drawn.
+/// Bytes at the arena's end for what the card itself notes of a run's indirect draws: a dword of
+/// how much of the arena they took ([`TAKEN`]), one unused, and [`HEADER`] dwords for each of
+/// [`RUN_RECORDS`] records.
+const TAIL: u64 = 64 << 10;
+/// What is left for the draws of a run that has indirect ones, and of it the direct ones' share.
+const ROOM: u64 = ARENA - TAIL;
+const SHARE: u64 = ROOM / 4 / UNIT * UNIT;
+/// The card gives places in units of this many bytes.
+const UNIT: u64 = 256;
+/// The dwords of the arena where [`TAIL`] and the headers in it begin.
+const TAKEN: u32 = (ROOM / 4) as u32;
+const HEADERS: u32 = TAKEN + 2;
+/// The first record's number, the first index's (`larp_shader::emit::USER_MESH_OUTPUT`).
+const HEADER: u32 = 2;
+/// The most records of one indirect execution that are drawn, and of all in a run.
 const RECORDS_MOST: u32 = 64;
+const RUN_RECORDS: u32 = 4096;
+const _: () = assert!(4 * (HEADERS - TAKEN + HEADER * RUN_RECORDS) as u64 <= TAIL);
 /// Places in the arena begin on this many bytes.
 const ALIGNMENT: u64 = 256;
 /// The most groups of a mesh dispatch (D3D12's limit).
 const GROUPS_MOST: u32 = 65_535;
 
-/// Dispatches, waits and draws recorded for mesh draws, the arena bytes they were given, and the
-/// host lists more than without the runs' parts of their own.
-pub(crate) static COUNTS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
-const DISPATCHES: usize = 0;
-const WAITS: usize = 1;
-const DRAWS: usize = 2;
-const BYTES: usize = 3;
-const LISTS: usize = 4;
+/// The waits of a run, by where they stand.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum At {
+    /// Ahead of the run's first pass or dispatch: for everything.
+    Start,
+    /// Behind the pass that makes a draw's arguments, where its dispatch follows in the list.
+    Made,
+    /// Between the run's first such pass and the next, both ahead of the draws.
+    FirstMade,
+    /// Behind a dispatch whose draw follows in the list.
+    Written,
+    /// At the end of the part that makes arguments.
+    AllMade,
+    /// At the end of the part before the draws.
+    AllWritten,
+}
 
-fn count(what: usize, n: u64) {
-    COUNTS[what].fetch_add(n, Ordering::Relaxed);
+fn waits(list: &HostList, at: At) {
+    #[cfg(test)]
+    if order::SKIPPED.get() == Some(at) {
+        return;
+    }
+    match at {
+        At::Start => sync_wait(list),
+        _ => wait(list, Wait::WindowCull),
+    }
+    count(What::Waits, 1);
+    noted!(list, order::Event::Wait { all: at == At::Start });
 }
 
 /// The card memory the dispatches write and the draws read, for the life of the process.
@@ -126,18 +183,40 @@ fn groups_in(e: &Emulated, bytes: u64) -> u32 {
     (((bytes - 2 * ALIGNMENT) / group.max(1)) as u32).clamp(1, GROUPS_MOST)
 }
 
+/// The parts of the title's list ahead of the one a mesh draw is recorded into, still open: the
+/// one that takes the passes that make arguments, and the one that takes the dispatches. One
+/// part is both while the run has direct draws only.
+#[derive(Clone, Copy)]
+pub(crate) struct Ahead<'a> {
+    pub(crate) made: &'a HostList,
+    pub(crate) written: &'a HostList,
+}
+
+/// A mesh draw the title is about to record, for [`State::mesh_run_takes`]: its groups, or the
+/// title address of its arguments and how many records they are.
+#[derive(Clone, Copy)]
+pub(crate) enum Asked {
+    Groups(u32),
+    Indirect { arguments: u64, records: u32 },
+}
+
 /// What a mesh draw asks for, set ahead of `State::prepare_for`.
 #[derive(Clone)]
 pub(super) enum Work {
     Groups(u32),
-    /// Records of three group counts, `stride` bytes apart at a GPU address, and the address of
-    /// their count if the title gives one.
-    Indirect {
-        arguments: u64,
-        count: Option<u64>,
-        stride: u32,
-        records: u32,
-    },
+    Indirect(Indirect),
+}
+
+/// Records of three group counts, `stride` bytes apart at a GPU address, and the address of
+/// their count if the title gives one.
+#[derive(Clone)]
+pub(super) struct Indirect {
+    /// The title's address of the records.
+    pub(super) title: u64,
+    pub(super) arguments: u64,
+    pub(super) count: Option<u64>,
+    pub(super) stride: u32,
+    pub(super) records: u32,
 }
 
 /// The draws that stand for a mesh draw, ready to be recorded.
@@ -147,26 +226,94 @@ enum Draws {
         place: Place,
         indices: u32,
     },
-    /// Arguments [`prepare`] wrote ([`MADE_BYTES`] a record), and where record 0 and each next
-    /// one have their place.
+    /// Arguments [`prepare`] wrote, [`MADE_BYTES`] a record.
     Indirect {
         made: (ID3D12Resource, u64),
         records: u32,
-        first: Place,
-        step: u64,
+        /// For [`order`]: where the memory begins that it shares, with which run, and its number.
+        #[cfg(test)]
+        shares: (u64, (u32, u32)),
     },
+}
+
+/// The run in progress.
+#[derive(Clone, Copy)]
+struct Run {
+    /// The host list its draws are recorded into, and what ended runs there so far
+    /// ([`HostList::mesh_breaks`]).
+    at: (u64, u64),
+    /// The bytes of the arena its direct draws were given.
+    used: u64,
+    /// What its indirect draws share, once it has one.
+    shared: Option<Shared>,
+    draws: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Shared {
+    /// The run's number (`mesh_counts::run`).
+    run: u32,
+    records: u32,
+    /// The bytes they may ask for.
+    expected: u64,
+    /// The one draw has the whole arena.
+    alone: bool,
+    /// Nothing waits yet for the first draw's pass, which begins [`TAKEN`] anew.
+    fresh: bool,
+}
+
+impl Run {
+    /// Whether a direct draw that writes `bytes` bytes fits.
+    fn takes(&self, bytes: u64) -> bool {
+        let room = match self.shared {
+            None => ARENA,
+            Some(shared) if shared.alone => 0,
+            Some(_) => SHARE,
+        };
+        self.used + bytes <= room
+    }
+
+    /// Whether an indirect draw of `records` records that may write `expected` bytes fits.
+    fn shares(&self, expected: Option<u64>, records: u32) -> bool {
+        let Some(bytes) = expected else { return false };
+        match self.shared {
+            None => self.used <= SHARE && bytes <= ROOM - SHARE,
+            Some(s) => {
+                !s.alone && s.records + records <= RUN_RECORDS && s.expected.saturating_add(bytes) <= ROOM - SHARE
+            }
+        }
+    }
+}
+
+/// The bytes a group of `e` writes.
+fn group_bytes(e: &Emulated) -> u64 {
+    e.shape.record_bytes_of(1) + e.shape.indices_of(1) * 4
+}
+
+/// The bytes `draw`, an indirect one of `e`, may write (`mesh_counts::expected`), its place's
+/// alignment included. None for one that nothing is known of.
+fn expected(e: &Emulated, draw: mesh_counts::Draw) -> Option<u64> {
+    #[cfg(test)]
+    if RUNS.get() == Runs::Single {
+        return None;
+    }
+    // For a program that never asked for a group: a sixteenth of what a run's indirect draws share.
+    let least = ((ROOM - SHARE) / 16 / group_bytes(e)) as u32;
+    let groups = mesh_counts::expected(draw, least)?;
+    Some(u64::from(groups) * group_bytes(e) + u64::from(e.shape.record_bytes) + UNIT)
 }
 
 /// A list's mesh draws, in its draw state. None on a card with mesh shaders.
 #[derive(Default)]
 pub(super) struct Recording {
-    /// The run in progress: the host list its draws are recorded into and what ended runs there
-    /// so far ([`HostList::mesh_breaks`]), and the bytes of the arena it has used.
-    run: Option<((u64, u64), u64)>,
+    run: Option<Run>,
     work: Option<Work>,
     draws: Option<Draws>,
-    /// For the program's dword (`larp_shader::emit::USER_MESH_CORNERS`).
-    corners: bool,
+    /// The bytes the indirect draw about to be recorded may write, where it was found to fit the
+    /// run ([`State::mesh_run_takes`]).
+    joins: Option<u64>,
+    /// The program's dword (`larp_shader::emit::USER_MESH_OUTPUT`).
+    output: u32,
     /// What the list's runs bind in the part ahead of their draws, kept when `follows` ends.
     side: Option<Box<State>>,
     /// `side` has the title's graphics root arguments as its compute ones, and is told each it
@@ -179,19 +326,38 @@ impl Recording {
         self.run = None;
         self.work = None;
         self.draws = None;
-        self.corners = false;
+        self.joins = None;
+        self.output = 0;
         if std::mem::take(&mut self.follows)
             && let Some(side) = &mut self.side
         {
             side.clear();
         }
     }
+
+    /// Begins a run whose draws are recorded into `list`.
+    fn begin(&mut self, list: &HostList) -> &mut Run {
+        waits(list, At::Start);
+        self.run.insert(Run { at: (list.id(), list.mesh_breaks()), used: 0, shared: None, draws: 0 })
+    }
+
+    /// A draw of the title's is in the run.
+    fn drew(&mut self) {
+        let Some(run) = &mut self.run else { return };
+        run.draws += 1;
+        match run.draws {
+            1 => count(What::First, 1),
+            2 => count(What::Second, 1),
+            3 => count(What::Third, 1),
+            10 => count(What::Tenth, 1),
+            _ => {}
+        }
+    }
 }
 
-/// Behind the dispatches of a run in `ahead`, the part before the one its draws are in.
-pub(crate) fn end_run(ahead: &HostList) {
-    wait(ahead, Wait::WindowCull);
-    count(WAITS, 1);
+/// Ends `part`, one of those ahead of a run's draws: `last`, the one its dispatches are in.
+pub(crate) fn end_run(part: &HostList, last: bool) {
+    waits(part, if last { At::AllWritten } else { At::AllMade });
 }
 
 /// The [`InputKey`] of the arena as the index buffer of host list `list`: no title index
@@ -206,9 +372,9 @@ impl State {
         self.mesh.get_or_insert_default().work = Some(work);
     }
 
-    /// Whether the emulated mesh program bound now is to name corners, for its dword.
-    pub(super) fn mesh_corners(&self) -> bool {
-        self.mesh.as_ref().is_some_and(|m| m.corners)
+    /// The dword of the emulated mesh program bound now.
+    pub(super) fn mesh_output(&self) -> u32 {
+        self.mesh.as_ref().map_or(0, |m| m.output)
     }
 
     /// The draw state of the dispatches ahead of the title's draws, while it follows this one.
@@ -236,29 +402,41 @@ impl State {
         set(&mut side.compute, slot, Root::Table(handle));
     }
 
-    /// Whether the run in progress in `list` takes a direct mesh draw of `groups` groups with the
-    /// pipeline set now: nothing ended it, and its output fits behind the others'.
-    pub(crate) fn mesh_run_takes(&self, list: &HostList, groups: u32) -> bool {
+    /// Whether the run in progress in `list` takes the mesh draw `asked` with the pipeline set now:
+    /// nothing ended it, and what the draw writes fits beside the others'.
+    pub(crate) fn mesh_run_takes(&mut self, list: &HostList, asked: Asked) -> bool {
         #[cfg(test)]
         if RUNS.get() == Runs::Single {
             return false;
         }
-        let Some((at, used)) = self.mesh.as_ref().and_then(|m| m.run) else {
+        let pipeline = self.pipeline as crate::object::This;
+        let Some(m) = &mut self.mesh else { return false };
+        m.joins = None;
+        let Some(run) = m.run.filter(|run| run.at == (list.id(), list.mesh_breaks())) else {
             return false;
         };
-        let pipeline = self.pipeline as crate::object::This;
-        if at != (list.id(), list.mesh_breaks()) || crate::pipeline::is_skipped(pipeline) {
+        if crate::pipeline::is_skipped(pipeline) {
             return false;
         }
         let Some(e) = crate::pipeline::host_pipeline(pipeline).and_then(|p| p.emulated.as_ref()) else {
             return false;
         };
-        used + place(e, groups.min(GROUPS_MOST), 0).1 <= ARENA
+        match asked {
+            Asked::Groups(groups) => run.takes(place(e, groups.min(GROUPS_MOST), 0).1),
+            Asked::Indirect { arguments, records } => {
+                let expected = expected(e, mesh_counts::Draw { program: e.program, arguments });
+                if !run.shares(expected, records.min(RECORDS_MOST)) {
+                    return false;
+                }
+                m.joins = expected;
+                true
+            }
+        }
     }
 
-    /// The title's list was cut within a run: `ahead`, the part before the cut, takes the run's
+    /// `ahead`, a part of the title's list before the one the run's draws are in, takes the run's
     /// dispatches from here on.
-    pub(crate) fn mesh_run_cut(&mut self, ahead: &HostList) {
+    pub(crate) fn mesh_run_writes_in(&mut self, ahead: &HostList) {
         let mut mesh = self.mesh.take().unwrap_or_default();
         let mut side = mesh.side.take().unwrap_or_default();
         side.mark_used();
@@ -285,14 +463,13 @@ impl State {
         side.set_again(ahead);
         mesh.side = Some(side);
         self.mesh = Some(mesh);
-        count(LISTS, 1);
     }
 
-    /// The run cut by [`State::mesh_run_cut`] has its draws in `list` from here on, which nothing
-    /// but the title's state was recorded into.
+    /// The run in progress goes on in `list`, behind a wait of its own or as the part the title's
+    /// list was cut before, into which nothing but the title's state was recorded.
     pub(crate) fn mesh_run_goes_on_in(&mut self, list: &HostList) {
-        if let Some((at, _)) = self.mesh.as_mut().and_then(|m| m.run.as_mut()) {
-            *at = (list.id(), list.mesh_breaks());
+        if let Some(run) = self.mesh.as_mut().and_then(|m| m.run.as_mut()) {
+            run.at = (list.id(), list.mesh_breaks());
         }
     }
 
@@ -300,37 +477,25 @@ impl State {
     /// ended ahead of: the byte offset. Begins a run where none is in progress or the arena is
     /// used up.
     fn mesh_place(&mut self, list: &HostList, bytes: u64) -> u64 {
-        let run = &mut self.mesh.get_or_insert_default().run;
-        let at = match *run {
-            Some((list_at, used)) if list_at == (list.id(), list.mesh_breaks()) && used + bytes <= ARENA => used,
-            _ => {
-                sync_wait(list);
-                count(WAITS, 1);
-                0
-            }
+        let m = self.mesh.get_or_insert_default();
+        let run = match &mut m.run {
+            Some(run) if run.at == (list.id(), list.mesh_breaks()) && run.takes(bytes) => run,
+            _ => m.begin(list),
         };
-        *run = Some(((list.id(), list.mesh_breaks()), at + bytes));
-        count(BYTES, bytes);
+        let at = run.used;
+        run.used += bytes;
+        count(What::Bytes, bytes);
         at
     }
 
-    /// A wait of the run's own in `list`: the run goes on behind it.
-    fn mesh_wait(&mut self, list: &HostList, what: Wait) {
-        wait(list, what);
-        count(WAITS, 1);
-        if let Some((at, _)) = self.mesh.as_mut().and_then(|m| m.run.as_mut()) {
-            *at = (list.id(), list.mesh_breaks());
-        }
-    }
-
     /// Records the dispatches of the mesh draw asked for ([`State::mesh_work`]) with pipeline `p`
-    /// and what orders them, into `ahead` if a direct draw is given that ([`State::mesh_run_takes`]),
-    /// ahead of the bind of `p` itself; the draws are left for [`State::mesh_draws`]. False if the
-    /// draw must be dropped.
+    /// and what orders them, into the parts `ahead` if it is given those
+    /// ([`State::mesh_run_takes`]), ahead of the bind of `p` itself; the draws are left for
+    /// [`State::mesh_draws`]. False if the draw must be dropped.
     pub(super) fn mesh_dispatches(
         &mut self,
         list: &HostList,
-        ahead: Option<&HostList>,
+        ahead: Option<Ahead>,
         p: &HostPipeline,
         e: &Emulated,
     ) -> bool {
@@ -339,15 +504,25 @@ impl State {
         };
         let Some(arena) = arena() else { return false };
         let draws = match work {
-            Work::Groups(groups) => match ahead {
-                Some(ahead) if groups != 0 => self.mesh_groups_ahead(list, ahead, e, arena, groups),
-                _ => self.mesh_groups(list, p, e, arena, groups),
-            },
-            Work::Indirect { arguments, count, stride, records } => {
-                self.mesh_indirect(list, e, arena, (arguments, count), (stride, records))
+            Work::Groups(0) => Some(Draws::Direct { place: Place { records: 0, indices: 0 }, indices: 0 }),
+            Work::Groups(groups) => {
+                count(What::Direct, 1);
+                count(What::DirectGroups, u64::from(groups));
+                match ahead {
+                    Some(ahead) => self.mesh_groups_ahead(list, ahead.written, e, arena, groups),
+                    None => self.mesh_groups(list, p, e, arena, groups),
+                }
+            }
+            Work::Indirect(asked) => {
+                count(What::Indirect, 1);
+                count(What::Records, u64::from(asked.records));
+                self.mesh_indirect(list, ahead, e, arena, &asked)
             }
         };
         let Some(m) = self.mesh.as_mut() else { return false };
+        if draws.as_ref().is_some_and(|draws| !matches!(draws, Draws::Direct { indices: 0, .. })) {
+            m.drew();
+        }
         m.draws = draws;
         m.draws.is_some()
     }
@@ -364,14 +539,14 @@ impl State {
         let (_, bytes) = place(e, groups, 0);
         let (place, _) = place(e, groups, self.mesh_place(list, bytes));
         let side = self.mesh_side()?;
-        side.mesh.get_or_insert_default().corners = e.corners;
-        if !side.bind(ahead, &e.compute, true) {
+        if !side.mesh_bind_as_compute(ahead, e, u32::from(e.corners)) {
             return None;
         }
         side.mesh_outputs(ahead, e, arena, place);
         // SAFETY: an open list with everything set.
         unsafe { ahead.list.Dispatch(groups, 1, 1) };
-        count(DISPATCHES, 1);
+        count(What::Dispatches, 1);
+        noted!(ahead, order::Event::write(arena.gpu + place.records, bytes));
         Some(Draws::Direct { place, indices: e.shape.indices_of(groups) as u32 })
     }
 
@@ -383,16 +558,13 @@ impl State {
         arena: &Arena,
         groups: u32,
     ) -> Option<Draws> {
-        if groups == 0 {
-            return Some(Draws::Direct { place: Place { records: 0, indices: 0 }, indices: 0 });
-        }
         let most = groups_in(e, ARENA);
         let mut first = 0;
         loop {
             let n = (groups - first).min(most);
             let (_, bytes) = place(e, n, 0);
             let (place, _) = place(e, n, self.mesh_place(list, bytes));
-            if !self.mesh_bind(list, e) {
+            if !self.mesh_bind(list, e, u32::from(e.corners)) {
                 return None;
             }
             self.mesh_outputs(list, e, arena, place);
@@ -404,11 +576,13 @@ impl State {
                 }
                 list.list.Dispatch(n, 1, 1);
             }
-            count(DISPATCHES, 1);
+            count(What::Dispatches, 1);
+            noted!(list, order::Event::write(arena.gpu + place.records, bytes));
             if let Some((param, _)) = base {
                 self.sent.forget(true, param);
             }
-            self.mesh_wait(list, Wait::WindowCull);
+            waits(list, At::Written);
+            self.mesh_run_goes_on_in(list);
             first += n;
             // (At most 65,535 groups of 256 primitives: below 2^26.)
             let draws = Draws::Direct { place, indices: e.shape.indices_of(n) as u32 };
@@ -422,76 +596,158 @@ impl State {
         }
     }
 
+    /// The passes and dispatches of an indirect draw in `list`: a pass that takes its place in the
+    /// arena and makes its arguments, a wait, and a dispatch a record. In `list` itself the draw
+    /// waits for each; ahead of it, the ends of the parts do for all of the run's.
     fn mesh_indirect(
         &mut self,
         list: &HostList,
+        ahead: Option<Ahead>,
         e: &Emulated,
         arena: &Arena,
-        (arguments, counter): (u64, Option<u64>),
-        (stride, asked): (u32, u32),
+        asked: &Indirect,
     ) -> Option<Draws> {
-        let records = asked.min(RECORDS_MOST);
-        if records < asked {
-            once!(asked, "mesh draws: an indirect one of more than 64 records, the rest are dropped");
-        }
         let prepare = prepare()?;
         let signature = host_signature(2, 12)?;
-        let most = groups_in(e, INDIRECT_MOST.min(ARENA / u64::from(records.max(1))));
-        let (_, step) = place(e, most, 0);
-        let at = self.mesh_place(list, step * u64::from(records));
-        let (first, _) = place(e, most, at);
+        let records = asked.records.min(RECORDS_MOST);
+        if records < asked.records {
+            once!(asked.records, "mesh draws: an indirect one of more than 64 records, the rest are dropped");
+        }
         let made = list.indirect_slot(MADE_BYTES * u64::from(records))?;
         // SAFETY: a live buffer.
         let made_gpu = unsafe { made.0.GetGPUVirtualAddress() } + made.1;
-        say_dropped(prepare);
+        let draw = mesh_counts::Draw { program: e.program, arguments: asked.title };
+        let m = self.mesh.get_or_insert_default();
+        let expected = m.joins.take().or_else(|| expected(e, draw));
+        let joins = m.run.is_some_and(|r| r.at == (list.id(), list.mesh_breaks()) && r.shares(expected, records));
+        if !joins && ahead.is_some() {
+            // (Not reached: the parts are given to a draw found to fit, and nothing is recorded
+            // into `list` since. A run begun here would write under the parts ahead of it.)
+            return None;
+        }
+        let run = if joins { m.run.as_mut()? } else { m.begin(list) };
+        let begins = run.shared.is_none();
+        let shared = run.shared.get_or_insert_with(|| Shared {
+            run: mesh_counts::run(),
+            records: 0,
+            expected: 0,
+            alone: !joins && expected.is_none_or(|bytes| bytes > ROOM - SHARE),
+            fresh: false,
+        });
+        let header = HEADERS + HEADER * shared.records;
+        shared.records += records;
+        shared.expected = shared.expected.saturating_add(expected.unwrap_or(0));
+        let from = if shared.alone { 0 } else { SHARE };
+        let (number, note) = mesh_counts::record(draw, shared.run, group_bytes(e) as u32)?;
+        let (makes, writes) = ahead.map_or((list, list), |a| (a.made, a.written));
+        if std::mem::take(&mut shared.fresh) {
+            waits(makes, At::FirstMade);
+        }
+        let apart = !std::ptr::eq(makes, writes);
+        shared.fresh = begins && apart;
+        #[cfg(test)]
+        let shares = (from, (shared.run, number));
         let constants = [
-            stride / 4,
+            asked.stride / 4,
+            asked.records,
+            u32::from(asked.count.is_some()),
             records,
-            u32::from(counter.is_some()),
-            most,
+            e.shape.records,
+            e.shape.record_bytes,
             e.shape.indices_of(1) as u32,
-            (first.indices / 4) as u32,
-            (step / 4) as u32,
+            (from / UNIT) as u32,
+            (ROOM / UNIT) as u32,
+            u32::from(begins),
+            TAKEN,
+            header,
+            number,
         ];
         // SAFETY: an open list; our root signature and pipeline; the addresses are of live
         // buffers the list or the process holds.
         unsafe {
-            let l = &list.list;
+            let l = &makes.list;
             l.SetComputeRootSignature(&prepare.root);
             l.SetPipelineState(&prepare.pso);
             l.SetComputeRoot32BitConstants(0, constants.len() as u32, constants.as_ptr().cast(), 0);
-            l.SetComputeRootShaderResourceView(1, arguments);
-            l.SetComputeRootShaderResourceView(2, counter.unwrap_or(arguments));
+            l.SetComputeRootShaderResourceView(1, asked.arguments);
+            l.SetComputeRootShaderResourceView(2, asked.count.unwrap_or(asked.arguments));
             l.SetComputeRootUnorderedAccessView(3, made_gpu);
-            l.SetComputeRootUnorderedAccessView(4, prepare.notes_gpu);
+            l.SetComputeRootUnorderedAccessView(4, note);
+            l.SetComputeRootUnorderedAccessView(5, arena.gpu);
             l.Dispatch(1, 1, 1);
         }
-        count(DISPATCHES, 1);
-        self.host_compute_lost();
-        self.mesh_wait(list, Wait::ClampAfter);
-        if !self.mesh_bind(list, e) {
-            return None;
+        count(What::Dispatches, 1);
+        noted!(makes, order::Event::write(made_gpu, MADE_BYTES * u64::from(records)));
+        noted!(makes, order::Event::write(arena.gpu + 4 * u64::from(header), 4 * u64::from(HEADER * records)));
+        noted!(makes, order::Event::take(arena.gpu + 4 * u64::from(TAKEN), begins));
+        if !apart {
+            waits(makes, At::Made);
         }
-        for i in 0..u64::from(records) {
-            let at = i * step;
-            self.mesh_outputs(list, e, arena, Place { records: first.records + at, indices: first.indices + at });
-            // SAFETY: an open list with everything set; the list holds the arguments.
-            unsafe { list.list.ExecuteIndirect(&signature, 1, &made.0, made.1 + i * MADE_BYTES, None, 0) };
-            count(DISPATCHES, 1);
+        // The header of record `i`.
+        let output = |i: u32| (header + HEADER * i) << 1 | u32::from(e.corners);
+        let state = if ahead.is_some() {
+            let side = self.mesh_side()?;
+            if !apart {
+                side.host_compute_lost();
+            }
+            if !side.mesh_bind_as_compute(writes, e, output(0)) {
+                return None;
+            }
+            side
+        } else {
+            self.host_compute_lost();
+            self.mesh_run_goes_on_in(list);
+            if !self.mesh_bind(list, e, output(0)) {
+                return None;
+            }
+            &mut *self
+        };
+        state.mesh_outputs(writes, e, arena, Place { records: 0, indices: 0 });
+        let word = host_dword(&e.compute, larp_shader::emit::USER_MESH_OUTPUT);
+        for i in 0..records {
+            // SAFETY: an open list with everything set; the parameter is the pipeline's, and the
+            // list the draws are in holds the arguments.
+            unsafe {
+                if let Some((param, dword)) = word.filter(|_| i != 0) {
+                    writes.list.SetComputeRoot32BitConstant(param, output(i), dword);
+                }
+                writes.list.ExecuteIndirect(&signature, 1, &made.0, made.1 + u64::from(i) * MADE_BYTES, None, 0);
+            }
+            count(What::Dispatches, 1);
+            noted!(writes, order::Event::read(made_gpu + u64::from(i) * MADE_BYTES, 12));
+            noted!(writes, order::Event::read(arena.gpu + 4 * u64::from(header + HEADER * i), 4 * u64::from(HEADER)));
+            noted!(writes, order::Event::write(arena.gpu + from, ROOM - from).shared(shares.1));
         }
-        self.mesh_wait(list, Wait::WindowCull);
-        Some(Draws::Indirect { made, records, first, step })
+        if let Some((param, _)) = word.filter(|_| records > 1) {
+            state.sent.forget(true, param);
+        }
+        if ahead.is_none() {
+            waits(list, At::Written);
+            self.mesh_run_goes_on_in(list);
+        }
+        Some(Draws::Indirect {
+            made,
+            records,
+            #[cfg(test)]
+            shares,
+        })
     }
 
-    /// Binds the mesh program as compute, with the title's graphics root arguments.
-    fn mesh_bind(&mut self, list: &HostList, e: &Emulated) -> bool {
+    /// Binds the mesh program with the root arguments this state has for compute, `output` its
+    /// dword (`larp_shader::emit::USER_MESH_OUTPUT`).
+    fn mesh_bind_as_compute(&mut self, list: &HostList, e: &Emulated, output: u32) -> bool {
+        self.mesh.get_or_insert_default().output = output;
+        self.bind(list, &e.compute, true)
+    }
+
+    /// [`State::mesh_bind_as_compute`] with the title's graphics root arguments.
+    fn mesh_bind(&mut self, list: &HostList, e: &Emulated, output: u32) -> bool {
         let swap = |s: &mut State| {
             std::mem::swap(&mut s.graphics, &mut s.compute);
             s.table_slots.swap(0, 1);
         };
-        self.mesh.get_or_insert_default().corners = e.corners;
         swap(self);
-        let bound = self.bind(list, &e.compute, true);
+        let bound = self.mesh_bind_as_compute(list, e, output);
         swap(self);
         bound
     }
@@ -543,17 +799,26 @@ impl State {
                     self.sent.set(list, false, e.read_records, Arg::Srv, arena.gpu + place.records);
                     l.DrawIndexedInstanced(*indices, 1, (place.indices / 4) as u32, 0, 0);
                 }
-                count(DRAWS, 1);
+                count(What::Draws, 1);
+                noted!(list, {
+                    let end = place.indices + 4 * u64::from(*indices);
+                    order::Event::draw(arena.gpu + place.records, end - place.records)
+                });
             }
-            Draws::Indirect { made, records, first, step } => {
-                let Some(signature) = host_signature(1, 20) else { return };
-                for i in 0..u64::from(*records) {
-                    // SAFETY: as above; the list holds the arguments, the cache the signature.
-                    unsafe {
-                        self.sent.set(list, false, e.read_records, Arg::Srv, arena.gpu + first.records + i * step);
-                        l.ExecuteIndirect(&signature, 1, &made.0, made.1 + i * MADE_BYTES + 12, None, 0);
-                    }
-                    count(DRAWS, 1);
+            Draws::Indirect { made, records, .. } => {
+                let Some(signature) = host_signature(1, MADE_BYTES as u32) else { return };
+                // SAFETY: as above; the list holds the arguments, the cache the signature.
+                unsafe {
+                    self.sent.set(list, false, e.read_records, Arg::Srv, arena.gpu);
+                    l.ExecuteIndirect(&signature, *records, &made.0, made.1 + 12, None, 0);
+                }
+                count(What::Draws, 1);
+                #[cfg(test)]
+                if let Draws::Indirect { shares: (from, tag), .. } = draws {
+                    // SAFETY: a live buffer.
+                    let gpu = unsafe { made.0.GetGPUVirtualAddress() } + made.1;
+                    noted!(list, order::Event::draw(gpu, MADE_BYTES * u64::from(*records)));
+                    noted!(list, order::Event::draw(arena.gpu + from, ROOM - from).shared(*tag));
                 }
             }
         }
@@ -568,68 +833,93 @@ impl State {
 /// draw's five.
 const MADE_BYTES: u64 = 32;
 
-/// Makes the title's mesh records into the arguments of the dispatches and draws that stand for
-/// them. Written for both compilers `D3DCompile` may be (`crate::indirect`).
+/// Takes the place of an indirect draw's groups and makes the title's records into the arguments
+/// of the dispatches and draws that stand for them. Written for both compilers `D3DCompile` may
+/// be (`crate::indirect`).
 const SOURCE: &str = r#"
 cbuffer Asked : register(b0) {
-    uint stride;       // dwords
-    uint records;
+    uint stride;         // dwords
+    uint records;        // the title's
     uint counted;
-    uint most;         // groups a record's place holds
-    uint indices;      // of a group
-    uint first_index;  // of record 0
-    uint next_index;   // from a record's place to the next
+    uint drawn;          // of them, at most
+    uint group_records;
+    uint record_bytes;
+    uint group_indices;
+    uint from;           // the units of 256 bytes its place may be in
+    uint until;
+    uint begins;         // the first draw of its run: nothing is taken yet
+    uint taken;          // the dword of the arena that says up to where it is
+    uint header;         // the dword of the first record's header
+    uint number;
 };
 StructuredBuffer<uint> given : register(t0);
 StructuredBuffer<uint> counter : register(t1);
 RWStructuredBuffer<uint> made : register(u0);
-RWStructuredBuffer<uint> notes : register(u1);
+RWStructuredBuffer<uint> note : register(u1);
+RWStructuredBuffer<uint> arena : register(u2);
+uint groups_of(uint i) {
+    uint at = i * stride;
+    uint groups = given[at];
+    // A slot the title has not filled holds ones (`crate::indirect`).
+    return given[at + 1] == 0 || given[at + 2] == 0 || groups > 65535 ? 0 : groups;
+}
 [numthreads(1, 1, 1)]
 void main() {
-    uint live = records;
+    uint live = min(records, 4096);
     if (counted != 0) {
         live = min(live, counter[0]);
     }
-    for (uint i = 0; i < records; i++) {
-        uint groups = 0;
-        if (i < live) {
-            uint at = i * stride;
-            groups = given[at];
-            // A slot the title has not filled holds ones (`crate::indirect`).
-            if (given[at + 1] == 0 || given[at + 2] == 0 || groups > 65535) {
-                groups = 0;
-            }
-        }
-        if (groups > most) {
-            uint was;
-            InterlockedMax(notes[0], groups, was);
-            groups = most;
-        }
+    uint asked = 0;
+    uint wanted = 0;
+    uint i;
+    for (i = 0; i < live; i++) {
+        uint groups = groups_of(i);
+        asked += groups;
+        wanted += i < drawn ? groups : 0;
+    }
+    uint group_bytes = group_records * record_bytes + group_indices * 4;
+    // A place begins where a record would, counted from the arena's start: up to a record later.
+    wanted = min(wanted, ((until - from) * 256 - record_bytes) / group_bytes);
+    uint units = wanted == 0 ? 0 : (wanted * group_bytes + record_bytes + 255) / 256;
+    uint at = from;
+    if (begins != 0) {
+        arena[taken] = from + units;
+    } else {
+        InterlockedAdd(arena[taken], units, at);
+    }
+    uint left = at < until ? (until - at) * 256 : 0;
+    uint placed = left > record_bytes ? min(wanted, (left - record_bytes) / group_bytes) : 0;
+    uint first_record = (at * 256 + record_bytes - 1) / record_bytes;
+    uint first_index = (first_record + placed * group_records) * record_bytes / 4;
+    uint done = 0;
+    for (i = 0; i < drawn; i++) {
+        uint groups = i < live ? min(groups_of(i), placed - done) : 0;
+        uint index = first_index + done * group_indices;
+        arena[header + 2 * i] = first_record + done * group_records;
+        arena[header + 2 * i + 1] = index;
         uint to = i * 8;
         made[to] = groups;
         made[to + 1] = 1;
         made[to + 2] = 1;
-        made[to + 3] = groups * indices;
+        made[to + 3] = groups * group_indices;
         made[to + 4] = 1;
-        made[to + 5] = first_index + i * next_index;
+        made[to + 5] = index;
         made[to + 6] = 0;
         made[to + 7] = 0;
+        done += groups;
     }
+    note[0] = asked;
+    note[1] = placed;
+    note[2] = at;
+    note[3] = units;
+    note[4] = number ^ asked ^ placed ^ at ^ units;
 }
 "#;
 
 struct Prepare {
     root: ID3D12RootSignature,
     pso: ID3D12PipelineState,
-    /// One word the CPU maps: the most groups a record asked for that did not all fit.
-    _notes: ID3D12Resource,
-    notes_gpu: u64,
-    noted: *const u32,
 }
-// SAFETY: D3D12 objects are free-threaded, and the mapped word is only read, as a volatile.
-unsafe impl Send for Prepare {}
-// SAFETY: as above.
-unsafe impl Sync for Prepare {}
 
 fn prepare() -> Option<&'static Prepare> {
     static MADE: OnceLock<Option<Prepare>> = OnceLock::new();
@@ -666,16 +956,16 @@ fn make_prepare() -> windows::core::Result<Prepare> {
     let root = crate::host::root_signature_from_params(
         &host.device,
         &[
-            crate::host::root_param_constants(0, 7),
+            crate::host::root_param_constants(0, 13),
             crate::host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 0),
             crate::host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 1),
             crate::host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
             crate::host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 1),
+            crate::host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 2),
         ],
     )?;
-    let (notes, noted) = host.shared_buffer(Pool::Bind, 256).ok_or_else(windows::core::Error::empty)?;
     // SAFETY: the blob's own bytes live through the call; the description borrows the root
-    // signature and never releases it; a live buffer's address.
+    // signature and never releases it.
     unsafe {
         let pso = host.device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
             pRootSignature: std::mem::transmute_copy(&root),
@@ -685,29 +975,7 @@ fn make_prepare() -> windows::core::Result<Prepare> {
             },
             ..Default::default()
         })?;
-        let notes_gpu = notes.GetGPUVirtualAddress();
-        Ok(Prepare { root, pso, _notes: notes, notes_gpu, noted: noted.cast() })
-    }
-}
-
-/// Says once that groups of indirect mesh draws did not fit their place, as lists that have run
-/// noted.
-fn say_dropped(prepare: &Prepare) {
-    static SAID: std::sync::Once = std::sync::Once::new();
-    if SAID.is_completed() {
-        return;
-    }
-    // SAFETY: the mapped word lives as long as the process.
-    let groups = unsafe { prepare.noted.read_volatile() };
-    if groups != 0 {
-        SAID.call_once(|| {
-            tracing::warn!(
-                groups,
-                arena = ARENA,
-                "mesh draws: an indirect one asked for more groups than its place in the output memory holds, the rest \
-                 are dropped (said once)"
-            );
-        });
+        Ok(Prepare { root, pso })
     }
 }
 
@@ -716,6 +984,8 @@ fn say_dropped(prepare: &Prepare) {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Runs {
     Whole,
+    /// The same, where no host list can be had for the part between the other two.
+    InTwo,
     /// Each draw is recorded by itself, where it is.
     Single,
     /// Nothing the title records ends one, which is wrong.
@@ -727,14 +997,118 @@ thread_local! {
     pub(crate) static RUNS: std::cell::Cell<Runs> = const { std::cell::Cell::new(Runs::Whole) };
 }
 
+/// Whether waits stand where a card that runs work side by side needs them, which no picture of a
+/// software device shows: what each list was given that touches the arena or the arguments, in the
+/// order it was given it.
+#[cfg(test)]
+pub(crate) mod order {
+    use std::cell::{Cell, RefCell};
+
+    use super::At;
+    use crate::host::HostList;
+
+    thread_local! {
+        /// The wait that is left out, to see that it is missed.
+        pub(crate) static SKIPPED: Cell<Option<At>> = const { Cell::new(None) };
+        static NOTED: RefCell<Vec<(u64, Event)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(crate) enum By {
+        /// A compute shader's write.
+        Write,
+        /// An atomic add of one: in any order with others.
+        Add,
+        /// A compute shader's or an indirect dispatch's read.
+        Read,
+        /// A draw's, which only a wait for everything waits for.
+        Draw,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum Event {
+        Wait {
+            all: bool,
+        },
+        /// Of the bytes from an address to another. The card gives the draws of one run (the
+        /// first number of `shared`) places that do not meet within them, and the dispatches of
+        /// one draw parts of its place that do not.
+        Touch {
+            by: By,
+            bytes: (u64, u64),
+            shared: Option<(u32, u32)>,
+        },
+    }
+
+    impl Event {
+        fn touch(by: By, at: u64, bytes: u64) -> Event {
+            Event::Touch { by, bytes: (at, at + bytes), shared: None }
+        }
+        pub(crate) fn write(at: u64, bytes: u64) -> Event {
+            Event::touch(By::Write, at, bytes)
+        }
+        pub(crate) fn read(at: u64, bytes: u64) -> Event {
+            Event::touch(By::Read, at, bytes)
+        }
+        pub(crate) fn draw(at: u64, bytes: u64) -> Event {
+            Event::touch(By::Draw, at, bytes)
+        }
+        /// The dword at `at` that says how much of the arena is taken: `begins`, set, else added to.
+        pub(crate) fn take(at: u64, begins: bool) -> Event {
+            Event::touch(if begins { By::Write } else { By::Add }, at, 4)
+        }
+        pub(crate) fn shared(mut self, with: (u32, u32)) -> Event {
+            if let Event::Touch { shared, .. } = &mut self {
+                *shared = Some(with);
+            }
+            self
+        }
+    }
+
+    pub(crate) fn note(list: &HostList, event: Event) {
+        NOTED.with_borrow_mut(|noted| noted.push((list.id(), event)));
+    }
+
+    /// What this thread noted so far, by the host list's number.
+    pub(crate) fn taken() -> Vec<(u64, Event)> {
+        NOTED.take()
+    }
+
+    /// What of `noted` a wait is missing for, the host lists run in the order of `lists`.
+    pub(crate) fn missing(noted: &[(u64, Event)], lists: &[u64]) -> Vec<String> {
+        let mut wrong = Vec::new();
+        // What nothing waited for yet.
+        let mut open: Vec<Event> = Vec::new();
+        for (list, event) in lists.iter().flat_map(|list| noted.iter().filter(move |(at, _)| at == list)) {
+            let Event::Touch { by, bytes, shared } = *event else {
+                let all = matches!(event, Event::Wait { all: true });
+                open.retain(|e| !all && matches!(e, Event::Touch { by: By::Draw, .. }));
+                continue;
+            };
+            for earlier in &open {
+                let Event::Touch { by: before, bytes: of, shared: with } = *earlier else { continue };
+                let meets = of.0 < bytes.1 && bytes.0 < of.1;
+                let writes = |by| matches!(by, By::Write | By::Add);
+                let both = (by, before) == (By::Write, By::Write);
+                let apart = matches!((shared, with), (Some(a), Some(b)) if a.0 == b.0 && (a.1 != b.1 || both));
+                if meets && !apart && (writes(by) || writes(before)) && (by, before) != (By::Add, By::Add) {
+                    wrong.push(format!("list {list}: {event:x?} behind {earlier:x?}"));
+                }
+            }
+            open.push(*event);
+        }
+        wrong
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use larp_shader::emit::mesh_programs::{Kind, LANES, PRIMITIVES, Pixel, mesh, pixel};
     use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32G32B32A32_FLOAT;
 
-    use super::{COUNTS, Ordering};
     use crate::host::{Host, HostList};
+    use crate::mesh_counts::{What, counted};
     use crate::object::This;
     use crate::pipeline::host::meshemu::test_support::title_pipeline;
 
@@ -776,11 +1150,44 @@ pub(crate) mod test_support {
         }
     }
 
+    /// The pipeline this thread made for `name` as its translations are now, else `make`'s: a
+    /// title has one of a kind, by whose program its indirect draws are known again.
+    pub(crate) fn once_a_thread(name: &str, make: impl FnOnce() -> Option<This>) -> This {
+        thread_local! {
+            static MADE: std::cell::RefCell<Vec<(String, This)>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let name = format!("{name} {}", larp_shader::emit::mesh_emulated());
+        let made = MADE.with_borrow(|made| made.iter().find(|(n, _)| *n == name).map(|(_, p)| *p));
+        made.unwrap_or_else(|| {
+            let p = make().expect("a pipeline");
+            MADE.with_borrow_mut(|made| made.push((name, p)));
+            p
+        })
+    }
+
     /// Title pipelines of the test programs, made as the thread's translations are.
     pub(crate) fn pipeline(kind: Kind, ps: Pixel) -> This {
-        let ms = mesh(kind, larp_shader::emit::mesh_emulated());
-        title_pipeline(vec![("mesh", ms), ("pixel", pixel(ps))], DXGI_FORMAT_R32G32B32A32_FLOAT).expect("a pipeline")
+        once_a_thread(&format!("{kind:?} {ps:?}"), || {
+            let ms = mesh(kind, larp_shader::emit::mesh_emulated());
+            title_pipeline(vec![("mesh", ms), ("pixel", pixel(ps))], DXGI_FORMAT_R32G32B32A32_FLOAT)
+        })
     }
+
+    /// The most groups of `pipeline` that find a place when `draws` indirect draws share the
+    /// arena, each with the same number; and in all, with the last draw taking what is left.
+    pub(crate) fn shared_groups(pipeline: This, draws: u32) -> (u32, u32) {
+        let e = crate::pipeline::host_pipeline(pipeline).and_then(|p| p.emulated.as_ref()).expect("an emulated one");
+        let (group, record) = (super::group_bytes(e), u64::from(e.shape.record_bytes));
+        let room = super::ROOM - super::SHARE;
+        let each = (room / u64::from(draws) - record - super::UNIT) / group;
+        let units = |groups: u64| (groups * group + record).div_ceil(super::UNIT) * super::UNIT;
+        let left = (room - u64::from(draws - 1) * units(each) - record) / group;
+        (each as u32, (u64::from(draws - 1) * each + left) as u32)
+    }
+
+    /// The units of the arena the indirect draws of a run share.
+    pub(crate) const SHARED: std::ops::Range<u32> =
+        (super::SHARE / super::UNIT) as u32..(super::ROOM / super::UNIT) as u32;
 
     pub(crate) fn full(tint: f32) -> [u32; 4] {
         [LANES, PRIMITIVES, 0, tint.to_bits()]
@@ -811,8 +1218,10 @@ pub(crate) mod test_support {
         blake3::hash(&bytes).to_hex()[..16].to_owned()
     }
 
+    /// Dispatches, waits, draws, bytes of output (of indirect draws once their notes are read)
+    /// and host lists more, so far.
     pub(crate) fn counts() -> [u64; 5] {
-        std::array::from_fn(|i| COUNTS[i].load(Ordering::Relaxed))
+        [What::Dispatches, What::Waits, What::Draws, What::Bytes, What::Lists].map(counted)
     }
 }
 
@@ -945,7 +1354,7 @@ mod tests {
             s.set_pipeline(pipeline(DYNAMIC, Pixel::Colour));
             user(s, full(2.0));
             let at = m.write(256, &[3, 1, 1]);
-            assert!(s.execute_indirect(list, (10, 12, 1), at, None) == Prepare::Ready);
+            assert!(s.execute_indirect(list, None, (10, 12, 1), at, None) == Prepare::Ready);
         }),
         ("indirect records and their count", |list, s, m| {
             s.set_pipeline(pipeline(FACETS, Pixel::Facet));
@@ -953,7 +1362,7 @@ mod tests {
             // (no groups; none in y; and the fourth is past the count)
             let at = m.write(256, &[0, 1, 1, 9, 9, 2, 0, 1, 9, 9, 3, 1, 1, 9, 9, 4, 1, 1, 9, 9]);
             let count = m.write(512, &[3]);
-            assert!(s.execute_indirect(list, (10, 20, 4), at, Some(count)) == Prepare::Ready);
+            assert!(s.execute_indirect(list, None, (10, 20, 4), at, Some(count)) == Prepare::Ready);
         }),
         ("indirect draws between direct ones", |list, s, m| {
             let (a, b) = (pipeline(PLAIN, Pixel::Colour), pipeline(DYNAMIC, Pixel::Colour));
@@ -964,7 +1373,7 @@ mod tests {
                 if i % 2 == 0 {
                     s.dispatch_mesh(list, None, 4 - i);
                 } else {
-                    assert!(s.execute_indirect(list, (10, 12, 2), at, None) == Prepare::Ready);
+                    assert!(s.execute_indirect(list, None, (10, 12, 2), at, None) == Prepare::Ready);
                 }
             }
         }),
@@ -972,7 +1381,7 @@ mod tests {
             s.set_pipeline(pipeline(PLAIN, Pixel::Colour));
             user(s, full(0.0));
             let at = m.write(256, &[1, 1, 1, 0, 0, 0]);
-            assert!(s.execute_indirect(list, (10, 12, 2), at, None) == Prepare::Ready);
+            assert!(s.execute_indirect(list, None, (10, 12, 2), at, None) == Prepare::Ready);
         }),
     ];
 
@@ -1036,7 +1445,7 @@ mod tests {
                         for i in 0..n {
                             user(state, full(i as f32));
                             if indirect {
-                                assert!(state.execute_indirect(list, (10, 12, 1), at, None) == Prepare::Ready);
+                                assert!(state.execute_indirect(list, None, (10, 12, 1), at, None) == Prepare::Ready);
                             } else {
                                 state.dispatch_mesh(list, None, 3);
                             }

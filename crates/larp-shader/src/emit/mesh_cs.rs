@@ -16,11 +16,16 @@
 //!   [`MeshShape::primitives`] primitives a group. The host draws all of them; a primitive
 //!   the program culls, or does not allocate, has three equal ones.
 //!
-//! The host's dword [`USER_MESH_CORNERS`] says what an index is. 0: the number of the
-//! corner's vertex record, which corners of several primitives share, so the card runs the
-//! vertex stage once for them. 1: the primitive's record number times 4 plus the corner's
-//! (0 to 2; 3 throughout in a primitive that is not drawn), for a vertex stage that writes
-//! what differs by primitive or by corner.
+//! The lowest bit of the host's dword [`USER_MESH_OUTPUT`] says what an index is. 0: the
+//! number of the corner's vertex record, which corners of several primitives share, so the
+//! card runs the vertex stage once for them. 1: the primitive's record number times 4 plus the
+//! corner's (0 to 2; 3 throughout in a primitive that is not drawn), for a vertex stage that
+//! writes what differs by primitive or by corner.
+//!
+//! The bits above it, unless they are 0, are the number of the dword of the record buffer
+//! where the dispatch's header lies: the number of its first record, then of its first index,
+//! both counted from where the buffers begin. So the card itself may choose the place of a
+//! dispatch whose groups the host does not know. Without a header both are 0.
 //!
 //! The container keeps what the vertex stage needs to know of the records in a private part
 //! ([`Layout`]).
@@ -43,8 +48,8 @@ pub const SLOT_MESH_RECORDS: u8 = 247;
 /// The root UAV `u<SLOT_MESH_INDICES>` of such a program: the dispatch's index list.
 pub const SLOT_MESH_INDICES: u8 = 246;
 /// `RootType::Other` code of a user-data dword the host sets for such a program: what its
-/// indices are (the module's text).
-pub const USER_MESH_CORNERS: u32 = 0x10b;
+/// indices are, and where its header is (the module's text).
+pub const USER_MESH_OUTPUT: u32 = 0x10b;
 
 /// The corner number of every index of a primitive that is not drawn, where indices name
 /// corners.
@@ -237,7 +242,7 @@ struct Program {
     /// The byte offsets of this lane's record and of its primitive's indices.
     record_at: V,
     indices_at: V,
-    /// Whether indices name corners ([`USER_MESH_CORNERS`]).
+    /// Whether indices name corners ([`USER_MESH_OUTPUT`]).
     corners: V,
     /// The columns of the export being lowered, by their dword in the record.
     pending: Vec<(u32, V)>,
@@ -251,8 +256,8 @@ thread_local! {
 
 /// Makes the mesh program `s` (its signatures and `Shader::mesh` set, the maxima no larger
 /// than the lanes) one that stores: what every store needs, in the entry block. `lane` is the
-/// lane's number in the group, `corners` the host's dword [`USER_MESH_CORNERS`].
-pub(super) fn begin(s: &mut Shader, lane: V, corners: V) {
+/// lane's number in the group, `output` the host's dword [`USER_MESH_OUTPUT`].
+pub(super) fn begin(s: &mut Shader, lane: V, output: V) {
     let mesh = s.mesh.expect("a mesh program");
     let layout = Layout::new(
         mesh.max_vertices.max(mesh.max_primitives),
@@ -271,12 +276,25 @@ pub(super) fn begin(s: &mut Shader, lane: V, corners: V) {
     };
     let first = scaled(group, layout.records);
     let first_primitive = scaled(group, layout.primitives);
+    let (zero, one, two) = (s.m.i32(0), s.m.i32(1), s.m.i32(2));
+    let corners = s.m.bin(e, Bin::And, output, one);
+    // The header's byte. (Without one the load is of the buffer's first dwords, unused.)
+    let header_at = s.m.bin(e, Bin::LShr, output, one);
+    let header_at = s.m.bin(e, Bin::Shl, header_at, two);
+    let header = s.raw_buffer_load_i32(e, records, header_at, 3, 4, true);
+    let has_header = s.m.cmp(e, pred::NE, header_at, zero);
+    let [first_record, first_index] = [0, 1].map(|k| {
+        let v = s.m.extract(e, header, k);
+        s.m.select(e, has_header, v, zero)
+    });
+    let first = s.m.bin(e, Bin::Add, first, first_record);
     let record = s.m.bin(e, Bin::Add, first, lane);
     let primitive = s.m.bin(e, Bin::Add, first_primitive, lane);
     let (record_size, triangle_size) = (s.m.i32(4 * layout.dwords), s.m.i32(12));
     let record_at = s.m.bin(e, Bin::Mul, record, record_size);
     let indices_at = s.m.bin(e, Bin::Mul, primitive, triangle_size);
-    let zero = s.m.i32(0);
+    let list_at = s.m.bin(e, Bin::Shl, first_index, two);
+    let indices_at = s.m.bin(e, Bin::Add, indices_at, list_at);
     let corners = s.m.cmp(e, pred::NE, corners, zero);
     PROGRAM.replace(Some(Program {
         layout,

@@ -11353,8 +11353,8 @@ impl<'a> Lower<'a> {
             mesh.max_primitives = mesh.max_primitives.min(threads);
             self.s.mesh = Some(mesh);
             let lane = self.mesh_thread();
-            let corners = self.host_word(RootType::Other(super::mesh_cs::USER_MESH_CORNERS), 0, 0);
-            super::mesh_cs::begin(&mut self.s, lane, corners);
+            let output = self.host_word(RootType::Other(super::mesh_cs::USER_MESH_OUTPUT), 0, 0);
+            super::mesh_cs::begin(&mut self.s, lane, output);
             return Ok(mesh);
         }
         // D3D12 caps the outputs of the declared maxima at 32 KiB. Lane n

@@ -23,8 +23,11 @@ pub(crate) struct Emulated {
     /// The mesh program as compute. Its stage's root arguments are the title's graphics ones.
     pub(crate) compute: HostPipeline,
     pub(crate) shape: MeshShape,
+    /// The mesh program's number, by which its indirect draws are known from frame to frame
+    /// (`crate::mesh_counts`).
+    pub(crate) program: u64,
     /// Whether the index list names corners of primitives, not vertices
-    /// (`larp_shader::emit::USER_MESH_CORNERS`).
+    /// (`larp_shader::emit::USER_MESH_OUTPUT`).
     pub(crate) corners: bool,
     /// Root parameters: the records and the index list as `compute` writes them, the records as
     /// the vertex stage reads them.
@@ -161,6 +164,12 @@ impl HostPipeline {
             read_records: take(&mut vertex.root_srvs, SLOT_MESH_RECORDS)?,
             compute,
             shape,
+            program: {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                ms.hash.hash(&mut hasher);
+                hasher.finish()
+            },
             corners,
         }));
         made.mesh = true;

@@ -34,6 +34,7 @@ const NON_DESCRIPTOR_MODULES: &[(&str, &str)] = &[
     ("loopreport", "diagnostics shader loop-limit telemetry buffer and readback"),
     ("made", "runtime created-resource tracking table"),
     ("memory", "title physical/virtual memory mapping bookkeeping"),
+    ("mesh_counts", "what emulated mesh draws cost and the group counts their indirect ones asked for, read while recording; not PSO descriptions"),
     ("mesh_rest", "runtime-only rest pipeline bound after mesh draws on Intel; a separate PSO, not part of title pipeline blob identity"),
     ("mips", "streaming mip residency feedback tracking"),
     ("object", "D3D12 COM resource handle wrappers and lifetimes"),

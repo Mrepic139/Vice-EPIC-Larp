@@ -19106,6 +19106,9 @@ impl Meter {
         self.plots.frame();
         crate::overlay::perf::frame();
         crate::cardzones::frame();
+        when_mesh_emulated! {
+            crate::mesh_counts::frame(now);
+        }
         let elapsed = now.saturating_duration_since(self.since);
         if elapsed < std::time::Duration::from_secs(1) {
             return;
@@ -19441,6 +19444,9 @@ impl Meter {
             crate::list::record_priority_line();
             crate::cardzones::report();
             crate::mesh_rest::line(frames);
+            when_mesh_emulated! {
+                crate::mesh_counts::line(line_frames);
+            }
             crate::shadow::memory_line();
             crate::shadow::owned_copy_stats_line();
             crate::descriptor::fill_line();
@@ -22725,6 +22731,9 @@ impl Host {
             settle_now(WHY_SYNC);
             crate::dlssfg::before_resize();
             crate::slfg::resizing();
+            when_mesh_emulated! {
+                crate::mesh_counts::forget();
+            }
             larp_core::hitches::add(larp_core::hitches::Counter::SwapChains, 1);
             let count = buffers();
             // SAFETY: no back buffer is held; every submission was waited for.

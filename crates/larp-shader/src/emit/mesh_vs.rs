@@ -25,7 +25,7 @@ pub struct MeshVertexStage {
     /// else.
     pub dxil: Vec<u8>,
     /// What the mesh program's indices must be for it: the host's dword
-    /// [`super::USER_MESH_CORNERS`] is 1 where this is set, else 0.
+    /// [`super::USER_MESH_OUTPUT`] is 1 where this is set, else 0.
     pub corners: bool,
 }
 
@@ -296,7 +296,7 @@ mod tests {
     use super::super::mesh_cs::{Layout, mesh_shape};
     use super::super::mesh_programs::{self, KINDS, Kind, LANES, PRIMITIVES, Pixel, generated, pixel, validate};
     use super::super::shader::recording;
-    use super::super::{HostShader, USER_GROUP_BASE, USER_MESH_CORNERS};
+    use super::super::{HostShader, USER_GROUP_BASE, USER_MESH_OUTPUT};
     use super::{Src, inputs_of, mesh_vertex_stage};
     use crate::dxbc::{Container, FourCC};
     use crate::native::{HwStage, RootType};
@@ -338,7 +338,7 @@ mod tests {
             assert_eq!(version(&emulated), 5, "{kind:?}: a compute shader");
             assert!(!ops.iter().any(|o| mesh_ops.contains(&o.as_str())), "{kind:?}: {ops:?}");
             assert_eq!(emulated.root_uavs, [247, 246]);
-            for root in [USER_GROUP_BASE, USER_MESH_CORNERS] {
+            for root in [USER_GROUP_BASE, USER_MESH_OUTPUT] {
                 assert!(emulated.user_data.iter().any(|u| u.root == RootType::Other(root)), "{kind:?}: {root:#x}");
             }
             let shape = mesh_shape(&emulated.dxil).expect("a shape");
@@ -457,7 +457,7 @@ mod tests {
         use super::super::super::barycentric_gs;
         use super::super::super::host::{GPU_TEST_LOCK, Host};
         use super::super::super::mesh_cs::mesh_shape;
-        use super::super::super::{USER_GROUP_BASE, USER_MESH_CORNERS};
+        use super::super::super::{USER_GROUP_BASE, USER_MESH_OUTPUT};
         use super::*;
 
         const SIZE: u32 = 64;
@@ -548,7 +548,7 @@ mod tests {
                 data[u.index as usize] = match u.root {
                     RootType::Constants => draw.user[u.dword as usize],
                     RootType::Other(USER_GROUP_BASE) => base,
-                    RootType::Other(USER_MESH_CORNERS) => u32::from(corners),
+                    RootType::Other(USER_MESH_OUTPUT) => u32::from(corners),
                     other => panic!("a user dword of {other:?}"),
                 };
             }

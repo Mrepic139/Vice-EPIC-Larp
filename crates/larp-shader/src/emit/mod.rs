@@ -160,7 +160,7 @@ mesh_emulation_items! {
     pub mod mesh_programs;
     mod mesh_vs;
     pub use mesh_cs::{
-        MeshShape, SLOT_MESH_INDICES, SLOT_MESH_RECORDS, USER_MESH_CORNERS, mesh_emulated, mesh_shape,
+        MeshShape, SLOT_MESH_INDICES, SLOT_MESH_RECORDS, USER_MESH_OUTPUT, mesh_emulated, mesh_shape,
         set_emulate_mesh,
     };
     pub use mesh_vs::{MeshVertexStage, mesh_vertex_stage};
