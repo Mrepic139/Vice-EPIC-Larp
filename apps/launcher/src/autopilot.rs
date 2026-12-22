@@ -339,7 +339,7 @@ const DEVICE_RESET: u32 = 0x887A_0007;
 const DLL_NOT_FOUND: u32 = 0xC000_0135;
 const NOT_RESPONDING: u32 = 0xCFFF_FFFF;
 /// larp's own stop for a card without a capability it needs.
-const UNSUPPORTED_GPU: i32 = 78;
+pub const UNSUPPORTED_GPU: i32 = 78;
 
 /// The graphics drivers' own modules (AMD, NVIDIA, Intel), as the crash
 /// report names them (`larp: unhandled exception 0x... at <module>+0x...`).

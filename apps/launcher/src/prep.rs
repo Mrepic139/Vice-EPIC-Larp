@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use crate::autopilot::UNSUPPORTED_GPU;
 use crate::cachefind::{self, Findings, Ours, Places};
 use crate::config::{Layout, Settings};
 use crate::run::Wake;
@@ -168,6 +169,9 @@ pub fn eta(samples: &[(f64, u64)], total: u64) -> Option<f64> {
     Some(total.saturating_sub(d1) as f64 * span / made as f64)
 }
 
+/// Exit code 78 ([`UNSUPPORTED_GPU`]) in words.
+const NOT_THIS_CARD: &str = "this graphics card or its driver lacks something the game needs";
+
 /// How a run ended, from what it printed (`p`), its exit code, and whether
 /// it was asked to stop: a run asked to stop that did not finish was
 /// cancelled, however it ended (it may have been ended outright).
@@ -176,6 +180,7 @@ fn outcome_of(p: &Progress, code: Option<i32>, asked_to_stop: bool) -> Outcome {
         (Some(summary), Some(0)) => Outcome::Done { summary: summary.clone(), left: p.left.clone() },
         _ if p.cancelled || code == Some(protocol::CANCELLED_EXIT) || asked_to_stop => Outcome::Cancelled,
         _ => Outcome::Failed(p.error.clone().unwrap_or_else(|| match code {
+            Some(UNSUPPORTED_GPU) => format!("{NOT_THIS_CARD}; see logs\\prep.log"),
             Some(code) => format!("larp.exe ended with code {code}; see logs\\prep.log"),
             None => "larp.exe was stopped; see logs\\prep.log".to_owned(),
         })),
@@ -853,6 +858,7 @@ fn failure(code: Option<i32>, out: &str) -> String {
     match (said, code) {
         (Some(text), _) => text,
         (None, Some(2)) => "this larp.exe has no prep command (an older build)".to_owned(),
+        (None, Some(UNSUPPORTED_GPU)) => NOT_THIS_CARD.to_owned(),
         (None, Some(code)) => format!("larp.exe ended with code {code}"),
         (None, None) => out.lines().last().unwrap_or("larp.exe could not be started").to_owned(),
     }
@@ -1019,6 +1025,9 @@ mod tests {
         assert_eq!(failure(Some(1), "prep: error no D3D12 device on this PC\n"), "no D3D12 device on this PC");
         assert!(failure(Some(2), "error: unrecognized subcommand 'prep'").contains("older build"));
         assert_eq!(failure(Some(5), ""), "larp.exe ended with code 5");
+        let card = failure(Some(78), "");
+        assert!(card.contains("graphics card") && !card.contains("78"), "{card}");
+        assert!(matches!(outcome_of(&Progress::default(), Some(78), false), Outcome::Failed(e) if e.starts_with(&card)));
     }
 
     #[test]

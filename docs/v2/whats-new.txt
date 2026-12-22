@@ -8,6 +8,14 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-22.5 | One clear message on a card that can't run the game
+[Better]
+- On a graphics card that can't run the game, the launcher no longer tries
+  to check or prepare shaders and then shows "larp.exe ended with code 78"
+  twice. The Play page says once what is wrong, and the Shaders card says
+  there is nothing to prepare. Cards that run the game are not affected.
+- Where a card's answer is not known, code 78 is said in words.
+
 == 2026-12-22.4 | Old graphics cards: told before Play, and one option
 [New]
 - ViceLarp asks the graphics card before the first Play whether it can run

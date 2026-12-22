@@ -273,7 +273,9 @@ impl App {
         // extra variables changes them at every key). Asked only when Play
         // prepares first or the player used the card: the check makes the
         // card's device.
-        let asks = self.prep_first() || self.prepcard.engaged;
+        // Never on a card known not to run the game: larp.exe only stops on
+        // it, and what an earlier try left is no news.
+        let asks = (self.prep_first() || self.prepcard.engaged) && self.card_cannot().is_none();
         let key = self.check_key();
         if self.prepcard.checked_for.as_deref() != Some(key.as_str()) && !held && !prep.is_running() {
             if !asks {
@@ -417,7 +419,7 @@ impl App {
             || self.prepcard.waiting != Waiting::No;
         let step = idleprep::step(&idleprep::Inputs {
             enabled: self.settings.prep_when_away,
-            ready: self.ready(),
+            ready: self.ready() && self.card_cannot().is_none(),
             game: self.game.phase().busy(),
             prepping: running,
             held,
@@ -643,6 +645,10 @@ impl App {
         if self.game.phase().busy() || self.update_holds_play(ctx) || self.import_holds_play(ctx) {
             return false;
         }
+        if let Some(c) = self.card_cannot() {
+            self.toast(ctx, Icon::Info, WARN, c.shaders());
+            return false;
+        }
         if let Some(pct) = self.moving_percent() {
             self.toast(ctx, Icon::Disk, WARN, format!("Not while your old cache is copied in ({pct}%)"));
             return false;
@@ -668,7 +674,7 @@ impl App {
     /// it starts or that is going), false to start the game now.
     pub(super) fn prep_holds_play(&mut self, ctx: &egui::Context) -> bool {
         let prep = Arc::clone(&self.prepcard.prep);
-        let auto = self.prep_first() && self.ready() && !self.game.phase().busy();
+        let auto = self.prep_first() && self.ready() && !self.game.phase().busy() && self.card_cannot().is_none();
         // The PC test waits on the Runs page, where its card shows the wait.
         let page = if self.test_starting() { self.page } else { Page::Play };
         let check = prep.check();
@@ -752,6 +758,9 @@ impl App {
         if prep.is_running() {
             return Shaders::Preparing;
         }
+        if self.card_cannot().is_some() {
+            return Shaders::Unknown;
+        }
         match prep.check() {
             Some(Check::Known { need: Need::Ready, .. }) => Shaders::Ready,
             Some(Check::Known { need: Need::Never, .. }) => Shaders::Never,
@@ -811,6 +820,8 @@ impl App {
     pub(super) fn prep_blocked(&self) -> Option<&'static str> {
         if !self.ready() {
             Some("Pick the game folder first")
+        } else if let Some(c) = self.card_cannot() {
+            Some(c.shaders())
         } else if self.game.phase().busy() {
             Some("Not while the game runs")
         } else if self.moving_percent().is_some() {
@@ -850,11 +861,14 @@ impl App {
         let moving = self.moving_percent().is_some();
         let ready = self.ready();
         let now = ui.input(|i| i.time);
+        // One plain line in place of a check that can only fail.
+        let cannot = if running || self.prepcard.waiting != Waiting::No { None } else { self.card_cannot() };
         card_with(
             ui,
             Icon::Bolt,
             "Shaders",
             |ui| match &check {
+                _ if cannot.is_some() => {}
                 _ if stopping => {
                     chip(ui, "Stopping", WEAK);
                 }
@@ -896,6 +910,10 @@ impl App {
                     .wrap(),
                 );
                 ui.add_space(2.0);
+                if let Some(c) = &cannot {
+                    icon_line(ui, Icon::Info, c.shaders(), SOFT);
+                    return;
+                }
                 match &check {
                     Some(Check::Known { identity, need, stamp }) => {
                         match need {
@@ -1441,6 +1459,12 @@ fn preview(card: &mut PrepCard, kind: &str) {
     match kind {
         "unchecked" => card.prep.stand_in(None, None, None),
         "never" => card.prep.stand_in(known(Need::Never, None), None, None),
+        // A card larp.exe stops on: the check and a prep, both ended by it.
+        "refused" => {
+            let why = "this graphics card or its driver lacks something the game needs";
+            card.prep.stand_in(Some(Check::Failed(why.into())), None, None);
+            card.last = Some(Outcome::Failed(format!("{why}; see logs\\prep.log")));
+        }
         "stale" => card.prep.stand_in(known(Need::Stale(vec![Why::Version, Why::Driver]), Some(stamp)), None, None),
         "running" => card.prep.stand_in(known(Need::Stale(vec![Why::Driver]), Some(stamp)), Some(running()), None),
         "waiting" => {

@@ -104,6 +104,15 @@ impl Cannot {
         if self.option { "Option is off" } else { "Can't run the game" }
     }
 
+    /// The Shaders card's line: larp.exe would only stop on the card again.
+    pub fn shaders(&self) -> &'static str {
+        if self.option {
+            "Nothing to prepare yet: turn on Old graphics card on the Graphics page first."
+        } else {
+            "Nothing to prepare: this graphics card can't run the game."
+        }
+    }
+
     /// The hover: what the option does, or why nothing here helps.
     pub fn more(&self) -> String {
         let more = if self.option {
@@ -393,6 +402,7 @@ mod tests {
         assert_eq!(c.title(), "This card needs one option on");
         assert!(c.line().contains(OPTION) && c.line().contains("not tested"), "{}", c.line());
         assert_eq!(c.short(), "Option is off");
+        assert!(c.shaders().contains(OPTION), "{}", c.shaders());
         let asker = |c: Cannot| {
             let a = Asker::default();
             *lock(&a.shared.cannot) = Some(c);
