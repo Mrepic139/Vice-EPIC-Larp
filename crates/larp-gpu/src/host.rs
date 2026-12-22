@@ -7057,8 +7057,41 @@ impl<T> Spare<T> {
     }
 }
 
-/// Scratch chunks no list holds.
-static SPARE: Mutex<Spare<Chunk>> = Mutex::new(Spare::new());
+/// Scratch chunks no list holds: the pool, and what it turned away at its
+/// cap ([`crate::letgo::Surplus`]).
+struct SpareChunks<T> {
+    pool: Spare<T>,
+    over: crate::letgo::Surplus<T>,
+}
+
+impl<T> SpareChunks<T> {
+    const fn new() -> Self {
+        SpareChunks { pool: Spare::new(), over: crate::letgo::Surplus::new() }
+    }
+
+    fn take(&mut self, size: u64) -> Option<T> {
+        self.pool.take(size).or_else(|| self.over.take(size))
+    }
+
+    /// Takes `things` back on `frame`: `most` bytes into the pool, `may_wait`
+    /// more waiting. What goes for good is given back, and how many things
+    /// of how many bytes no list holds changed by (kept, then gone).
+    fn give(&mut self, things: Vec<(T, u64)>, frame: u64, most: u64, may_wait: u64) -> (Vec<(T, u64)>, [u64; 2]) {
+        let mut gone = self.over.leave(frame, may_wait);
+        let mut kept = [0; 2];
+        for (thing, size) in things {
+            // Only the sizes every list asks for are worth waiting with.
+            let waits = if matches!(size, SCRATCH_FIRST | SCRATCH_MIDDLE | SCRATCH_CHUNK) { may_wait } else { 0 };
+            match self.pool.give(thing, size, most).and_then(|thing| self.over.give(thing, size, frame, waits)) {
+                None => kept = [kept[0] + 1, kept[1] + size],
+                Some(thing) => gone.push((thing, size)),
+            }
+        }
+        (gone, kept)
+    }
+}
+
+static SPARE: Mutex<SpareChunks<Chunk>> = Mutex::new(SpareChunks::new());
 
 /// A scratch chunk of `size` bytes: one kept ([`SPARE`]) or a new one.
 fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
@@ -7098,31 +7131,82 @@ fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
 }
 
 /// A list is done with `chunks` (it was reset after its submissions ran,
-/// or dropped): kept for the next list, or freed past [`SPARE_MOST`] and
-/// without the pool.
+/// or dropped): kept for the next list; past [`SPARE_MOST`] they wait a
+/// while for one ([`crate::letgo`]), and go for good on a thread no frame
+/// waits for.
 fn give_chunks(chunks: Vec<(Chunk, u64)>) {
     if chunks.is_empty() {
         return;
     }
-    let mut freed = Vec::new();
-    {
-        let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-        for (chunk, size) in chunks {
-            match spare.give(chunk, size, SPARE_MOST) {
-                None => {
-                    ALIVE[3].fetch_add(1, Ordering::Relaxed);
-                    ALIVE[4].fetch_add(size, Ordering::Relaxed);
-                }
-                Some(chunk) => {
-                    ALIVE[1].fetch_sub(1, Ordering::Relaxed);
-                    ALIVE[2].fetch_sub(size, Ordering::Relaxed);
-                    freed.push(chunk);
-                }
-            }
-        }
+    let (frame, may_wait) = (crate::frame::current(), crate::letgo::may_wait(SPARE_MOST));
+    let given = chunks.len() as u64;
+    let given_bytes = chunks.iter().map(|c| c.1).sum::<u64>();
+    let (gone, kept) = SPARE.lock().unwrap_or_else(|e| e.into_inner()).give(chunks, frame, SPARE_MOST, may_wait);
+    let gone_bytes = gone.iter().map(|g| g.1).sum::<u64>();
+    // Of what is gone, what no list held before this call left the kept ones.
+    let waited = [gone.len() as u64 - (given - kept[0]), gone_bytes - (given_bytes - kept[1])];
+    for (alive, kept, waited) in [(3, kept[0], waited[0]), (4, kept[1], waited[1])] {
+        ALIVE[alive].fetch_add(kept.wrapping_sub(waited), Ordering::Relaxed);
     }
-    // Freed outside the lock.
-    drop(freed);
+    if !gone.is_empty() {
+        ALIVE[1].fetch_sub(gone.len() as u64, Ordering::Relaxed);
+        ALIVE[2].fetch_sub(gone_bytes, Ordering::Relaxed);
+        crate::letgo::later(gone, gone_bytes);
+    }
+}
+
+#[cfg(test)]
+mod spare_chunk_tests {
+    use super::{SCRATCH_CHUNK, SPARE_MOST, SpareChunks};
+
+    /// Frames that each need more chunks than the pool keeps, every chunk
+    /// back before the next frame: how many are made over `frames` frames.
+    fn made(frames: u64, may_wait: u64) -> usize {
+        let (mut spare, mut made) = (SpareChunks::new(), 0);
+        let needed = (SPARE_MOST / SCRATCH_CHUNK + SPARE_MOST / SCRATCH_CHUNK / 2) as usize;
+        for frame in 0..frames {
+            let held: Vec<(usize, u64)> = (0..needed)
+                .map(|_| {
+                    spare.take(SCRATCH_CHUNK).unwrap_or_else(|| {
+                        made += 1;
+                        made
+                    })
+                })
+                .map(|chunk| (chunk, SCRATCH_CHUNK))
+                .collect();
+            let _ = spare.give(held, frame, SPARE_MOST, may_wait);
+        }
+        made
+    }
+
+    #[test]
+    fn a_heavy_scene_makes_its_chunks_once_and_not_every_frame() {
+        // With nothing waiting, as it was: the 16 past the pool's 32, anew
+        // each frame.
+        assert_eq!(made(100, 0), 48 + 99 * 16);
+        assert_eq!(made(100, SPARE_MOST), 48);
+    }
+
+    #[test]
+    fn a_scene_that_got_lighter_gives_its_memory_back() {
+        let mut spare = SpareChunks::new();
+        let heavy: Vec<(u32, u64)> = (0..48).map(|i| (i, SCRATCH_CHUNK)).collect();
+        assert_eq!(spare.give(heavy, 0, SPARE_MOST, SPARE_MOST), (vec![], [48, 48 * SCRATCH_CHUNK]));
+        let last = crate::letgo::WAIT;
+        for frame in 1..last {
+            let one = spare.take(SCRATCH_CHUNK).unwrap();
+            assert!(spare.give(vec![(one, SCRATCH_CHUNK)], frame, SPARE_MOST, SPARE_MOST).0.is_empty());
+        }
+        let one = spare.take(SCRATCH_CHUNK).unwrap();
+        assert_eq!(spare.give(vec![(one, SCRATCH_CHUNK)], last, SPARE_MOST, SPARE_MOST).0.len(), 16);
+    }
+
+    #[test]
+    fn odd_sizes_never_wait() {
+        let mut spare = SpareChunks::new();
+        let (gone, kept) = spare.give(vec![(1, SPARE_MOST), (2, 9 << 20), (3, SCRATCH_CHUNK)], 0, SPARE_MOST, SPARE_MOST);
+        assert_eq!((gone, kept), (vec![(2, 9 << 20)], [2, SPARE_MOST + SCRATCH_CHUNK]));
+    }
 }
 
 /// What the host keeps for copies in the card's own memory
@@ -7848,7 +7932,10 @@ impl Deferred {
         ALIVE[6].fetch_sub(uploads.len() as u64, Ordering::Relaxed);
         ALIVE[7].fetch_sub(*upload_bytes, Ordering::Relaxed);
         copies.reuse();
-        uploads.reuse();
+        // Destroyed on a thread no frame waits for: this one is the lander,
+        // with the list's lock held ([`crate::letgo`]).
+        let host_bytes = crate::letgo::held_bytes(uploads.len(), *upload_bytes);
+        crate::letgo::later(std::mem::take(uploads), host_bytes);
         *upload_bytes = 0;
         kept.reuse();
         kept_ids.reuse();
