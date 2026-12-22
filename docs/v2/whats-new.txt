@@ -18,6 +18,12 @@
 - It stays off until you turn the mod on in Mods, and "On duty" is off at
   every start. Handcuffs are a switch of their own, off: nobody has tried
   them in this build yet. If anything looks wrong, turn the mod off.
+[Better]
+- Frame generation 3x to 6x on AMD: the pictures in between are much nearer
+  to the true ones, above all when you turn, where walls and windows were
+  shown twice. A sight's dot in the middle stays sharp.
+- Frame generation: the pictures come at more even steps. That costs under
+  1 ms of delay in most cases.
 [Faster]
 - Ray tracing: turning the camera fast and driving bring many small jobs
   at once, and each now costs the game much less time. Its memory stays
@@ -29,6 +35,10 @@
 - Ray tracing on AMD cards: 13 shaders read what a ray hit even where it
   hit nothing. The first start after this update makes them again, once,
   and takes a little longer.
+- Frame generation: after a cut or a loading screen the same picture was
+  shown again and counted as a new one. Now it is shown once, so the rate
+  on the screen can dip for a moment there.
+- F10 says when no frames are being generated, and when it failed.
 - A freeze's record in freezes.txt says what ray tracing did in it.
 
 == 2026-12-22.1 | A report that says why a run was slow
