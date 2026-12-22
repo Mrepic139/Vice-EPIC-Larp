@@ -191,7 +191,7 @@ void testPure() {
 void testWho() {
     street();
     mood(0);
-    W.peds = {pedAt(3, 0), pedAt(0, 3), pedAt(-3, 0), pedAt(0, -3), pedAt(6, 0), pedAt(2, 2), pedAt(1, 1)};
+    W.peds = {pedAt(3, 0), pedAt(0, 3), pedAt(-3, 0), pedAt(0, -3), pedAt(6, 0), pedAt(2, 2), pedAt(1, 1), pedAt(1, 2)};
     ped(0).player = true;
     ped(1).dead = true;
     ped(2).pop = 7;  // a story mission's cast
@@ -199,7 +199,8 @@ void testWho() {
     ped(4).pop = 8;  // a scene the game runs
     ped(5).human = false;
     ped(6).side = pn::kCops;
-    const char* const kWhy[] = {"a player", "dead", "a mission", "in a vehicle", "a mission", "an animal", "a fellow officer"};
+    ped(7).story = 0x072B3FF4u;  // on the street as anyone (type 4), but one of the story's
+    const char* const kWhy[] = {"a player", "dead", "a mission", "in a vehicle", "a mission", "an animal", "a fellow officer", "a story character"};
     bool refused = true;
     for (size_t i = 0; i < W.peds.size(); ++i) {
         W.aimed = handle(i);
@@ -209,7 +210,7 @@ void testWho() {
             refused = false;
         }
     }
-    ck(refused, "Stop leaves players, the dead, mission and scene people, animals and fellow officers alone, and says why");
+    ck(refused, "Stop leaves players, the dead, mission and scene people, animals, fellow officers and story characters alone, and says why");
     W.aimed = 0;
     tap("Stop");
     seconds(1);
@@ -282,6 +283,13 @@ void testWho() {
                callsOf(TASK_HANDS_UP) == 0,
            way ? "a handle that now names someone else is dropped and never touched" : "a handle that no longer names a person is dropped and never touched");
     }
+
+    street();
+    W.peds = {pedAt(3, 0)};
+    ped(0).record = true;  // a record that is no story character's
+    tap("Stop");
+    ck(ped(0).handsUp == 1, "someone the game keeps a record of who isn't of the story can be stopped");
+    tap("Let go");
 
     // four at most
     street();
@@ -1005,7 +1013,8 @@ void testMissingNatives(KeroseneAddonInitFn init, KeroseneAddonShutdownFn shutdo
                              SET_ENTITY_AS_MISSION_ENTITY, DELETE_PED, CUFF_PED, UNCUFF_PED, IS_PED_CUFFED, GET_WEAPONTYPE_GROUP, GET_PLAYER_INDEX,
                              IS_PED_A_PLAYER, GET_PED_NEARBY_PEDS, GET_PED_NEARBY_VEHICLES, CLEAR_PED_TASKS, SET_PED_INTO_VEHICLE, IS_VEHICLE_SEAT_FREE,
                              GET_PLAYERS_LAST_VEHICLE, GET_ENTITY_SPEED, IS_ENTITY_IN_AIR, IS_PED_SWIMMING, IS_ENTITY_A_VEHICLE, IS_SCREEN_FADED_IN,
-                             GET_IS_LOADING_SCREEN_ACTIVE, IS_PLAYER_SWITCH_IN_PROGRESS};
+                             GET_IS_LOADING_SCREEN_ACTIVE, IS_PLAYER_SWITCH_IN_PROGRESS, GET_PERSCHAR_INDEX_FROM_PED_INDEX,
+                             GET_PERSCHAR_CHARACTER_HASH};
     std::string bad;
     int greyed = 0;
     for (const uint64_t id : kAll) {
@@ -1110,6 +1119,7 @@ void testRandom(KeroseneAddonInitFn init, KeroseneAddonShutdownFn shutdown, Kero
                 p.human = roll(12) != 0;
                 p.player = roll(20) == 0;
                 p.side = roll(12) ? 0x1111u : pn::kCops;
+                p.story = roll(15) ? 0 : 0x072B3FF4u;
                 if (roll(3) == 0) p.weapons = {roll(2) ? kServicePistol : kCarbine};
                 p.money = int(roll(300));
                 break;

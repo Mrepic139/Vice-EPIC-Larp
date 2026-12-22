@@ -71,7 +71,7 @@ const std::map<uint64_t, int> kCells = {
     {CLEAR_PED_TASKS, 4}, {SET_PED_INTO_VEHICLE, 5}, {IS_VEHICLE_SEAT_FREE, 3}, {GET_PLAYERS_LAST_VEHICLE, 0}, {GET_PLAYER_INDEX, 0},
     {IS_PED_A_PLAYER, 2}, {GET_PED_NEARBY_PEDS, 4}, {GET_PED_NEARBY_VEHICLES, 3}, {GET_WEAPONTYPE_GROUP, 1}, {IS_ENTITY_IN_AIR, 2},
     {IS_PED_SWIMMING, 2}, {GET_ENTITY_SPEED, 2}, {IS_ENTITY_A_VEHICLE, 2}, {IS_SCREEN_FADED_IN, 0}, {GET_IS_LOADING_SCREEN_ACTIVE, 0},
-    {IS_PLAYER_SWITCH_IN_PROGRESS, 0},
+    {IS_PLAYER_SWITCH_IN_PROGRESS, 0}, {GET_PERSCHAR_INDEX_FROM_PED_INDEX, 2}, {GET_PERSCHAR_CHARACTER_HASH, 2},
 };
 
 // ---- the world ------------------------------------------------------------------------------------------------
@@ -84,6 +84,8 @@ struct Ped {
     bool male = true;
     uint32_t pop = 4;  // the street's own people
     uint32_t side = 0x1111u;
+    bool record = false;  // the game keeps a record of them, as of its lasting characters
+    uint32_t story = 0;   // ... and it is a story character's
     uint64_t model = 0x7EE700000000ull;
     uint64_t in = 0;      // the vehicle they sit in (with inCar)
     std::set<uint32_t> weapons;
@@ -107,7 +109,7 @@ struct Blip {
     float x, y;
 };
 constexpr uint64_t kJason = 0x5EED00000000ABCDull, kLucia = 0x5EED00000000DCBAull;  // made up: two characters
-constexpr uint64_t kPlayer = 0x10, kCar = 0x20, kPedBase = 0x100, kVehBase = 0x10000;
+constexpr uint64_t kPlayer = 0x10, kCar = 0x20, kPedBase = 0x100, kVehBase = 0x10000, kRecordBase = 0x20000;
 struct World {
     bool player = true, dead = false, faded = true, loading = false, switching = false;
     float x = 0.f, y = 0.f, z = 1.f;
@@ -182,7 +184,7 @@ bool ofEntity(uint64_t id) {
     return !among(id, {PLAYER_PED_ID, DOES_ENTITY_EXIST, IS_SCREEN_FADED_IN, GET_IS_LOADING_SCREEN_ACTIVE, IS_PLAYER_SWITCH_IN_PROGRESS,
                        GET_PLAYER_INDEX, GET_ENTITY_PLAYER_IS_FREE_AIMING_AT, SET_MAX_WANTED_LEVEL, GET_MAX_WANTED_LEVEL, BLIP_ADD_FOR_COORDS,
                        DOES_BLIP_EXIST, SET_BLIP_COORDS, REMOVE_BLIP, IS_WEAPON_VALID, GET_WEAPONTYPE_GROUP, GET_PLAYERS_LAST_VEHICLE,
-                       DELETE_PED});
+                       DELETE_PED, GET_PERSCHAR_CHARACTER_HASH});
 }
 bool touches(uint64_t id) {
     return among(id, {SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, SET_PED_KEEP_TASK, TASK_HANDS_UP, TASK_FLEE_PED, TASK_COMBAT_PED, TASK_STAND_STILL,
@@ -202,7 +204,7 @@ void strict(uint64_t id, uint64_t who) {
         return;
     }
     const Ped* p = pedOf(who);
-    if (!p || !p->exists || !p->ped || p->dead || p->player || !p->human || p->pop < 1 || p->pop > 5 || p->side == pn::kCops)
+    if (!p || !p->exists || !p->ped || p->dead || p->player || !p->human || p->pop < 1 || p->pop > 5 || p->side == pn::kCops || p->story)
         complain("done to someone left alone", id, who, &W.badTouches);
 }
 
@@ -257,6 +259,13 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
     case IS_ENTITY_DEAD: ret[0] = a[0] == kPlayer ? W.dead : a[0] == kCar ? W.carDead : p ? p->dead : v && v->dead; break;
     case IS_PED_A_PLAYER: ret[0] = a[0] == kPlayer || (p && p->player); break;
     case GET_PED_RELATIONSHIP_GROUP_HASH: ret[0] = p ? p->side : 0; break;
+    case GET_PERSCHAR_INDEX_FROM_PED_INDEX: retE(ret, p && (p->record || p->story) ? kRecordBase + (a[0] - kPedBase) : 0); break;
+    case GET_PERSCHAR_CHARACTER_HASH: {
+        const Ped* of = pedOf(a[0] - kRecordBase + kPedBase);
+        if (a[0] < kRecordBase || !of) complain("not a character's record", id, a[0], &W.badAsks);
+        else ret[0] = of->story;
+        break;
+    }
     case GET_ENTITY_COORDS:
         if (p) retV(ret, p->x, p->y, p->z);
         else if (v) retV(ret, v->x, v->y, 1.f);

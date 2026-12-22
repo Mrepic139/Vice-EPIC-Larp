@@ -44,6 +44,8 @@ constexpr uint64_t IS_PED_IN_ANY_VEHICLE = 0xE2DA35F466854298ull;
 constexpr uint64_t IS_PED_HUMAN = 0x566D8862467FF9E2ull;
 constexpr uint64_t IS_PED_MALE = 0x8B7745B99260A055ull;
 constexpr uint64_t GET_PED_RELATIONSHIP_GROUP_HASH = 0x9D26A0FB82422FB7ull;
+constexpr uint64_t GET_PERSCHAR_INDEX_FROM_PED_INDEX = 0xC2AFEF69CD5E1C47ull;
+constexpr uint64_t GET_PERSCHAR_CHARACTER_HASH = 0xE14D40F7F7B2B95Dull;
 constexpr uint64_t SET_BLOCKING_OF_NON_TEMPORARY_EVENTS = 0x9268240B607556B2ull;
 constexpr uint64_t SET_PED_KEEP_TASK = 0xF043FD1068E2C789ull;
 constexpr uint64_t TASK_HANDS_UP = 0x865806EF0D154CE6ull;
@@ -82,6 +84,12 @@ inline bool IS_PED_MALE(Entity p) { return call<bool>(id::IS_PED_MALE, p); }  //
 // The side a person was made on. Police are on kCops, read in game (Kerosene's research/bodyguards/POLICE.md).
 inline uint32_t GET_PED_RELATIONSHIP_GROUP_HASH(Entity p) { return call<uint32_t>(id::GET_PED_RELATIONSHIP_GROUP_HASH, p); }
 constexpr uint32_t kCops = 0xA49E591Cu;
+// The story character a person is, 0 for anyone else, asked as Kerosene's Play as NPC asks it: the game's record of the
+// person first, then whose it is. In game.
+inline uint32_t STORY_CHARACTER_OF(Entity p) {
+    const Entity record = call<Entity>(id::GET_PERSCHAR_INDEX_FROM_PED_INDEX, p);
+    return record.valid() ? call<uint32_t>(id::GET_PERSCHAR_CHARACTER_HASH, record) : 0;
+}
 
 // ---- what they do
 inline void SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(Entity p, bool on) { call<void>(id::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, p, on); }  // in game

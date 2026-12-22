@@ -28,8 +28,8 @@
 //   - nothing runs with no player, a dead player, a fade, a loading screen or a character switch, and a press made
 //     then is dropped (not done later);
 //   - people are read from the game's own nearby list, guarded like Kerosene's scan (never GET_CLOSEST_PED or
-//     GET_CLOSEST_VEHICLE, which fault while the world loads); a stop leaves players, animals, the dead, fellow officers
-//     and anyone a story mission or scene owns (population type outside 1 to 5) alone;
+//     GET_CLOSEST_VEHICLE, which fault while the world loads); a stop leaves players, animals, the dead, fellow officers,
+//     story characters and anyone a story mission or scene owns (population type outside 1 to 5) alone;
 //   - map markers are removed by the address of their cell, never by the bare id;
 //   - every handle kept (the people stopped, the suspect, the vehicles, a marker) is checked again before each use;
 //   - every native is looked up when GG Police starts: a row whose natives this game build lacks is greyed out with
@@ -897,7 +897,7 @@ void checkNatives() {
     const bool core = g_haveCore;
     const bool people = core && have({IS_ENTITY_A_PED, IS_PED_A_PLAYER, IS_PED_HUMAN, GET_ENTITY_POPULATION_TYPE, IS_PED_IN_ANY_VEHICLE,
                                       GET_PED_NEARBY_PEDS, SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, SET_PED_KEEP_TASK,
-                                      CLEAR_PED_TASKS});
+                                      CLEAR_PED_TASKS, GET_PERSCHAR_INDEX_FROM_PED_INDEX, GET_PERSCHAR_CHARACTER_HASH});
     const bool stops = people && have({TASK_HANDS_UP});
     const bool blips = have({BLIP_ADD_FOR_COORDS, DOES_BLIP_EXIST, SET_BLIP_COORDS, REMOVE_BLIP});
     const bool car = core && have({IS_ENTITY_A_VEHICLE, GET_ENTITY_MODEL});

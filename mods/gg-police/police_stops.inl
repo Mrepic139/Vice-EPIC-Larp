@@ -271,6 +271,7 @@ const char* leftAlone(const Entity& e, const Entity& p) {
     // cast, 8 a scene the game runs.
     const uint32_t pop = pn::GET_ENTITY_POPULATION_TYPE(e);
     if (pop < 1 || pop > 5) return "they're part of a mission or scene: left alone";
+    if (pn::STORY_CHARACTER_OF(e)) return "that's a story character: left alone";
     if (g_can.cops && pn::GET_PED_RELATIONSHIP_GROUP_HASH(e) == pn::kCops) return "that's a fellow officer";
     return nullptr;
 }

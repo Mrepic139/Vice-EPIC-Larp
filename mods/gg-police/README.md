@@ -124,7 +124,8 @@ What you did yourself stays done: a gun taken, a fine paid, a person handed over
 - Every handle GG Police keeps is checked again before each use: a person stopped or chased must still be alive, not a
   player, and of the same model; the patrol vehicle a vehicle of the model Kerosene made; a map marker still there. One
   that fails is dropped without being touched (a marker the game dropped is made again).
-- Stops and callouts leave alone animals, players, the dead, police officers, and anyone a story mission or scene owns. A
+- Stops and callouts leave alone animals, players, the dead, police officers, story characters, and anyone a story
+  mission or scene owns. A
   driver is only told out of a vehicle that stands still on the ground.
 - The game is only touched on Kerosene's own tick. F9's callbacks and the prompt's only store a flag. Nothing waits;
   nothing is allocated each frame. The sounds are made and played on a thread of their own.
@@ -195,7 +196,7 @@ isn't there, and anything done to someone who is dead, gone or to be left alone,
   die, are far away, or play someone else; a loading screen; duty ending, Turn Everything Off, F3's End Duty; and once
   more by a reload, with everyone let go by the fresh copy;
 - two stops at once, one of them gone in the middle of the other's search, and four at most;
-- a game build missing a native, 60 of them one at a time, with every row pressed: it is never called and all is undone;
+- a game build missing a native, 62 of them one at a time, with every row pressed: it is never called and all is undone;
 - a native that faults: never called again, the stop goes on;
 - 10,000 random presses while people come, go, die and change: no crash, and nothing left changed after duty;
 - no player, a dead player, a fade, a loading screen or a switch: no native is called and presses are dropped;
