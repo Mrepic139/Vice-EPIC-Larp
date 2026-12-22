@@ -149,15 +149,15 @@ inline void UNCUFF_PED(Entity p) { call<void>(id::UNCUFF_PED, p); }
 inline bool IS_PED_CUFFED(Entity p) { return call<bool>(id::IS_PED_CUFFED, p); }
 
 // A native no one has seen work on a street's person in this game build: never called, or only on you. Kerosene catches a
-// fault inside an addon's tick and goes on; what is left then is `in`, still set, and the native is never called again
-// (faulted(), asked at the start of the next tick). That is all it can do: a call that comes back and makes the game
+// fault inside an addon's tick and goes on; what is left then is `in`, still set, and this copy of the addon never calls
+// the native again (faulted(), asked at the start of the next tick). That is all it can do: a call that comes back and makes the game
 // fault later, on another of its threads, is not seen here and ends the game.
 struct Untried {
     const char* what;
     int act;  // the row that can't be used without it, or -1: the stop goes on without
     volatile bool in = false;
     bool missing = false;  // not in this game build (checkNatives)
-    bool bad = false;      // it faulted: for as long as the game runs
+    bool bad = false;      // it faulted: for as long as this copy is loaded
     Untried(const char* w, int row) : what(w), act(row) {}
     bool off() const { return missing || bad; }
     template <typename F>

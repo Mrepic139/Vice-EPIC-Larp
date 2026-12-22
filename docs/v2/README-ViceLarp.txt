@@ -642,8 +642,10 @@ F9 > Addons > Police. On duty, stop anyone on the street, or a driver
 whose vehicle stands still: a line at the top of the screen says what the
 next press does (Y, and N for something else; RB + D-pad right and RB + X
 on a controller). Search them (the guns and cash they really carry), check
-their ID, take the gun, cuff and arrest, lead them to your vehicle, hand
-them over, or fine, warn and let go, each with an animation and a sound.
+their ID, take the gun, arrest, lead them to your vehicle, hand them
+over, or fine, warn and let go, each with an animation and a sound.
+Handcuffs are a switch of their own that starts off: nobody has tried
+them in this game build, and without them people keep their hands up.
 Some run, a few draw a gun; a calm setting where nobody does. Also a
 police vehicle through Kerosene's spawner, the police loadout with your
 own weapons put back, and callouts. Nothing is on by default and On duty

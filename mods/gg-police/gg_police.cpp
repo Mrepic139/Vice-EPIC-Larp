@@ -25,8 +25,9 @@
 //     the same at once. (A gun taken, a fine paid and a person handed over are what you did, and stay so.);
 //   - natives run only on Kerosene's tick (or its events), never on larp's "gg-mods" thread: the F9 callbacks only
 //     store atomics; nothing here waits; nothing is allocated per frame;
-//   - nothing runs with no player, a dead player, a fade, a loading screen or a character switch, and a press made
-//     then is dropped (not done later);
+//   - nothing new is done with no player, a dead player, a fade, a loading screen or a character switch, and a press
+//     made then is dropped (not done later). Only undoing at once (Turn Everything Off, F3's End Duty, unloading) runs
+//     then too: after an unload nobody would be left to do it;
 //   - people are read from the game's own nearby list, guarded like Kerosene's scan (never GET_CLOSEST_PED or
 //     GET_CLOSEST_VEHICLE, which fault while the world loads); a stop leaves players, animals, the dead, fellow officers,
 //     story characters and anyone a story mission or scene owns (population type outside 1 to 5) alone;
@@ -35,8 +36,9 @@
 //   - every native is looked up when GG Police starts: a row whose natives this game build lacks is greyed out with
 //     the reason and never called. The handcuffs' three, which nobody has called in this game build, only run with the
 //     Handcuffs row on, which starts off. They and those no one has seen work on a street's person here (their weapons
-//     and cash) go through pn::Untried: one fault during the call, which Kerosene catches, and never again. (A native
-//     that only upsets the game later, on a thread of its own, is past anyone's catching.)
+//     and cash) go through pn::Untried: one fault during the call, which Kerosene catches, and not again by this
+//     copy (a reload's fresh one tries it again). (A native that only upsets the game later, on a thread of its own,
+//     is past anyone's catching.)
 // None of it has been checked in game yet: rows are marked EXP.
 #define NOMINMAX
 #include "kerosene_addon.h"
@@ -837,7 +839,7 @@ bool g_inTick = false;
 void afterFault() {
     for (pn::Untried* u : kUntried) {
         if (!u->faulted()) continue;
-        logf("%s faulted: GG Police never calls it again", u->what);
+        logf("%s faulted: not called again until GG Police is loaded anew", u->what);
         if (u->act >= 0) {
             g_cmdWhy[u->act] = kFaulted;
             grey(g_cmdCtl[u->act], kFaulted);

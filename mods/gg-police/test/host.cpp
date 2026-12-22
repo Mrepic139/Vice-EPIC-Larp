@@ -518,11 +518,15 @@ int main(int argc, char** argv) {
         press("Request a callout");
         ticks(1);
         const bool on = W.ignored && !W.blips.empty();
+        W.loading = true;  // as the README says: these don't wait for the end of a loading screen
+        ticks(2);
+        const bool holds = W.ignored && !W.blips.empty();
         if (way == 0) effectsOff();
         else g_f3Actions["End Duty"].first(g_f3Actions["End Duty"].second);
-        ck(on && !W.ignored && W.blips.empty() && valueOf("On duty") == 0.f && g_saved["On duty"] == 0.f,
-           way == 0 ? "Kerosene's Turn Everything Off: duty off at once, everything undone"
+        ck(on && holds && !W.ignored && W.blips.empty() && valueOf("On duty") == 0.f && g_saved["On duty"] == 0.f,
+           way == 0 ? "Kerosene's Turn Everything Off: duty off at once, everything undone, in a loading screen too"
                     : "F3 > Addons > GG Police > End Duty: the same");
+        W.loading = false;
         ticks(2);
     }
 

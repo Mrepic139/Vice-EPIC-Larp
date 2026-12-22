@@ -133,8 +133,12 @@ What you did yourself stays done: a gun taken, a fine paid, a person handed over
 
 ## Safety
 
-- Nothing runs with no player, a dead player, a fade, a loading screen or a character switch. A press made then is
+- Nothing new is done with no player, a dead player, a fade, a loading screen or a character switch. A press made then is
   dropped (you are told), not done later. *No wanted level on duty* pauses too and picks up again after.
+- **Undoing doesn't wait for that.** F3's End Duty, Turn Everything Off and switching GG Police off in Kerosene undo what
+  duty changed at once, also during a loading screen, as after an unload nobody would be left to do it. Each person and
+  marker is asked for first even then, and your animation is left to the game. **On duty** off in F9, and what a reload or
+  a fault left, wait until you can play.
 - Every handle GG Police keeps is checked again before each use: a person stopped or chased must still be alive, not a
   player, of the same model, and the street's own (not taken over by a mission since); the patrol vehicle a vehicle of the model Kerosene made; a map marker still there. One
   that fails is dropped without being touched (a marker the game dropped is made again).
@@ -146,8 +150,9 @@ What you did yourself stays done: a gun taken, a fine paid, a person handed over
 - People and vehicles are read from the game's own lists of what is near you, checked before they are read, at most 64
   at a time. GG Police never uses the "closest ped / closest vehicle" natives, which can crash while the world loads.
 - The natives no one has seen work on a person of the street (below) are watched. If one faults while GG Police calls it,
-  Kerosene catches that, and GG Police doesn't call it again while the game runs; the stop goes on without it, and a row
-  that needs it is greyed out ("It faulted in this game"). That is all the watching does: a native that comes back and
+  Kerosene catches that, and GG Police doesn't call it again until it is loaded anew: with the game's next start, or by
+  ViceHook's reload (**Insert**), whose fresh copy tries it again. The stop goes on without it, and a row that needs it is
+  greyed out ("It faulted in this game"). That is all the watching does: a native that comes back and
   upsets the game a moment later, on another of its threads, can still crash it. That is why the handcuffs, which nobody
   has ever called in this build, have a row of their own that starts off.
 - After a fault anywhere else, the stops and the callout are over and undone, so it can't come back every frame.
@@ -211,14 +216,15 @@ isn't there, and anything done to someone who is dead, gone or to be left alone,
 
 - every step of a stop, the prompt's words and presses, what each sound is, and every refusal with its reason;
 - each of 14 steps broken off in 12 ways: they vanish, die, their handle is given to a thing or to someone else, or a
-  mission takes them over; you
-  die, are far away, or play someone else; a loading screen; duty ending, Turn Everything Off, F3's End Duty; and once
+  mission takes them over; you die, are far away, or play someone else; a loading screen; duty ending, Turn Everything Off, F3's End Duty; and once
   more by a reload, with everyone let go by the fresh copy;
 - two stops at once, one of them gone in the middle of the other's search, and four at most;
 - a game build missing a native, 65 of them one at a time, with every row pressed: it is never called and all is undone;
-- a native that faults: never called again, the stop goes on;
+- a native that faults: not called again by that copy, the stop goes on; any other fault: the stops are undone, also when
+  the undoing faults; Kerosene switching the addon off after faults, and on again;
 - 10,000 random presses while people come, go, die and change: no crash, and nothing left changed after duty;
-- no player, a dead player, a fade, a loading screen or a switch: no native is called and presses are dropped;
+- no player, a dead player, a fade, a loading screen or a switch: nothing in the game is changed and presses are dropped;
+  only undoing at once (End Duty and the like) still runs then;
 - a kept **On duty** of 1 handed back later (menu closed, or after it was put back to 0) never puts you on duty;
 - off duty no native at all; on duty with no one near fewer than 90 a second (the count is printed, and that of a street
   of 80 people);
