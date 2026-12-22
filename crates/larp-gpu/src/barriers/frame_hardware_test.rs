@@ -1,6 +1,29 @@
 //! Three frames drawn on a device with the title's barriers around every use:
 //! the picture, with enhanced barriers and with legacy ones
 //! ([`super::legacy`]), and no word of the debug layer's on the latter.
+//!
+//! # Who judges the states
+//!
+//! `cargo test -p larp-gpu --lib -- --ignored --exact --nocapture
+//! barriers::frame_hardware_test::legacy_barriers_draw_the_same_picture_and_no_message`
+//! starts each part below as a process of its own, once with the device's
+//! barriers and once with legacy ones, and compares what was said and drawn.
+//! A new part is two tests of its own ([`listened_to`]) and a line in that
+//! one. On Windows with the debug layer installed the debug layer judges, with
+//! `LARP_D3D12_GBV=1` also what a shader finds on the card. The test says
+//! "listening" with what it has: "no debug layer on this host" is no verdict.
+//!
+//! Wine has no debug layer. There the states were judged by vkd3d-proton with
+//! a patch that is not in the repository: it follows the legacy state of every
+//! subresource over the lists as they run, by D3D12's rules of promotion and
+//! decay, for each transition, draw's target, copy, clear, resolve, discard and
+//! indirect argument. What a shader reads or writes through a view it does not
+//! follow: only the debug layer on the card judges that. The patch's own
+//! variable, `TEST_OLD_CARD=1`, turns it on and has the driver report a card
+//! without enhanced barriers and relaxed casting; `LARP_ALLOW_NO_RT=1` lets
+//! that run, `VKD3D_DEBUG=err` shows its lines. Each wrong state is a line
+//! `STATE WRONG`, and each submission ends in a `STATE TOTAL` that must say
+//! "textures wrong 0". Any test may be run so, one process each.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
