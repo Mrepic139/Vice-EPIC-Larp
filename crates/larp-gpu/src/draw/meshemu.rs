@@ -1445,7 +1445,7 @@ pub(crate) mod test_support {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use larp_shader::emit::mesh_programs::{LANES, PRIMITIVES, Pixel, emulating};
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_SAMPLE_DESC};
@@ -1603,6 +1603,17 @@ mod tests {
             assert!(s.execute_indirect(list, None, (10, 12, 2), at, None) == Prepare::Ready);
         }),
     ];
+
+    /// Every scene, for a debug layer that listens (`crate::barriers`' tests): says its picture's
+    /// name.
+    pub(crate) fn draw_scenes() {
+        let host = crate::host::host().expect("a D3D12 host");
+        for (scene, record) in SCENES {
+            let mut memory = Memory::new();
+            let drawn = emulating(true, || picture(host, |list, state| record(list, state, &mut memory)));
+            eprintln!("picture of {scene}: {}", name(&drawn));
+        }
+    }
 
     /// The layer's draws of mesh pipelines give the same picture with mesh shaders and without.
     /// Where the device has none, the pictures' names are printed beside those of a device that

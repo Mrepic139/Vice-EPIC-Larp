@@ -932,6 +932,21 @@ fn runs_of_mesh_draws_give_the_same_picture_as_draws_one_by_one() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Every scene in runs, for a debug layer that listens (`crate::barriers`' tests): each picture is
+/// that of the draws one by one, and its name is said.
+pub(crate) fn draw_scenes() {
+    let host = crate::host::host().expect("a D3D12 host");
+    for Scene { name: scene, record, then, .. } in SCENES {
+        let single = with_runs(Runs::Single, || drawn_of(host, (record, then), 1));
+        // (In the first frame nothing is known of the indirect draws.)
+        let runs = with_runs(Runs::Whole, || drawn_of(host, (record, then), 2));
+        eprintln!("picture of {scene}: {}", name(&runs.picture));
+        assert!(runs.picture.iter().any(|t| *t != [0; 4]), "{scene}: draws nothing");
+        assert_eq!(differ(&single.picture, &runs.picture), 0, "{scene}");
+        assert_eq!((single.missing, runs.missing), (Vec::new(), Vec::new()), "{scene}");
+    }
+}
+
 /// Each wait of a run is needed: `order::missing` finds the place of any that is left out, and
 /// none where none is.
 #[test]

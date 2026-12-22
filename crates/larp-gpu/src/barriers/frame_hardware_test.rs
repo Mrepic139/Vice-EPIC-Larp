@@ -1040,6 +1040,9 @@ fn draw_in_the_common_layout() {
 /// message that says so, INVALID_SUBRESOURCE_STATE; any other about that
 /// buffer is as good as one about anything else.
 const KNOWN: &str = "debug layer (known), ";
+/// The names of such buffers: the one of [`Scene`], and what `crate::shadow` calls its copies of
+/// title memory where objects are named ([`named`]).
+const TITLE_MEMORY: [&str; 3] = [DATA, "title memory 0x", "title buffer 0x"];
 const NEW: &str = "debug layer, ";
 
 /// Whether the debug layer is to judge the states a shader finds as well,
@@ -1064,7 +1067,7 @@ unsafe extern "system" fn said(
     let known = if ON_PURPOSE.load(Relaxed) {
         FOUND_BY_THE_CARD.fetch_or(text.contains("GPU-BASED VALIDATION"), Relaxed);
         "debug layer (made on purpose), "
-    } else if text.contains(DATA) && id == D3D12_MESSAGE_ID_INVALID_SUBRESOURCE_STATE {
+    } else if TITLE_MEMORY.iter().any(|name| text.contains(name)) && id == D3D12_MESSAGE_ID_INVALID_SUBRESOURCE_STATE {
         KNOWN
     } else {
         NEW
@@ -1127,6 +1130,24 @@ fn listened_to(barriers_are_legacy: bool, drawn: impl FnOnce()) {
         unsafe { queue.UnregisterMessageCallback(cookie) }.unwrap();
         eprintln!("listened to the end");
     }
+}
+
+/// The layer's objects have their names in what the debug layer says of them, by which [`said`]
+/// tells the title's memory from the layer's own. Before the process's device is made.
+fn named() {
+    // SAFETY: this process runs this test alone, and nothing has read it.
+    unsafe { std::env::set_var("LARP_NAME_OBJECTS", "1") };
+}
+
+/// Mesh draws without mesh shaders (`crate::draw::meshemu`), in runs and each in its place.
+fn draw_mesh_runs() {
+    crate::list::mesh_run_tests::draw_scenes();
+    said_counts("runs of mesh draws");
+}
+
+fn draw_meshes_in_place() {
+    crate::draw::meshemu::tests::draw_scenes();
+    said_counts("mesh draws in their place");
 }
 
 /// Members of a pool that shares memory, one taken into use behind another.
@@ -1210,6 +1231,34 @@ fn depth_twin_with_legacy_barriers() {
     listened_to(true, draw_a_depth_twin);
 }
 
+#[test]
+#[ignore = "started by legacy_barriers_draw_the_same_picture_and_no_message"]
+fn mesh_runs_with_the_devices_barriers() {
+    named();
+    listened_to(false, draw_mesh_runs);
+}
+
+#[test]
+#[ignore = "started by legacy_barriers_draw_the_same_picture_and_no_message"]
+fn mesh_runs_with_legacy_barriers() {
+    named();
+    listened_to(true, draw_mesh_runs);
+}
+
+#[test]
+#[ignore = "started by legacy_barriers_draw_the_same_picture_and_no_message"]
+fn meshes_in_place_with_the_devices_barriers() {
+    named();
+    listened_to(false, draw_meshes_in_place);
+}
+
+#[test]
+#[ignore = "started by legacy_barriers_draw_the_same_picture_and_no_message"]
+fn meshes_in_place_with_legacy_barriers() {
+    named();
+    listened_to(true, draw_meshes_in_place);
+}
+
 /// A message without what differs between two runs of the same calls: the
 /// addresses in it.
 fn without_addresses(line: &str) -> String {
@@ -1245,7 +1294,15 @@ fn messages_are_compared_without_their_addresses() {
 #[ignore = "requires a D3D12 device; the debug layer (Graphics Tools) makes it judge the states"]
 fn legacy_barriers_draw_the_same_picture_and_no_message() {
     let mut wrong = Vec::new();
-    for (work, pictures) in [("frames", 3), ("common_layout", 1), ("copyback", 0), ("pool", 0), ("depth_twin", 0)] {
+    for (work, pictures) in [
+        ("frames", 3),
+        ("common_layout", 1),
+        ("copyback", 0),
+        ("pool", 0),
+        ("depth_twin", 0),
+        ("mesh_runs", 20),
+        ("meshes_in_place", 10),
+    ] {
         let [own, old] = ["the_devices", "legacy"].map(|barriers| {
             let name = format!("barriers::frame_hardware_test::{work}_with_{barriers}_barriers");
             let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
