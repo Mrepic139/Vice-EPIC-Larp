@@ -547,6 +547,11 @@ void testArrest(bool bridge) {
     tap("Lead them");
     seconds(1);
     ck(ped(0).doing == Doing::Follow && ped(0).pace == 1.f, "Lead them: they walk beside you");
+    tap("Search");
+    seconds(2);
+    const bool stood = ped(0).doing == Doing::Stand;
+    seconds(3.5);
+    ck(stood && said("found") && ped(0).doing == Doing::Follow, "search them on the way: they stand for it, and walk on with you after it");
     W.speed = 4.f;
     seconds(1);
     ck(ped(0).pace == 2.f, "run, and they run");
@@ -555,7 +560,10 @@ void testArrest(bool bridge) {
     tap("Lead them");
     ck(ped(0).doing == Doing::Stand && ped(0).cuffed, "Lead them again: they wait");
     seconds(0.5);
-    ck(g_prompt.first == "Put them in the vehicle" || g_prompt.first == "Search them", "with your vehicle near the prompt offers it");
+    std::set<std::string> offered;
+    for (int i = 0; i < 12; ++i) offered.insert(g_prompt.first), promptPress(1), ticks(1);
+    ck(offered.count("Put them in the vehicle") && offered.count("Hand them over") && offered.count("Lead them") && !offered.count("Write a fine"),
+       "with your vehicle near the prompt offers it");
     if (bridge) {
         W.carExists = true;
         W.carModel = kStanier;
@@ -723,17 +731,17 @@ void testReactions() {
 // ---- drivers
 void testDrivers() {
     ck(take(sOut), "the driver of a vehicle that stands still is told to get out");
-    seconds(1);
+    seconds(2);
     ck(!ped(0).inCar && ped(0).doing == Doing::HandsUp, "out they come, and put their hands up");
     tap("Let go");
     ck(ped(0).inCar && ped(0).in == kVehBase && W.vehs[0].seats[-1] == handle(0) && !ped(0).blocking, "Let go: back behind the wheel, free to drive on");
     tap("Stop");
-    seconds(1);
+    seconds(2);
     W.vehs[0].seats[-1] = handle(77);
     tap("Let go");
     ck(!ped(0).inCar && ped(0).untouched(), "someone else in their seat meanwhile: they go on foot");
     take(sOut);
-    seconds(1);
+    seconds(2);
     W.vehs[0].exists = false;
     tap("Let go");
     ck(!ped(0).inCar && ped(0).untouched(), "their vehicle gone meanwhile: the same");

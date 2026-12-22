@@ -778,6 +778,10 @@ void stopsLook(const Entity& p, const Vec3& at) {
                 notify("too far away: let them go");
                 break;
             }
+            if (workingOn(s)) {  // they stand while you are at it, and are told to follow again after it
+                s.pace = 0;
+                break;
+            }
             const int pace = paceOf(p, d);
             if (pace == s.pace && g_clock < s.renew) break;
             pn::TASK_FOLLOW_TO_OFFSET_OF_ENTITY(s.who, p, gg::vec(0.9f, -0.9f, 0.f), float(pace));  // beside you, a step back
