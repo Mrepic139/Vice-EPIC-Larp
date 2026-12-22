@@ -52,16 +52,30 @@
 //! # Buffers
 //!
 //! The title's buffer entries are global barriers by now, with no resource
-//! ([`super`]). The one legacy barrier that names none is the unordered access
-//! barrier, which orders shader writes and says nothing of the caches that
-//! constants, indices, indirect arguments and copies are read through. For
-//! those, small buffers of the layer's own ([`Flush`]) go from their resting
-//! read states to the state of the write and back: the barrier the title's
-//! entry would be on its own buffer, on another. **This relies on the driver
-//! making buffer barriers for the whole memory, not for the named buffer's
-//! addresses alone**, which D3D12 does not promise. That the drivers of the
-//! cards this is for do so is an assumption: not looked up, and no card has
-//! run it here.
+//! ([`super`]). Two legacy barriers name none:
+//!
+//! - The unordered access barrier of no resource orders shaders' unordered
+//!   access and nothing else (DirectX-Specs `D3D12EnhancedBarriers.md`, "UAV
+//!   Barriers": unordered access on both sides). It is what a wait of shader
+//!   writes for shader writes becomes.
+//! - The aliasing barrier between no resource and none ([`Op::Stall`]) is what
+//!   every other wait with a write becomes, a shader's resource read behind a
+//!   shader's write as well. The same document guarantees "a full GPU
+//!   execution stall" for it and says that an aliasing barrier "typically"
+//!   waits until "writes are flushed".
+//!
+//! **Neither says that the caches a later read goes through are emptied**, and
+//! constants, indices, indirect arguments and resource reads have caches of
+//! their own. So around the stall small buffers of the layer's ([`Flush`]) go
+//! from their resting read states to the state of the write and back: the
+//! barrier the title's entry would be on its own buffer, on another. A driver
+//! that empties a cache for such a barrier does so for the named buffer at
+//! least; that it is for all memory is an assumption, and no card has run it
+//! here. It adds to the stall and nothing depends on it alone.
+//!
+//! The stall is dear. A call makes one at most, however many waits it holds
+//! ([`Counts`] has how many there were, and how many a shader's resource read
+//! alone asked for).
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -215,6 +229,10 @@ pub(super) enum Op {
     Unordered { resource: usize },
     /// `after` takes over memory that another resource had.
     Alias { after: usize },
+    /// The aliasing barrier that names no resource: all work before it ends,
+    /// and its writes reach memory, before any after it starts (the module's
+    /// notes, "Buffers").
+    Stall,
     /// The contents of `count` subresources from `first` are given up; all
     /// of them for a `first` of [`ALL_SUBRESOURCES`]. Not part of a
     /// `ResourceBarrier` call: what stands before it ends one.
@@ -245,9 +263,13 @@ pub(super) const RESTS: [u32; 2] = {
 
 /// What the global barriers of one call come to.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-struct Waits {
+pub(super) struct Waits {
     /// Unordered access behind or ahead of unordered access.
     unordered: bool,
+    /// Anything else behind or ahead of a write.
+    stall: bool,
+    /// And not for shaders' resource reads behind shaders' writes alone.
+    wide: bool,
     /// Shader writes, then copies' writes, with reads or other writes on the
     /// other side: without and with indirect arguments read after.
     shaders: [bool; 2],
@@ -280,6 +302,8 @@ fn waits(globals: &[Global]) -> Waits {
         if only(ACCESS_UNORDERED_ACCESS) {
             continue;
         }
+        waits.stall = true;
+        waits.wide |= g.access != [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE];
         let indirect = usize::from(g.orders_indirect());
         waits.shaders[indirect] |= names(ACCESS_UNORDERED_ACCESS);
         waits.copies[indirect] |= names(ACCESS_COPY_DEST);
@@ -294,7 +318,8 @@ fn waits(globals: &[Global]) -> Waits {
 /// What a list records for one `Barrier` call of the global barriers
 /// `globals` and the texture barriers `textures`, into `out` (emptied
 /// first). `kind` describes a texture; `pooled` says whether it shares its
-/// memory with others; `flush`: the layer's buffers, if there are any.
+/// memory with others; `flush`: the layer's buffers, if there are any. Says
+/// what the global barriers came to.
 pub(super) fn plan(
     globals: &[Global],
     textures: &[Texture],
@@ -302,7 +327,7 @@ pub(super) fn plan(
     pooled: impl Fn(usize) -> bool,
     flush: Option<&Flush>,
     out: &mut Vec<Op>,
-) {
+) -> Waits {
     out.clear();
     let waits = waits(globals);
     let used = |f: &Flush| {
@@ -315,7 +340,12 @@ pub(super) fn plan(
         for (resource, rest, written) in used(f) {
             out.push(Op::Transition { resource, subresource: ALL_SUBRESOURCES, before: rest, after: written });
         }
+    }
+    if waits.stall {
+        out.push(Op::Stall);
         cut(out);
+    }
+    if let Some(f) = flush {
         for (resource, rest, written) in used(f) {
             out.push(Op::Transition { resource, subresource: ALL_SUBRESOURCES, before: written, after: rest });
         }
@@ -328,7 +358,7 @@ pub(super) fn plan(
         for t in textures {
             entry(t, &kind(t.resource as usize), out);
         }
-        return;
+        return waits;
     };
     // Whether entry `i`'s texture was taken into use by it or one before
     // it in this call.
@@ -365,6 +395,7 @@ pub(super) fn plan(
             entry(t, &kind(t.resource as usize), out);
         }
     }
+    waits
 }
 
 /// Ends the `ResourceBarrier` call in the making, if there is one.
@@ -483,7 +514,9 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList7, globals: &[Global], text
     let pooled = |resource: usize| crate::poolheap::pooled(&std::mem::ManuallyDrop::new(live(resource)));
     let flush = if globals.is_empty() { None } else { flush() };
     SCRATCH.with_borrow_mut(|(ops, barriers)| {
-        plan(globals, textures, kind, pooled, flush, ops);
+        let _waits = plan(globals, textures, kind, pooled, flush, ops);
+        #[cfg(any(test, feature = "diagnostics"))]
+        COUNTS.lock().unwrap_or_else(|e| e.into_inner()).add(ops, _waits);
         barriers.clear();
         for op in ops.iter() {
             match *op {
@@ -501,6 +534,74 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList7, globals: &[Global], text
         }
         send(list, barriers);
     });
+}
+
+/// What the legacy barriers so far were: what the safe form of a wait costs.
+#[cfg(any(test, feature = "diagnostics"))]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Counts {
+    /// `Barrier` calls translated, and the `ResourceBarrier` calls they made.
+    pub(crate) calls: u64,
+    pub(crate) native: u64,
+    /// Transitions of textures, and of the layer's [`Flush`] buffers.
+    pub(crate) transitions: u64,
+    pub(crate) stand_ins: u64,
+    /// Unordered access barriers of no resource, and of a texture.
+    pub(crate) unordered: u64,
+    pub(crate) unordered_textures: u64,
+    /// Stalls ([`Op::Stall`]), and those of them that nothing but shaders'
+    /// resource reads behind shaders' writes asked for.
+    pub(crate) stalls: u64,
+    pub(crate) stalls_for_shader_reads: u64,
+    /// Aliasing barriers of a texture, and discards.
+    pub(crate) aliases: u64,
+    pub(crate) discards: u64,
+}
+
+#[cfg(any(test, feature = "diagnostics"))]
+static COUNTS: std::sync::Mutex<Counts> = std::sync::Mutex::new(Counts {
+    calls: 0,
+    native: 0,
+    transitions: 0,
+    stand_ins: 0,
+    unordered: 0,
+    unordered_textures: 0,
+    stalls: 0,
+    stalls_for_shader_reads: 0,
+    aliases: 0,
+    discards: 0,
+});
+
+#[cfg(any(test, feature = "diagnostics"))]
+impl Counts {
+    /// One call's `ops` ([`plan`]) and what its waits came to.
+    fn add(&mut self, ops: &[Op], waits: Waits) {
+        self.calls += 1;
+        self.native += ops.split(|op| matches!(op, Op::Cut | Op::Discard { .. })).filter(|call| !call.is_empty()).count() as u64;
+        self.stalls_for_shader_reads += u64::from(waits.stall && !waits.wide);
+        // (The buffers' transitions stand before the textures', two for each.)
+        let stand_ins = [waits.shaders, waits.copies].as_flattened().iter().filter(|&&asked| asked).count() as u64 * 2;
+        let stand_ins = if ops.first().is_some_and(|op| matches!(op, Op::Transition { .. })) { stand_ins } else { 0 };
+        self.stand_ins += stand_ins;
+        for op in ops {
+            match op {
+                Op::Transition { .. } => self.transitions += 1,
+                Op::Unordered { resource: 0 } => self.unordered += 1,
+                Op::Unordered { .. } => self.unordered_textures += 1,
+                Op::Stall => self.stalls += 1,
+                Op::Alias { .. } => self.aliases += 1,
+                Op::Discard { .. } => self.discards += 1,
+                Op::Cut => {}
+            }
+        }
+        self.transitions -= stand_ins;
+    }
+}
+
+/// The counts so far, from zero again.
+#[cfg(any(test, feature = "diagnostics"))]
+pub(crate) fn take_counts() -> Counts {
+    std::mem::take(&mut *COUNTS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// One `ResourceBarrier` call of `barriers`, which it empties; none for none.
@@ -549,14 +650,17 @@ fn native(op: Op) -> Option<D3D12_RESOURCE_BARRIER> {
                 }),
             },
         ),
+        Op::Stall => (
+            D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
+            D3D12_RESOURCE_BARRIER_0 { Aliasing: std::mem::ManuallyDrop::default() },
+        ),
         Op::Discard { .. } | Op::Cut => return None,
     };
     Some(D3D12_RESOURCE_BARRIER { Type: kind, Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE, Anonymous: barrier })
 }
 
 /// The run's [`Flush`] buffers, made at the first global barrier. `None`,
-/// said once, where the device gives none: the unordered access barrier then
-/// stands alone.
+/// said once, where the device gives none: the stall then stands alone.
 fn flush() -> Option<&'static Flush> {
     static BUFFERS: std::sync::OnceLock<Option<(Flush, [ID3D12Resource; 4])>> = std::sync::OnceLock::new();
     /// Bytes of each: nothing reads or writes them.
@@ -567,7 +671,7 @@ fn flush() -> Option<&'static Flush> {
             let made: Option<Vec<ID3D12Resource>> =
                 (0..4).map(|_| host.uav_buffer(crate::hostmem::Pool::Copies, SIZE)).collect();
             let Some(Ok(buffers)) = made.map(<[ID3D12Resource; 4]>::try_from) else {
-                tracing::warn!("legacy barriers: no buffers for the waits that name none; shader writes alone are waited for");
+                tracing::warn!("legacy barriers: no buffers to stand for the title's; a wait for one is the stall alone");
                 return None;
             };
             for buffer in &buffers {

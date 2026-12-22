@@ -96,7 +96,7 @@ impl Judge {
                     self.wrong.push(format!("{after:#x}: an aliasing barrier on a texture that shares no memory"));
                 }
             }
-            Op::Unordered { resource: 0 } => {}
+            Op::Unordered { resource: 0 } | Op::Stall => {}
             Op::Unordered { resource } => {
                 let shape = self.kinds[&resource].0.shape;
                 if (0..shape.iter().product()).all(|i| self.state_of(resource, i) != Some(UNORDERED_ACCESS)) {
@@ -363,44 +363,100 @@ fn global(sync: [u32; 2], access: [u32; 2]) -> Global {
 
 /// The waits that name no resource: what each records.
 #[test]
-fn a_wait_names_the_buffers_that_stand_for_the_titles() {
+fn a_wait_with_a_write_stalls_unless_shaders_wait_for_shaders_alone() {
     let any = Op::Unordered { resource: 0 };
-    let out_and_back = |used: &[(usize, u32, u32)], last: &[Op]| {
+    let stalled = |used: &[(usize, u32, u32)], last: &[Op]| {
         let mut ops: Vec<Op> = used.iter().map(|&(r, rest, written)| whole(r, rest, written)).collect();
-        ops.push(Op::Cut);
+        ops.extend([Op::Stall, Op::Cut]);
         ops.extend(used.iter().map(|&(r, rest, written)| whole(r, written, rest)));
         ops.extend(last);
         ops
     };
     let [plain, indirect] = RESTS;
     let of_waits = |g: Global| planned(&[g], &[], PLAIN, false);
-    // Shader writes behind shader writes: the one barrier D3D12 has for it.
+    // Shader writes behind shader writes: the barrier D3D12 has for it.
     assert_eq!(of_waits(super::super::EXPOSURE_WAIT), [any]);
+    // Shader writes, then a shader's resource read: that barrier says
+    // unordered access on both sides, so not it alone.
+    let read = global([SYNC_COMPUTE_SHADING; 2], [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE]);
+    assert_eq!(of_waits(read), stalled(&[(0x1000, plain, 0x8)], &[any]));
     // Shader writes, then what reads constants, indices or a view.
     let shaders = global([SYNC_COMPUTE_SHADING, 0x1000], [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE | 0x2]);
-    assert_eq!(of_waits(shaders), out_and_back(&[(0x1000, plain, 0x8)], &[any]));
+    assert_eq!(of_waits(shaders), stalled(&[(0x1000, plain, 0x8)], &[any]));
     // Then indirect arguments.
-    assert_eq!(of_waits(Wait::ClampAfter.global()), out_and_back(&[(0x1001, indirect, 0x8)], &[any]));
+    assert_eq!(of_waits(Wait::ClampAfter.global()), stalled(&[(0x1001, indirect, 0x8)], &[any]));
     // Everything before everything.
-    let all = out_and_back(&[(0x1001, indirect, 0x8), (0x1003, indirect, 0x400)], &[any]);
+    let all = stalled(&[(0x1001, indirect, 0x8), (0x1003, indirect, 0x400)], &[any]);
     assert_eq!(of_waits(super::super::FULL), all);
-    assert_eq!(planned(&[super::super::FULL, shaders], &[], PLAIN, false), all, "the longer list does for the shorter");
+    // However many waits a call holds, it stalls once.
+    assert_eq!(planned(&[super::super::FULL, shaders, read], &[], PLAIN, false), all, "the longer list does for the shorter");
     // Copies' writes, then a view's reads.
     let copied = global([SYNC_COPY, 0x1000], [ACCESS_COPY_DEST, ACCESS_SHADER_RESOURCE]);
-    assert_eq!(of_waits(copied), out_and_back(&[(0x1002, plain, 0x400)], &[]));
+    assert_eq!(of_waits(copied), stalled(&[(0x1002, plain, 0x400)], &[]));
     // Copies behind copies, and reads behind reads: nothing.
     assert_eq!(of_waits(Wait::CopyBetween.global()), []);
     assert_eq!(of_waits(global([SYNC_ALL; 2], [ACCESS_SHADER_RESOURCE, ACCESS_INDIRECT_ARGUMENT])), []);
     // A read that a write follows waits as well.
     let read_first = global([0x1000, SYNC_COMPUTE_SHADING], [ACCESS_SHADER_RESOURCE, ACCESS_UNORDERED_ACCESS]);
-    assert_eq!(of_waits(read_first), out_and_back(&[(0x1000, plain, 0x8)], &[any]));
+    assert_eq!(of_waits(read_first), stalled(&[(0x1000, plain, 0x8)], &[any]));
     // Indirect arguments read before are not read after.
     let fetched = global([SYNC_EXECUTE_INDIRECT, SYNC_COMPUTE_SHADING], [ACCESS_INDIRECT_ARGUMENT, ACCESS_UNORDERED_ACCESS]);
-    assert_eq!(of_waits(fetched), out_and_back(&[(0x1000, plain, 0x8)], &[any]));
-    // With no buffers to name, the one barrier there is.
+    assert_eq!(of_waits(fetched), stalled(&[(0x1000, plain, 0x8)], &[any]));
+    // A write no buffer of ours stands for.
+    let target = global([SYNC_ALL; 2], [ACCESS_RENDER_TARGET, ACCESS_SHADER_RESOURCE]);
+    assert_eq!(of_waits(target), stalled(&[], &[]));
+    // With no buffers of ours the stall still stands.
     let mut out = Vec::new();
     plan(&[super::super::FULL], &[], |_| PLAIN, |_| false, None, &mut out);
-    assert_eq!(out, [any]);
+    assert_eq!(out, [Op::Stall, Op::Cut, any]);
+}
+
+/// Of every pair of accesses a wait can name, the ones that record less
+/// than a stall: a write is on neither side, or shaders' unordered access or
+/// copies' accesses are on both.
+#[test]
+fn no_wait_with_a_write_gets_less_than_the_stall() {
+    let writes = [ACCESS_UNORDERED_ACCESS, ACCESS_COPY_DEST, ACCESS_RENDER_TARGET, ACCESS_DEPTH_STENCIL_WRITE, ACCESS_COMMON];
+    let reads = [0x1, 0x2, 0x4, 0x40, ACCESS_SHADER_RESOURCE, ACCESS_INDIRECT_ARGUMENT, ACCESS_COPY_SOURCE];
+    let all: Vec<u32> = writes.into_iter().chain(reads).collect();
+    for &before in &all {
+        for &after in &all {
+            let ops = planned(&[global([SYNC_ALL; 2], [before, after])], &[], PLAIN, false);
+            let copies = [before, after].iter().all(|a| [ACCESS_COPY_DEST, ACCESS_COPY_SOURCE].contains(a));
+            let shaders = [before, after] == [ACCESS_UNORDERED_ACCESS; 2];
+            let written = writes.contains(&before) || writes.contains(&after);
+            assert_eq!(ops.contains(&Op::Stall), written && !copies && !shaders, "{before:#x} {after:#x}");
+            assert_eq!(ops.is_empty(), !written || copies, "{before:#x} {after:#x}");
+        }
+    }
+}
+
+/// The counts of what was recorded.
+#[test]
+fn the_counts_tell_the_stalls_apart() {
+    let read = global([SYNC_COMPUTE_SHADING; 2], [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE]);
+    let mut counts = Counts::default();
+    let mut ops = Vec::new();
+    let kind = of(TARGET_FLAG, [1, 1, 1]);
+    let takes = entry_of(2, [LAYOUT_UNDEFINED, LAYOUT_COPY_DEST], WHOLE, 1);
+    for (globals, textures) in
+        [(&[read][..], &[][..]), (&[read, super::super::FULL], &[takes]), (&[super::super::EXPOSURE_WAIT], &[])]
+    {
+        let waits = plan(globals, textures, |_| kind, |_| true, Some(&FLUSH), &mut ops);
+        counts.add(&ops, waits);
+    }
+    assert_eq!(counts, Counts {
+        calls: 3,
+        native: 2 + 4 + 1,
+        transitions: 1,
+        stand_ins: 2 + 4,
+        unordered: 3,
+        unordered_textures: 0,
+        stalls: 2,
+        stalls_for_shader_reads: 1,
+        aliases: 1,
+        discards: 1,
+    });
 }
 
 /// A small generator of repeatable numbers.
