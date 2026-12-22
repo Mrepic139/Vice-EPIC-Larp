@@ -976,6 +976,31 @@ fn draw_in_the_common_layout() {
         assert!(!texels.is_empty() && texels.iter().all(|byte| *byte == value), "not {value:#x}: {:x?}", &texels[..4]);
     }
     said_counts("mips left in the common layout behind any access");
+    // A view in a format the host does not cast to, which shows a copy.
+    let [written, view] = [
+        (DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+        (DXGI_FORMAT_R9G9B9E5_SHAREDEXP, D3D12_RESOURCE_FLAG_NONE),
+    ]
+    .map(|(format, flags)| TitleTexture::new(format, flags, 2, D3D12_RESOURCE_STATE_COMMON));
+    let mut read: [Vec<u8>; 3] = Default::default();
+    let [a, b, c] = &mut read;
+    host.execute(&[&run(&mut |list| {
+        copied(host, list, &written, 0, Ok(0x81));
+        copied(host, list, &written, 1, Ok(0x82));
+        title_call(list, &[], &[written.entry(ANY, READ, 0)]);
+        assert!(crate::texture::alias(list, view.guest(), written.guest()));
+        copied(host, list, &view, 0, Err(a));
+        copied(host, list, &view, 1, Err(b));
+        title_call(list, &[], &[written.entry(READ, ANY, 0)]);
+        copied(host, list, &written, 0, Ok(0x83));
+        title_call(list, &[], &[written.entry(ANY, READ, 0)]);
+        assert!(crate::texture::alias(list, view.guest(), written.guest()));
+        copied(host, list, &view, 0, Err(c));
+    })]);
+    for (texels, value) in read.iter().zip([0x81u8, 0x82, 0x83]) {
+        assert!(!texels.is_empty() && texels.iter().all(|byte| *byte == value), "not {value:#x}: {:x?}", &texels[..4]);
+    }
+    said_counts("a view that shows a copy");
     scene.read_by_a_draw_in_the_common_layout(host);
     said_counts("one read there by a pixel shader");
     // SAFETY: a live device.
