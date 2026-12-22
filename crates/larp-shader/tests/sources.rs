@@ -85,7 +85,7 @@ fn sources_holds_every_source_but_the_data_entries_once() {
     files.sort();
     let core = larp_shader::sources();
     let scoped = larp_shader::scoped_sources();
-    let emulation = larp_shader::mesh_emulation_sources();
+    let emulation = [larp_shader::mesh_emulation_sources(), larp_shader::mesh_emulation_test_sources()].concat();
     let aux = larp_shader::aux_sources();
     let mut code = 0;
     let mut missing = Vec::new();
@@ -152,7 +152,8 @@ fn sources_holds_every_source_but_the_data_entries_once() {
     }
     assert!(
         missing.is_empty(),
-        "sources not in `larp_shader::{{sources,scoped_sources,mesh_emulation_sources,aux_sources}}`: {missing:?}"
+        "sources not in `larp_shader::{{sources,scoped_sources,mesh_emulation_sources,mesh_emulation_test_sources,\
+         aux_sources}}`: {missing:?}"
     );
     assert_eq!(
         code,

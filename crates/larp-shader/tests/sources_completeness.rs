@@ -78,6 +78,7 @@ fn registered() -> Vec<&'static str> {
     let mut all = larp_shader::sources().to_vec();
     all.extend_from_slice(larp_shader::scoped_sources());
     all.extend_from_slice(larp_shader::mesh_emulation_sources());
+    all.extend_from_slice(larp_shader::mesh_emulation_test_sources());
     all.extend_from_slice(larp_shader::aux_sources());
     all
 }

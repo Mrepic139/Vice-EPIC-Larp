@@ -154,6 +154,8 @@ pub mod validator;
 mod wave;
 mesh_emulation_items! {
     mod mesh_cs;
+    #[cfg(any(test, feature = "host"))]
+    pub mod mesh_programs;
     mod mesh_vs;
     pub use mesh_cs::{
         MeshShape, SLOT_MESH_INDICES, SLOT_MESH_RECORDS, USER_MESH_CORNERS, mesh_emulated, mesh_shape,

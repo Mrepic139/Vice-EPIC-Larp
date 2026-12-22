@@ -196,6 +196,12 @@ mesh_emulation_items! {
         &[include_str!("emit/mesh_cs.rs"), include_str!("emit/mesh_vs.rs")]
     }
 
+    /// The emulation's sources no translation runs: the programs its tests draw. Listed here, not
+    /// in [`aux_sources`], whose list is part of every key.
+    pub fn mesh_emulation_test_sources() -> &'static [&'static str] {
+        &[include_str!("emit/mesh_programs.rs")]
+    }
+
     /// The digest of the core sources with the code [`when_mesh_emulated`] holds, and of
     /// [`mesh_emulation_sources`]: the part of a translation's key only that mode has.
     pub fn mesh_emulation_digest() -> &'static [u8; 32] {

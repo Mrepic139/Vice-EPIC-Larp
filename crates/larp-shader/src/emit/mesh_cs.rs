@@ -52,7 +52,7 @@ pub(super) const NOT_DRAWN: u32 = 3;
 
 static EMULATED: AtomicBool = AtomicBool::new(false);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "host"))]
 thread_local! {
     /// For tests on this thread: whether mesh programs become compute programs, whatever
     /// [`set_emulate_mesh`] said.
@@ -67,7 +67,7 @@ pub fn set_emulate_mesh(on: bool) {
 
 /// Whether mesh programs are translated to compute programs ([`set_emulate_mesh`]).
 pub fn mesh_emulated() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "host"))]
     if let Some(on) = TEST_EMULATE_MESH.get() {
         return on;
     }
