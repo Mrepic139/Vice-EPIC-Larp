@@ -582,6 +582,12 @@ fn fallback(keys: &[KeyState]) -> PadState {
     }
 }
 
+/// Whether the key `vk` plays the stand-in gamepad now: with the enhanced
+/// controls off (`LARP_CONTROLS=pad`), any of its buttons, triggers or sticks.
+pub fn plays_pad(vk: u8) -> bool {
+    !mouse::mnk_enabled() && fallback(&[KeyState { virtual_key: vk, ..Default::default() }]) != PadState::default()
+}
+
 /// A pad with the keyboard's stand-in state on top: its buttons added, and
 /// a trigger or stick the keys drive taking the keys' value while held.
 fn with_keys(pad: PadState, keys: &PadState) -> PadState {

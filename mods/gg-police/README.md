@@ -20,8 +20,18 @@ On duty, a prompt at the top of the screen says whom it is about, what is known 
 | Something else (the next choice) | **N** | **RB + X** |
 
 *Prompt keys* changes the keys (U and O, or the controller alone). While the prompt is there the game doesn't get these
-presses (RB itself it does: beside a wall you may take cover). RB + D-pad left stays Kerosene's menu. *Prompt* sets when it shows: near or aimed at (someone within 4 m, or whom you aim at within 25 m), aimed at
-only, or never; the rows of the page do the same without it.
+presses (RB itself it does: beside a wall you may take cover). RB + D-pad left stays Kerosene's menu. *Prompt* sets when
+it shows: near or aimed at (someone within 4 m, or whom you aim at within 25 m), aimed at only, or never; the rows of the
+page do the same without it.
+
+The prompt goes away, and its keys are the game's again, while the game is paused, in a shop's menu or on its map. Two
+limits:
+
+- **The phone can't be told.** Neither larp nor a native anyone has seen work here says that it is up, so the prompt stays
+  then, and **Y** and **N** (or RB + D-pad right and RB + X) still go to it. Set *Prompt* to never if that gets in your way.
+- **With `LARP_CONTROLS=pad`** the keyboard plays a controller, and **Y** is its Y: the game keeps that key, and the prompt
+  names RB + D-pad right for it, which only a real controller presses. *Prompt keys* on **U and O** are free there. The
+  pause, the shops and the map can't be told there either, nor in a game build other than 1.0.2.1.
 
 A usual stop: **Y** they stop and put their hands up. **Y** you search them. **Y** you check their ID. Then the prompt
 offers what fits: the gun first if they have one, an arrest if there is a reason, else letting them go. After an arrest:

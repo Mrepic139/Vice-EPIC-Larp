@@ -9,6 +9,11 @@
 //! A mod says its prompt again while it lasts: [`LASTS`] after the last time
 //! it is over, so a mod that stops leaves neither lines nor taken keys.
 //! While there is none, a poll of the input reads one flag here.
+//!
+//! It stands back, lines and presses both, while a menu is open and while the
+//! title is paused, in a shop's menu or on its map, where the host can tell
+//! ([`playing`]); it cannot tell the title's phone. And a key that plays the
+//! stand-in gamepad (`LARP_CONTROLS=pad`) stays the title's.
 
 use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use super::api::{Call, OnInt, call_later, text};
 use super::paint::{ToastKind, ToastView};
-use crate::modules::gameinput::{LastInput, last_input};
+use crate::modules::gameinput::{LastInput, last_input, plays_pad};
 
 /// How long a prompt lasts after the mod last said it.
 const LASTS: Duration = Duration::from_secs(1);
@@ -113,6 +118,9 @@ static STATE: Mutex<State> = Mutex::new(State {
 });
 /// A prompt is there, or a press of the last one is still held.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The last poll with a prompt found the title [`playing`]: the painting thread
+/// goes by it, and asks nothing of the title itself.
+static PLAYING: AtomicBool = AtomicBool::new(false);
 
 fn lock() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -124,23 +132,41 @@ fn on_screen() -> bool {
     !crate::settings::is_open() && !larp_gpu::overlay::hidden()
 }
 
+/// Whether the title is at play: not paused, in a shop's menu or on its map.
+/// Where the host cannot tell a pause (another build, `LARP_CONTROLS=pad`:
+/// `HudMenuState::Unavailable`) it counts as at play.
+fn playing() -> bool {
+    !crate::mousehook::hud_menu().blocks_vehicle_overrides() && !crate::mapmouse::is_map_active()
+}
+
+/// The keys that count now: one that plays the stand-in gamepad is the title's
+/// (0: a controller only).
+fn free(keys: [u8; 2]) -> [u8; 2] {
+    keys.map(|k| if k != 0 && plays_pad(k) { 0 } else { k })
+}
+
 /// A poll's share: `pads` the pad buttons held, `vks` the keys held; `blocked`
 /// when a menu has this poll. What the title must not see of it.
 pub fn input(pads: u32, vks: &[u8], blocked: bool) -> Taken {
     if !ACTIVE.load(Ordering::Acquire) {
         return Taken::default();
     }
-    let shows = !blocked && on_screen();
+    let playing = playing();
+    if PLAYING.swap(playing, Ordering::AcqRel) != playing {
+        super::wake(); // the lines come or go now, not at the next look
+    }
+    let shows = !blocked && playing && on_screen();
     let mut state = lock();
     let State { prompt, watch } = &mut *state;
     if prompt.as_ref().is_some_and(|p| Instant::now() >= p.until) {
         *prompt = None;
     }
-    let now = prompt.as_ref().filter(|_| shows).map(|p| (p.keys, if p.does[1].is_empty() { 1 } else { 2 }));
+    let now = prompt.as_ref().filter(|_| shows).map(|p| (free(p.keys), if p.does[1].is_empty() { 1 } else { 2 }));
     let (pressed, taken) = watch.poll(now, pads, vks);
     let call = pressed.and_then(|i| prompt.as_ref().map(|p| (p.call, i)));
     if prompt.is_none() && taken == Taken::default() {
         ACTIVE.store(false, Ordering::Release);
+        PLAYING.store(false, Ordering::Release);
     }
     drop(state);
     if let Some((call, i)) = call {
@@ -190,7 +216,7 @@ fn lines_of(about: &str, does: &[String; 2], keys: [u8; 2], with: Option<LastInp
 
 /// What the painting thread shows under the notices while no menu is open.
 pub(super) fn lines(now: Instant) -> Vec<ToastView> {
-    if !ACTIVE.load(Ordering::Acquire) || !on_screen() {
+    if !ACTIVE.load(Ordering::Acquire) || !PLAYING.load(Ordering::Acquire) || !on_screen() {
         return Vec::new();
     }
     said(now)
@@ -199,7 +225,7 @@ pub(super) fn lines(now: Instant) -> Vec<ToastView> {
 /// The lines of the prompt there at `now`, wherever they may show.
 fn said(now: Instant) -> Vec<ToastView> {
     match &lock().prompt {
-        Some(p) if now < p.until => lines_of(&p.about, &p.does, p.keys, last_input()),
+        Some(p) if now < p.until => lines_of(&p.about, &p.does, free(p.keys), last_input()),
         _ => Vec::new(),
     }
 }
@@ -259,6 +285,7 @@ pub(super) fn sample() -> Vec<ToastView> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::gameinput::mouse::{self, test_lock};
 
     const Y: u8 = b'Y';
     const N: u8 = b'N';
@@ -335,11 +362,81 @@ mod tests {
         assert_eq!(one[0].text, "[Y]  Stop them");
     }
 
+    /// A prompt with two presses said now, nothing held.
+    fn said_now(keys: [u8; 2]) {
+        say("Hands up".into(), ["Search them".into(), "More".into()], keys, Call::None, Instant::now());
+        input(0, &[], false);
+    }
+
+    /// The prompt and what holds it away taken back.
+    fn over() {
+        crate::mousehook::HUD_FOR_TEST.set(None);
+        crate::mapmouse::set_map_active_for_test(false);
+        say(String::new(), [String::new(), String::new()], [0; 2], Call::None, Instant::now());
+        input(0, &[], false);
+    }
+
+    #[test]
+    fn paused_or_on_the_map_no_prompt_shows_and_its_keys_are_the_titles() {
+        use crate::mousehook::{HUD_FOR_TEST, HudMenuState};
+        let _guard = test_lock();
+        let shown = || !lines(Instant::now()).is_empty();
+        let y = Taken { keys: [Y, 0], pads: 0 };
+        for (menu, map, shows) in [
+            (HudMenuState::Closed, false, true),
+            (HudMenuState::Open, false, false),
+            (HudMenuState::Unknown, false, false),
+            (HudMenuState::Closed, true, false),
+            // Another build, or `LARP_CONTROLS=pad`: the host cannot tell.
+            (HudMenuState::Unavailable, false, true),
+        ] {
+            HUD_FOR_TEST.set(Some(menu));
+            crate::mapmouse::set_map_active_for_test(map);
+            said_now([Y, N]);
+            assert_eq!(shown(), shows, "{menu:?}, map {map}");
+            assert_eq!(input(0, &[Y], false), if shows { y } else { Taken::default() }, "{menu:?}, map {map}");
+            input(0, &[], false);
+        }
+        // Paused with it on the screen: gone at that poll, back after, and a key still held then is no press.
+        HUD_FOR_TEST.set(Some(HudMenuState::Closed));
+        crate::mapmouse::set_map_active_for_test(false);
+        said_now([Y, N]);
+        assert!(shown());
+        HUD_FOR_TEST.set(Some(HudMenuState::Open));
+        assert_eq!(input(RB | BUTTONS[0], &[Y], false), Taken::default());
+        assert!(!shown());
+        HUD_FOR_TEST.set(Some(HudMenuState::Closed));
+        assert_eq!(input(RB | BUTTONS[0], &[Y], false), Taken::default(), "held since the pause");
+        assert!(shown());
+        over();
+    }
+
+    #[test]
+    fn a_key_that_plays_the_pad_stays_the_titles() {
+        let _guard = test_lock();
+        let action = || said(Instant::now())[1].text.clone();
+        mouse::mnk_for_test(false);
+        said_now([Y, N]);
+        let (names, y, n) = (action(), input(0, &[Y], false), input(0, &[N], false));
+        input(0, &[], false);
+        said_now([b'U', b'O']);
+        let u = input(0, b"U", false);
+        mouse::mnk_for_test(true);
+        said_now([Y, N]);
+        let y_enhanced = input(0, &[Y], false);
+        over();
+        assert_eq!(y, Taken::default(), "Y is the stand-in pad's Y");
+        assert_eq!(n, Taken { keys: [0, N], pads: 0 }, "N is no button of it");
+        assert!(!names.contains("[Y]"), "{names}");
+        assert_eq!(u, Taken { keys: [b'U', 0], pads: 0 });
+        assert_eq!(y_enhanced, Taken { keys: [Y, 0], pads: 0 });
+    }
+
     #[test]
     fn a_prompt_not_said_again_is_over_and_one_with_no_first_press_is_none() {
+        let _guard = test_lock();
         let t0 = Instant::now();
         let does = |a: &str| [a.to_owned(), String::new()];
-        // (The only test on the shared state.)
         assert_eq!(say("x".into(), does("Stop"), [Y, N], Call::None, t0), (true, true));
         assert_eq!(say("x".into(), does("Stop"), [Y, N], Call::None, t0), (true, false), "said again");
         assert_eq!(say("x".into(), does("Search"), [Y, N], Call::None, t0), (true, true));

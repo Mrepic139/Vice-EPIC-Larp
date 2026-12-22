@@ -165,7 +165,12 @@ typedef struct GgApi {
      * Say it again while it should last, a few times a second: a second
      * after the last call it is over. NULL or "" as `first` takes it away at
      * once. There is one prompt: the last one said. 1 while it is there, 0
-     * without one (or with the GG menus off). */
+     * without one (or with the GG menus off).
+     * It neither shows nor takes a press while the game is paused, in a shop's
+     * menu or on its map, where larp can tell (game build 1.0.2.1, not under
+     * LARP_CONTROLS=pad); larp can't tell the phone. A key that
+     * plays the controller (LARP_CONTROLS=pad) stays the game's: the line
+     * names the controller's press for it. */
     int32_t (*prompt)(const char *about, const char *first, const char *second, int32_t key_first, int32_t key_second,
                       GgOnInt on_press, void *user);
 } GgApi;
