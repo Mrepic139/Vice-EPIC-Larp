@@ -1630,7 +1630,17 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
             .filter_map(|b| host_barrier(list, b))
             .collect();
         // Buffers have host copies, not resources the barrier can name:
-        // a barrier on one waits for every shader write before it.
+        // a barrier on one waits for every shader write before it. Without
+        // enhanced barriers a transition of one is a wait of its own
+        // (`crate::barriers::sync_wait`): that barrier covers unordered
+        // access alone.
+        if crate::barriers::legacy::on()
+            && barriers.iter().any(|b| {
+                b.kind == 0 && !b.first.is_null() && crate::resource::buffer_bytes(b.first).is_some()
+            })
+        {
+            crate::barriers::sync_wait(list);
+        }
         if barriers.iter().any(|b| {
             b.kind != 1 && !b.first.is_null() && crate::resource::buffer_bytes(b.first).is_some()
         }) {
@@ -1667,6 +1677,14 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
 pub(crate) fn uses(list: &crate::host::HostList, resource: This, state: u32) {
     if let Some((copy, _)) = crate::resource::host_side(resource) {
         list.uses(resource, &copy, state);
+    }
+}
+
+/// [`uses`] of the one subresource a copy's side `location` names.
+#[cfg_attr(feature = "diagnostics", track_caller)]
+fn uses_part(list: &crate::host::HostList, location: &CopyLocation, state: u32) {
+    if let Some((copy, _)) = crate::resource::host_side(location.resource) {
+        list.uses_part(location.resource, &copy, copy_location_subresource(location), state);
     }
 }
 
@@ -2018,10 +2036,10 @@ extern "system" fn copy_texture_region(
         if crate::texture::title_written(texture) {
             crate::texture::used(src.resource);
         }
-        uses(list, src.resource, COPY_SOURCE);
+        uses_part(list, &src, COPY_SOURCE);
         from.resource = texture.as_raw().cast_const().cast();
     }
-    uses(list, dst.resource, COPY_DEST);
+    uses_part(list, &dst, COPY_DEST);
     crate::texture::host_written(dst.resource);
     let mut to_location = dst;
     to_location.resource = to.as_raw().cast_const().cast();
@@ -2174,7 +2192,7 @@ fn read_back(
         if crate::texture::title_written(texture) {
             crate::texture::used(src.resource);
         }
-        uses(list, src.resource, COPY_SOURCE);
+        uses_part(list, &src, COPY_SOURCE);
         let mut from = src;
         from.resource = texture.as_raw().cast_const().cast();
         let mut to = dst;
@@ -2198,7 +2216,7 @@ fn read_back(
     if crate::texture::title_written(texture) {
         crate::texture::used(src.resource);
     }
-    uses(list, src.resource, COPY_SOURCE);
+    uses_part(list, &src, COPY_SOURCE);
     let mut from = src;
     from.resource = texture.as_raw().cast_const().cast();
     let mut to = dst;
@@ -2278,7 +2296,13 @@ pub(crate) fn copy_into_block(
             CopyBracket::Invalid => return false,
             CopyBracket::Unbracketed => None,
             CopyBracket::Around(l) => {
-                Some(crate::barriers::around(texture, [subresource, 0, 0, 0, 0, 0], l, crate::barriers::ACCESS_COPY_SOURCE))
+                let mut around =
+                    crate::barriers::around(texture, [subresource, 0, 0, 0, 0, 0], l, crate::barriers::ACCESS_COPY_SOURCE);
+                if crate::barriers::legacy::on() {
+                    // (One subresource, so nothing goes ahead.)
+                    list.leaves_common(&copy, &mut around[0], &mut Vec::new());
+                }
+                Some(around)
             }
         }
     } else {
@@ -2314,6 +2338,9 @@ pub(crate) fn copy_into_block(
     }
     if let Some([_, from_barrier]) = bracket {
         crate::barriers::record_textures(&list.list, &[from_barrier]);
+        if crate::barriers::legacy::on() {
+            list.back_in_common(&copy, &from_barrier);
+        }
     } else if copy.rest().is_none() {
         crate::barriers::wait(list, crate::barriers::Wait::CopyAfter);
     }
@@ -3819,11 +3846,13 @@ mod copy_bracket_tests {
     #[test]
     fn copy_bracket_separates_held_and_unheld_layouts_from_invalid() {
         assert!(matches!(copy_bracket(None), CopyBracket::Invalid));
-        for layout in [LAYOUT_COPY_SOURCE, LAYOUT_COMMON] {
+        // (The common layout holds a copy's read with enhanced barriers alone.)
+        let old = crate::barriers::legacy::on();
+        for layout in [LAYOUT_COPY_SOURCE, LAYOUT_COMMON].into_iter().take(if old { 1 } else { 2 }) {
             assert!(holds(layout, ACCESS_COPY_SOURCE));
             assert!(matches!(copy_bracket(Some(layout)), CopyBracket::Unbracketed));
         }
-        for layout in [LAYOUT_COPY_DEST, LAYOUT_UNORDERED_ACCESS] {
+        for layout in [LAYOUT_COPY_DEST, LAYOUT_UNORDERED_ACCESS, LAYOUT_COMMON].into_iter().take(if old { 3 } else { 2 }) {
             assert!(!holds(layout, ACCESS_COPY_SOURCE));
             assert!(matches!(copy_bracket(Some(layout)), CopyBracket::Around(l) if l == layout));
         }
