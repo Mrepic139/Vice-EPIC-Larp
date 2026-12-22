@@ -9,7 +9,7 @@
 //
 // Every way out of it is one of three:
 //   letGo()     they are there: all that was done to them is undone (cuffs, flags, tasks), they go their way;
-//   takeAway()  handed over: they leave the world as with Kerosene's Delete;
+//   takeAway()  handed over: they leave the world as with Kerosene's Delete (one the game keeps is let go);
 //   drop()      they are not there any more (dead, removed, streamed out, the reference names someone else) or not the
 //               street's any more (a mission took them over): only forgotten, never touched.
 // there() is asked before every use of a person kept from an earlier frame.
@@ -54,6 +54,7 @@ struct Stop {
     double reactAt = 0.0;    // when they make up their mind; 0: they have
     bool cuffed = false;     // CUFF_PED was called: UNCUFF_PED undoes it
     bool loose = false;      // ... but the game says they aren't: hands up instead
+    bool kept = false;       // made a mission's to be taken away, and not gone: to be given back
     double cuffAsk = 0.0;    // when to ask the game that; 0: no more
     bool searched = false, idSeen = false, suspect = false;
     bool found = false;      // counted as a find
@@ -205,11 +206,10 @@ bool ofTheStreet(const Entity& e) {
     const uint32_t type = pn::GET_ENTITY_POPULATION_TYPE(e);
     return type >= 1 && type <= 5;
 }
-// Still who `e` was: alive, not a player, the same model behind the reference, and still the street's. One a mission or a
-// scene took over since is its own, and nothing more is done to them.
-bool stillThem(const Entity& e, uint64_t model) {
-    return isPerson(e) && (!g_can.model || n::GET_ENTITY_MODEL(e) == model) && ofTheStreet(e) && !pn::STORY_CHARACTER_OF(e);
-}
+// Still who `e` was: alive, not a player, the same model behind the reference.
+bool sameOne(const Entity& e, uint64_t model) { return isPerson(e) && (!g_can.model || n::GET_ENTITY_MODEL(e) == model); }
+// ... and still the street's. One a mission or a scene took over since is its own, and nothing more is done to them.
+bool stillThem(const Entity& e, uint64_t model) { return sameOne(e, model) && ofTheStreet(e) && !pn::STORY_CHARACTER_OF(e); }
 bool there(const Stop& s) { return stillThem(s.who, s.model); }
 
 bool workingOn(const Stop& s) { return g_work.on() && &g_stops[g_work.stop] == &s; }
@@ -242,9 +242,9 @@ void uncuff(Stop& s) {
     s.cuffed = s.loose = false;
     s.cuffAsk = 0.0;
 }
-// Everything done to them undone; `from` valid: they run off from it.
+// Everything done to them undone; `from` valid: they run off from it. One kept is a mission's by our own doing.
 void letGo(Stop& s, const Entity& from = Entity{}) {
-    if (there(s)) {
+    if (s.kept ? sameOne(s.who, s.model) : there(s)) {
         const Entity e = s.who;
         const bool riding = s.step == Step::InCar && pn::IS_PED_IN_ANY_VEHICLE(e);
         uncuff(s);
@@ -256,6 +256,7 @@ void letGo(Stop& s, const Entity& from = Entity{}) {
                  n::GET_ENTITY_MODEL(s.car) == s.carModel && !n::IS_ENTITY_DEAD(s.car) &&
                  distTo(s.car, n::GET_ENTITY_COORDS(e)) < kBackInCar && !pn::IS_PED_IN_ANY_VEHICLE(e) && n::IS_VEHICLE_SEAT_FREE(s.car, -1))
             n::SET_PED_INTO_VEHICLE(e, s.car, -1);  // back in the vehicle they were told out of
+        if (s.kept) pn::SET_ENTITY_AS_NO_LONGER_NEEDED(e);
     }
     drop(s);
 }
@@ -263,12 +264,20 @@ void letAllGo() {
     for (Stop& s : g_stops)
         if (s.any()) letGo(s);
 }
-// Handed over: out of the world. One the game keeps is let go instead.
+// Handed over: out of the world. One the game keeps is let go and given back instead (after a fault: by giveBack).
 void takeAway(Stop& s) {
     if (!there(s)) return drop(s);
+    if (g_custody.off()) return letGo(s);
+    s.kept = true;
+    noteLeft();
     g_custody.run([&] { pn::DELETE_PED(s.who); });
     if (n::DOES_ENTITY_EXIST(s.who)) letGo(s);
     else drop(s);
+}
+bool anyKept() { return std::any_of(g_stops, g_stops + kMaxStops, [](const Stop& s) { return s.kept; }); }
+void giveBack() {
+    for (Stop& s : g_stops)
+        if (s.kept) letGo(s), notify("the game kept them: let go");
 }
 
 // Why `e` is left alone, or nullptr. A vehicle around them is asked apart.
@@ -690,7 +699,7 @@ void doAct(Act a, Stop& s, const Entity& p) {
 // ---- over time
 // Every frame while someone is being made up their mind about, or you are at work.
 bool stopsHurry() {
-    if (g_work.on() || g_posing.valid()) return true;
+    if (g_work.on() || g_posing.valid() || anyKept()) return true;
     if (g_duty && !armsReady()) return true;
     for (const Stop& s : g_stops)
         if (s.any() && (s.scan >= 0 || s.reactAt > 0.0)) return true;

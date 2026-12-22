@@ -63,6 +63,7 @@ constexpr uint64_t GET_PED_MONEY = 0x45784518C096EBA4ull;
 constexpr uint64_t SET_PED_MONEY = 0x797B3E4A563769F1ull;
 constexpr uint64_t SET_ENTITY_AS_MISSION_ENTITY = 0xF7D1A79123E63D77ull;
 constexpr uint64_t DELETE_PED = 0x066C9A3A33F10EBFull;
+constexpr uint64_t SET_ENTITY_AS_NO_LONGER_NEEDED = 0xE9D4698BB68E2D07ull;
 constexpr uint64_t CUFF_PED = 0x69182E8B867EFC85ull;
 constexpr uint64_t UNCUFF_PED = 0x707803B098BF90D3ull;
 constexpr uint64_t IS_PED_CUFFED = 0x436EF97A8B1AA64Cull;
@@ -128,6 +129,12 @@ inline void DELETE_PED(Entity p) {
     call<void>(id::SET_ENTITY_AS_MISSION_ENTITY, p, true, true);
     alignas(16) uint64_t ref[2] = {p.a, p.b};  // the address of a reference, which the game clears
     call<void>(id::DELETE_PED, reinterpret_cast<uint64_t>(ref));
+}
+// Gives back one the game kept: made a mission's for the above, they would never stream out. As Kerosene gives back a
+// person it borrowed (also the address of a reference).
+inline void SET_ENTITY_AS_NO_LONGER_NEEDED(Entity p) {
+    alignas(16) uint64_t ref[2] = {p.a, p.b};
+    call<void>(id::SET_ENTITY_AS_NO_LONGER_NEEDED, reinterpret_cast<uint64_t>(ref));
 }
 
 // ---- nobody yet

@@ -72,6 +72,7 @@ const std::map<uint64_t, int> kCells = {
     {IS_PED_A_PLAYER, 2}, {GET_PED_NEARBY_PEDS, 4}, {GET_PED_NEARBY_VEHICLES, 3}, {GET_WEAPONTYPE_GROUP, 1}, {IS_ENTITY_IN_AIR, 2},
     {IS_PED_SWIMMING, 2}, {GET_ENTITY_SPEED, 2}, {IS_ENTITY_A_VEHICLE, 2}, {IS_SCREEN_FADED_IN, 0}, {GET_IS_LOADING_SCREEN_ACTIVE, 0},
     {IS_PLAYER_SWITCH_IN_PROGRESS, 0}, {GET_PERSCHAR_INDEX_FROM_PED_INDEX, 2}, {GET_PERSCHAR_CHARACTER_HASH, 2},
+    {SET_ENTITY_AS_NO_LONGER_NEEDED, 1},
 };
 
 // ---- the world ------------------------------------------------------------------------------------------------
@@ -91,10 +92,12 @@ struct Ped {
     std::set<uint32_t> weapons;
     int money = 0;
     bool blocking = false, keep = false, cuffed = false;
+    // Made a mission's (SET_ENTITY_AS_MISSION_ENTITY): never streamed out until given back. The type stays 7 after it.
+    enum class Owned { Never, Yes, GivenBack } owned = Owned::Never;
     Doing doing = Doing::Own;
     float pace = 0.f;
     int handsUp = 0, flee = 0, cleared = 0, handsMs = 0, combat = 0, left = 0;
-    bool untouched() const { return !blocking && !keep && !cuffed && doing != Doing::HandsUp && doing != Doing::Stand && doing != Doing::Follow && doing != Doing::Combat; }
+    bool untouched() const { return owned != Owned::Yes && !blocking && !keep && !cuffed && doing != Doing::HandsUp && doing != Doing::Stand && doing != Doing::Follow && doing != Doing::Combat; }
 };
 struct Vehicle {
     float x = 0, y = 0;
@@ -184,13 +187,13 @@ bool ofEntity(uint64_t id) {
     return !among(id, {PLAYER_PED_ID, DOES_ENTITY_EXIST, IS_SCREEN_FADED_IN, GET_IS_LOADING_SCREEN_ACTIVE, IS_PLAYER_SWITCH_IN_PROGRESS,
                        GET_PLAYER_INDEX, GET_ENTITY_PLAYER_IS_FREE_AIMING_AT, SET_MAX_WANTED_LEVEL, GET_MAX_WANTED_LEVEL, BLIP_ADD_FOR_COORDS,
                        DOES_BLIP_EXIST, SET_BLIP_COORDS, REMOVE_BLIP, IS_WEAPON_VALID, GET_WEAPONTYPE_GROUP, GET_PLAYERS_LAST_VEHICLE,
-                       DELETE_PED, GET_PERSCHAR_CHARACTER_HASH});
+                       DELETE_PED, SET_ENTITY_AS_NO_LONGER_NEEDED, GET_PERSCHAR_CHARACTER_HASH});
 }
 bool touches(uint64_t id) {
     return among(id, {SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, SET_PED_KEEP_TASK, TASK_HANDS_UP, TASK_FLEE_PED, TASK_COMBAT_PED, TASK_STAND_STILL,
                       TASK_FOLLOW_TO_OFFSET_OF_ENTITY, TASK_LEAVE_ANY_VEHICLE, TASK_START_SCENARIO_IN_PLACE_HASH, CLEAR_PED_TASKS,
                       SET_PED_INTO_VEHICLE, REMOVE_PED_WEAPONS_OF_TYPE, SET_PED_MONEY, SET_ENTITY_AS_MISSION_ENTITY, DELETE_PED, CUFF_PED, UNCUFF_PED,
-                      SET_ENTITY_HEADING});
+                      SET_ENTITY_HEADING, SET_ENTITY_AS_NO_LONGER_NEEDED});
 }
 void complain(const char* what, uint64_t id, uint64_t who, int* count) {
     if (++*count <= 5) std::printf("      %s: native %016llX on %llX\n", what, (unsigned long long)id, (unsigned long long)who);
@@ -204,7 +207,8 @@ void strict(uint64_t id, uint64_t who) {
         return;
     }
     const Ped* p = pedOf(who);
-    if (!p || !p->exists || !p->ped || p->dead || p->player || !p->human || p->pop < 1 || p->pop > 5 || p->side == pn::kCops || p->story)
+    if (!p || !p->exists || !p->ped || p->dead || p->player || !p->human || p->owned == Ped::Owned::GivenBack ||
+        (p->owned == Ped::Owned::Never && (p->pop < 1 || p->pop > 5)) || p->side == pn::kCops || p->story)
         complain("done to someone left alone", id, who, &W.badTouches);
 }
 
@@ -244,7 +248,7 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
         ++W.faults;
         SwitchToFiber(g_mainFiber);
     }
-    strict(id, id == DELETE_PED ? *reinterpret_cast<const uint64_t*>(a[0]) : a[0]);
+    strict(id, id == DELETE_PED || id == SET_ENTITY_AS_NO_LONGER_NEEDED ? *reinterpret_cast<const uint64_t*>(a[0]) : a[0]);
     Ped* p = pedOf(a[0]);
     Vehicle* v = vehOf(a[0]);
     const bool on = (a[2] & 0xFF) != 0;
@@ -419,6 +423,15 @@ void native(uint64_t id, const uint64_t* a, int count, uint64_t* ret) {
         if (p) p->cuffed = false;
         break;
     case IS_PED_CUFFED: ret[0] = p && p->cuffed && W.cuffsHold; break;
+    case SET_ENTITY_AS_MISSION_ENTITY:
+        if (p) p->owned = Ped::Owned::Yes, p->pop = 7;
+        break;
+    case SET_ENTITY_AS_NO_LONGER_NEEDED: {
+        uint64_t* ref = reinterpret_cast<uint64_t*>(a[0]);
+        if (Ped* of = pedOf(ref[0])) of->owned = Ped::Owned::GivenBack;
+        ref[0] = ref[1] = 0;
+        break;
+    }
     case DELETE_PED: {
         uint64_t* ref = reinterpret_cast<uint64_t*>(a[0]);
         if (pedOf(ref[0]) && !W.keepsPeople) {

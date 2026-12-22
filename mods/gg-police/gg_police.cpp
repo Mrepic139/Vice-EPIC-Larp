@@ -338,6 +338,7 @@ void onPrompt(int32_t which, void*) {
 
 bool carThere();                   // the patrol vehicle, asked again (below)
 void endCallout(const char* why);  // (below)
+void noteLeft();                   // what a fresh copy would have to undo, written down (below)
 #include "police_stops.inl"
 
 // The status line (F9's Duty row and F3's Duty info), sent to larp only when it changes.
@@ -401,8 +402,8 @@ constexpr char kLeftName[] = "GG_POLICE_LEFT";
 struct Left {
     struct One {
         uint64_t a = 0, b = 0, model = 0;
-        int cuffed = 0;
-        bool operator==(const One& o) const { return a == o.a && b == o.b && model == o.model && cuffed == o.cuffed; }
+        int state = 0;  // 1 cuffed, 2 kept (Stop)
+        bool operator==(const One& o) const { return a == o.a && b == o.b && model == o.model && state == o.state; }
     };
     int max = -1;  // the wanted limit before duty; -1: not changed
     int ignore = 0, car = 0, suspect = 0;  // police told to look away, the two markers
@@ -430,9 +431,9 @@ struct Left {
         for (int i = 0; i < kMaxStops; ++i) {
             at += used;
             unsigned long long a, b, m;
-            int cuffed, blip;
-            if (sscanf(at, " %llx:%llx:%llx:%d:%d%n", &a, &b, &m, &cuffed, &blip, &used) != 5) break;
-            l.people[i] = One{a, b, m, cuffed};
+            int state, blip;
+            if (sscanf(at, " %llx:%llx:%llx:%d:%d%n", &a, &b, &m, &state, &blip, &used) != 5) break;
+            l.people[i] = One{a, b, m, state};
             l.blips[i] = blip;
         }
         return l;
@@ -447,7 +448,7 @@ struct Left {
         l.add("%d %d %d %d %d", max, ignore, car, suspect, posing);
         for (int i = 0; i < kMaxStops; ++i)
             l.add(" %llx:%llx:%llx:%d:%d", (unsigned long long)people[i].a, (unsigned long long)people[i].b,
-                  (unsigned long long)people[i].model, people[i].cuffed, blips[i]);
+                  (unsigned long long)people[i].model, people[i].state, blips[i]);
         SetEnvironmentVariableA(kLeftName, buf);
     }
 };
@@ -464,7 +465,7 @@ void noteLeft() {  // after anything duty changes; written only when it differs
     for (int i = 0; i < kMaxStops; ++i) {
         const Stop& s = g_stops[i];
         if (!s.any()) continue;
-        now.people[i] = Left::One{s.who.a, s.who.b, s.model, s.cuffed};
+        now.people[i] = Left::One{s.who.a, s.who.b, s.model, int(s.cuffed) + 2 * int(s.kept)};
         now.blips[i] = s.blip;
     }
     // A suspect who runs was told to ignore other events: kept in a free place, as one stopped.
@@ -496,8 +497,9 @@ void undoLeft(const Entity& p) {
         s.who.a = o.a;
         s.who.b = o.b;
         s.model = o.model;
-        s.step = o.cuffed ? Step::InCar : Step::Held;  // cuffed: out of a vehicle too, if they sit in one
-        s.cuffed = o.cuffed != 0;
+        s.cuffed = (o.state & 1) != 0;
+        s.kept = (o.state & 2) != 0;
+        s.step = o.state ? Step::InCar : Step::Held;  // under arrest: out of a vehicle too, if they sit in one
         letGo(s);
     }
     g_left = Left{};
@@ -848,6 +850,7 @@ void work(double, uint32_t cmds, uint32_t presses) {
     }
     g_waiting = false;
     if (g_left.any()) undoLeft(p);
+    giveBack();
     syncDuty(p);
     if (g_duty && (presses & 1)) pressPrompt(false, p);
     else if (g_duty && (presses & 2)) pressPrompt(true, p);
@@ -925,7 +928,7 @@ void checkNatives() {
     offer(g_takeArms, {REMOVE_PED_WEAPONS_OF_TYPE});
     offer(g_askMoney, {GET_PED_MONEY});
     offer(g_setMoney, {SET_PED_MONEY});
-    offer(g_custody, {SET_ENTITY_AS_MISSION_ENTITY, DELETE_PED});
+    offer(g_custody, {SET_ENTITY_AS_MISSION_ENTITY, DELETE_PED, SET_ENTITY_AS_NO_LONGER_NEEDED});
     auto why = [](bool ok) -> const char* { return ok ? nullptr : kNoNative; };
     const char* bridged = !core ? kNoNative : g_haveBridge ? nullptr : kNeedsBridge;
     g_flagWhy[fDuty] = why(core);

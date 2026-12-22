@@ -197,7 +197,7 @@ isn't there, and anything done to someone who is dead, gone or to be left alone,
   die, are far away, or play someone else; a loading screen; duty ending, Turn Everything Off, F3's End Duty; and once
   more by a reload, with everyone let go by the fresh copy;
 - two stops at once, one of them gone in the middle of the other's search, and four at most;
-- a game build missing a native, 62 of them one at a time, with every row pressed: it is never called and all is undone;
+- a game build missing a native, 63 of them one at a time, with every row pressed: it is never called and all is undone;
 - a native that faults: never called again, the stop goes on;
 - 10,000 random presses while people come, go, die and change: no crash, and nothing left changed after duty;
 - no player, a dead player, a fade, a loading screen or a switch: no native is called and presses are dropped;

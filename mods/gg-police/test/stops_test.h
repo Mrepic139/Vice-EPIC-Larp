@@ -617,7 +617,7 @@ void testArrest(bool bridge) {
     take(sLeavingStage);
     W.keepsPeople = true;
     seconds(31);
-    ck(ped(0).exists && ped(0).untouched(), "one the game keeps is let go instead, uncuffed");
+    ck(ped(0).exists && ped(0).untouched(), "one the game keeps is let go instead, uncuffed, and given back to it so they can stream out");
 
     take(sCuffedStage);
     tap("Let go");
@@ -935,7 +935,9 @@ void testFaults() {
         press(c.row);
         ok = risk(c.native, 400) && ok;
         const int faults = W.faults;
-        const bool held = ped(0).blocking;  // the stop goes on
+        // The stop goes on; one who couldn't be taken away is let go and given back.
+        seconds(1);
+        const bool held = c.native == DELETE_PED ? ped(0).untouched() && ped(0).owned == Ped::Owned::GivenBack : ped(0).blocking;
         resetCalls();
         seconds(5);
         for (const char* row : {"Search", "Take the gun", "Cuff and arrest", "Let go"}) tap(row), seconds(5);
@@ -1019,7 +1021,7 @@ void testMissingNatives(KeroseneAddonInitFn init, KeroseneAddonShutdownFn shutdo
                              IS_PED_A_PLAYER, GET_PED_NEARBY_PEDS, GET_PED_NEARBY_VEHICLES, CLEAR_PED_TASKS, SET_PED_INTO_VEHICLE, IS_VEHICLE_SEAT_FREE,
                              GET_PLAYERS_LAST_VEHICLE, GET_ENTITY_SPEED, IS_ENTITY_IN_AIR, IS_PED_SWIMMING, IS_ENTITY_A_VEHICLE, IS_SCREEN_FADED_IN,
                              GET_IS_LOADING_SCREEN_ACTIVE, IS_PLAYER_SWITCH_IN_PROGRESS, GET_PERSCHAR_INDEX_FROM_PED_INDEX,
-                             GET_PERSCHAR_CHARACTER_HASH};
+                             GET_PERSCHAR_CHARACTER_HASH, SET_ENTITY_AS_NO_LONGER_NEEDED};
     std::string bad;
     int greyed = 0;
     for (const uint64_t id : kAll) {
