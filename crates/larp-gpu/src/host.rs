@@ -5899,6 +5899,10 @@ pub(crate) struct HostList {
     /// to the textures when the list is submitted
     /// ([`HostList::layouts_submitted`]).
     entries: Mutex<Vec<(std::sync::Arc<crate::resource::HostTexture>, [u32; 6], u32)>>,
+    /// Without enhanced barriers only (`crate::barriers::legacy`): the
+    /// subresources the list takes into use out of no layout before it names
+    /// them otherwise ([`HostList::undefined_at_submission`]).
+    from_undefined: Mutex<Vec<(std::sync::Arc<crate::resource::HostTexture>, [u32; 6])>>,
     /// The textures of the layer's own that the list has out of their
     /// resting state now, each with the state it is in
     /// ([`HostList::own_use`]): back there before the list closes.
@@ -10878,7 +10882,8 @@ impl Host {
     /// casting (`D3D12_OPTIONS12.RelaxedFormatCastingSupported`): what makes
     /// a texture castable to formats outside its family
     /// (`crate::formatviews`); with the answer and whether the device has
-    /// that interface. Asked once.
+    /// that interface. Asked once. None without enhanced barriers, whatever
+    /// it reports: the calls that take the formats take a layout too.
     pub(crate) fn format_casting(&self) -> (Option<&'static ID3D12Device10>, bool, bool) {
         static CASTING: OnceLock<(Option<ID3D12Device10>, bool, bool)> = OnceLock::new();
         let (device, relaxed, device10) = CASTING.get_or_init(|| {
@@ -10896,13 +10901,14 @@ impl Host {
             let relaxed = ok && options.RelaxedFormatCastingSupported.as_bool();
             let device = self.device.cast::<ID3D12Device10>().ok();
             let device10 = device.is_some();
-            (device.filter(|_| relaxed), relaxed, device10)
+            (device.filter(|_| relaxed && !crate::barriers::legacy::on()), relaxed, device10)
         });
         (device.as_ref(), *relaxed, *device10)
     }
 
     /// The host device as `ID3D12Device10`, whose creation calls take a
-    /// texture's first layout (`crate::resource` `host_texture`).
+    /// texture's first layout (`crate::resource` `host_texture`; not used
+    /// without enhanced barriers).
     pub(crate) fn device10(&self) -> Option<&'static ID3D12Device10> {
         static DEVICE: OnceLock<Option<ID3D12Device10>> = OnceLock::new();
         DEVICE.get_or_init(|| self.device.cast().ok()).as_ref()
@@ -11037,6 +11043,7 @@ impl Host {
                 scratch: Mutex::default(),
                 named: Mutex::default(),
                 entries: Mutex::default(),
+                from_undefined: Mutex::default(),
                 away: Mutex::default(),
                 has_away: std::sync::atomic::AtomicBool::new(false),
                 has_barrier: std::sync::atomic::AtomicBool::new(false),
@@ -11154,9 +11161,35 @@ impl Host {
     /// again while it may be on the card. `None` where no list could be
     /// had, the wait not be recorded or the list not be closed.
     fn sync_list(&self, number: u64) -> Option<ID3D12CommandList> {
+        self.ahead_list(number, "layer: title's waits for earlier work, recorded again", |list| {
+            crate::barriers::sync_on(list).is_ok()
+        })
+    }
+
+    /// A list of ours with the texture barriers `barriers` of
+    /// [`HostList::undefined_at_submission`], as [`Host::sync_list`]'s is
+    /// made and kept; none for none.
+    fn undefined_list(&self, number: u64, barriers: &[crate::barriers::Texture]) -> Option<ID3D12CommandList> {
+        if barriers.is_empty() {
+            return None;
+        }
+        self.ahead_list(number, "layer: textures taken out of their last layout", |list| {
+            crate::barriers::record_textures(list, barriers);
+            true
+        })
+    }
+
+    /// [`Host::sync_list`] with what `record` records (whether it could),
+    /// under `zone`.
+    fn ahead_list(
+        &self,
+        number: u64,
+        zone: &'static str,
+        record: impl FnOnce(&ID3D12GraphicsCommandList) -> bool,
+    ) -> Option<ID3D12CommandList> {
         let (lease, list) = self.small_list()?;
-        crate::cardzones::layer(&list, false, "layer: title's waits for earlier work, recorded again");
-        let recorded = crate::barriers::sync_on(&list).is_ok();
+        crate::cardzones::layer(&list, false, zone);
+        let recorded = record(&list);
         // (A list not sent is not closed for the card's times: they are
         // not read.)
         if recorded {
@@ -11495,9 +11528,13 @@ impl Host {
 
     /// Records small non-readback copies directly onto the `GRAPHICS` queue
     /// on UMA hosts so no SDMA copy queue submission or cross-queue fence is needed.
+    /// Not without enhanced barriers, which order the runs here: false, nothing recorded.
     fn copy_send_inline_graphics(&self, number: u64, copies: &[CopyRef<'_>]) -> bool {
         if copies.is_empty() {
             return true;
+        }
+        if crate::barriers::legacy::on() {
+            return false;
         }
         let info = |i: usize| {
             let c = &copies[i];
@@ -11677,8 +11714,10 @@ impl Host {
         };
         let mut first_list: Option<Small> = None;
         // (The AMD copy-queue hang `copy_enhanced_barrier` avoids is the
-        // copy queue's: small lists on the graphics queue keep the barrier.)
-        if copy_submission_path(opt, count, graphics || self.copy_enhanced_barrier)
+        // copy queue's: small lists on the graphics queue keep the barrier.
+        // Without enhanced barriers each run is a list on either queue.)
+        let one_list = (graphics || self.copy_enhanced_barrier) && !crate::barriers::legacy::on();
+        if copy_submission_path(opt, count, one_list)
             == CopySubmissionPath::SingleListGlobalBarrier
         {
             let Some((lease, list)) = open() else {
@@ -14687,6 +14726,11 @@ impl Host {
                     let named = list.named.lock().unwrap_or_else(|e| e.into_inner());
                     scopes.title(first, named.iter().map(|(&key, n)| (key, n.none)));
                 }
+                if crate::barriers::legacy::on()
+                    && let Some(ahead) = self.undefined_list(this_submission, &list.undefined_at_submission())
+                {
+                    lists.push(Some(ahead));
+                }
                 list.layouts_submitted();
                 lists.push(list.list.cast().ok());
                 // Frame generation's colour without the interface: a copy this list recorded
@@ -15605,6 +15649,9 @@ impl HostList {
         self.zones.reset();
         self.named.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        if crate::barriers::legacy::on() {
+            self.from_undefined.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
         self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.has_away.store(false, Ordering::Relaxed);
         self.has_barrier.store(false, Ordering::Relaxed);
@@ -15818,6 +15865,63 @@ impl HostList {
         }
     }
 
+    /// The layouts this list's own entries so far leave the subresources
+    /// `sub` (a barrier's range) of `copy` in, `None` where it has none:
+    /// `sub` as it is where they agree, else each subresource by its index.
+    pub(crate) fn left_in(
+        &self,
+        copy: &std::sync::Arc<crate::resource::HostTexture>,
+        sub: [u32; 6],
+    ) -> Vec<([u32; 6], Option<u32>)> {
+        let shape = copy.shape();
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let left: Vec<([u32; 6], Option<u32>)> = (0..shape.iter().product())
+            .filter(|&index| crate::barriers::subresource_in_range(shape, sub, index))
+            .map(|index| {
+                let last = entries.iter().rev().find(|(held, sub, _)| {
+                    std::sync::Arc::ptr_eq(held, copy) && crate::barriers::subresource_in_range(shape, *sub, index)
+                });
+                ([index, 0, 0, 0, 0, 0], last.map(|&(_, _, layout)| layout))
+            })
+            .collect();
+        match left.first() {
+            Some(&(_, first)) if left.iter().all(|&(_, layout)| layout == first) => vec![(sub, first)],
+            _ => left,
+        }
+    }
+
+    /// The list takes the subresources `sub` of `copy` into use out of no
+    /// layout, and has not named them before
+    /// ([`HostList::undefined_at_submission`]).
+    pub(crate) fn undefined(&self, copy: &std::sync::Arc<crate::resource::HostTexture>, sub: [u32; 6]) {
+        self.from_undefined.lock().unwrap_or_else(|e| e.into_inner()).push((copy.clone(), sub));
+    }
+
+    /// Without enhanced barriers, as the list is submitted and before
+    /// [`HostList::layouts_submitted`]: the barriers it needs ahead of it.
+    /// Its first entry of a texture may leave no layout whatever layout the
+    /// lists submitted so far left the texture in; a legacy barrier may not
+    /// (`crate::barriers::legacy`), so those are taken to none here.
+    fn undefined_at_submission(&self) -> Vec<crate::barriers::Texture> {
+        let mut barriers = Vec::new();
+        for (copy, sub) in self.from_undefined.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            let shape = copy.shape();
+            for (range, layout) in copy.layouts() {
+                if layout == crate::barriers::LAYOUT_UNDEFINED {
+                    continue;
+                }
+                // (`layouts` gives the whole texture or single subresources.)
+                let range = match range {
+                    crate::barriers::WHOLE => *sub,
+                    [index, ..] if crate::barriers::subresource_in_range(shape, *sub, index) => range,
+                    _ => continue,
+                };
+                barriers.push(crate::barriers::undefined(&copy.texture, range, layout));
+            }
+        }
+        barriers
+    }
+
     /// The host layout `copy` is in at this point of the list's recording:
     /// the layouts the lists submitted so far left it in
     /// ([`crate::resource::HostTexture::layouts`]) with this list's own
@@ -15938,7 +16042,14 @@ impl HostList {
         }
         crate::cardzones::own(self, "layer: depth textures and their twins");
         self.own_use(&twin.colour, if colour { COPY_DEST } else { COPY_SOURCE });
+        let around = crate::barriers::twin_copied(depth, sub, colour);
+        if let Some([there, _]) = around {
+            crate::barriers::record_textures(&self.list, &[there]);
+        }
         record_twin_copy(&self.list, depth, twin, sub, colour);
+        if let Some([_, back]) = around {
+            crate::barriers::record_textures(&self.list, &[back]);
+        }
         self.own_use(&twin.colour, UNORDERED_ACCESS);
         true
     }
@@ -26663,6 +26774,7 @@ pub(crate) mod pix_test_support {
             scratch: Mutex::default(),
             named: Mutex::default(),
             entries: Mutex::default(),
+            from_undefined: Mutex::default(),
             away: Mutex::default(),
             has_away: std::sync::atomic::AtomicBool::new(false),
             has_barrier: std::sync::atomic::AtomicBool::new(false),
