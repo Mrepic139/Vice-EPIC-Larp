@@ -159,8 +159,8 @@ typedef struct GgApi {
      * they are `about` (NULL or "": that line is left out) and what each of
      * two presses does, and the presses themselves. The `first` is key_first
      * (a virtual-key code, 0 for none) or RB + D-pad right on a controller,
-     * the `second` (NULL or "": there is none) key_second or RB + D-pad left;
-     * the line names the ones of the device used last. on_press is called
+     * the `second` (NULL or "": there is none) key_second or RB + X; the line
+     * names the ones of the device used last. on_press is called
      * with 0 or 1, as every callback, and the game never gets the press.
      * Say it again while it should last, a few times a second: a second
      * after the last call it is over. NULL or "" as `first` takes it away at

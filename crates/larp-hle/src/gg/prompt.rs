@@ -1,9 +1,9 @@
 //! A mod's prompt (the GG API's version-5 entry, `prompt`): two lines at the
 //! top of the screen while no menu is open, what they are about and what the
 //! next press does, and the two presses themselves. A press is a key of the
-//! mod's choice, or RB and the d-pad's right (the first) or left (the
-//! second) on a controller, beside the chords that open the two GG menus
-//! (RB + d-pad up and down). It reaches the mod on the "gg-mods" thread, as a
+//! mod's choice, or on a controller RB with the d-pad's right (the first) or
+//! X (the second): RB with the d-pad up, down and left open the GG menus and
+//! Kerosene's, which reads the pad itself. It reaches the mod on the "gg-mods" thread, as a
 //! button's does, and the title never sees it.
 //!
 //! A mod says its prompt again while it lasts: [`LASTS`] after the last time
@@ -24,8 +24,8 @@ const LASTS: Duration = Duration::from_secs(1);
 
 /// The pad's right bumper (`modules::gameinput`'s bits), held for both presses.
 const RB: u32 = 0x800;
-/// The d-pad's right and left: the first press and the second.
-const SIDES: [u32; 2] = [0x200, 0x100];
+/// The d-pad's right and X: the first press and the second.
+const BUTTONS: [u32; 2] = [0x200, 0x10];
 
 struct Prompt {
     about: String,
@@ -37,7 +37,7 @@ struct Prompt {
     until: Instant,
 }
 
-/// What a poll keeps from the title: keys (0 for none) and the d-pad's bits.
+/// What a poll keeps from the title: keys (0 for none) and the pad's buttons.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Taken {
     pub keys: [u8; 2],
@@ -57,17 +57,17 @@ struct Watch {
 }
 
 impl Watch {
-    /// One poll with the keys of the prompt there now (none: no prompt), `pads`
-    /// the pad buttons held and `vks` the keys held: which press was made,
-    /// and what the title must not see.
-    fn poll(&mut self, keys: Option<[u8; 2]>, pads: u32, vks: &[u8]) -> (Option<usize>, Taken) {
+    /// One poll with the keys of the prompt there now (none: no prompt) and
+    /// how many presses it has, `pads` the pad buttons held and `vks` the keys
+    /// held: which press was made, and what the title must not see.
+    fn poll(&mut self, prompt: Option<([u8; 2], usize)>, pads: u32, vks: &[u8]) -> (Option<usize>, Taken) {
         for k in &mut self.held.keys {
             if !vks.contains(k) {
                 *k = 0;
             }
         }
         self.held.pads &= pads;
-        let Some(keys) = keys else {
+        let Some((keys, presses)) = prompt else {
             self.live = false;
             return (None, self.held);
         };
@@ -75,7 +75,7 @@ impl Watch {
         let mut pressed = None;
         for i in 0..2 {
             let key = keys[i] != 0 && vks.contains(&keys[i]);
-            let pad = pads & RB != 0 && pads & SIDES[i] != 0;
+            let pad = pads & RB != 0 && pads & BUTTONS[i] != 0;
             if arrived {
                 self.old[i] = key || pad;
             }
@@ -84,14 +84,15 @@ impl Watch {
                 self.down[i] = false;
                 continue;
             }
-            if self.old[i] {
+            // A press the prompt has not is the title's.
+            if self.old[i] || i >= presses {
                 continue;
             }
             if key {
                 self.held.keys[i] = keys[i];
             }
             if pad {
-                self.held.pads |= SIDES[i];
+                self.held.pads |= BUTTONS[i];
             }
             if !std::mem::replace(&mut self.down[i], true) {
                 pressed.get_or_insert(i);
@@ -135,10 +136,9 @@ pub fn input(pads: u32, vks: &[u8], blocked: bool) -> Taken {
     if prompt.as_ref().is_some_and(|p| Instant::now() >= p.until) {
         *prompt = None;
     }
-    let keys = prompt.as_ref().filter(|_| shows).map(|p| p.keys);
-    let (pressed, taken) = watch.poll(keys, pads, vks);
-    // The second press only where it does something.
-    let call = pressed.and_then(|i| prompt.as_ref().filter(|p| !p.does[i].is_empty()).map(|p| (p.call, i)));
+    let now = prompt.as_ref().filter(|_| shows).map(|p| (p.keys, if p.does[1].is_empty() { 1 } else { 2 }));
+    let (pressed, taken) = watch.poll(now, pads, vks);
+    let call = pressed.and_then(|i| prompt.as_ref().map(|p| (p.call, i)));
     if prompt.is_none() && taken == Taken::default() {
         ACTIVE.store(false, Ordering::Release);
     }
@@ -162,14 +162,15 @@ fn key_name(vk: u8) -> String {
 /// How press `i` is made on the device used last (`with`), the keys' where
 /// nothing was used yet or the press has a key alone.
 fn press_name(i: usize, keys: [u8; 2], with: Option<LastInput>) -> String {
-    let bumper = match with {
-        Some(LastInput::PlayStationPad) => "R1",
-        Some(LastInput::NintendoPad) => "R",
-        Some(LastInput::Pad) => "RB",
+    let (bumper, x) = match with {
+        Some(LastInput::PlayStationPad) => ("R1", "Square"),
+        // (By place: the left one is printed Y there.)
+        Some(LastInput::NintendoPad) => ("R", "Y"),
+        Some(LastInput::Pad) => ("RB", "X"),
         Some(LastInput::KeyboardMouse) | None if keys[i] != 0 => return key_name(keys[i]),
-        _ => "RB",
+        _ => ("RB", "X"),
     };
-    format!("{bumper} + D-pad {}", if i == 0 { "right" } else { "left" })
+    format!("{bumper} + {}", if i == 0 { "D-pad right" } else { x })
 }
 
 /// The prompt's lines, as `press_name` names the presses: `[Y]  Search      [N]  More`.
@@ -261,7 +262,7 @@ mod tests {
 
     const Y: u8 = b'Y';
     const N: u8 = b'N';
-    const KEYS: Option<[u8; 2]> = Some([Y, N]);
+    const KEYS: Option<([u8; 2], usize)> = Some(([Y, N], 2));
 
     #[test]
     fn a_press_is_told_once_and_kept_from_the_title_until_let_go() {
@@ -287,21 +288,35 @@ mod tests {
 
     #[test]
     fn a_controller_presses_with_the_right_bumper_held() {
-        let (right, left, up) = (SIDES[0], SIDES[1], 0x40);
+        let (right, x) = (BUTTONS[0], BUTTONS[1]);
+        let took = |pads| Taken { keys: [0; 2], pads };
         let mut w = Watch::default();
-        assert_eq!(w.poll(KEYS, right, &[]), (None, Taken::default()), "the d-pad alone is the title's");
-        assert_eq!(w.poll(KEYS, 0, &[]), (None, Taken::default()));
-        assert_eq!(w.poll(KEYS, RB, &[]), (None, Taken::default()));
-        assert_eq!(w.poll(KEYS, RB | up, &[]), (None, Taken::default()), "the menus' chord");
-        assert_eq!(w.poll(KEYS, RB | right, &[]), (Some(0), Taken { keys: [0; 2], pads: right }));
+        assert_eq!(w.poll(KEYS, right | x, &[]), (None, took(0)), "without the bumper they are the title's");
+        assert_eq!(w.poll(KEYS, 0, &[]), (None, took(0)));
+        assert_eq!(w.poll(KEYS, RB, &[]), (None, took(0)));
+        // The chords of the GG menus and of Kerosene's: up, down, left.
+        for other in [0x40, 0x80, 0x100] {
+            assert_eq!(w.poll(KEYS, RB | other, &[]), (None, took(0)), "{other:#x}");
+        }
+        assert_eq!(w.poll(KEYS, RB | right, &[]), (Some(0), took(right)));
         // The bumper let go first: the d-pad stays taken until it is up.
-        assert_eq!(w.poll(KEYS, right, &[]), (None, Taken { keys: [0; 2], pads: right }));
-        assert_eq!(w.poll(KEYS, 0, &[]), (None, Taken::default()));
-        assert_eq!(w.poll(KEYS, RB | left, &[]), (Some(1), Taken { keys: [0; 2], pads: left }));
+        assert_eq!(w.poll(KEYS, right, &[]), (None, took(right)));
+        assert_eq!(w.poll(KEYS, 0, &[]), (None, took(0)));
+        assert_eq!(w.poll(KEYS, RB | x, &[]), (Some(1), took(x)));
         // No keys at all: a controller still can.
         let mut w = Watch::default();
-        assert_eq!(w.poll(Some([0, 0]), 0, &[0]), (None, Taken::default()));
-        assert_eq!(w.poll(Some([0, 0]), RB | left, &[]), (Some(1), Taken { keys: [0; 2], pads: left }));
+        let no_keys = Some(([0, 0], 2));
+        assert_eq!(w.poll(no_keys, 0, &[0]), (None, took(0)));
+        assert_eq!(w.poll(no_keys, RB | x, &[]), (Some(1), took(x)));
+    }
+
+    #[test]
+    fn a_prompt_with_one_press_leaves_the_other_to_the_title() {
+        let mut w = Watch::default();
+        let one = Some(([Y, N], 1));
+        assert_eq!(w.poll(one, 0, &[]), (None, Taken::default()));
+        assert_eq!(w.poll(one, RB | BUTTONS[1], &[N]), (None, Taken::default()));
+        assert_eq!(w.poll(one, RB | BUTTONS[1], &[N, Y]), (Some(0), Taken { keys: [Y, 0], pads: 0 }));
     }
 
     #[test]
@@ -312,8 +327,8 @@ mod tests {
         assert_eq!(lines_of("Hands up", &does, keys, None)[0].text, "Hands up");
         assert_eq!(action(keys, None), "[Y]  Search them      [N]  More");
         assert_eq!(action(keys, Some(LastInput::KeyboardMouse)), action(keys, None));
-        assert!(action(keys, Some(LastInput::Pad)).starts_with("[RB + D-pad right]  Search them"));
-        assert!(action(keys, Some(LastInput::PlayStationPad)).contains("[R1 + D-pad left]  More"));
+        assert!(action(keys, Some(LastInput::Pad)).eq("[RB + D-pad right]  Search them      [RB + X]  More"));
+        assert!(action(keys, Some(LastInput::PlayStationPad)).contains("[R1 + Square]  More"));
         assert!(action([0, 0], Some(LastInput::KeyboardMouse)).starts_with("[RB + D-pad right]"), "no key of its own");
         let one = lines_of("", &["Stop them".to_owned(), String::new()], keys, None);
         assert_eq!(one.len(), 1);

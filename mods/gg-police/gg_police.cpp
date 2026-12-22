@@ -228,7 +228,7 @@ const uint32_t kMelee[] = {0x304358EDu /*Baton*/, 0xEBA4BBDEu /*Flashlight*/};
 const char* const kMeleeNames[] = {"Baton", "Flashlight"};
 const char* const kPromptNames[] = {"Near or aimed at", "Aimed at only", "Off"};
 struct PromptKeys {
-    int first, second;  // virtual-key codes; the controller's two are larp's (RB + D-pad right and left)
+    int first, second;  // virtual-key codes; the controller's two are larp's (RB + D-pad right, RB + X)
 };
 const PromptKeys kPromptKeys[] = {{'Y', 'N'}, {'U', 'O'}, {0, 0}};
 const char* const kKeyNames[] = {"Y, other: N", "U, other: O", "Controller only"};
@@ -1030,7 +1030,7 @@ void ggRegister() {
     snprintf(g_shownLast, sizeof g_shownLast, "%s", g_lastStop);
     flagRow(fDuty, "On duty", "Starts off each time. Off undoes what duty changed.");
     pickRow(pPrompt, "Prompt", "On duty: who the next press is about. Top of the screen.", kPromptNames);
-    pickRow(pKeys, "Prompt keys", "Controller: RB + D-pad right, other: RB + D-pad left.", kKeyNames);
+    pickRow(pKeys, "Prompt keys", "On a controller: RB + D-pad right, other: RB + X.", kKeyNames);
     pickRow(pMood, "How people react", "Draw: of those who really carry a gun.", kMoodNames);
     soundRow();
     buttonRow(aStop, "Stop", "EXP: who you aim at, or the nearest. Again: a shout.");

@@ -640,8 +640,8 @@ the game and run Restore-Mission-Skip-Backup.cmd in the Larp folder.
 GG Police (extras\GG-Police.asi, "Not tested" on the Mods page) adds
 F9 > Addons > Police. On duty, stop anyone on the street, or a driver
 whose vehicle stands still: a line at the top of the screen says what the
-next press does (Y, and N for something else; RB + D-pad right and left on
-a controller). Search them (the guns and cash they really carry), check
+next press does (Y, and N for something else; RB + D-pad right and RB + X
+on a controller). Search them (the guns and cash they really carry), check
 their ID, take the gun, cuff and arrest, lead them to your vehicle, hand
 them over, or fine, warn and let go, each with an animation and a sound.
 Some run, a few draw a gun; a calm setting where nobody does. Also a

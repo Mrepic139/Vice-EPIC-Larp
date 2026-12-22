@@ -17,10 +17,10 @@ On duty, a prompt at the top of the screen says whom it is about, what is known 
 | | Keyboard | Controller |
 |---|---|---|
 | Do what the prompt says | **Y** | **RB + D-pad right** |
-| Something else (the next choice) | **N** | **RB + D-pad left** |
+| Something else (the next choice) | **N** | **RB + X** |
 
 *Prompt keys* changes the keys (U and O, or the controller alone). While the prompt is there the game doesn't get these
-presses. *Prompt* sets when it shows: near or aimed at (someone within 4 m, or whom you aim at within 25 m), aimed at
+presses (RB itself it does: beside a wall you may take cover). RB + D-pad left stays Kerosene's menu. *Prompt* sets when it shows: near or aimed at (someone within 4 m, or whom you aim at within 25 m), aimed at
 only, or never; the rows of the page do the same without it.
 
 A usual stop: **Y** they stop and put their hands up. **Y** you search them. **Y** you check their ID. Then the prompt
