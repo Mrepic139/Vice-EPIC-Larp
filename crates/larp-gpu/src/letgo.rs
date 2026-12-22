@@ -11,9 +11,8 @@
 //!   frame. How much may wait follows the card's room ([`may_wait`]): none on a full card.
 //! - [`later`]: what goes for good goes on a thread of its own, bounded, so nothing piles up behind a slow driver.
 
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// Frames a buffer waits for a taker: long enough for the gaps between the heavy frames of one scene, short enough
 /// that a scene that got lighter gives its memory back within a second or two.
@@ -86,25 +85,40 @@ pub(crate) fn held_bytes(count: usize, bytes: u64) -> u64 {
     bytes.max(count as u64 * STEP)
 }
 
-/// What a letting-go thread has before it: bytes and batches.
+/// What a letting-go thread has before it, and what it had no room for since the start.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Before {
+    pub(crate) bytes: u64,
+    pub(crate) batches: u64,
+    pub(crate) refused: u64,
+}
+
+/// A leaf lock, held for the counting alone.
 #[derive(Default)]
-struct Queued([AtomicU64; 2]);
+struct Queued(Mutex<Before>);
 
 impl Queued {
+    fn now(&self) -> MutexGuard<'_, Before> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Counts a batch of `bytes` in, if there is room. One big batch goes alone.
     fn enter(&self, bytes: u64) -> bool {
-        let before = self.0[0].fetch_add(bytes, Relaxed);
-        let batches = self.0[1].fetch_add(1, Relaxed);
-        if (before == 0 || before + bytes <= QUEUED_BYTES) && batches < QUEUED_BATCHES {
-            return true;
+        let mut b = self.now();
+        let room = (b.bytes == 0 || b.bytes + bytes <= QUEUED_BYTES) && b.batches < QUEUED_BATCHES;
+        if room {
+            b.bytes += bytes;
+            b.batches += 1;
+        } else {
+            b.refused += 1;
         }
-        self.left(bytes);
-        false
+        room
     }
 
     fn left(&self, bytes: u64) {
-        self.0[0].fetch_sub(bytes, Relaxed);
-        self.0[1].fetch_sub(1, Relaxed);
+        let mut b = self.now();
+        b.bytes -= bytes;
+        b.batches -= 1;
     }
 }
 
@@ -143,10 +157,17 @@ impl LetsGo {
     }
 }
 
+static THREAD: OnceLock<Option<LetsGo>> = OnceLock::new();
+
+/// What waits to be let go now, for the memory report.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn before() -> Before {
+    THREAD.get().and_then(Option::as_ref).map_or_else(Before::default, |t| *t.queued.now())
+}
+
 /// Lets `gone` go (`bytes` of the host's memory) on a thread no frame waits for. Call with no lock held: without the
 /// thread, or with too much before it, they go here.
 pub(crate) fn later<T: Send + 'static>(gone: Vec<T>, bytes: u64) {
-    static THREAD: OnceLock<Option<LetsGo>> = OnceLock::new();
     if gone.is_empty() {
         return;
     }
@@ -232,10 +253,12 @@ mod tests {
         thread.send(Box::new(Holds(wait)), QUEUED_BYTES);
         thread.send(Box::new(Told(told.clone())), 1);
         assert_eq!(hear.recv_timeout(std::time::Duration::from_secs(10)).unwrap(), std::thread::current().id());
+        let held = *thread.queued.now();
+        assert_eq!((held.bytes, held.batches, held.refused), (QUEUED_BYTES, 1, 1));
         go.send(()).unwrap();
         // Done with it, there is room again.
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while thread.queued.0[0].load(Relaxed) > 0 && std::time::Instant::now() < until {
+        while thread.queued.now().bytes > 0 && std::time::Instant::now() < until {
             std::thread::yield_now();
         }
         thread.send(Box::new(Told(told)), 1);

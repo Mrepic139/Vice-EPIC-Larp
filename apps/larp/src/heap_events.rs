@@ -122,7 +122,7 @@ impl Pool {
 
 #[cfg(test)]
 mod tests {
-    use super::{AtomicUsize, Ordering, Pool, WRITEBACK_BYTES, only_writes_back};
+    use super::{AtomicUsize, Ordering, Pool, WRITEBACK_BYTES, left_out, only_writes_back};
 
     /// `parts`, then what follows a function in an image.
     fn code(parts: &[&[u8]]) -> Vec<u8> {
@@ -168,6 +168,18 @@ mod tests {
             assert!(!only_writes_back(&whole[..len]), "{len}");
         }
         assert!(only_writes_back(&whole));
+    }
+
+    #[test]
+    fn the_loop_is_left_out_only_where_known_and_fed_and_answers_as_it_did() {
+        for (known, on) in [(false, false), (false, true), (true, false)] {
+            assert_eq!(left_out(known, on, 0x1000, 0x100), None);
+        }
+        // `lea rax, [rdx+rcx-1]`, from the range as given and not its first line.
+        assert_eq!(left_out(true, true, 0x1000, 0x100), Some(0x10FF));
+        assert_eq!(left_out(true, true, 0x1023, 1), Some(0x1023));
+        assert_eq!(left_out(true, true, 0x1000, 0), Some(0xFFF));
+        assert_eq!(left_out(true, true, 0, 0), Some(u64::MAX));
     }
 
     #[test]
@@ -318,10 +330,14 @@ extern "system" fn written_back(address: usize, len: usize) -> u64 {
     }
     // Asked again: a range the feed cannot take turns it off for good.
     // Relaxed: stored before any title code runs.
-    if ONLY_WRITES_BACK.load(Ordering::Relaxed) && heapfeed::on() {
-        return address.wrapping_add(len).wrapping_sub(1) as u64;
-    }
-    original(address, len)
+    left_out(ONLY_WRITES_BACK.load(Ordering::Relaxed), heapfeed::on(), address, len).unwrap_or_else(|| original(address, len))
+}
+
+/// What the write-back loop returns for `[address, address + len)` where it
+/// is left out: the function is the `known` loop and the feed is `on`. None:
+/// it runs.
+fn left_out(known: bool, on: bool, address: usize, len: usize) -> Option<u64> {
+    (known && on).then(|| address.wrapping_add(len).wrapping_sub(1) as u64)
 }
 
 /// In place of `frameheap_flip()`: before the function, the bottom-up

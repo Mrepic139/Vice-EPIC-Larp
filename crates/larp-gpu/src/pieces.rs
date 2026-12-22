@@ -906,6 +906,7 @@ fn read_system_with(in_arena: bool, system: usize, into: &mut [u8], asks: fn(*co
         if crate::safecopy::copy_known(system as *const u8, into.as_mut_ptr(), into.len()) {
             return true;
         }
+        add(ARENA_ASKED, 1);
     }
     let read = asks(system as *const u8, into);
     if !read {
@@ -1334,7 +1335,8 @@ mod at {
     pub(super) const ENDED_NO_PIECE: usize = 53;
     // 54: the copy queue's waits for tile mappings, which it no longer has.
     pub(super) const RECTS_GONE: usize = 55;
-    pub(super) const COUNTS: usize = 56;
+    pub(super) const ARENA_ASKED: usize = 56;
+    pub(super) const COUNTS: usize = 57;
 }
 use at::*;
 
@@ -1533,7 +1535,7 @@ pub(crate) fn report(frames: f64) {
          buffers made {:.3}, own buffers made {:.3}; now \
          {live} pieces ({} MB), {large} large buffers, {own} own buffers, {resting} spaces waiting, {:.1} MB up \
          waiting; refused (served from title memory) {}: no slot {}, no buffer {}; upload memory refused {}, reads \
-         not all there {}, waits for upload memory {:.2} ({:.2} gave up after 1 s)",
+         not all there {}, copies in the arena that failed and were asked for {}, waits for upload memory {:.2} ({:.2} gave up after 1 s)",
         per(MADE),
         per(MADE + 1),
         per(MADE + 2),
@@ -1560,6 +1562,7 @@ pub(crate) fn report(frames: f64) {
         c[NO_BUFFER],
         c[NO_UPLOAD],
         c[UNREADABLE],
+        c[ARENA_ASKED],
         per(WAITS),
         per(WAIT_TIMEOUTS),
     );
