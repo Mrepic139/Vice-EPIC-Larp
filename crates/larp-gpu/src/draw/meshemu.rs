@@ -794,4 +794,45 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
+
+    /// What `n` mesh draws in one list cost without mesh shaders, with nothing between them:
+    /// dispatches, waits (the bounding pass of indirect arguments included) and arena bytes.
+    #[test]
+    #[ignore = "requires D3D12; prints figures"]
+    fn what_many_mesh_draws_in_a_list_cost() {
+        let Some(host) = crate::host::host() else {
+            eprintln!("skipped: no D3D12 device");
+            return;
+        };
+        for indirect in [false, true] {
+            for n in [1u32, 10, 200] {
+                let mut memory = Memory::new();
+                let at = memory.write(256, &[3, 1, 1]);
+                let before = counts();
+                let mut barriers = 0;
+                emulating(true, || {
+                    picture(host, |list, state| {
+                        state.set_pipeline(pipeline(PLAIN, Pixel::Colour));
+                        let first = list.barriers();
+                        for i in 0..n {
+                            user(state, full(i as f32));
+                            if indirect {
+                                assert!(state.execute_indirect(list, (10, 12, 1), at, None) == Prepare::Ready);
+                            } else {
+                                state.dispatch_mesh(list, 3);
+                            }
+                        }
+                        barriers = list.barriers() - first;
+                    })
+                });
+                let after = counts();
+                let [dispatches, waits, draws, bytes] = std::array::from_fn(|i| after[i] - before[i]);
+                eprintln!(
+                    "{n} {} of 3 groups: {dispatches} dispatches, {waits} waits ({barriers} barriers in the list), {draws} \
+                     draws, {bytes} bytes given out of an arena of {ARENA}",
+                    if indirect { "indirect draws" } else { "direct draws" }
+                );
+            }
+        }
+    }
 }

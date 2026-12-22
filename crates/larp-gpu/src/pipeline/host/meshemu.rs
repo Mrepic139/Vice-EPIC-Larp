@@ -34,9 +34,9 @@ pub(crate) struct Emulated {
 }
 
 /// Whether root slot `slot` is one of the two buffers': a root descriptor `crate::draw::meshemu`
-/// sets, not a title view.
+/// sets, not a title view. None is on a card with mesh shaders.
 pub(super) fn is_slot(slot: u8) -> bool {
-    slot == SLOT_MESH_RECORDS || slot == SLOT_MESH_INDICES
+    larp_shader::emit::mesh_emulated() && (slot == SLOT_MESH_RECORDS || slot == SLOT_MESH_INDICES)
 }
 
 /// Takes `slot` out of a stage's root views, which the title's arguments fill.
@@ -208,5 +208,27 @@ pub(crate) mod test_support {
             builder: false,
         }));
         Some(std::ptr::from_ref(&pipeline.object))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use larp_shader::emit::{SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES, mesh_programs, sites};
+
+    use super::*;
+
+    /// On a card with mesh shaders no slot is the emulation's, whatever a title's root signature
+    /// numbers; on one without, two are, and nothing else of the layer's or of ray tracing's.
+    /// Both are as far past a title's root parameters as the layer's other slots.
+    #[test]
+    fn the_buffers_slots_are_the_emulations_alone() {
+        let slots = || (0..=u8::MAX).filter(|&s| is_slot(s)).collect::<Vec<_>>();
+        assert_eq!(mesh_programs::emulating(false, slots), []);
+        assert_eq!(mesh_programs::emulating(true, slots), [SLOT_MESH_INDICES, SLOT_MESH_RECORDS]);
+        let own = [SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES, sites::SLOT_RT_COUNTS];
+        for slot in [SLOT_MESH_INDICES, SLOT_MESH_RECORDS] {
+            assert!(!own.contains(&slot) && !crate::rt::is_positions_slot(slot), "{slot}");
+            assert!(!(sites::SLOT_RTAS..sites::SLOT_RTAS + sites::RTAS_VIEWS).contains(&slot), "{slot}");
+        }
     }
 }

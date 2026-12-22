@@ -145,6 +145,8 @@ mod lower;
 mod made;
 mod own_bits;
 mod rect;
+#[cfg(test)]
+mod mesh_same_bytes_tests;
 mod sampler;
 mod shader;
 #[cfg(all(test, windows))]

@@ -241,23 +241,35 @@ pub fn emulating<T>(emulated: bool, f: impl FnOnce() -> T) -> T {
 
 /// The program translated for a host with mesh shaders or, `emulated`, without.
 pub fn mesh(kind: Kind, emulated: bool) -> HostShader {
-    let native = native(kind);
+    let outputs = vec![element("SV_Position", 3, 4, 0), element("COLOR", 0, 2, 1)];
+    let prims = if kind.per_primitive { vec![element("FACET", 0, 1, 2)] } else { Vec::new() };
+    emulating(emulated, || lowered(&native(kind), Vec::new(), outputs, prims, LANES))
+}
+
+/// `native` translated with these signatures.
+pub(super) fn lowered(
+    native: &NativeProgram,
+    inputs: Vec<SigElement>,
+    outputs: Vec<SigElement>,
+    prims: Vec<SigElement>,
+    mesh_stride: u32,
+) -> HostShader {
     let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
     let st = structure::structure(&p).expect("structure");
     let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
-    let stage_io = io::raise(&p, &native).expect("io::raise");
-    let lowered = emulating(emulated, || lower::lower(&lower::Parts {
-        native: &native,
+    let stage_io = io::raise(&p, native).expect("io::raise");
+    let lowered = lower::lower(&lower::Parts {
+        native,
         p: &p,
         st: &st,
         io: &stage_io,
         res: &res,
-        inputs: Vec::new(),
-        outputs: vec![element("SV_Position", 3, 4, 0), element("COLOR", 0, 2, 1)],
-        prims: if kind.per_primitive { vec![element("FACET", 0, 1, 2)] } else { Vec::new() },
-        mesh_stride: LANES,
-    }));
-    let shader = host_shader(HwStage::Ms, lowered.expect("lower"));
+        inputs,
+        outputs,
+        prims,
+        mesh_stride,
+    });
+    let shader = host_shader(native.stage, lowered.expect("lower"));
     validate(&shader.dxil);
     shader
 }
