@@ -8,7 +8,25 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
-== 2026-12-23.1 | Test build: the game on an RX 580 and other old cards
+== 2026-12-23.2 | When the frame rate sinks, ViceLarp says why
+[New]
+- Runs says when the frame rate sank and stayed low, such as "15 fps for
+  1 min 20 s at 12:31, usually 80", and what it was waiting for. Before,
+  only single long frames were recorded, so a slow chase left no reason.
+  Where it was the graphics card, one button times the next run.
+- Runs compares the newest build with the one before it on your PC, from
+  your own runs. If the new one is slower, Play says so and Tools shows
+  "Go back". Nothing is changed by itself.
+[Better]
+- At 2560x1440 the launcher fills the window with larger text and
+  controls. Your own text size still goes on top.
+- Play: the dark smudges over the city are gone.
+- What's New shows a long title in full, and Mods lists a mod's facts as
+  names and values.
+[Fixed]
+- The Runs page ran past the right edge of a smaller window.
+
+== 2026-12-23.1 | To try: the game on an RX 580 and other old cards
 [New]
 - Graphics, Start-up, "Old graphics card" (off) now also covers cards with
   no mesh shaders, such as an RX 580: ViceLarp does that work with plain
