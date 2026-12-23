@@ -26,6 +26,11 @@ fn no_present_waits_for_mvfgs_passes() {
     if std::env::var_os(CHILD).is_some() {
         return presents();
     }
+    // (Wine's own swap chain faults on another D3D12's queue, and its debugger then keeps the process for good.)
+    if crate::host::on_wine() {
+        eprintln!("skipped: Windows checks this");
+        return;
+    }
     let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
         .args(["--exact", NAME, "--test-threads=1", "--nocapture"])
         .env(CHILD, "1")
