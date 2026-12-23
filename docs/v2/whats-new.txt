@@ -23,6 +23,11 @@
 - Play: the dark smudges over the city are gone.
 - What's New shows a long title in full, and Mods lists a mod's facts as
   names and values.
+[Faster]
+- On a PC with 32 GB of memory or more, the biggest bursts of loading no
+  longer make their upload memory again each time: 13 ms a burst, now
+  0.06 ms, on a Windows test PC. It keeps up to 1.25 GB more memory, and
+  gives it back when memory gets short. A 16 GB PC works as before.
 [Fixed]
 - The Runs page ran past the right edge of a smaller window.
 
