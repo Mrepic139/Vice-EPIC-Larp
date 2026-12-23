@@ -255,11 +255,11 @@ int2 around(int i) { return i == 0 ? int2(0, 0) : DIRS[(i - 1) & 7] * (1 + ((i -
     if (o.x >= int(rsz.x) || o.y >= int(rsz.y))
         return;
     // How near what is round the texel is: itself and the eight beside it (row by row: of the equally near the first
-    // counts), then the eight twice as far.
+    // counts), then the eight twice as far. (Unrolled: `ds` is 17 registers then, not memory read at a moving index.)
     float ds[17];
     float bd = -1.0;
     int nearest = 0;
-    for (int n = 0; n < 9; ++n)
+    [unroll] for (int n = 0; n < 9; ++n)
     {
         const int i = ROWS[n];
         ds[i] = rzB(o + around(i));
@@ -278,7 +278,7 @@ int2 around(int i) { return i == 0 ? int2(0, 0) : DIRS[(i - 1) & 7] * (1 + ((i -
     {
         float fd = 1e30;
         int farthest = 0;
-        for (int i = 1; i < 17; ++i)
+        [unroll] for (int i = 1; i < 17; ++i)
         {
             if (i > 8)
                 ds[i] = rzB(o + around(i));
