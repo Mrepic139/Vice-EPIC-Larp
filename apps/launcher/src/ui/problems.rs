@@ -449,8 +449,9 @@ impl App {
                         upload::REPO
                     ),
                     None => format!(
-                        "Paste a fine-grained GitHub token for {} only, with Contents: Read and write. It stays on \
-                         this PC: never in a zip, a backup or a release.",
+                        "For ViceLarp's owner only. Leave it empty: Help, Make a report saves your problems in a zip to \
+                         send. The owner's token is a fine-grained one for {} only, with Contents: Read and write; it \
+                         stays on this PC, never in a zip, a backup or a release.",
                         upload::REPO
                     ),
                 };
@@ -505,7 +506,8 @@ impl App {
                 } else if let Some(Ok(w)) = &p.last {
                     ok_line(ui, &format!("{w} {waiting}"));
                 } else if tail.is_none() && p.queued > 0 {
-                    icon_line(ui, Icon::Info, &format!("{waiting} With no token, Make a report (Help) makes a zip."), SOFT);
+                    let how = "You need no token: Help, Make a report saves your problems in a zip to send.";
+                    icon_line(ui, Icon::Info, how, SOFT);
                 } else {
                     icon_line(ui, Icon::Info, &waiting, WEAK);
                 }
