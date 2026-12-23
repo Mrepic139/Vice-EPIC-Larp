@@ -526,6 +526,8 @@ fn every_generated_picture_is_one_of_its_own_time_and_near_the_true_one() {
         ("small dot", Interface::InPicture, 33.5, 2..=2),
         // (35.3 while the wall past the picture's edge and what stands still were guessed from one place alone.)
         ("on foot, turn", Interface::InPicture, 36.0, 2..=2),
+        // (29.3 while the houses behind the fence were taken for what is before it.)
+        ("fence", Interface::InPicture, 29.8, 1..=1),
     ] {
         let scene = super::scenes::all().into_iter().find(|s| s.name == name).expect(name);
         let drawn = Drawn::new(&scene, how, ROWS, &multipliers.clone().collect::<Vec<_>>(), 2);

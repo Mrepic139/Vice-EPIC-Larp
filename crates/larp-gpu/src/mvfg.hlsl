@@ -333,6 +333,7 @@ float4 behind(float2 c, float4 v, float u)
 {
     const float2 sc = float2(osz) / float2(rsz), lim = float2(osz);
     float2 cm = v.xy;
+    float cz = v.z; // the depth of what moves by `cm`
     float3 best = v.xyz, near_ = v.xyz;
     float best_z = -1.0, near_r = 1e30;
     for (int it = 0; it < 5; ++it)
@@ -342,20 +343,77 @@ float4 behind(float2 c, float4 v, float u)
         const float4 a = ownA[iq];
         const float2 am = a.xy;
         const float rr = length(am - cm);
-        if (inside(q) && rr < near_r)
+        const bool nearer = rr < near_r, valid = rr < max(2.0, 0.25 * length(cm)) && meters(a.z) > best_z;
+        [branch] if (inside(q) && (nearer || valid))
         {
-            near_r = rr;
-            near_ = float3(cm, a.z);
-        }
-        if (inside(q) && rr < max(2.0, 0.25 * length(cm)) && meters(a.z) > best_z)
-        {
-            best_z = meters(a.z);
-            best = float3(cm, a.z);
+            // (Were it as assumed, B would show the same where it leads, or something nearer over it. Farther: it is
+            // not. So a fence's board is not taken for what is behind the gap beside it.)
+            const float2 qb = c - u * cm * sc;
+            if (!inside(qb) || meters(ownB[texelB(qb)].z) <= meters(a.z) * 1.05 + 0.1)
+            {
+                if (nearer)
+                {
+                    near_r = rr;
+                    // (What A shows there may be what hides it.)
+                    near_ = float3(cm, min(cz, a.z));
+                }
+                if (valid)
+                {
+                    best_z = meters(a.z);
+                    best = float3(cm, a.z);
+                }
+            }
         }
         cm = am;
+        cz = a.z;
         u = share(ratio(c / lim, a.z));
     }
     return best_z >= 0.0 ? float4(best, 1.0) : float4(near_, 0.0);
+}
+// Does A at `qA` or B at `qB` show something farther than `z`, with nothing nearer beside it? Its color then.
+bool farther(float2 qA, float2 qB, float z, out float4 o)
+{
+    const float4 a = ownA[texelA(qA)], b = ownB[texelB(qB)];
+    o = float4(0.0, 0.0, 0.0, 0.0);
+    if (inside(qA) && meters(max(a.z, a.w)) > z)
+    {
+        o = bilinear(frameA, qA);
+        return true;
+    }
+    if (inside(qB) && meters(max(b.z, b.w)) > z)
+    {
+        o = bilinear(frameB, qB);
+        return true;
+    }
+    return false;
+}
+// The background where neither frame shows it (the gap in a fence, hidden by one board in A and by the next in B), from
+// what is beside it: from where it would be in each frame, `qA` and `qB`, out both ways along `way` (how what hides it
+// moves) to the first place clearly farther than that is (`cover`, meters); the two by their nearness. False where
+// there is none.
+bool beside(float2 qA, float2 qB, float2 way, float cover, out float4 o)
+{
+    const float z = cover * 1.2 + 0.3;
+    const float2 d = dot(way, way) > 1.0 ? normalize(way) : float2(1.0, 0.0);
+    float4 one = float4(0.0, 0.0, 0.0, 0.0), other = one, there;
+    float to_one = 0.0, to_other = 0.0; // 0: not found yet
+    for (int k = 1; k < 13 && (to_one == 0.0 || to_other == 0.0); ++k)
+    {
+        const float s = 1.0 + 0.5 * float(k * k);
+        if (to_one == 0.0 && farther(qA + s * d, qB + s * d, z, there))
+        {
+            to_one = s;
+            one = there;
+        }
+        if (to_other == 0.0 && farther(qA - s * d, qB - s * d, z, there))
+        {
+            to_other = s;
+            other = there;
+        }
+    }
+    const float w1 = to_one > 0.0 ? 1.0 / to_one : 0.0, w2 = to_other > 0.0 ? 1.0 / to_other : 0.0;
+    o = (one * w1 + other * w2) / max(w1 + w2, 1e-6);
+    return w1 + w2 > 0.0;
 }
 float off(float3 a, float3 b)
 {
@@ -566,6 +624,14 @@ float differs(Texture2D<float4> tex, float2 q, float3 want, float e)
         al = ownA[texelA(qA)];
         bl = ownB[texelB(qB)];
         seenB = meters(bl.z) > zP * 0.8 - 0.1;
+        // (Something nearer that moves alike, a post before its wall, is what is here, unless A shows what is farther.)
+        if (!seenB && inside(qB) && length(bl.xy - v.xy) < 1.0 + 0.05 * length(v.xy) &&
+            meters(bl.z) > thing_z * 1.2 + 0.3 && (!inside(qA) || meters(al.z) < meters(bl.z) * 1.2 + 0.3))
+        {
+            seenB = true;
+            v.z = bl.z;
+            zP = meters(v.z);
+        }
         // (nor does A show it there: between two legs, both frames have a leg where it leads)
         if (!seenB && (!inside(qA) || meters(al.z) < zP * 0.97 - 0.05 || meters(al.z) > zP * 1.3 + 1.0))
         {
@@ -660,6 +726,12 @@ float differs(Texture2D<float4> tex, float2 q, float3 want, float e)
     const float wNone = (inA && !overA) != (inB && !overB) ? (inA && !overA ? 1.0 : 0.0) : 1.0 - t;
     const float wA = (shA + shB) > 0.0 ? shA / (shA + shB) : wNone;
     float4 o = cA * wA + cB * (1.0 - wA);
+    [branch] if (!visA && !visB && !overA && !overB)
+    {
+        float4 found;
+        if (beside(qA, qB, al.xy * sc - m, min(meters(al.z), meters(bl.z)), found))
+            o = found;
+    }
     // Shading that stays in place on screen while the ground under it moves (the car's shadow, its contact strip): the
     // title's motion is the ground's, so the warp carries lit road into the shadow and the dark strip down the road.
     // Where only one frame gives the sample, or the two disagree, and the same place is about equally bright in both
