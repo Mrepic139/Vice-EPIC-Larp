@@ -79,6 +79,9 @@ RWTexture2D<uint> still : register(u11);
 SamplerState linearClamp : register(s0);
 
 static const float FILLED = 0.75;
+// Past the most of 1 + `ratio`: what is there turns on the screen, a wheel (`turn_at`). `dil` has how it moves as a
+// whole then, and `lvl` how far it has come from B.
+static const float TURNS = 16.0;
 
 float rz_of(float d) { return (flags & F_DEPTH_INVERTED) != 0u ? d : 1.0 - d; }
 float meters(float rz)
@@ -109,6 +112,50 @@ float share(float k) { return (1.0 - t) * k / ((1.0 - t) * k + t); }
 bool inside(float2 q) { return all(q >= float2(0.0, 0.0)) && all(q < float2(osz)); }
 int2 texelB(float2 c) { return clamp(int2(floor(c * float2(rsz) / float2(osz) + jitter)), int2(0, 0), int2(rsz) - 1); }
 int2 texelA(float2 c) { return clamp(int2(floor(c * float2(rszA) / float2(osz) + jitterA)), int2(0, 0), int2(rszA) - 1); }
+#if PASS == 1 || PASS == 2 || PASS == 3 || PASS == 6 // ---------------- what turns ----------------
+#if PASS == 1
+float2 motionB(int2 q) { return mB(q); }
+#else
+float2 motionB(int2 q) { return ownB[clamp(q, int2(0, 0), int2(rsz) - 1)].xy; }
+#endif
+// How a motion changes to a texel beside, from how it does two texels on, `a`, and from two texels back, `b`: on both
+// sides, or, at the edge of a thing, on the side that is of the same one.
+float2 change(float2 a, float2 b)
+{
+    return 0.5 * (length(a - b) < 1.0 + 0.25 * length(a) ? 0.5 * (a + b) : dot(a, a) < dot(b, b) ? a : b);
+}
+// What turns goes along arcs, and its vectors are their chords: half way along those a wheel would have shrunk.
+// `to_A`: how what is round the texel `o` of B is turned from B to A; `angle` by how much, 0 where it is no turn (the
+// ground slides or grows, but nothing there goes round).
+float turn_at(int2 o, float2 m, out float2x2 to_A)
+{
+    to_A = float2x2(1.0, 0.0, 0.0, 1.0);
+    // (One look is enough for most: on what turns no two places move alike.)
+    const float2 right = motionB(o + int2(2, 0)) - m;
+    [branch] if (dot(right, right) < 0.04)
+        return 0.0;
+    const float2 x = change(right, m - motionB(o - int2(2, 0)));
+    const float2 y = change(motionB(o + int2(0, 2)) - m, m - motionB(o - int2(0, 2)));
+    to_A = float2x2(1.0 + x.x, y.x, x.y, 1.0 + y.y);
+    const float d = determinant(to_A), c = 0.5 * (to_A[0][0] + to_A[1][1]);
+    return d > 0.4 && d < 2.0 && c * c < 0.94 * d ? acos(c / sqrt(d)) : 0.0;
+}
+// The turn `to_A`, by `angle`, at the share `u` of its way.
+float2x2 part_of(float2x2 to_A, float angle, float u)
+{
+    const float size = sqrt(determinant(to_A));
+    const float a = sin(u * angle) / sin(angle) / size, b = sin((1.0 - u) * angle) / sin(angle);
+    return pow(size, u) *
+           float2x2(a * to_A[0][0] + b, a * to_A[0][1], a * to_A[1][0], a * to_A[1][1] + b);
+}
+// From the middle of what turns to the place that moves by `m`, where it all moves by `whole`.
+float2 from_middle(float2x2 to_A, float2 m, float2 whole)
+{
+    const float2 r = m - whole;
+    const float4 j = float4(to_A[0][0] - 1.0, to_A[0][1], to_A[1][0], to_A[1][1] - 1.0);
+    return float2(j.w * r.x - j.y * r.y, j.x * r.y - j.z * r.x) / (j.x * j.w - j.y * j.z);
+}
+#endif
 #if PASS == 1 // ---------------- prep: dilate B's motion by nearest depth ----------------
 // What is in A's texel `o` moves from B to A by this, in B's render pixels: as the camera moved it since, and as it
 // moved itself up to A, over level ground (its motion then gives how far, and how far away, unless it is near the
@@ -137,6 +184,22 @@ float2 follow(int2 o, float4 a)
     const float3 q = float3(dot(toB[0], float4(p, 1.0)), dot(toB[1], float4(p, 1.0)), dot(toB[2], float4(p, 1.0))) + way;
     const float w = max(q.z, 1e-3);
     return (at - float2(q.x / w * 0.5 + 0.5, 0.5 - q.y / w * 0.5)) * float2(rsz);
+}
+// How what turns at B's texel `o` moves as a whole: as the first thing over it that does not turn and is about as far
+// away does, a wheel's car. `change` is how much the motion changes there from a texel to the next.
+bool moves_as(int2 o, float change, out float2 whole)
+{
+    const float z = meters(rzB(o));
+    float up = 3.0;
+    whole = float2(0.0, 0.0);
+    for (int i = 0; i < 14 && float(o.y) >= up; ++i, up *= 1.4)
+    {
+        const int2 q = o - int2(0, int(up));
+        whole = mB(q);
+        if (length(mB(q + int2(2, 0)) - whole) < 0.7 * change)
+            return abs(meters(rzB(q)) - z) < 0.1 * z + 0.2;
+    }
+    return false;
 }
 // The places round a texel: 0 is itself, 1 to 8 those beside it, 9 to 16 the same twice as far.
 static const int2 DIRS[8] = { int2(1, 0), int2(1, 1), int2(0, 1), int2(-1, 1),
@@ -207,6 +270,17 @@ int2 around(int i) { return i == 0 ? int2(0, 0) : DIRS[(i - 1) & 7] * (1 + ((i -
     }
     bd = max(bd, 0.0);
     dil[o] = float4(bm, bd, 1.0 + ratio((float2(o) + 0.5 - jitter) / float2(rsz), bd));
+    [branch] if (bd > 0.0 && dot(mo, mo) > 4.0)
+    {
+        float2x2 to_A;
+        const float angle = turn_at(o, mo, to_A);
+        [branch] if (angle > 0.0)
+        {
+            float2 whole;
+            if (moves_as(o, length(float2(to_A[0][0] - 1.0, to_A[1][0])), whole))
+                dil[o] = float4(whole, max(ds[0], 0.0), TURNS);
+        }
+    }
     ownB[o] = float4(mo, ds[0], max(max(ds[1], ds[5]), max(ds[3], ds[7])));
 }
 #elif PASS == 0 // ---------------- clear: keys and level 0 ----------------
@@ -246,19 +320,31 @@ void splat(float2 pos, uint key, float4 v)
     const int2 o = int2(id.xy);
     if (o.x >= int(rsz.x) || o.y >= int(rsz.y))
         return;
-    const float4 v = dil[o];
+    float4 v = dil[o];
     if (v.w < 0.5)
         return;
+    float k = v.w - 1.0;
+    float2 gone = share(k) * v.xy;
+    [branch] if (v.w >= TURNS)
+    {
+        k = 1.0;
+        float2x2 to_A;
+        const float2 m = ownB[o].xy;
+        const float angle = turn_at(o, m, to_A);
+        const float2 r = from_middle(to_A, m, v.xy);
+        gone = (1.0 - t) * v.xy + mul(part_of(to_A, angle, 1.0 - t), r) - r;
+        v.xy = gone;
+    }
     // The nearest texel at the time t wins a place (the road just behind a car has come nearer by B). Depths of one
     // band tie (2 %; at 20 % a wall's near part lost to its far one in a turn), and of those the slower texel wins -
     // what stands still on screen is what was in front. The low bits are the texel's own place, so that one alone
     // matches `keys[i] == key` in PASS == 3 (two would write in no order, a shimmer on outlines).
-    const float k = v.w - 1.0, zt = v.z / ((1.0 - t) * k + t);
+    const float zt = v.z / ((1.0 - t) * k + t);
     const uint inv_speed = 255u - uint(min(int(length(v.xy)), 255));
     const uint tie = ((uint(o.y) & 0x7Fu) << 7) | (uint(o.x) & 0x7Fu);
     const uint band = zt > 0.0 ? (uint(clamp(int(floor((log2(zt) + 24.0) * DEPTH_BANDS)), 0, 1020)) + 2u) : 1u;
     const uint key = (band << 22) | (inv_speed << 14) | tie;
-    splat(float2(o) - jitter + share(v.w - 1.0) * v.xy, key, v);
+    splat(float2(o) - jitter + gone, key, v);
 }
 #elif PASS == 4 // ---------------- pyramid down: each cell = its farthest valid child ----------------
 [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
@@ -284,7 +370,7 @@ void splat(float2 pos, uint key, float4 v)
         if (q.x >= int(active_src.x) || q.y >= int(active_src.y))
             continue;
         const float4 v = lvl[level][q];
-        if (v.w > 0.5 && v.z < bd)
+        if (v.w > 0.5 && v.w < TURNS && v.z < bd)
         {
             bd = v.z;
             best = v;
@@ -562,7 +648,8 @@ float differs(Texture2D<float4> tex, float2 q, float3 want, float e)
     [branch] if (v.w < 0.5)
         v = float4(ownB[texelB(c)].xyz, FILLED);
     const bool hole = v.w < 0.9;
-    float u = hole ? share(ratio(c / lim, v.z)) : share(v.w - 1.0);
+    const bool turns = v.w >= TURNS;
+    float u = hole ? share(ratio(c / lim, v.z)) : turns ? 1.0 - t : share(v.w - 1.0);
     // A gap because B's part has left the frame, not because something covers it (at speed: a line and a box along the
     // bottom and right): B's own motion continued past the frame edge, followed back to the last place inside the frame.
     bool offB = false;
@@ -613,6 +700,29 @@ float differs(Texture2D<float4> tex, float2 q, float3 want, float e)
         u = share(ratio(c / lim, v.z));
     float2 m = v.xy * sc;
     float2 qA = c + (1.0 - u) * m, qB = c - u * m;
+    [branch] if (turns)
+    {
+        // The texel of B that landed here lies up to a texel off (`aside`): from its own place that much, turned back
+        // to B and on to A.
+        qB = c - m;
+        const int2 from = texelB(qB);
+        const float2 mt = ownB[from].xy, whole = dil[from].xy;
+        qA = qB + mt * sc;
+        float2x2 to_A;
+        const float angle = dil[from].w >= TURNS ? turn_at(from, mt, to_A) : 0.0;
+        if (angle > 0.0)
+        {
+            const float2 at = float2(from) + 0.5 - jitter, r = from_middle(to_A, mt, whole);
+            const float2x2 part = part_of(to_A, angle, u);
+            const float2 d = c / sc - at - u * whole + r - mul(part, r);
+            const float2 aside = float2(part[1][1] * d.x - part[0][1] * d.y, part[0][0] * d.y - part[1][0] * d.x) /
+                                 determinant(part);
+            qB = (at + aside) * sc;
+            qA = (at + mt + mul(to_A, aside)) * sc;
+        }
+        m = qA - qB;
+        v.xy = m / sc;
+    }
     float zP = meters(v.z);
     const float thing_z = zP;
     float4 al = ownA[texelA(qA)], bl = ownB[texelB(qB)];

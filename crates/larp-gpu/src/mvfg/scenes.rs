@@ -772,13 +772,17 @@ pub(super) fn all() -> Vec<Scene> {
         with("wheels", &|s| {
             // A car beside, a little faster than the camera with it.
             s.path = Path { at: [[0.0, 1.2, 0.0], [0.55, 1.2, 0.0]], yaw: [0.0, 0.0], pitch: -0.06 };
-            let (at, moves) = ([-0.6, 0.0, 6.0], [0.62, 0.0, 0.0]);
-            s.bodies.extend(car(at, moves, [0.70, 0.12, 0.10]));
-            for side in [-1.4, 1.4] {
-                let wheel = body(Shape::Ball([0.34, 0.34, 0.12]), add(at, [side, 0.34, -0.95]), moves, Paint::Spokes);
-                s.bodies.push(Body { spin: -moves[0] / 0.34, ..wheel });
-            }
-            s.shadows.push(Shadow { at: [at[0], at[2]], moves: [moves[0], 0.0], half: [2.4, 1.2], dark: 0.55 });
+            on_wheels(s, car, [-0.6, 0.0, 6.0]);
+        }),
+        with("wheels, crossing", &|s| {
+            // The same car going by before a standing camera: its wheels move as far as they turn.
+            s.path = Path { at: [[0.0, 1.2, 0.0]; 2], yaw: [0.0, 0.0], pitch: -0.06 };
+            on_wheels(s, car, [-0.6, 0.0, 6.0]);
+        }),
+        with("wheels, aslant", &|s| {
+            // From beside and before it: the wheels are narrower than high.
+            s.path = Path { at: [[0.0, 1.2, 0.0], [0.60, 1.2, 0.0]], yaw: [-0.75, -0.75], pitch: -0.06 };
+            on_wheels(s, car, [-5.0, 0.0, 5.0]);
         }),
         with("rain", &|s| {
             s.path = Path { at: [eye, [0.0, 1.7, 0.25]], yaw: [0.0, turn(0.02)], pitch: 0.0 };
@@ -808,6 +812,17 @@ pub(super) fn all() -> Vec<Scene> {
             s.bodies.push(body(Shape::Box([0.95, 0.7, 2.2]), [5.4, 0.75, -11.0], [0.0, 0.0, 0.9], Paint::Plain([0.80, 0.70, 0.12])));
         }),
     ]
+}
+
+/// A car at `at` going 0.62 meters a frame along x, on wheels that turn with it.
+fn on_wheels(s: &mut Scene, car: impl Fn(V3, V3, V3) -> [Body; 2], at: V3) {
+    let moves = [0.62, 0.0, 0.0];
+    s.bodies.extend(car(at, moves, [0.70, 0.12, 0.10]));
+    for side in [-1.4, 1.4] {
+        let wheel = body(Shape::Ball([0.34, 0.34, 0.12]), add(at, [side, 0.34, -0.95]), moves, Paint::Spokes);
+        s.bodies.push(Body { spin: -moves[0] / 0.34, ..wheel });
+    }
+    s.shadows.push(Shadow { at: [at[0], at[2]], moves: [moves[0], 0.0], half: [2.4, 1.2], dark: 0.55 });
 }
 
 /// The view out of a car's side window: a fence of boards 5 m away, houses and trees behind it, `by` meters a frame.
