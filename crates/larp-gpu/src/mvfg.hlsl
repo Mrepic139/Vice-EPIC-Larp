@@ -398,9 +398,9 @@ bool same_thing(float4 there, float2 m, float rz, float2 mine)
     return meters(max(there.z, there.w)) > meters(rz) * 0.8 - 0.1 && length(m - mine) < 0.25 * length(mine) + 2.0;
 }
 // `want` against what is at `q`, a pixel of play each way: an edge that comes a little beside its place is the same.
-float differs(Texture2D<float4> tex, float2 q, float3 want)
+// `e`: how far off it is at `q` itself.
+float differs(Texture2D<float4> tex, float2 q, float3 want, float e)
 {
-    float e = off(want, bilinear(tex, q).rgb);
     for (int k = 0; k < 4 && e > 12.0; ++k)
         e = min(e, off(want, bilinear(tex, q + float2((k & 1) != 0 ? 1.0 : -1.0, k > 1 ? 1.0 : -1.0)).rgb));
     return e;
@@ -429,15 +429,36 @@ float differs(Texture2D<float4> tex, float2 q, float3 want)
             const float same = off(a, b);
             if (same < 24.0)
             {
+                // (Up to 12 apart counts for `go` alone, and only where `same` is over 8: else there is no need to know
+                // whose the place is.)
                 float differ = 0.0;
-                const float4 ah = ownA[texelA(c)];
-                const float2 ma = ah.xy;
-                const float2 to = c + mb, from = c - ma * sc;
-                const float4 at_a = ownA[texelA(to)], at_b = ownB[texelB(from)];
-                if (inside(to) && same_thing(at_a, at_a.xy, bh.z, bh.xy))
-                    differ = differs(frameA, to, b);
-                if (inside(from) && same_thing(at_b, at_b.xy, ah.z, ma))
-                    differ = max(differ, differs(frameB, from, a));
+                const float2 to = c + mb;
+                [branch] if (inside(to))
+                {
+                    const float e = off(b, bilinear(frameA, to).rgb);
+                    [branch] if (e > 12.0 || same > 8.0)
+                    {
+                        const float4 at_a = ownA[texelA(to)];
+                        if (same_thing(at_a, at_a.xy, bh.z, bh.xy))
+                            differ = differs(frameA, to, b, e);
+                    }
+                }
+                // (Decided by B's thing alone, A's changes nothing.)
+                [branch] if (differ <= 12.0 || same >= 0.2 * differ)
+                {
+                    const float4 ah = ownA[texelA(c)];
+                    const float2 from = c - ah.xy * sc;
+                    [branch] if (inside(from))
+                    {
+                        const float e = off(a, bilinear(frameB, from).rgb);
+                        [branch] if (e > 12.0 || same > 8.0)
+                        {
+                            const float4 at_b = ownB[texelB(from)];
+                            if (same_thing(at_b, at_b.xy, ah.z, ah.xy))
+                                differ = max(differ, differs(frameB, from, a, e));
+                        }
+                    }
+                }
                 if (differ > 12.0 && same < 0.2 * differ)
                     is_ = 1u;
                 else if (same < 2.5)
@@ -463,13 +484,18 @@ float differs(Texture2D<float4> tex, float2 q, float3 want)
         return;
     const float2 sc = float2(osz) / float2(rsz);
     const float2 c = float2(p) + 0.5, lim = float2(osz);
-    // what B and A have at this place
-    const float4 bh = ownB[texelB(c)], ah = ownA[texelA(c)];
+    const float4 b0 = fetch(frameB, p);
+    // what stands still on the screen is where it was
+    [branch] if (still[p] != 0u)
+    {
+        outImg[p] = out_of((fetch(frameA, p) * (1.0 - t) + b0 * t).rgb, b0.a);
+        return;
+    }
     float4 v = lvl[0][clamp(int2(c / sc), int2(0, 0), int2(rsz) - 1)];
     // no motion found at any pyramid level (a band wider than the coarsest cell where the scene enters the frame while
     // turning): B's own motion here
-    if (v.w < 0.5)
-        v = float4(bh.xyz, FILLED);
+    [branch] if (v.w < 0.5)
+        v = float4(ownB[texelB(c)].xyz, FILLED);
     const bool hole = v.w < 0.9;
     float u = hole ? share(ratio(c / lim, v.z)) : share(v.w - 1.0);
     // A gap because B's part has left the frame, not because something covers it (at speed: a line and a box along the
@@ -589,8 +615,13 @@ float differs(Texture2D<float4> tex, float2 q, float3 want)
     const float4 cB = bilinear(frameB, qB);
     const bool inA = inside(qA), inB = inside(qB);
     // A sample that lands on what stands still over the scene is not of the scene.
-    const bool apart = off(cA.rgb, cB.rgb) > 48.0;
-    const bool overA = apart && inA && still[int2(qA)] != 0u, overB = apart && inB && still[int2(qB)] != 0u;
+    const float dw = off(cA.rgb, cB.rgb);
+    bool overA = false, overB = false;
+    [branch] if (dw > 48.0)
+    {
+        overA = inA && still[int2(qA)] != 0u;
+        overB = inB && still[int2(qB)] != 0u;
+    }
     bool visA = inA && !overA && !onlyB, visB = seenB && inB && !overB;
     float softA = 1.0; // A's share, lowered step by step as A's own motion disagrees (a hard switch showed as outlines)
     const float2 mA_land = inA ? al.xy : float2(1e4, 1e4); // how A's sample moves (unknown: huge)
@@ -629,11 +660,6 @@ float differs(Texture2D<float4> tex, float2 q, float3 want)
     const float wNone = (inA && !overA) != (inB && !overB) ? (inA && !overA ? 1.0 : 0.0) : 1.0 - t;
     const float wA = (shA + shB) > 0.0 ? shA / (shA + shB) : wNone;
     float4 o = cA * wA + cB * (1.0 - wA);
-    const float4 a0 = fetch(frameA, p), b0 = fetch(frameB, p);
-    const float4 here = a0 * (1.0 - t) + b0 * t;
-    const float du = off(a0.rgb, b0.rgb), dw = off(cA.rgb, cB.rgb);
-    // B's and A's own motion at this place, in the picture's pixels: whether what is here moves with it
-    const float2 mbh = bh.xy * sc, mah = ah.xy * sc;
     // Shading that stays in place on screen while the ground under it moves (the car's shadow, its contact strip): the
     // title's motion is the ground's, so the warp carries lit road into the shadow and the dark strip down the road.
     // Where only one frame gives the sample, or the two disagree, and the same place is about equally bright in both
@@ -662,6 +688,13 @@ float differs(Texture2D<float4> tex, float2 q, float3 want)
                     want = !inside(c - u * bl.xy * sc);
             }
         }
+        float4 a0 = b0, here = b0;
+        [branch] if (want)
+        {
+            a0 = fetch(frameA, p);
+            here = a0 * (1.0 - t) + b0 * t;
+        }
+        const float du = off(a0.rgb, b0.rgb);
         // (Two frames this far apart at the pixel itself are not the same place: see `unlike` below.)
         if (want && du < 24.0 && off(o.rgb, here.rgb) > 2.0)
         {
@@ -673,6 +706,8 @@ float differs(Texture2D<float4> tex, float2 q, float3 want)
             float kst = kdis * (1.0 - saturate((off(A0, B0) - 6.0) / 6.0));
             // (Where an edge goes by the sums meet once, though what is around is not alike: a line in a wall.)
             kst *= 1.0 - saturate((max(unlike, du) - 14.0) / 10.0);
+            // B's and A's own motion at this place, in the picture's pixels: whether what is here moves with it
+            const float2 mbh = ownB[texelB(c)].xy * sc, mah = ownA[texelA(c)].xy * sc;
             // Only what the title's motion does not describe: followed with it, the pixel is not the same (a post not far
             // from it is in one of the sums below and not in the other). That says nothing where a sample is of what
             // stands still over the scene: between letters.
@@ -707,10 +742,9 @@ float differs(Texture2D<float4> tex, float2 q, float3 want)
     }
     // B's part is past the frame edge and A, where the sample lands, shows something that stands still on screen (the
     // car): neither frame has this place, so the same place in both
-    if (offB && inA && length(mA_land) * sc.x < 24.0 && length(mA_land - v.xy) > 0.6 * length(v.xy))
-        o = here;
-    if (still[p] != 0u || ((overA || overB) && !visA && !visB))
-        o = here;
+    [branch] if ((offB && inA && length(mA_land) * sc.x < 24.0 && length(mA_land - v.xy) > 0.6 * length(v.xy)) ||
+                 ((overA || overB) && !visA && !visB))
+        o = fetch(frameA, p) * (1.0 - t) + b0 * t;
     outImg[p] = out_of(o.rgb, b0.a);
 }
 #endif
