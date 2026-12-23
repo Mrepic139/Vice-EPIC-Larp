@@ -118,18 +118,26 @@ pub enum Offer {
     Begin(Profile),
 }
 
+/// Whose start this is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Player {
+    /// Graphics were picked before: they are the player's.
+    Installed,
+    /// A first start whose graphics were never picked
+    /// (`crate::firstrun::wants_recommended`).
+    New,
+    /// The same, with nothing picked in F10 either ([`f10_untouched`]), on a
+    /// PC the recommended profile is the default of ([`is_default`]).
+    NewOnDefault,
+}
+
 /// The auto-tune decision for this start.
 /// - `card_known`: a card was found (nothing is decided without one).
-/// - `new_player`: a first start whose graphics were never picked
-///   (`crate::firstrun::wants_recommended`).
-/// - `default`: `recommended` is this PC's default ([`is_default`]) and
-///   nothing was picked in F10 either ([`f10_untouched`]).
 /// - `asked`: "Detect again" was pressed: suggest even where answered.
 /// - `seen`: `autotune_seen`; `print`: this PC's [`fingerprint`].
 pub fn offer(
     card_known: bool,
-    new_player: bool,
-    default: bool,
+    player: Player,
     asked: bool,
     seen: &str,
     print: &str,
@@ -139,8 +147,12 @@ pub fn offer(
     if !card_known {
         return Offer::Quiet;
     }
-    if new_player && seen != print {
-        return if default { Offer::Begin(recommended) } else { Offer::Suggest(recommended) };
+    if seen != print {
+        match player {
+            Player::NewOnDefault => return Offer::Begin(recommended),
+            Player::New => return Offer::Suggest(recommended),
+            Player::Installed => {}
+        }
     }
     if asked || (seen != print && current != recommended) {
         return Offer::Suggest(recommended);
@@ -335,23 +347,23 @@ mod tests {
         use Profile::*;
         let print = "pc";
         // No card: nothing.
-        assert_eq!(offer(false, true, false, false, "", print, Custom, HighFps), Offer::Quiet);
+        assert_eq!(offer(false, Player::New, false, "", print, Custom, HighFps), Offer::Quiet);
         // A first start with graphics never picked: suggested, Apply or Not now.
-        assert_eq!(offer(true, true, false, false, "", print, Custom, HighFps), Offer::Suggest(HighFps));
+        assert_eq!(offer(true, Player::New, false, "", print, Custom, HighFps), Offer::Suggest(HighFps));
         // Potato mode too.
-        assert_eq!(offer(true, true, false, false, "", print, Custom, Potato), Offer::Suggest(Potato));
+        assert_eq!(offer(true, Player::New, false, "", print, Custom, Potato), Offer::Suggest(Potato));
         // A first start answered with Not now: quiet, as for anyone.
-        assert_eq!(offer(true, true, false, false, print, print, Custom, HighFps), Offer::Quiet);
+        assert_eq!(offer(true, Player::New, false, print, print, Custom, HighFps), Offer::Quiet);
         // An installed player: suggested, never applied.
-        assert_eq!(offer(true, false, false, false, "", print, Custom, HighFps), Offer::Suggest(HighFps));
+        assert_eq!(offer(true, Player::Installed, false, "", print, Custom, HighFps), Offer::Suggest(HighFps));
         // Answered for this PC: quiet, until the PC changes or Detect again.
-        assert_eq!(offer(true, false, false, false, print, print, Custom, HighFps), Offer::Quiet);
-        assert_eq!(offer(true, false, false, false, "old pc", print, Custom, HighFps), Offer::Suggest(HighFps));
-        assert_eq!(offer(true, false, false, true, print, print, Custom, HighFps), Offer::Suggest(HighFps));
+        assert_eq!(offer(true, Player::Installed, false, print, print, Custom, HighFps), Offer::Quiet);
+        assert_eq!(offer(true, Player::Installed, false, "old pc", print, Custom, HighFps), Offer::Suggest(HighFps));
+        assert_eq!(offer(true, Player::Installed, true, print, print, Custom, HighFps), Offer::Suggest(HighFps));
         // Already on the recommended profile: nothing to suggest.
-        assert_eq!(offer(true, false, false, false, "", print, HighFps, HighFps), Offer::Quiet);
+        assert_eq!(offer(true, Player::Installed, false, "", print, HighFps, HighFps), Offer::Quiet);
         // Detect again says so even then.
-        assert_eq!(offer(true, false, false, true, print, print, HighFps, HighFps), Offer::Suggest(HighFps));
+        assert_eq!(offer(true, Player::Installed, true, print, print, HighFps, HighFps), Offer::Suggest(HighFps));
     }
 
     /// A new install on an RX 9070 begins with its profile, once; a player's
@@ -361,11 +373,11 @@ mod tests {
         use Profile::*;
         let m = pc(gpu::AMD, 0x7550, Some(16), Some(165), false);
         assert!(is_default(recommend(&m), &m));
-        assert_eq!(offer(true, true, true, false, "", "pc", Custom, FrameGen), Offer::Begin(FrameGen));
+        assert_eq!(offer(true, Player::NewOnDefault, false, "", "pc", Custom, FrameGen), Offer::Begin(FrameGen));
         // Answered or begun on this PC before: quiet.
-        assert_eq!(offer(true, true, true, false, "pc", "pc", Custom, FrameGen), Offer::Quiet);
+        assert_eq!(offer(true, Player::NewOnDefault, false, "pc", "pc", Custom, FrameGen), Offer::Quiet);
         // An installed player: suggested only.
-        assert_eq!(offer(true, false, true, false, "", "pc", Custom, FrameGen), Offer::Suggest(FrameGen));
+        assert_eq!(offer(true, Player::Installed, false, "", "pc", Custom, FrameGen), Offer::Suggest(FrameGen));
         for other in [
             pc(gpu::AMD, 0x7550, Some(16), Some(60), false),
             pc(gpu::AMD, 0x7550, Some(16), Some(165), true),

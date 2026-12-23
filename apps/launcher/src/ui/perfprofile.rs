@@ -57,7 +57,8 @@ impl App {
         let default = autotune::is_default(recommended, &m)
             && unset
             && autotune::f10_untouched(super::screen_files(&self.settings, &self.paths).f10.as_deref());
-        autotune::offer(self.card.is_some(), true, default, false, &self.settings.autotune_seen, &print, current, recommended)
+        let player = if default { autotune::Player::NewOnDefault } else { autotune::Player::New };
+        autotune::offer(self.card.is_some(), player, false, &self.settings.autotune_seen, &print, current, recommended)
     }
 
     /// The first start's offer answered: Apply picks `p` as the Profile
