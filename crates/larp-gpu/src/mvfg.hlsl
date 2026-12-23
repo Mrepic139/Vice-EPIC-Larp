@@ -21,7 +21,7 @@ cbuffer Constants : register(b0)
     uint2 osz;      // the picture's size
     float2 vscale;  // B's motion vectors to render pixels
     float t;        // this generated frame's time, 0 (A) to 1 (B)
-    uint level;     // passes 4 and 5: the finer level of the two
+    uint level;     // passes 4 and 5: the finer level of the two; pass 1: 1 to ask whether the camera went on (F_CUT)
     uint flags;
     float nearp;    // the near and far plane distances
     float farp;
@@ -47,6 +47,7 @@ cbuffer Constants : register(b0)
 #define F_NOBOTH 128u
 #define F_MVFLIP 256u  // the title's vectors point the other way
 #define F_PQ 512u      // the picture is HDR10 PQ (R10G10B10A2_UNORM)
+#define F_CUT 1024u    // A is right behind a cut: the camera's move to it is not known
 #define F_NOFRINGE 0x80000000u
 
 float3 pq_encode(float3 lin)
@@ -160,7 +161,7 @@ float2 from_middle(float2x2 to_A, float2 m, float2 whole)
 // What is in A's texel `o` moves from B to A by this, in B's render pixels: as the camera moved it since, and as it
 // moved itself up to A, over level ground (its motion then gives how far, and how far away, unless it is near the
 // height of the eye).
-float2 follow(int2 o, float4 a)
+float2 as_before(int2 o, float4 a)
 {
     const float2 at = (float2(o) + 0.5 - jitterA) / float2(rszA);
     const float z = min(meters(a.z), 1e4);
@@ -182,6 +183,38 @@ float2 follow(int2 o, float4 a)
     for (int k = 0; k < 2; ++k)
         way = float3(dot(toB[0].xyz, way), dot(toB[1].xyz, way), dot(toB[2].xyz, way));
     const float3 q = float3(dot(toB[0], float4(p, 1.0)), dot(toB[1], float4(p, 1.0)), dot(toB[2], float4(p, 1.0))) + way;
+    const float w = max(q.z, 1e-3);
+    return (at - float2(q.x / w * 0.5 + 0.5, 0.5 - q.y / w * 0.5)) * float2(rsz);
+}
+// Right behind a cut the camera's move to A is not known, and taken for the one since (`beforeA`). Whether A's own
+// motion says so too at the `n`th of 64 places over the picture, for what stands still in the world there.
+static const uint AGREE = 16; // of 64: the camera went on as it did
+uint agrees(uint2 n)
+{
+    const int2 o = int2((n * 2 + 1) * rszA / 16);
+    const float4 a = ownA[o];
+    const float2 at = (float2(o) + 0.5 - jitterA) / float2(rszA);
+    const float4 p = float4(float3(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 1.0) * min(meters(a.z), 1e4), 1.0);
+    const float3 stood = float3(dot(beforeA[0], p), dot(beforeA[1], p), dot(beforeA[2], p));
+    const float2 swept = (float2(stood.x, -stood.y) / max(stood.z, 1e-3) * 0.5 + 0.5 - at) * float2(rszA);
+    return length(a.xy - swept) < 1.0 + 0.1 * length(swept) ? 1u : 0u;
+}
+// What is in A's texel `o` moves from B to A by this. Where the camera did not go on as it did, as what stands still in
+// the world moves, unless B's own motion where it leads to says as before (it stands still on the screen).
+float2 follow(int2 o, float4 a)
+{
+    const float2 m = as_before(o, a);
+    [branch] if ((flags & F_CUT) == 0u)
+        return m;
+    [branch] if (keys[0] >= AGREE)
+        return m;
+    const float2 at = (float2(o) + 0.5 - jitterA) / float2(rszA);
+    const float z = min(meters(a.z), 1e4);
+    const int2 there = int2(floor(at * float2(rsz) + jitter - m));
+    [branch] if (length(mB(there) - m) < 1.0 + 0.05 * length(m) && abs(meters(rzB(there)) - z) < 0.2 * z + 0.3)
+        return m;
+    const float4 p = float4(float3(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 1.0) * z, 1.0);
+    const float3 q = float3(dot(toB[0], p), dot(toB[1], p), dot(toB[2], p));
     const float w = max(q.z, 1e-3);
     return (at - float2(q.x / w * 0.5 + 0.5, 0.5 - q.y / w * 0.5)) * float2(rsz);
 }
@@ -209,6 +242,11 @@ int2 around(int i) { return i == 0 ? int2(0, 0) : DIRS[(i - 1) & 7] * (1 + ((i -
 [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
 {
     const int2 o = int2(id.xy);
+    [branch] if (level != 0u) // (one group, right behind a cut, before the pass itself)
+    {
+        InterlockedAdd(keys[0], agrees(id.xy));
+        return;
+    }
     if ((flags & F_ANEW) == 0u && o.x < int(rszA.x) && o.y < int(rszA.y))
     {
         const float4 a = ownA[o];

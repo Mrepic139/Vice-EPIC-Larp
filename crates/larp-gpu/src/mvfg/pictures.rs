@@ -534,6 +534,8 @@ fn every_generated_picture_is_one_of_its_own_time_and_near_the_true_one() {
         ("wheels", Interface::InPicture, 32.5, 1..=1),
         ("wheels, crossing", Interface::InPicture, 34.5, 1..=1),
         ("wheels, aslant", Interface::InPicture, 32.2, 1..=1),
+        // (32.5 behind a cut while the camera was taken to have turned before it as it did since.)
+        ("turn begins", Interface::InPicture, 35.0, 1..=1),
     ] {
         let scene = super::scenes::all().into_iter().find(|s| s.name == name).expect(name);
         let drawn = Drawn::new(&scene, how, ROWS, &multipliers.clone().collect::<Vec<_>>(), 2);

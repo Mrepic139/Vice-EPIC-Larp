@@ -68,6 +68,7 @@ const F_DEPTH_INVERTED: u32 = 1;
 const F_HDR: u32 = 2;
 const F_ANEW: u32 = 4;
 const F_PQ: u32 = 512;
+const F_CUT: u32 = 1024;
 
 fn pq_with(format: DXGI_FORMAT, hdr_active: bool) -> bool {
     read_format(format) == DXGI_FORMAT_R10G10B10A2_UNORM && hdr_active
@@ -204,7 +205,8 @@ impl Between {
 
 /// The camera's move to the frame before, from the one before that: `known`, or where that is not known (a cut or the
 /// first frame came before) the move since, `now`: a turn under way goes on much as it went. Taken for a camera that
-/// stood still, the whole move of the picture was each thing's own, and was added to the camera's again.
+/// stood still, the whole move of the picture was each thing's own, and was added to the camera's again. (Where a turn
+/// only began since, the shader finds that out: `F_CUT`.)
 fn move_before(known: Option<[[f32; 4]; 3]>, now: Between) -> [[f32; 4]; 3] {
     known.unwrap_or(now.to_before)
 }
@@ -573,6 +575,8 @@ impl Context {
         }
         if anew {
             flags |= F_ANEW;
+        } else if history.to_before.is_none() && f.camera.is_some() {
+            flags |= F_CUT;
         }
         let a_render = if history.valid { history.render } else { f.render };
         let a_jitter = if history.valid { history.jitter } else { f.jitter };
@@ -677,6 +681,12 @@ impl Context {
             };
             list.SetDescriptorHeaps(&[Some(shared.views.clone())]);
             list.SetComputeRootSignature(&shared.root);
+            if flags & F_CUT != 0 {
+                // One group each: the first keys cleared, then the places counted there whose motion says that the
+                // camera went on as it did.
+                dispatch(CLEAR, tables[0], &base, [8, 8]);
+                dispatch(PREP, tables[0], &Constants { level: 1, ..base }, [8, 8]);
+            }
             // (Also what the next generation needs of this frame; and, of the frame before, what this one does, which
             // may be of another size.)
             dispatch(PREP, tables[0], &base, [0, 1].map(|i| base.rsz[i].max(base.rsz_a[i])));
