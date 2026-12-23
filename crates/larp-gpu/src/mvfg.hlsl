@@ -548,11 +548,24 @@ bool same_thing(float4 there, float2 m, float rz, float2 mine)
 {
     return meters(max(there.z, there.w)) > meters(rz) * 0.8 - 0.1 && length(m - mine) < 0.25 * length(mine) + 2.0;
 }
-// `want` against what is at `q`, a pixel of play each way: an edge that comes a little beside its place is the same.
-// `e`: how far off it is at `q` itself.
-float differs(Texture2D<float4> tex, float2 q, float3 want, float e)
+// Is all of A round the place `c` as far away as `z`? Beside an edge a pixel can be of the one thing and the motion it
+// is followed with the other's.
+bool all_as_far(float2 c, float z)
 {
-    for (int k = 0; k < 4 && e > 12.0; ++k)
+    bool same = true;
+    for (int k = 0; k < 4; ++k)
+    {
+        const float s = (k & 1) != 0 ? 1.0 : -1.0;
+        const float2 d = (k > 1 ? float2(0.0, s) : float2(s, 0.0)) * float2(osz) / float2(rsz);
+        same = same && abs(meters(ownA[texelA(c + d)].z) - z) < 0.1 * z + 0.1;
+    }
+    return same;
+}
+// `want` against what is at `q`, a pixel of play each way: an edge that comes a little beside its place is the same.
+// `e`: how far off it is at `q` itself; under `enough` it is no matter how far.
+float differs(Texture2D<float4> tex, float2 q, float3 want, float e, float enough)
+{
+    for (int k = 0; k < 4 && e > enough; ++k)
         e = min(e, off(want, bilinear(tex, q + float2((k & 1) != 0 ? 1.0 : -1.0, k > 1 ? 1.0 : -1.0)).rgb));
     return e;
 }
@@ -580,34 +593,49 @@ float differs(Texture2D<float4> tex, float2 q, float3 want, float e)
             const float same = off(a, b);
             if (same < 24.0)
             {
-                // (Up to 12 apart counts for `go` alone, and only where `same` is over 8: else there is no need to know
-                // whose the place is.)
+                // (What decides below: over 12 and five times `same`, or, for `go`, half of it where that is over 8.
+                // Where the colors are less apart there is no need to know whose the place is.)
+                const float counts = same > 8.0 ? 0.5 * same : max(12.0, 5.0 * same), enough = max(12.0, counts);
                 float differ = 0.0;
                 const float2 to = c + mb;
                 [branch] if (inside(to))
                 {
                     const float e = off(b, bilinear(frameA, to).rgb);
-                    [branch] if (e > 12.0 || same > 8.0)
+                    [branch] if (e >= counts)
                     {
                         const float4 at_a = ownA[texelA(to)];
                         if (same_thing(at_a, at_a.xy, bh.z, bh.xy))
-                            differ = differs(frameA, to, b, e);
+                            differ = differs(frameA, to, b, e, enough);
                     }
                 }
                 // (Decided by B's thing alone, A's changes nothing.)
                 [branch] if (differ <= 12.0 || same >= 0.2 * differ)
                 {
+                    // Only B's vectors say where A's thing went: from the place its move before that leads to, the one
+                    // whose own vector comes back here. (Where that place shows its color, it did go there.)
                     const float4 ah = ownA[texelA(c)];
-                    const float2 from = c - ah.xy * sc;
+                    float2 mf = ah.xy, from = c - mf * sc;
+                    float e = 255.0;
                     [branch] if (inside(from))
+                        e = off(a, bilinear(frameB, from).rgb);
+                    [branch] if (e >= counts)
                     {
-                        const float e = off(a, bilinear(frameB, from).rgb);
-                        [branch] if (e > 12.0 || same > 8.0)
+                        float4 at_b = ownB[texelB(from)];
+                        bool of_it = length(at_b.xy - mf) < max(float(rsz.y) / 120.0, 1.0);
+                        [branch] if (!of_it)
                         {
-                            const float4 at_b = ownB[texelB(from)];
-                            if (same_thing(at_b, at_b.xy, ah.z, ah.xy))
-                                differ = max(differ, differs(frameB, from, a, e));
+                            mf = at_b.xy;
+                            from = c - mf * sc;
+                            at_b = ownB[texelB(from)];
+                            [branch] if (inside(from) && length(at_b.xy - mf) < 1.0)
+                            {
+                                e = off(a, bilinear(frameB, from).rgb);
+                                [branch] if (e >= counts)
+                                    of_it = all_as_far(c, meters(ah.z));
+                            }
                         }
+                        [branch] if (of_it && inside(from) && same_thing(at_b, at_b.xy, ah.z, ah.xy))
+                            differ = max(differ, differs(frameB, from, a, e, enough));
                     }
                 }
                 if (differ > 12.0 && same < 0.2 * differ)

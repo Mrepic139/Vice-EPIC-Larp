@@ -528,6 +528,8 @@ fn every_generated_picture_is_one_of_its_own_time_and_near_the_true_one() {
         ("on foot, turn", Interface::InPicture, 36.0, 2..=2),
         // (29.3 while the houses behind the fence were taken for what is before it.)
         ("fence", Interface::InPicture, 29.8, 1..=1),
+        // (29.4 at the first while houses behind it were taken for what stands still on the screen.)
+        ("fence", Interface::InPicture, 29.7, 3..=3),
         // (27.4, 28.1 and 31.6 while a wheel went along the chords of its turn, and shrank half way.)
         ("wheels", Interface::InPicture, 32.5, 1..=1),
         ("wheels, crossing", Interface::InPicture, 34.5, 1..=1),
