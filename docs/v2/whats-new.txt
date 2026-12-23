@@ -8,7 +8,7 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
-== 2026-12-23.2 | When the frame rate sinks, ViceLarp says why
+== 2026-12-23.2 | Busy scenes ask much less of your processor
 [New]
 - Runs says when the frame rate sank and stayed low, such as "15 fps for
   1 min 20 s at 12:31, usually 80", and what it was waiting for. Before,
@@ -31,6 +31,10 @@
 - What's New shows a long title in full, and Mods lists a mod's facts as
   names and values.
 [Faster]
+- Sending a crowded frame to the graphics card takes the processor about
+  60% less time. Getting such a frame ready and sent, start to end, took
+  11.5 ms and now takes 7.1 ms, in our heavy test on a Windows PC. The
+  game gains less than that test, and most in busy scenes.
 - Getting a crowded frame's draws ready takes the processor about 15%
   less time, in our test on a Windows PC with 7,200 draws a frame. How
   much of that you see in the game depends on your PC.
