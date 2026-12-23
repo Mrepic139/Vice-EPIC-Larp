@@ -617,6 +617,7 @@ mod tests {
             number: 1,
             ended: 1,
             seconds: 600,
+            build: None,
             report: crate::run::FrameReport {
                 average_fps: avg,
                 p99_ms: 12.0,

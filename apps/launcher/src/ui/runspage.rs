@@ -305,6 +305,7 @@ impl App {
             return;
         };
         let items = advice::advise_on(latest, other.map(|(_, r)| r), found.map(|f| &f.times), self.refresh_hz);
+        let items = crate::buildwatch::told(items, kept, &self.settings.mod_runs);
         let settings = &self.settings;
         let mut picked = None;
         card_with(

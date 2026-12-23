@@ -655,6 +655,13 @@ impl App {
         update::newest_newer(&look.found, update::running().as_ref())
     }
 
+    /// Whether the runs kept say this build is slower here than the one
+    /// before it (`crate::buildwatch`): "Go back" then shows by itself.
+    pub(in crate::ui) fn build_slower(&self) -> bool {
+        crate::buildwatch::beside(&self.settings.runs, &self.settings.mod_runs)
+            .is_some_and(|b| b.judged == crate::buildwatch::Judged::Slower)
+    }
+
     /// The build before this one, when its zip was found (none for a local
     /// build, before the first look has ended, or while a zip is chosen).
     fn previous_build(&self, running: Option<&Stamp>) -> Option<Candidate> {
@@ -761,7 +768,7 @@ impl App {
         // Check GitHub, then Install, is always here; the other ways in come
         // with "Show advanced options", or by themselves when set.
         let all = self.settings.prefs.all_options;
-        let zips = super::less::shown(&ctx, &["Go back"], false, all);
+        let zips = super::less::shown(&ctx, &["Go back"], self.build_slower(), all);
         let builds = super::less::shown(&ctx, &["New builds on GitHub"], self.settings.github_updates != "check", all);
         let repair = super::less::shown(&ctx, &["Repair install"], self.repair_started(), all);
         card_with(
@@ -1121,7 +1128,7 @@ impl App {
         // As in Classic: Check GitHub, then Install, always; the rest with
         // "Show advanced options", or by itself when set.
         let all = self.settings.prefs.all_options;
-        let zips = super::less::shown(&ctx, &["Go back"], false, all);
+        let zips = super::less::shown(&ctx, &["Go back"], self.build_slower(), all);
         let builds = super::less::shown(&ctx, &["New builds on GitHub"], self.settings.github_updates != "check", all);
         let repair = super::less::shown(&ctx, &["Repair install"], self.repair_started(), all);
         let mut act: Option<UpdateAct> = None;
