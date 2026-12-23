@@ -953,45 +953,50 @@ float differs(Texture2D<float4> tex, float2 q, float3 want, float e, float enoug
         // (Two frames this far apart at the pixel itself are not the same place: see `unlike` below.)
         if (want && du < 24.0 && off(o.rgb, here.rgb) > 2.0)
         {
-            // (Looked at where all of lp5's places are in the picture.)
-            const float2 pc = clamp(c, 8.5, lim - 8.5);
-            float3 A0, B0;
-            float unlike;
-            lp5_both(pc, A0, B0, unlike);
-            float kst = kdis * (1.0 - saturate((off(A0, B0) - 6.0) / 6.0));
-            // (Where an edge goes by the sums meet once, though what is around is not alike: a line in a wall.)
-            kst *= 1.0 - saturate((max(unlike, du) - 14.0) / 10.0);
             // B's and A's own motion at this place, in the picture's pixels: whether what is here moves with it
             const float2 mbh = ownB[texelB(c)].xy * sc, mah = ownA[texelA(c)].xy * sc;
             // Only what the title's motion does not describe: followed with it, the pixel is not the same (a post not far
             // from it is in one of the sums below and not in the other). That says nothing where a sample is of what
-            // stands still over the scene: between letters.
-            if (kst > 0.0 && !(inA && still[int2(qA)] != 0u) && !(inB && still[int2(qB)] != 0u))
+            // stands still over the scene: between letters. (Asked first: mostly it does describe it, and that is all.)
+            float unsaid = 1.0;
+            [branch] if (!(inA && still[int2(qA)] != 0u) && !(inB && still[int2(qB)] != 0u))
             {
                 float own = 1e4;
-                if (inside(c + mbh))
+                [branch] if (inside(c + mbh))
                     own = off(b0.rgb, bilinear(frameA, c + mbh).rgb);
-                if (inside(c - mah))
+                [branch] if (own > du + 2.0 && inside(c - mah))
                     own = min(own, off(a0.rgb, bilinear(frameB, c - mah).rgb));
-                kst *= saturate((own - du - 2.0) / 6.0);
+                unsaid = saturate((own - du - 2.0) / 6.0);
             }
-            // nor is what is around it
-            if (kst > 0.0)
+            [branch] if (unsaid > 0.0)
             {
-                const float2 pA = pc + mbh, pB = pc - mah;
-                float moves = 1e4;
-                if (all(pA >= 8.0) && all(pA < lim - 8.0))
-                    moves = off(B0, lp5(frameA, pA));
-                if (all(pB >= 8.0) && all(pB < lim - 8.0))
-                    moves = min(moves, off(A0, lp5(frameB, pB)));
-                kst *= moves < 1e4 ? saturate((moves - off(A0, B0) - 3.0) / 6.0) : 0.0;
-            }
-            if (kst > 0.0 && (flags & F_NOCORE) == 0u)
-                o.rgb = lerp(o.rgb, here.rgb, kst);
-            else if (kst > 0.0)
-            {
-                const float3 Aw = lp5(frameA, qA), Bw = lp5(frameB, qB);
-                o.rgb = clamp(o.rgb + kst * ((A0 * (1.0 - t) + B0 * t) - (Aw * wA + Bw * (1.0 - wA))), 0.0, 255.0);
+                // (Looked at where all of lp5's places are in the picture.)
+                const float2 pc = clamp(c, 8.5, lim - 8.5);
+                float3 A0, B0;
+                float unlike;
+                lp5_both(pc, A0, B0, unlike);
+                float kst = kdis * (1.0 - saturate((off(A0, B0) - 6.0) / 6.0));
+                // (Where an edge goes by the sums meet once, though what is around is not alike: a line in a wall.)
+                kst *= 1.0 - saturate((max(unlike, du) - 14.0) / 10.0);
+                kst *= unsaid;
+                // nor is what is around it
+                [branch] if (kst > 0.0)
+                {
+                    const float2 pA = pc + mbh, pB = pc - mah;
+                    float moves = 1e4;
+                    if (all(pA >= 8.0) && all(pA < lim - 8.0))
+                        moves = off(B0, lp5(frameA, pA));
+                    if (all(pB >= 8.0) && all(pB < lim - 8.0))
+                        moves = min(moves, off(A0, lp5(frameB, pB)));
+                    kst *= moves < 1e4 ? saturate((moves - off(A0, B0) - 3.0) / 6.0) : 0.0;
+                }
+                if (kst > 0.0 && (flags & F_NOCORE) == 0u)
+                    o.rgb = lerp(o.rgb, here.rgb, kst);
+                else if (kst > 0.0)
+                {
+                    const float3 Aw = lp5(frameA, qA), Bw = lp5(frameB, qB);
+                    o.rgb = clamp(o.rgb + kst * ((A0 * (1.0 - t) + B0 * t) - (Aw * wA + Bw * (1.0 - wA))), 0.0, 255.0);
+                }
             }
         }
     }
