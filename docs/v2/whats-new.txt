@@ -24,6 +24,9 @@
 - What's New shows a long title in full, and Mods lists a mod's facts as
   names and values.
 [Faster]
+- Getting a crowded frame's draws ready takes the processor about 15%
+  less time, in our test on a Windows PC with 7,200 draws a frame. How
+  much of that you see in the game depends on your PC.
 - On a PC with 32 GB of memory or more, the biggest bursts of loading no
   longer make their upload memory again each time: 13 ms a burst, now
   0.06 ms, on a Windows test PC. It keeps up to 1.25 GB more memory, and
