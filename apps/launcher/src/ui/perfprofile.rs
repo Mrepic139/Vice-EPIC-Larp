@@ -240,7 +240,7 @@ fn recommended_line(p: Profile) -> String {
         Profile::Competitive => "the least delay from input to screen",
         Profile::FrameGen => "smoother motion with generated frames",
         Profile::Quiet => "less work, so the card runs cooler",
-        Profile::Potato => "smooth over sharp for a weak PC",
+        Profile::Potato => "the lightest settings for a low-memory or legacy GPU",
         Profile::Custom => "your own values",
     };
     format!("{}: {what}.", p.name())

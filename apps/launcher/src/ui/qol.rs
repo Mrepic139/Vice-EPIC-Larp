@@ -244,10 +244,10 @@ pub fn window_title(page: &str, phase: &crate::run::Phase, safe: bool) -> String
         Phase::Preparing => "Starting the game",
         Phase::Running { .. } if safe => "Playing in safe mode",
         Phase::Running { .. } => "Playing",
-        _ if page.is_empty() => return "ViceLarp".to_owned(),
+        _ if page.is_empty() => return crate::BRAND.to_owned(),
         _ => page,
     };
-    format!("{what} - ViceLarp")
+    format!("{what} - {}", crate::BRAND)
 }
 
 /// Whether the window is in front to be looked at: not minimized, and
@@ -350,15 +350,15 @@ mod tests {
     #[test]
     fn the_title_names_the_page_or_the_game_running() {
         use crate::run::Phase;
-        assert_eq!(window_title("Graphics", &Phase::Idle, false), "Graphics - ViceLarp");
+        assert_eq!(window_title("Graphics", &Phase::Idle, false), format!("Graphics - {}", crate::BRAND));
         let running = Phase::Running { pid: 1, since: std::time::Instant::now() };
-        assert_eq!(window_title("Graphics", &running, false), "Playing - ViceLarp");
-        assert_eq!(window_title("Play", &running, true), "Playing in safe mode - ViceLarp");
-        assert_eq!(window_title("Play", &Phase::Preparing, false), "Starting the game - ViceLarp");
-        assert_eq!(window_title("", &Phase::Idle, false), "ViceLarp");
-        // Every title still holds the name the window is found by.
+        assert_eq!(window_title("Graphics", &running, false), format!("Playing - {}", crate::BRAND));
+        assert_eq!(window_title("Play", &running, true), format!("Playing in safe mode - {}", crate::BRAND));
+        assert_eq!(window_title("Play", &Phase::Preparing, false), format!("Starting the game - {}", crate::BRAND));
+        assert_eq!(window_title("", &Phase::Idle, false), crate::BRAND);
+        // Every title still holds the edition name the window is found by.
         for (_, _, name, _) in super::super::PAGES {
-            assert!(window_title(name, &Phase::Idle, false).contains("ViceLarp"));
+            assert!(window_title(name, &Phase::Idle, false).contains(crate::BRAND));
         }
     }
 

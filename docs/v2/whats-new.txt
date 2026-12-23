@@ -8,6 +8,20 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-23.6 | VICE-LARP-EPIC EDITION and RX 580 setup
+[Better]
+- The launcher window, menu wordmark, About page, taskbar title and Windows
+  file details now use VICE-LARP-EPIC EDITION. The welcome reel keeps its
+  short VICELARP mark for its letter-by-letter animation. The executable
+  remains ViceLarp.exe so existing installs and updates work.
+- When the card check says the legacy graphics fallback is needed, the
+  Potato mode review now includes Old graphics card compatibility. Applying
+  the two-step confirmation enables it; the same backup restores it when
+  Potato mode is turned off. Turning the switch on later while Potato mode
+  is active also records it for restore. Supported cards are not changed.
+- The RX 580 starting values are documented as conservative, not as a
+  measured FPS promise. Hardware validation is still required.
+
 == 2026-12-23.5 | Old graphics cards: a fix for the black world
 [Fixed]
 - With Old graphics card on, a card like the RX 580 showed the menus over a

@@ -38,11 +38,18 @@ impl App {
         let suits = potato::suits(vram);
         let asked = self.potato_confirm.asked();
         let on = self.settings.potato;
-        let changes = potato::changes(&self.settings);
+        let legacy_gpu = self.card_check.option_helps();
+        let old_card = self.settings.old_card;
+        let changes = potato::changes_with_legacy(&self.settings, legacy_gpu);
         let mut act = None;
         super::glass::play::land(ui, "Potato mode");
         card(ui, Icon::Gauge, "Potato mode", |ui| {
-            let about = if suits {
+            let about = if legacy_gpu {
+                "Your card needs the legacy graphics path. Review the changes, then Apply: this \
+                 preset also enables Old graphics card compatibility. The fallback can be slower, \
+                 with darker lighting or flickering see-through clothes, and may still crash."
+                    .to_owned()
+            } else if suits {
                 format!(
                     "Made for a card like yours ({:.0} GB of its own memory) and a processor with \
                      few cores: smooth over sharp. Off unless you turn it on.",
@@ -99,6 +106,15 @@ impl App {
                     "On: output 1664 x 936 or lower, FSR at Performance, a 30 fps cap evenly paced, \
                      no frame generation, textures 2 levels down, compilers sized to your PC.",
                 );
+                if legacy_gpu && !old_card {
+                    callout(
+                        ui,
+                        Icon::Warn,
+                        WARN,
+                        "Old graphics card compatibility is still off. Turn it on in Start-up before Play; \
+                         when Potato mode is active, it is included in the restore backup.",
+                    );
+                }
                 ui.label(
                     RichText::new(
                         "Lighter still, in game: F10, Upscaling, Potato preset lowers the game's own \
@@ -119,7 +135,7 @@ impl App {
             Some(Act::Apply) => {
                 if self.potato_confirm.confirm() {
                     let n = changes.len();
-                    potato::apply(&mut self.settings);
+                    potato::apply_with_legacy(&mut self.settings, legacy_gpu);
                     self.toast(
                         &ctx,
                         Icon::Check,

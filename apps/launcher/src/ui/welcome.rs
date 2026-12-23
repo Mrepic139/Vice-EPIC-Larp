@@ -409,10 +409,9 @@ const STREAKS: usize = 10;
 /// there as one.
 const NAME_OF_MARK: f32 = 17.0 / 30.0;
 const GAP_OF_MARK: f32 = 10.0 / 30.0;
-/// The name's letters, and the colours "Larp" runs through (neon into
-/// the sun's orange), as the sidebar has it at rest: "Vice" in text,
-/// "Larp" in neon.
-const NAME: &str = "ViceLarp";
+/// The short mark in the welcome reel; the full edition name is shown
+/// in the window title, menu wordmark and About page.
+const NAME: &str = "VICELARP";
 /// How far behind each ghost of a rising letter is (seconds), and how
 /// strong it is.
 const TRAIL: [(f32, f32); 2] = [(0.028, 0.3), (0.056, 0.14)];

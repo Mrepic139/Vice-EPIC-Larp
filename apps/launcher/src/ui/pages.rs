@@ -1316,9 +1316,19 @@ impl App {
                 setting(
                     ui,
                     "Old graphics card",
-                    "Such as an RX 580 or GTX 1650. Not tested, may crash.",
+                    "For cards without mesh shaders or hardware ray tracing. Uses the experimental compute fallback; lighting can differ, and it may be slower or crash.",
                     |ui| {
-                        toggle(ui, &mut self.settings.old_card);
+                        let was_on = self.settings.old_card;
+                        if toggle(ui, &mut self.settings.old_card).changed()
+                            && self.settings.potato
+                            && !was_on
+                            && self.settings.old_card
+                        {
+                            // Include a late legacy enable in Potato's undo
+                            // record, so turning Potato off restores the old value.
+                            self.settings.old_card = false;
+                            crate::potato::apply_with_legacy(&mut self.settings, true);
+                        }
                     },
                 );
                 widgets::icon_line(ui, Icon::Info, crate::cardcheck::EXAMPLES, SOFT);
@@ -2440,7 +2450,7 @@ impl App {
         header(
             ui,
             "About",
-            "ViceLarp: LarpCity, tuned for AMD Radeon, with this launcher and the GG Engine menu.",
+            "VICE-LARP-EPIC EDITION: an enhanced LarpCity build with AMD rendering work, legacy GPU compatibility and the GG Engine menu.",
         );
         let glass = super::glass::on();
         let (name_font, ink, soft) = if glass {
@@ -2452,14 +2462,14 @@ impl App {
         let line = |ui: &mut egui::Ui, text: &str| {
             ui.add(egui::Label::new(RichText::new(text).size(13.0).color(soft)).wrap());
         };
-        card(ui, Icon::Info, "ViceLarp", |ui| {
+        card(ui, Icon::Info, crate::BRAND, |ui| {
             ui.horizontal_top(|ui| {
                 let (mark, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
                 super::markpaint::paint(ui.painter(), mark, &super::markpaint::Parts::WHOLE, 1.0);
                 ui.add_space(14.0);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.label(RichText::new("ViceLarp").font(name_font).color(ink));
+                    ui.label(RichText::new(crate::BRAND).font(name_font).color(ink));
                     let running = crate::update::running();
                     ui.label(RichText::new(super::updates::this_build(running.as_ref())).font(mono(12.0)).color(soft));
                     ui.add_space(6.0);
