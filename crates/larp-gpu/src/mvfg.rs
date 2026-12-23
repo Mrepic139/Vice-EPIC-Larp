@@ -85,7 +85,7 @@ fn pq(format: DXGI_FORMAT) -> bool {
 }
 
 #[cfg(test)]
-mod pictures;
+pub(crate) mod pictures;
 #[cfg(test)]
 mod scenes;
 
@@ -110,8 +110,16 @@ mod made_once_tests {
     #[test]
     fn made_ahead_the_first_use_finds_it_there() {
         let once = fresh();
-        once.ahead(|| 7);
+        assert!(!once.being_made(), "nobody has begun");
+        let (go, goes) = channel();
+        once.ahead(move || {
+            goes.recv().unwrap();
+            7
+        });
+        assert!(once.being_made());
+        go.send(()).unwrap();
         soon("the thread makes it", || once.made.get().is_some());
+        assert!(!once.being_made());
         once.ahead(|| panic!("asked again, made again"));
         let (made, waited) = once.get(|| panic!("made twice"));
         assert_eq!(*made, 7);
@@ -138,6 +146,19 @@ mod made_once_tests {
         let (made, waited) = once.get(|| panic!("made twice"));
         assert_eq!(*made, 7);
         assert!(waited.unwrap() >= Duration::from_millis(50), "{waited:?}");
+    }
+
+    #[test]
+    fn what_no_thread_makes_is_not_waited_for() {
+        // The thread could not be started; or it ended without the thing.
+        let once = fresh();
+        once.thread.set(None).unwrap();
+        assert!(!once.being_made());
+        assert_eq!(*once.get(|| 7).0, 7, "the first use makes it, as without a thread");
+        let once = fresh();
+        once.ahead(|| panic!("(the test's own panic)"));
+        soon("the thread ends", || !once.being_made());
+        assert_eq!(*once.get(|| 7).0, 7);
     }
 
     #[test]
@@ -348,6 +369,12 @@ pub(crate) fn make_ahead(device: &ID3D12Device) {
     SHARED.ahead(move || Shared::new(&device, SOURCE));
 }
 
+/// Whether the passes are being made on their thread now: nothing can be generated with them yet, and whoever asks for
+/// them waits. No once they are there or could not be made, and where no thread is at it: their first use makes them.
+pub(crate) fn being_made() -> bool {
+    SHARED.being_made()
+}
+
 /// What is made once for the run: by its first use, or before that by a thread of its own ([`MadeOnce::ahead`]). No
 /// lock is held while it is made but the one of the thing itself, on which only its uses wait.
 struct MadeOnce<T: 'static> {
@@ -384,6 +411,11 @@ impl<T: Send + Sync> MadeOnce<T> {
                 }
             }
         });
+    }
+
+    /// Whether the thread is at it. (One load once it is made. A thread that ended without it, by a panic, is not.)
+    fn being_made(&self) -> bool {
+        self.made.get().is_none() && matches!(self.thread.get(), Some(Some(thread)) if !thread.is_finished())
     }
 
     /// What is made, by `make` here where nobody has begun it; and to the first who asks, how long that took them. A
@@ -886,9 +918,10 @@ impl Context {
     }
 }
 
-/// Whether [`interface`] can run: its shader compiled (the first call waits for that, [`make_ahead`]).
+/// Whether [`interface`] can run now: its shader is compiled, here if nobody has begun to. Not while [`being_made`]:
+/// that is not waited for, and is not never.
 pub(crate) fn interface_ready() -> bool {
-    crate::host::host().is_some_and(|host| shared(&host.device).is_ok())
+    !being_made() && crate::host::host().is_some_and(|host| shared(&host.device).is_ok())
 }
 
 /// Records on `list` the title's interface put back over `outputs`, frames generated from its pictures without it:

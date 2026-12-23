@@ -14548,7 +14548,7 @@ impl Host {
     /// `Present` / `run_own` calls on the pacer thread cannot race against
     /// graphics queue submissions or signals inside the display driver.
     #[inline]
-    fn with_queue<R>(&self, queue: usize, f: impl FnOnce(&ID3D12CommandQueue) -> R) -> R {
+    pub(crate) fn with_queue<R>(&self, queue: usize, f: impl FnOnce(&ID3D12CommandQueue) -> R) -> R {
         with_graphics_turn(&self.graphics_turn, queue, || f(&self.queues[queue]))
     }
 
@@ -19352,7 +19352,7 @@ pub(crate) fn frames_generated() {
 
 /// The swap chain's flags, at its making and at every resize (which must
 /// name them again).
-fn swap_chain_flags() -> DXGI_SWAP_CHAIN_FLAG {
+pub(crate) fn swap_chain_flags() -> DXGI_SWAP_CHAIN_FLAG {
     if TEARING.load(Ordering::Relaxed) { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) }
 }
 

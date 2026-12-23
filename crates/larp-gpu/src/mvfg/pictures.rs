@@ -48,6 +48,10 @@ impl Card {
             eprintln!("skipped: no D3D12 device, not even WARP");
             return None;
         };
+        Some(Card::on(device))
+    }
+
+    fn on(device: ID3D12Device) -> Card {
         // SAFETY: plain object creation on a live device.
         unsafe {
             let queue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).expect("a queue");
@@ -57,7 +61,7 @@ impl Card {
             let list: ID3D12GraphicsCommandList =
                 device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).expect("a list");
             list.Close().expect("an empty list closes");
-            Some(Card { device, queue, fence, allocator, list })
+            Card { device, queue, fence, allocator, list }
         }
     }
 
@@ -150,15 +154,20 @@ impl Card {
 
     /// The picture in `texture` (the state of unordered access, left as it was).
     fn read(&self, texture: &ID3D12Resource, size: [u32; 2]) -> Picture {
+        self.read_at_rest(texture, size, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+    }
+
+    /// The picture in `texture`, which rests in the state `rest`.
+    fn read_at_rest(&self, texture: &ID3D12Resource, size: [u32; 2], rest: D3D12_RESOURCE_STATES) -> Picture {
         let (layout, pitch, bytes) = self.layout(size, FORMAT);
         let to = self.buffer(bytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
         // SAFETY: the copy is waited for before the readback buffer is mapped and read inside its size.
         unsafe {
             self.run(|list| {
-                let (uav, copy) = (D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                list.ResourceBarrier(&[transition(texture, uav, copy)]);
+                let copy = D3D12_RESOURCE_STATE_COPY_SOURCE;
+                list.ResourceBarrier(&[transition(texture, rest, copy)]);
                 list.CopyTextureRegion(&placed(&to, layout), 0, 0, 0, &whole(texture), None);
-                list.ResourceBarrier(&[transition(texture, copy, uav)]);
+                list.ResourceBarrier(&[transition(texture, copy, rest)]);
             });
             let mut mapped = std::ptr::null_mut();
             to.Map(0, None, Some(&mut mapped)).unwrap();
@@ -238,6 +247,50 @@ impl Inputs {
 enum Interface {
     InPicture,
     PutBack,
+}
+
+/// Two frames of a scene on a device given, for the test of whole presents (`crate::dlssfg`).
+pub(crate) struct TwoFrames {
+    card: Card,
+    frames: [Inputs; 2],
+    pub(crate) size: [u32; 2],
+    pub(crate) render: [u32; 2],
+}
+
+/// One of [`TwoFrames`], as the title gives it: the picture in the common state, the others as a shader reads them.
+pub(crate) struct OneFrame<'a> {
+    pub(crate) picture: &'a ID3D12Resource,
+    pub(crate) depth: &'a ID3D12Resource,
+    pub(crate) vectors: &'a ID3D12Resource,
+    pub(crate) jitter: [f32; 2],
+}
+
+impl TwoFrames {
+    pub(crate) const FORMAT: DXGI_FORMAT = FORMAT;
+    /// What the title's dispatch names: its planes, inverted.
+    pub(crate) const PLANES: [f32; 2] = [FAR, NEAR];
+
+    pub(crate) fn on(device: &ID3D12Device, rows: u32) -> TwoFrames {
+        let card = Card::on(device.clone());
+        let (size, render) = sizes(rows);
+        let scene = super::scenes::all().into_iter().find(|s| s.name == "mover").expect("the scene");
+        let frames = [0, 1].map(|i| Inputs::new(&card, &scene.given(size, render, i as f32, JITTER[i], 1), size, render));
+        card.run(|list| {
+            // SAFETY: an open list; the pictures as [`Card::texture`] left them.
+            unsafe { list.ResourceBarrier(&[0, 1].map(|i| transition(&frames[i].picture, HISTORY_REST, D3D12_RESOURCE_STATE_COMMON))) };
+        });
+        TwoFrames { card, frames, size, render }
+    }
+
+    pub(crate) fn frame(&self, i: usize) -> OneFrame<'_> {
+        let Inputs { picture, depth, vectors, .. } = &self.frames[i];
+        OneFrame { picture, depth, vectors, jitter: JITTER[i] }
+    }
+
+    /// The picture in `texture`, of these frames' size, which rests in the state `rest`.
+    pub(crate) fn read(&self, texture: &ID3D12Resource, rest: D3D12_RESOURCE_STATES) -> Vec<[f32; 3]> {
+        self.card.read_at_rest(texture, self.size, rest)
+    }
 }
 
 struct Generator<'a> {
