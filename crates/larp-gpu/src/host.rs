@@ -5523,6 +5523,14 @@ fn create() -> windows::core::Result<Host> {
             );
         }
         larp_shader::emit::set_views_unordered(unordered);
+        let only_64 = emulate && o1.WaveLaneCountMin > 32;
+        if only_64 {
+            tracing::warn!(
+                "host device: no waves of 32 lanes either: compute programs that need them run in half of a wave of \
+                 64 each, and shader replacements that declare them are not used"
+            );
+        }
+        larp_shader::emit::set_waves_of_64_only(only_64);
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();

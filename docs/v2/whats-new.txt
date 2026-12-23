@@ -8,6 +8,18 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-23.5 | Old graphics cards: a fix for the black world
+[Fixed]
+- With Old graphics card on, a card like the RX 580 showed the menus over a
+  black world. Windows refused about 900 of the game's shaders there: the
+  card works in groups of 64, and they ask for groups of 32. They are made
+  to fit now. We have no such card to try it on. If something is still
+  missing, make a report: it now says why.
+- Tools, Updates said "Not reachable" while a new build was going online.
+  It now says that, and to try again in 5 minutes.
+[Better]
+- Nothing changes for newer cards. Your shaders stay as they are.
+
 == 2026-12-23.4 | Sending your problems is one button now
 [Better]
 - Tools, Problem reports: Make a report is right there. It saves your
