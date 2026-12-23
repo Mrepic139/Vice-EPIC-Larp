@@ -8,6 +8,14 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-23.4 | Sending your problems is one button now
+[Better]
+- Tools, Problem reports: Make a report is right there. It saves your
+  problems in a zip that you can send, with your details taken out.
+[Fixed]
+- The same box asked everyone for a GitHub token. Only ViceLarp's owner
+  needs one, and it says so now. Leave it empty.
+
 == 2026-12-23.3 | Cleaner made frames, and two picture bugs fixed
 [Better]
 - MVFG frame generation: turning wheels keep their shape in the made
