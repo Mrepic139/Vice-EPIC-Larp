@@ -1022,7 +1022,12 @@ impl App {
             }
             // What GitHub's check said, word for word, on the chip's hover.
             if let Some(Err(raw)) = &self.updates.github {
-                chip(ui, "Not reachable", BAD).on_hover_text(raw);
+                let (word, color) = if raw.contains(crate::update::github::GOING_ONLINE) {
+                    ("Going online", WARN)
+                } else {
+                    ("Not reachable", BAD)
+                };
+                chip(ui, word, color).on_hover_text(raw);
             }
         });
         if let Some(r) = get {
@@ -1411,7 +1416,9 @@ fn github_trouble(raw: &str) -> &'static str {
         "ssl",
         "tls",
     ];
-    if offline.iter().any(|w| low.contains(w)) {
+    if low.contains(crate::update::github::GOING_ONLINE) {
+        "A new build is going online. Try again in 5 minutes."
+    } else if offline.iter().any(|w| low.contains(w)) {
         "Could not reach GitHub. Check your internet, then try again."
     } else if low.starts_with("powershell") {
         "Windows could not run the check. Get the zip from GitHub."
@@ -1521,6 +1528,7 @@ mod why_tests {
             "GitHub has no ViceLarp build yet",
             "the build vicelarp-0a1b2c3d is not usable: no commit",
             "GitHub's answer was cut short",
+            "the build vicelarp-0a1b2c3d is still going online: build.txt is another build's",
         ];
         for raw in cases {
             let plain = github_trouble(raw);
@@ -1535,6 +1543,7 @@ mod why_tests {
             assert_eq!(github_trouble(raw), offline, "{raw}");
         }
         assert_eq!(github_trouble("GitHub has no ViceLarp build yet"), "GitHub has no ViceLarp build yet.");
+        assert_eq!(github_trouble(cases[9]), "A new build is going online. Try again in 5 minutes.");
         assert_eq!(github_trouble("GitHub's answer was cut short"), github_trouble(cases[7]));
     }
 
