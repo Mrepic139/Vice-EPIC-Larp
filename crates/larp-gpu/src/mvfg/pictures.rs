@@ -587,6 +587,52 @@ fn a_cut_generates_nothing_and_says_so() {
     assert!(frame(1, false, Interface::PutBack));
 }
 
+/// The passes made ahead on their thread are there when the first use comes, one right away waits for them and makes
+/// none itself, and they draw what passes made in place do.
+#[test]
+fn the_first_use_finds_the_passes_made_ahead() {
+    type Passes = MadeOnce<Result<Shared, String>>;
+    const ROWS: u32 = 90;
+    let Some(card) = Card::new() else { return };
+    let Some(in_place) = card.passes(SOURCE) else { return };
+    let fresh = || -> &'static Passes { Box::leak(Box::new(MadeOnce::new())) };
+    let ahead = |once: &'static Passes| {
+        let device = card.device.clone();
+        once.ahead(move || Shared::new(&device, SOURCE));
+    };
+    let first_use = |once: &'static Passes, may_make: bool| {
+        let (made, waited) = once.get(|| {
+            assert!(may_make, "compiled a second time");
+            Shared::new(&card.device, SOURCE)
+        });
+        (made.as_ref().expect("the passes"), waited.expect("the first use"))
+    };
+    let (_, alone) = first_use(fresh(), true);
+    let early = fresh();
+    ahead(early);
+    while early.made.get().is_none() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let (_, after) = first_use(early, false);
+    let late = fresh();
+    ahead(late);
+    // (Let the thread begin: without that this one may, which is as well, but is not what is looked at.)
+    std::thread::sleep(alone / 10);
+    let (made, right_away) = first_use(late, false);
+    println!(
+        "the first use waits {alone:.1?} with nothing made ahead, {after:.1?} after the thread, {right_away:.1?} soon \
+         after its start"
+    );
+    assert!(after * 4 < alone, "made ahead, the first use still waits {after:?} (nothing made ahead: {alone:?})");
+
+    let (size, render) = sizes(ROWS);
+    let scene = super::scenes::all().into_iter().find(|s| s.name == "driving, turn").expect("the scene");
+    let drawn = Drawn::new(&scene, Interface::InPicture, ROWS, &[1], 1);
+    let inputs = [0, 1].map(|i| Inputs::new(&card, &drawn.given[i], size, render));
+    let draws = |shared| measure(&Generator::new(&card, shared, size, render), &drawn, &inputs, 1, false).made;
+    assert!(draws(made) == draws(in_place), "passes made on the thread draw another picture");
+}
+
 #[test]
 #[ignore = "minutes of work; prints a table (module comment)"]
 fn the_table_of_generated_pictures() {

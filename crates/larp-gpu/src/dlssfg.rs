@@ -588,7 +588,26 @@ pub fn prepare() -> Vec<String> {
             n => format!("by {name} at the start, {n} generated to each frame ({}x)", n + 1),
         },
     ));
+    // (The device is there where any generator is: an upscaler was readied on it. Else [`switch`] sees to it.)
+    if start > 0
+        && let Some(host) = crate::host::host_if_initialized()
+    {
+        make_passes_ahead(generator, host);
+    }
     lines
+}
+
+/// MVFG's passes are made ahead of their first use, on a thread of their own, where `generator`, which is to generate,
+/// has a use for them; for nobody else are they compiled.
+fn make_passes_ahead(generator: Generator, host: &Host) {
+    if uses_passes(generator) {
+        crate::mvfg::make_ahead(&host.device);
+    }
+}
+
+/// Whether `generator` generates with MVFG's passes, or has the interface put back by one of them.
+fn uses_passes(generator: Generator) -> bool {
+    matches!(generator, Generator::Ditto | Generator::Mvfg)
 }
 
 /// The most frames NGX's feature generates to one of the title's, or why
@@ -1810,7 +1829,7 @@ fn own_compute_queue_only_where_asked_for() {
 /// one's size and format (`same`). FSR and DLSS take it as an input of
 /// their own, and never ask: the pass's first asking builds MVFG's shaders.
 fn generates_from_bare(generator: Generator, interface_ready: impl FnOnce() -> bool, same: impl FnOnce() -> bool) -> bool {
-    matches!(generator, Generator::Ditto | Generator::Mvfg) && interface_ready() && same()
+    uses_passes(generator) && interface_ready() && same()
 }
 
 /// `a` and `b` are pictures of the same size and format.
@@ -1818,6 +1837,13 @@ fn same_picture(a: &ID3D12Resource, b: &ID3D12Resource) -> bool {
     // SAFETY: live resources.
     let (a, b) = unsafe { (a.GetDesc(), b.GetDesc()) };
     (a.Width, a.Height, a.Format) == (b.Width, b.Height, b.Format)
+}
+
+#[cfg(test)]
+#[test]
+fn mvfgs_passes_are_compiled_for_no_one_who_has_no_use_for_them() {
+    assert!(uses_passes(Generator::Mvfg) && uses_passes(Generator::Ditto));
+    assert!(!uses_passes(Generator::Fsr) && !uses_passes(Generator::Dlss));
 }
 
 #[cfg(test)]
@@ -3423,6 +3449,7 @@ fn switch(
             }
         }
     }
+    make_passes_ahead(generator, host);
     GENERATED_EACH.store(wanted, Relaxed);
     LATELY.store(u32::MAX, Relaxed);
     RUNNING.store(generator.index() as u32 + 1, Relaxed);
