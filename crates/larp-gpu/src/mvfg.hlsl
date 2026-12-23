@@ -138,6 +138,11 @@ float2 follow(int2 o, float4 a)
     const float w = max(q.z, 1e-3);
     return (at - float2(q.x / w * 0.5 + 0.5, 0.5 - q.y / w * 0.5)) * float2(rsz);
 }
+// The places round a texel: 0 is itself, 1 to 8 those beside it, 9 to 16 the same twice as far.
+static const int2 DIRS[8] = { int2(1, 0), int2(1, 1), int2(0, 1), int2(-1, 1),
+                              int2(-1, 0), int2(-1, -1), int2(0, -1), int2(1, -1) };
+static const int ROWS[9] = { 6, 7, 8, 5, 0, 1, 4, 3, 2 };
+int2 around(int i) { return i == 0 ? int2(0, 0) : DIRS[(i - 1) & 7] * (1 + ((i - 1) >> 3)); }
 [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
 {
     const int2 o = int2(id.xy);
@@ -148,59 +153,61 @@ float2 follow(int2 o, float4 a)
     }
     if (o.x >= int(rsz.x) || o.y >= int(rsz.y))
         return;
+    // How near what is round the texel is: itself and the eight beside it (row by row: of the equally near the first
+    // counts), then the eight twice as far.
+    float ds[17];
     float bd = -1.0;
-    float2 bm = float2(0.0, 0.0);
-    for (int dy = -1; dy <= 1; ++dy)
-        for (int dx = -1; dx <= 1; ++dx)
+    int nearest = 0;
+    for (int n = 0; n < 9; ++n)
+    {
+        const int i = ROWS[n];
+        ds[i] = rzB(o + around(i));
+        if (ds[i] > bd)
         {
-            const int2 q = o + int2(dx, dy);
-            const float d = rzB(q);
-            if (d > bd)
-            {
-                bd = d;
-                bm = mB(q);
-            }
+            bd = ds[i];
+            nearest = i;
         }
+    }
+    const float2 mo = mB(o);
+    float2 bm = nearest == 0 ? mo : mB(o + around(nearest));
     // An object's edge texels carry a mix of its motion and the background's; they scattered half-way into the gap
     // beside it as a streak in the object's color. Where something clearly farther is within 2 texels, take, of the
     // texels about as near as the nearest, the one whose motion differs most from that farther thing's.
-    if (bd > 0.0 && (flags & F_NOEDGE) == 0u)
+    [branch] if (bd > 0.0 && (flags & F_NOEDGE) == 0u)
     {
-        const int2 DIRS[8] = { int2(1, 0), int2(1, 1), int2(0, 1), int2(-1, 1), int2(-1, 0), int2(-1, -1), int2(0, -1), int2(1, -1) };
-        float2 ms[17];
-        float ds[17];
         float fd = 1e30;
-        float2 fm = float2(0.0, 0.0);
-        for (int i = 0; i < 17; ++i)
+        int farthest = 0;
+        for (int i = 1; i < 17; ++i)
         {
-            const int2 q = o + (i == 0 ? int2(0, 0) : DIRS[(i - 1) & 7] * (1 + ((i - 1) >> 3)));
-            ms[i] = mB(q);
-            ds[i] = rzB(q);
-            if (i > 0 && max(ds[i], 0.0) < fd)
+            if (i > 8)
+                ds[i] = rzB(o + around(i));
+            if (max(ds[i], 0.0) < fd)
             {
                 fd = max(ds[i], 0.0);
-                fm = ms[i];
+                farthest = i;
             }
         }
         const float zn = meters(bd), zf = meters(fd);
-        if (zf > zn * 1.2 + 0.1)
+        [branch] if (zf > zn * 1.2 + 0.1)
         {
+            const float2 fm = mB(o + around(farthest));
             float best = -1.0;
             for (int j = 0; j < 17; ++j)
-                if (ds[j] > bd * 0.9)
+                [branch] if (ds[j] > bd * 0.9)
                 {
-                    const float e = length(ms[j] - fm);
+                    const float2 m = mB(o + around(j));
+                    const float e = length(m - fm);
                     if (e > best)
                     {
                         best = e;
-                        bm = ms[j];
+                        bm = m;
                     }
                 }
         }
     }
     bd = max(bd, 0.0);
     dil[o] = float4(bm, bd, 1.0 + ratio((float2(o) + 0.5 - jitter) / float2(rsz), bd));
-    ownB[o] = float4(mB(o), rzB(o), max(max(rzB(o + int2(1, 0)), rzB(o - int2(1, 0))), max(rzB(o + int2(0, 1)), rzB(o - int2(0, 1)))));
+    ownB[o] = float4(mo, ds[0], max(max(ds[1], ds[5]), max(ds[3], ds[7])));
 }
 #elif PASS == 0 // ---------------- clear: keys and level 0 ----------------
 [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
