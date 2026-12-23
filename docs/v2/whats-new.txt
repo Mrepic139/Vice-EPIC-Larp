@@ -8,6 +8,30 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-23.3 | Cleaner made frames, and two picture bugs fixed
+[Better]
+- MVFG frame generation: turning wheels keep their shape in the made
+  frames, what you see through a fence is a little clearer, and so is a
+  turn right after a cut. No scene of our picture test got worse as a
+  whole; a few spots at a wheel's edge are less exact.
+[Faster]
+- MVFG makes its frames with about 15% less work at 2560x1440 and 2x, in
+  our picture test, which runs without a real card. That is on top of the
+  last update.
+- Where the graphics card writes to very many small places at once, a
+  frame takes the processor 16 to 19% less time with 1,000 places and 4%
+  less with 300, in our test on a Windows PC. With few places nothing
+  changes. How many your game has in a busy scene is not measured yet.
+[Fixed]
+- When the graphics card finished its work at an unlucky moment, a frame
+  could be drawn with data that was one step old. Two such cases are
+  closed.
+- When a piece of work finished just as it was being looked at, the game
+  waited for all the card's work, for nothing. It no longer does.
+- The game stood still for a moment the first time MVFG was used, also
+  when you turned it on while playing. It gets ready in the background
+  now, and the game goes on with its own frames until then.
+
 == 2026-12-23.2 | Busy scenes ask much less of your processor
 [New]
 - Runs says when the frame rate sank and stayed low, such as "15 fps for
