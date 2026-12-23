@@ -22,6 +22,9 @@
   Already playing? Your settings stay as they are: Graphics, "Recommended
   for this PC", Apply sets it, with Undo. Made frames add a little delay.
 [Better]
+- MVFG frame generation: what you see through a fence no longer breaks up
+  into strips in the made frames. No other scene of our picture test lost
+  anything.
 - At 2560x1440 the launcher fills the window with larger text and
   controls. Your own text size still goes on top.
 - Play: the dark smudges over the city are gone.
@@ -35,6 +38,7 @@
   longer make their upload memory again each time: 13 ms a burst, now
   0.06 ms, on a Windows test PC. It keeps up to 1.25 GB more memory, and
   gives it back when memory gets short. A 16 GB PC works as before.
+- MVFG makes the same frames with less work for the graphics card.
 [Fixed]
 - The Runs page ran past the right edge of a smaller window.
 
