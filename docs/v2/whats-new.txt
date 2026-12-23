@@ -42,7 +42,8 @@
   longer make their upload memory again each time: 13 ms a burst, now
   0.06 ms, on a Windows test PC. It keeps up to 1.25 GB more memory, and
   gives it back when memory gets short. A 16 GB PC works as before.
-- MVFG makes the same frames with less work for the graphics card.
+- MVFG makes the same frames with less work for the graphics card: 10 to
+  30% less time in our picture test, which runs without a real card.
 [Fixed]
 - The Runs page ran past the right edge of a smaller window.
 
