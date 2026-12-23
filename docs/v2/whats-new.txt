@@ -17,6 +17,10 @@
 - Runs compares the newest build with the one before it on your PC, from
   your own runs. If the new one is slower, Play says so and Tools shows
   "Go back". Nothing is changed by itself.
+- RX 9070 and 9070 XT, on a screen of 120 Hz or more: a new install starts
+  with FSR 4 and MVFG at 2x (80 fps cap, up to 160 on a 165 Hz screen).
+  Already playing? Your settings stay as they are: Graphics, "Recommended
+  for this PC", Apply sets it, with Undo. Made frames add a little delay.
 [Better]
 - At 2560x1440 the launcher fills the window with larger text and
   controls. Your own text size still goes on top.
