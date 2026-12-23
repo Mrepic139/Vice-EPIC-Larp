@@ -4437,8 +4437,8 @@ pub(crate) fn host() -> Option<&'static Host> {
     let host = HOST
         .get_or_init(|| match create() {
             Ok(host) => {
-                // Shader capabilities first: a card refused for them is not
-                // told that `LARP_ALLOW_NO_RT` bypasses the ray-tracing check.
+                // Shader capabilities first: a card refused for them is told of
+                // `LARP_ALLOW_NO_RT` only where that gets it past them too.
                 let verdict =
                     require_shader_caps(&host.device).and_then(|()| require_ray_queries(&host.device));
                 match verdict {
@@ -4455,7 +4455,10 @@ pub(crate) fn host() -> Option<&'static Host> {
             Err(e) => {
                 let text = match setup_failed() {
                     Some(step) => setup_refusal(step, &e.to_string(), e.code().0),
-                    None => no_device_refusal(&e.to_string(), on_wine()),
+                    None => {
+                        let startable = switch_would_start() == Some(Barriers::Legacy);
+                        no_device_refusal(&e.to_string(), on_wine(), startable)
+                    }
                 };
                 write_fatal(&text);
                 // Only larp-gpu's own test binary returns None so device-dependent
@@ -4475,15 +4478,73 @@ pub(crate) fn host() -> Option<&'static Host> {
     host
 }
 
+/// What a refusal ends with where `LARP_ALLOW_NO_RT` would start the title
+/// ([`switch_would_start`]). The launcher looks for `LARP_ALLOW_NO_RT=1 starts`
+/// in a refusal, and offers its option for old cards only then.
+const STARTS_ANYWAY: &str = " LARP_ALLOW_NO_RT=1 starts the title anyway, without what the card lacks: tested on no \
+                             such card, so expect a slow game, wrong pictures or a crash.";
+
+/// Whether a run that is about to stop would start with `LARP_ALLOW_NO_RT`:
+/// the barriers of the adapter it would then run on, `None` where that one
+/// does not pass [`require_shader_caps`] either, where there is none and with
+/// the switch on. Makes devices, so only a run that stops asks it.
+fn switch_would_start() -> Option<Barriers> {
+    if larp_core::switch::on("LARP_ALLOW_NO_RT") {
+        return None;
+    }
+    // (The log has what the adapters lack from the choice that refused them.)
+    let quiet = tracing::subscriber::NoSubscriber::default();
+    let (barriers, Found { device, .. }) = tracing::subscriber::with_default(quiet, || find_adapter(true)).ok()?;
+    shader_caps_pass_with_switch(
+        barycentrics_supported(&device),
+        barycentrics_switch(),
+        mesh_shaders_supported(&device),
+        shader_model_6_6(&device),
+    )
+    .then_some(barriers)
+}
+
+/// Whether [`require_shader_caps`] lets a device run with `LARP_ALLOW_NO_RT`
+/// on: its answers for barycentrics and mesh shaders (`None`: the query
+/// failed), `LARP_EMULATE_BARYCENTRICS`, and whether it runs shader model 6.6.
+fn shader_caps_pass_with_switch(
+    barycentrics: Option<bool>,
+    emulate_barycentrics: Option<bool>,
+    mesh_shaders: Option<bool>,
+    model: bool,
+) -> bool {
+    let barycentrics =
+        if barycentrics_emulation(barycentrics, emulate_barycentrics) { Some(true) } else { barycentrics };
+    let mesh_shaders = if mesh_emulation(mesh_shaders, model, true) { Some(true) } else { mesh_shaders };
+    !matches!(required_shader_caps(barycentrics, mesh_shaders), RequiredShaderCaps::Refused { .. })
+}
+
+#[cfg(test)]
+#[test]
+fn the_switch_is_offered_only_where_it_gets_past_the_shader_caps() {
+    let (yes, no) = (Some(true), Some(false));
+    // RX 580, RDNA 1: neither, at shader model 6.6.
+    assert!(shader_caps_pass_with_switch(no, None, no, true));
+    assert!(shader_caps_pass_with_switch(yes, None, no, true));
+    assert!(!shader_caps_pass_with_switch(no, None, no, false), "no translation runs below shader model 6.6");
+    assert!(!shader_caps_pass_with_switch(yes, None, no, false));
+    assert!(!shader_caps_pass_with_switch(no, no, no, true), "barycentrics are missing with the switch as without");
+    assert!(!shader_caps_pass_with_switch(no, no, yes, true));
+    // What could not be read stops no run.
+    assert!(shader_caps_pass_with_switch(None, None, None, true));
+}
+
 /// The text a run stopped for having no usable D3D12 device: `error` is the
-/// last adapter's refusal (`create`).
-fn no_device_refusal(error: &str, wine: bool) -> String {
+/// last adapter's refusal (`create`), `startable` whether `LARP_ALLOW_NO_RT`
+/// would start the title on one ([`switch_would_start`]).
+fn no_device_refusal(error: &str, wine: bool, startable: bool) -> String {
     format!(
         "host device: no usable D3D12 device ({error}), so larp stops here instead of starting the title with \
          nothing to draw with. larp needs a DirectX 12 GPU with enhanced barriers, mesh shaders and DXR: check \
          that the GPU driver is current, that a laptop runs larp on its discrete GPU, and that \
          Larp\\bin\\D3D12\\D3D12Core.dll is the one the package ships (enhanced barriers come from that runtime). \
-         Supported GPUs: {SUPPORTED_GPUS}.{}",
+         Supported GPUs: {SUPPORTED_GPUS}.{}{}",
+        if startable { STARTS_ANYWAY } else { "" },
         if wine {
             " Under Wine/Proton the device comes from vkd3d-proton: check that vkd3d-proton and the Vulkan driver \
              are current."
@@ -4533,13 +4594,18 @@ fn a_setup_failure_names_its_step_and_code_and_is_no_missing_feature() {
 #[cfg(test)]
 #[test]
 fn a_run_without_a_device_says_why_and_what_to_check() {
-    let text = no_device_refusal("the host device has no D3D12 enhanced barriers", false);
+    let text = no_device_refusal("the host device has no D3D12 enhanced barriers", false, false);
     assert!(text.starts_with("host device: no usable D3D12 device (the host device has no D3D12 enhanced barriers)"));
     for needle in ["driver", "discrete GPU", "D3D12Core.dll", SUPPORTED_GPUS] {
         assert!(text.contains(needle), "{needle:?} missing from {text:?}");
     }
     assert!(!text.contains("vkd3d"));
-    assert!(no_device_refusal("x", true).contains("vkd3d-proton"));
+    assert!(!text.contains("LARP_ALLOW_NO_RT"));
+    assert!(no_device_refusal("x", true, false).contains("vkd3d-proton"));
+    // A card refused for its barriers alone, which the switch takes.
+    let startable = no_device_refusal("the host device has no D3D12 enhanced barriers", false, true);
+    assert_eq!(startable, format!("{text}{STARTS_ANYWAY}"));
+    assert!(startable.contains("LARP_ALLOW_NO_RT=1 starts"), "{startable}");
 }
 
 /// Whether [`larp_shader::emit::ps_keep_waterfall_enabled`] defaults on:
@@ -4594,6 +4660,48 @@ pub(crate) fn mesh_shaders_supported(device: &ID3D12Device) -> Option<bool> {
         )
     };
     asked.is_ok().then_some(model.HighestShaderModel.0 >= D3D_SHADER_MODEL_6_6.0)
+}
+
+/// Whether mesh programs run as compute programs and a vertex stage (`crate::draw::meshemu`): only on
+/// a device that reports no mesh shaders (`supported`, `None` if the query failed) and runs the
+/// shader model translations need (`model`), and only with `LARP_ALLOW_NO_RT` (`allowed`), as
+/// anything an old card is let run without.
+fn mesh_emulation(supported: Option<bool>, model: bool, allowed: bool) -> bool {
+    allowed && model && supported == Some(false)
+}
+
+/// Whether the device has rasterizer ordered views; `None` if the query failed.
+fn ordered_views_supported(device: &ID3D12Device) -> Option<bool> {
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
+    // SAFETY: a plain query into a struct of its size.
+    let asked = unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, (&raw mut options).cast(), size_of_val(&options) as u32)
+    };
+    asked.is_ok().then(|| options.ROVsSupported.as_bool())
+}
+
+/// Whether the device runs shader model 6.6.
+fn shader_model_6_6(device: &ID3D12Device) -> bool {
+    let mut model = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
+    // SAFETY: a plain query into a struct of its size.
+    let asked = unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, (&raw mut model).cast(), size_of_val(&model) as u32)
+    };
+    asked.is_ok() && model.HighestShaderModel.0 >= D3D_SHADER_MODEL_6_6.0
+}
+
+#[cfg(test)]
+#[test]
+fn mesh_shaders_are_emulated_only_where_missing_and_allowed() {
+    for model in [true, false] {
+        for allowed in [true, false] {
+            assert!(!mesh_emulation(Some(true), model, allowed), "a card with mesh shaders uses them");
+            assert!(!mesh_emulation(None, model, allowed), "an unread capability is not taken as missing");
+        }
+    }
+    assert!(!mesh_emulation(Some(false), true, false), "not without LARP_ALLOW_NO_RT");
+    assert!(!mesh_emulation(Some(false), false, true), "no translation runs below shader model 6.6");
+    assert!(mesh_emulation(Some(false), true, true));
 }
 
 /// Whether the device runs native 16-bit shader operations
@@ -4710,14 +4818,17 @@ const WINE_SHADER_CAPS: &str = " Under Wine/Proton these capabilities come from 
 
 /// The text a run refused for missing `SV_Barycentrics` and/or SM 6.6 mesh
 /// shaders stops with. Missing barycentrics are emulated unless
-/// `LARP_EMULATE_BARYCENTRICS` is off; mesh shaders have no fallback.
-fn shader_caps_refusal(missing_barycentrics: bool, missing_mesh_shaders: bool, wine: bool) -> String {
+/// `LARP_EMULATE_BARYCENTRICS` is off; missing mesh shaders are emulated with
+/// `LARP_ALLOW_NO_RT` alone ([`mesh_emulation`]), which the text offers where
+/// that starts the title (`startable`, [`switch_would_start`]).
+fn shader_caps_refusal(missing_barycentrics: bool, missing_mesh_shaders: bool, wine: bool, startable: bool) -> String {
     let missing = shader_cap_names(missing_barycentrics, missing_mesh_shaders);
     format!(
         "host device: unsupported GPU: it does not support {missing}, which translated pipelines require \
          (D3D12 would refuse them with E_INVALIDARG and the world would not draw). This is a missing GPU \
          capability, not a lost device. GPUs lacking required D3D12 shader capabilities (GTX 10-series, \
-         RX 5000 / RDNA 1, Vega, many integrated GPUs) are not supported: {SUPPORTED_GPUS}.{}",
+         RX 5000 / RDNA 1, Vega, many integrated GPUs) are not supported: {SUPPORTED_GPUS}.{}{}",
+        if startable { STARTS_ANYWAY } else { "" },
         if wine { WINE_SHADER_CAPS } else { "" }
     )
 }
@@ -4751,17 +4862,21 @@ fn barycentrics_are_emulated_only_where_missing_or_asked() {
 
 /// Refuses a host device missing `SV_Barycentrics` or mesh shaders (SM 6.6):
 /// `Err` is the refusal's text, and `host()` stops the run
-/// ([`refuse_unsupported_gpu`]). Runs before `require_ray_queries`, so cards
-/// without these capabilities are not told `LARP_ALLOW_NO_RT=1` can bypass
-/// them.
+/// ([`refuse_unsupported_gpu`]). Runs before `require_ray_queries`, so a card
+/// without these capabilities is told of `LARP_ALLOW_NO_RT=1` only where that
+/// gets it past both checks.
 fn require_shader_caps(device: &ID3D12Device) -> Result<(), String> {
-    // Barycentrics the translator emulates are not missing.
+    // Barycentrics and mesh shaders the translator emulates are not missing.
     let barycentrics = if larp_shader::emit::barycentrics_emulated() {
         Some(true)
     } else {
         barycentrics_supported(device)
     };
-    let mesh_shaders = mesh_shaders_supported(device);
+    let mesh_shaders = if larp_shader::emit::mesh_emulated() {
+        Some(true)
+    } else {
+        mesh_shaders_supported(device)
+    };
     match required_shader_caps(barycentrics, mesh_shaders) {
         RequiredShaderCaps::Supported => Ok(()),
         RequiredShaderCaps::Unknown {
@@ -4781,6 +4896,7 @@ fn require_shader_caps(device: &ID3D12Device) -> Result<(), String> {
             missing_barycentrics,
             missing_mesh_shaders,
             on_wine(),
+            switch_would_start().is_some(),
         )),
     }
 }
@@ -4925,15 +5041,15 @@ fn ps_keep_waterfall_default_is_windows_amd_without_barycentrics_only() {
 #[test]
 fn shader_caps_refusal_names_missing_caps_and_cards() {
     for wine in [false, true] {
-        let bary_only = shader_caps_refusal(true, false, wine);
+        let bary_only = shader_caps_refusal(true, false, wine, false);
         assert!(bary_only.contains("SV_Barycentrics"), "{bary_only}");
         assert!(!bary_only.contains("mesh shaders"), "{bary_only}");
 
-        let mesh_only = shader_caps_refusal(false, true, wine);
+        let mesh_only = shader_caps_refusal(false, true, wine, false);
         assert!(mesh_only.contains("mesh shaders (SM 6.6)"), "{mesh_only}");
         assert!(!mesh_only.contains("SV_Barycentrics"), "{mesh_only}");
 
-        let both = shader_caps_refusal(true, true, wine);
+        let both = shader_caps_refusal(true, true, wine, false);
         assert!(both.contains("SV_Barycentrics"), "{both}");
         assert!(both.contains("mesh shaders (SM 6.6)"), "{both}");
 
@@ -4961,6 +5077,11 @@ fn shader_caps_refusal_names_missing_caps_and_cards() {
                 assert!(!msg.contains("vkd3d"), "{msg}");
             }
         }
+
+        // Where the switch starts the title the text says so, and nothing else changes.
+        let startable = shader_caps_refusal(false, true, wine, true);
+        assert!(startable.contains("LARP_ALLOW_NO_RT=1 starts"), "{startable}");
+        assert_eq!(startable.replace(STARTS_ANYWAY, ""), mesh_only);
     }
 }
 
@@ -5382,6 +5503,25 @@ fn create() -> windows::core::Result<Host> {
         let emulate = barycentrics_emulation(barycentrics, barycentrics_switch());
         tracing::info!(supported = ?barycentrics, emulated = emulate, "host device: barycentrics");
         larp_shader::emit::set_emulate_barycentrics(emulate);
+        // (The device is asked nothing more without the option.)
+        let allowed = larp_core::switch::on("LARP_ALLOW_NO_RT");
+        let emulate =
+            allowed && mesh_emulation(mesh_shaders_supported(&device), shader_model_6_6(&device), allowed);
+        if emulate {
+            tracing::warn!(
+                "host device: no mesh shaders, run anyway (LARP_ALLOW_NO_RT): each mesh draw is a compute dispatch and \
+                 an indexed draw. No such card is supported: expect a slow game"
+            );
+        }
+        larp_shader::emit::set_emulate_mesh(emulate);
+        let unordered = emulate && ordered_views_supported(&device) == Some(false);
+        if unordered {
+            tracing::warn!(
+                "host device: no rasterizer ordered views either: overlapping parts of characters' see-through \
+                 clothes may flicker"
+            );
+        }
+        larp_shader::emit::set_views_unordered(unordered);
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
@@ -5737,18 +5877,104 @@ fn the_card_line_names_the_card_its_driver_and_its_memory() {
     );
 }
 
-/// Selects the first high-performance hardware D3D12 adapter that supports
-/// enhanced barriers (`#852`), so hybrid-GPU laptops do not stall on an iGPU
-/// that lacks `D3D12_OPTIONS12.EnhancedBarriersSupported`. Falls back to the
-/// default adapter if `IDXGIFactory6` enumeration yields none.
-unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
-    let mut last_err: Option<windows::core::Error> = None;
-    if let Ok(factory) = unsafe { CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) } {
-        let mut idx = 0u32;
+/// The barriers an adapter's device records ([`choose_adapter`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Barriers {
+    /// Enhanced ones: what the layer is made for ([`enhanced_barriers`]).
+    Enhanced,
+    /// Legacy ones alone, and `LARP_ALLOW_NO_RT` lets such a card run
+    /// (`crate::barriers::legacy`, [`legacy_barriers`]).
+    Legacy,
+}
+
+/// The adapter to run on, of those found in the system's order of
+/// preference, which are asked only as far as it takes: the first with
+/// enhanced barriers. One without is held back until every other was asked.
+/// It loses to a later one that has mesh shaders too (`mesh_shaders`). Whether
+/// that one has ray tracing is not asked: the option that lets an old card run
+/// is there to run without. It does not lose to one that lacks mesh shaders, as
+/// the integrated graphics beside an old card may. `mesh_shaders` is asked only
+/// where an old card was found first.
+fn choose_adapter<D>(
+    adapters: impl IntoIterator<Item = (Barriers, D)>,
+    mesh_shaders: impl Fn(&D) -> bool,
+) -> Option<(Barriers, D)> {
+    let mut old = None;
+    for (barriers, device) in adapters {
+        match barriers {
+            Barriers::Enhanced if old.is_none() || mesh_shaders(&device) => return Some((barriers, device)),
+            Barriers::Enhanced => {}
+            Barriers::Legacy => old = old.or(Some((barriers, device))),
+        }
+    }
+    old
+}
+
+#[cfg(test)]
+#[test]
+fn an_adapter_with_enhanced_barriers_wins_over_an_old_card() {
+    use Barriers::{Enhanced, Legacy};
+    // An adapter: its barriers, whether it has mesh shaders, its name.
+    let chosen = |adapters: &[(Barriers, bool, &'static str)]| {
+        let asked = std::cell::Cell::new(0);
+        let found = adapters.iter().inspect(|_| asked.set(asked.get() + 1)).map(|&(b, mesh, name)| (b, (mesh, name)));
+        let chosen = choose_adapter(found, |&(mesh, _)| mesh).map(|(b, (_, name))| (b, name));
+        (chosen, asked.get())
+    };
+    // Without an old card (none is offered with the option off): the first
+    // with enhanced barriers, no other asked, whatever else it lacks.
+    assert_eq!(chosen(&[(Enhanced, true, "a"), (Enhanced, true, "b")]), (Some((Enhanced, "a")), 1));
+    assert_eq!(chosen(&[(Enhanced, false, "a"), (Enhanced, true, "b")]), (Some((Enhanced, "a")), 1));
+    assert_eq!(chosen(&[]), (None, 0));
+    // An old card in front of one with mesh shaders, and behind it.
+    assert_eq!(chosen(&[(Legacy, false, "old"), (Enhanced, true, "new")]), (Some((Enhanced, "new")), 2));
+    assert_eq!(chosen(&[(Enhanced, true, "new"), (Legacy, false, "old")]), (Some((Enhanced, "new")), 1));
+    // One with mesh shaders and enhanced barriers and no ray tracing, which is not asked for.
+    assert_eq!(chosen(&[(Legacy, false, "RX 580"), (Enhanced, true, "GTX 1650")]), (Some((Enhanced, "GTX 1650")), 2));
+    // Beside graphics that lack mesh shaders, by the system's order.
+    assert_eq!(chosen(&[(Legacy, false, "old"), (Enhanced, false, "integrated")]), (Some((Legacy, "old")), 2));
+    assert_eq!(chosen(&[(Enhanced, false, "integrated"), (Legacy, false, "old")]), (Some((Enhanced, "integrated")), 1));
+    assert_eq!(
+        chosen(&[(Legacy, false, "old"), (Enhanced, false, "integrated"), (Enhanced, true, "new")]),
+        (Some((Enhanced, "new")), 3)
+    );
+    // Alone, and the first of two.
+    assert_eq!(chosen(&[(Legacy, false, "old")]), (Some((Legacy, "old")), 1));
+    assert_eq!(chosen(&[(Legacy, false, "old"), (Legacy, false, "older")]), (Some((Legacy, "old")), 2));
+}
+
+/// An adapter's device, with what the system says of the adapter; the
+/// default adapter's has nothing.
+struct Found {
+    device: ID3D12Device,
+    picked: Option<Picked>,
+}
+
+struct Picked {
+    desc: Option<DXGI_ADAPTER_DESC1>,
+    name: String,
+    vendor: u32,
+    vram_mb: usize,
+}
+
+/// The adapter to run on: the first high-performance hardware D3D12 adapter
+/// that supports enhanced barriers (`#852`), so hybrid-GPU laptops do not
+/// stall on an iGPU that lacks `D3D12_OPTIONS12.EnhancedBarriersSupported`.
+/// Falls back to the default adapter if `IDXGIFactory6` enumeration yields
+/// none. Where such cards are let run (`allowed`), one without them is taken
+/// where there is no better ([`choose_adapter`]).
+fn find_adapter(allowed: bool) -> windows::core::Result<(Barriers, Found)> {
+    let last_err: std::cell::RefCell<Option<windows::core::Error>> = std::cell::RefCell::new(None);
+    // SAFETY: a plain call; the interface it returns is owned.
+    let factory = unsafe { CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) }.ok();
+    let mut idx = 0u32;
+    let by_preference = std::iter::from_fn(|| {
+        // SAFETY: a live factory; an index past the last adapter is an error.
         while let Ok(adapter) = unsafe {
-            factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(idx, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)
+            factory.as_ref()?.EnumAdapterByGpuPreference::<IDXGIAdapter1>(idx, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)
         } {
             idx += 1;
+            // SAFETY: a live adapter.
             let desc = unsafe { adapter.GetDesc1() }.ok();
             if let Some(ref d) = desc
                 && (d.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32)) != 0
@@ -5765,26 +5991,14 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
             let vendor = desc.as_ref().map_or(0, |d| d.VendorId);
             let vram_mb = desc.as_ref().map_or(0, |d| d.DedicatedVideoMemory >> 20);
             let mut candidate: Option<ID3D12Device> = None;
+            // SAFETY: a live adapter, and a place for the device.
             let created = unsafe { D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut candidate) }
                 .and_then(|()| candidate.ok_or_else(windows::core::Error::empty));
             match created {
-                Ok(dev) => match enhanced_barriers(&dev) {
+                Ok(device) => match enhanced_barriers(&device) {
                     Ok(()) => {
-                        record_host_vendor(vendor);
-                        if let Some(ref d) = desc {
-                            crate::mfg::set_device_adapter(d.AdapterLuid);
-                        } else {
-                            // SAFETY: live D3D12 device.
-                            crate::mfg::set_device_adapter(unsafe { dev.GetAdapterLuid() });
-                        }
-                        tracing::info!(
-                            adapter = %name,
-                            vendor = format_args!("{vendor:#06x}"),
-                            is_intel = intel_for(vendor, on_wine()).0,
-                            vram_mb,
-                            "host device: selected high-performance adapter"
-                        );
-                        return Ok(dev);
+                        let picked = Some(Picked { desc, name, vendor, vram_mb });
+                        return Some((Barriers::Enhanced, Found { device, picked }));
                     }
                     Err(e) => {
                         tracing::info!(
@@ -5794,7 +6008,11 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
                             error = %e,
                             "host device: skipping adapter without enhanced barriers"
                         );
-                        last_err = Some(e);
+                        *last_err.borrow_mut() = Some(e);
+                        if allowed && legacy_barriers(&device) {
+                            let picked = Some(Picked { desc, name, vendor, vram_mb });
+                            return Some((Barriers::Legacy, Found { device, picked }));
+                        }
                     }
                 },
                 Err(e) => {
@@ -5805,21 +6023,102 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
                         error = %e,
                         "host device: skipping adapter (D3D12CreateDevice failed)"
                     );
-                    last_err = Some(e);
+                    *last_err.borrow_mut() = Some(e);
                 }
             }
         }
+        None
+    });
+    // The default adapter, once every one above was asked. The first error
+    // stands: of the last adapter asked, else of this one.
+    let by_default = std::iter::once_with(|| {
+        let failed = |e: windows::core::Error| {
+            last_err.borrow_mut().get_or_insert(e);
+        };
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: a place for the device; no adapter is the default one.
+        if let Err(e) = unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) } {
+            failed(e);
+            return None;
+        }
+        let Some(device) = device else {
+            failed(windows::core::Error::empty());
+            return None;
+        };
+        let barriers = match enhanced_barriers(&device) {
+            Ok(()) => Barriers::Enhanced,
+            Err(e) => {
+                failed(e);
+                if !(allowed && legacy_barriers(&device)) {
+                    return None;
+                }
+                Barriers::Legacy
+            }
+        };
+        Some((barriers, Found { device, picked: None }))
+    })
+    .flatten();
+    let mesh_shaders = |found: &Found| mesh_shaders_supported(&found.device) == Some(true);
+    choose_adapter(by_preference.chain(by_default), mesh_shaders)
+        .ok_or_else(|| last_err.take().unwrap_or_else(windows::core::Error::empty))
+}
+
+/// The device of the adapter to run on ([`find_adapter`]), which is noted.
+/// With `LARP_ALLOW_NO_RT` it may be a card without enhanced barriers, and the
+/// layer's barriers are legacy ones from here on.
+unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
+    let (barriers, Found { device, picked }) = find_adapter(larp_core::switch::on("LARP_ALLOW_NO_RT"))?;
+    match picked {
+        Some(Picked { desc, name, vendor, vram_mb }) => {
+            record_host_vendor(vendor);
+            if let Some(ref d) = desc {
+                crate::mfg::set_device_adapter(d.AdapterLuid);
+            } else {
+                // SAFETY: live D3D12 device.
+                crate::mfg::set_device_adapter(unsafe { device.GetAdapterLuid() });
+            }
+            tracing::info!(
+                adapter = %name,
+                vendor = format_args!("{vendor:#06x}"),
+                is_intel = intel_for(vendor, on_wine()).0,
+                vram_mb,
+                "host device: selected high-performance adapter"
+            );
+        }
+        None => {
+            // SAFETY: live D3D12 device.
+            crate::mfg::set_device_adapter(unsafe { device.GetAdapterLuid() });
+            // (The default adapter: its vendor is asked by the device's LUID where the host is made,
+            // `record_host_vendor` there, as for an adapter picked above.)
+            tracing::info!("host device: default adapter (none picked by GPU preference)");
+        }
     }
-    let mut device: Option<ID3D12Device> = None;
-    unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) }.map_err(|e| last_err.clone().unwrap_or(e))?;
-    let device = device.ok_or_else(|| last_err.clone().unwrap_or_else(windows::core::Error::empty))?;
-    enhanced_barriers(&device).map_err(|e| last_err.unwrap_or(e))?;
-    // SAFETY: live D3D12 device.
-    crate::mfg::set_device_adapter(unsafe { device.GetAdapterLuid() });
-    // (The default adapter: its vendor is asked by the device's LUID where the host is made,
-    // `record_host_vendor` there, as for an adapter picked above.)
-    tracing::info!("host device: default adapter (none picked by GPU preference)");
+    if barriers == Barriers::Legacy {
+        crate::barriers::legacy::turn_on();
+        tracing::warn!(
+            "host device: no D3D12 enhanced barriers, run anyway (LARP_ALLOW_NO_RT): the layer records legacy \
+             barriers. No such card is supported: expect wrong pictures, a slow game or a crash"
+        );
+    }
     Ok(device)
+}
+
+/// Whether a device [`enhanced_barriers`] refuses can record legacy barriers
+/// in their place (`crate::barriers::legacy`): it says it has no enhanced
+/// ones, rather than lacking the runtime for them, and its lists are
+/// `ID3D12GraphicsCommandList7` all the same, which the layer's lists are held
+/// as (the runtime's interface, not the card's: only its `Barrier` goes
+/// unused).
+fn legacy_barriers(device: &ID3D12Device) -> bool {
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
+    // SAFETY: writes `options` of the given size.
+    let asked = unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, (&raw mut options).cast(), size_of_val(&options) as u32)
+    };
+    asked.is_ok()
+        && !options.EnhancedBarriersSupported.as_bool()
+        && crate::allocators::closed_list(crate::allocators::DIRECT, device)
+            .is_ok_and(|list| list.cast::<ID3D12GraphicsCommandList7>().is_ok())
 }
 
 /// What the host device must have for the layer's barriers: D3D12 enhanced
@@ -5828,7 +6127,8 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
 /// barrier groups and the layer's own waits go to the host as enhanced
 /// barriers (`crate::barriers`), and a title texture's host texture is
 /// made in the layout the title names, which `ID3D12Device10` takes. The
-/// error names the missing one; a device without it is no host device.
+/// error names the missing one; a device without it is no host device, but
+/// for an old card the player lets run ([`legacy_barriers`]).
 fn enhanced_barriers(device: &ID3D12Device) -> windows::core::Result<()> {
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
     // SAFETY: writes `options` of the given size.
@@ -5899,6 +6199,10 @@ pub(crate) struct HostList {
     /// to the textures when the list is submitted
     /// ([`HostList::layouts_submitted`]).
     entries: Mutex<Vec<(std::sync::Arc<crate::resource::HostTexture>, [u32; 6], u32)>>,
+    /// Without enhanced barriers only (`crate::barriers::legacy`): the
+    /// subresources the list takes into use out of no layout before it names
+    /// them otherwise ([`HostList::undefined_at_submission`]).
+    from_undefined: Mutex<Vec<(std::sync::Arc<crate::resource::HostTexture>, [u32; 6])>>,
     /// The textures of the layer's own that the list has out of their
     /// resting state now, each with the state it is in
     /// ([`HostList::own_use`]): back there before the list closes.
@@ -5930,6 +6234,10 @@ pub(crate) struct HostList {
     mesh_bound: std::sync::atomic::AtomicBool,
     /// Number of times `crate::mesh_rest` replaced a mesh pipeline on this list.
     mesh_rests: std::sync::atomic::AtomicU64,
+    /// What the list recorded since it was made that ends a run of mesh draws
+    /// (`crate::draw::meshemu`): barriers, and work that is no draw. Counted while mesh shaders
+    /// are emulated only.
+    mesh_breaks: std::sync::atomic::AtomicU64,
     /// How often the last use of a texture the list had already named
     /// changed ([`HostList::uses_key`]), and how often to one that writes it
     /// ([`HostList::texture_writes`]).
@@ -6010,6 +6318,8 @@ pub(crate) struct HostList {
     /// Its draws, dispatches and drops since it was last closed, added into
     /// the frame line's totals at [`HostList::close`] (and when dropped).
     pub(crate) draw_counts: crate::draw::ListDrawCounts,
+    /// What its emulated mesh draws were since then, added up as those are.
+    pub(crate) mesh_counts: crate::mesh_counts::ListCounts,
     /// The texts of the markers `note_op` and `note_program` set, in order
     /// (for device-removed data without marker texts), with the host GPU
     /// range a copy reads.
@@ -6098,6 +6408,9 @@ struct Named {
     alias_copy: AliasCopyState,
     /// Whether this list has a write or write-layout barrier for the copy.
     write: bool,
+    /// Without enhanced barriers only: what the list did with it that D3D12
+    /// may have promoted it for (`crate::barriers::legacy::Common`).
+    common: crate::barriers::legacy::Common,
 }
 
 impl Named {
@@ -6110,6 +6423,7 @@ impl Named {
             write_epoch: 0,
             alias_copy: AliasCopyState::default(),
             write: false,
+            common: Default::default(),
         }
     }
 }
@@ -7879,6 +8193,9 @@ struct Deferred {
     /// The bytes of the indirect scratch buffer the clamps of this
     /// recording wrote, from its start ([`HostList::indirect_slot`]).
     indirect_used: u64,
+    /// The scratch buffer the last clamp of this recording wrote, where
+    /// barriers are legacy ones ([`HostList::clamped_into`]); 0 before one.
+    indirect_fetched: usize,
     /// Buffer objects (`crate::bufobj`) the list used while a write lock
     /// on them was open, each once: their bytes go up at its submission.
     open_uses: Vec<std::sync::Arc<crate::bufobj::Object>>,
@@ -7938,6 +8255,7 @@ impl Deferred {
             readback_backs,
             budget_zeroed,
             indirect_used,
+            indirect_fetched,
             open_uses,
             at_close,
             #[cfg(feature = "diagnostics")]
@@ -7968,6 +8286,7 @@ impl Deferred {
         readback_backs.reuse();
         *budget_zeroed = false;
         *indirect_used = 0;
+        *indirect_fetched = 0;
         open_uses.reuse();
         at_close.reuse();
         #[cfg(feature = "diagnostics")]
@@ -10878,7 +11197,8 @@ impl Host {
     /// casting (`D3D12_OPTIONS12.RelaxedFormatCastingSupported`): what makes
     /// a texture castable to formats outside its family
     /// (`crate::formatviews`); with the answer and whether the device has
-    /// that interface. Asked once.
+    /// that interface. Asked once. None without enhanced barriers, whatever
+    /// it reports: the calls that take the formats take a layout too.
     pub(crate) fn format_casting(&self) -> (Option<&'static ID3D12Device10>, bool, bool) {
         static CASTING: OnceLock<(Option<ID3D12Device10>, bool, bool)> = OnceLock::new();
         let (device, relaxed, device10) = CASTING.get_or_init(|| {
@@ -10896,13 +11216,14 @@ impl Host {
             let relaxed = ok && options.RelaxedFormatCastingSupported.as_bool();
             let device = self.device.cast::<ID3D12Device10>().ok();
             let device10 = device.is_some();
-            (device.filter(|_| relaxed), relaxed, device10)
+            (device.filter(|_| relaxed && !crate::barriers::legacy::on()), relaxed, device10)
         });
         (device.as_ref(), *relaxed, *device10)
     }
 
     /// The host device as `ID3D12Device10`, whose creation calls take a
-    /// texture's first layout (`crate::resource` `host_texture`).
+    /// texture's first layout (`crate::resource` `host_texture`; not used
+    /// without enhanced barriers).
     pub(crate) fn device10(&self) -> Option<&'static ID3D12Device10> {
         static DEVICE: OnceLock<Option<ID3D12Device10>> = OnceLock::new();
         DEVICE.get_or_init(|| self.device.cast().ok()).as_ref()
@@ -11037,6 +11358,7 @@ impl Host {
                 scratch: Mutex::default(),
                 named: Mutex::default(),
                 entries: Mutex::default(),
+                from_undefined: Mutex::default(),
                 away: Mutex::default(),
                 has_away: std::sync::atomic::AtomicBool::new(false),
                 has_barrier: std::sync::atomic::AtomicBool::new(false),
@@ -11046,6 +11368,7 @@ impl Host {
                 pass_state: std::sync::atomic::AtomicBool::new(false),
                 mesh_bound: std::sync::atomic::AtomicBool::new(false),
                 mesh_rests: std::sync::atomic::AtomicU64::new(0),
+                mesh_breaks: std::sync::atomic::AtomicU64::new(0),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
                 texture_writes: std::sync::atomic::AtomicU64::new(0),
                 prelude,
@@ -11070,6 +11393,7 @@ impl Host {
                 queries: crate::query::OnList::default(),
                 zones: crate::cardzones::OnList::default(),
                 draw_counts: crate::draw::ListDrawCounts::new(),
+                mesh_counts: Default::default(),
                 notes: Mutex::default(),
                 pix_depth: std::sync::atomic::AtomicU32::new(0),
                 #[cfg(feature = "diagnostics")]
@@ -11154,9 +11478,37 @@ impl Host {
     /// again while it may be on the card. `None` where no list could be
     /// had, the wait not be recorded or the list not be closed.
     fn sync_list(&self, number: u64) -> Option<ID3D12CommandList> {
+        self.ahead_list(number, "layer: title's waits for earlier work, recorded again", |list| {
+            crate::barriers::sync_on(list).is_ok()
+        })
+    }
+
+    /// A list of ours with the texture barriers `barriers` of
+    /// [`HostList::undefined_at_submission`], as [`Host::sync_list`]'s is
+    /// made and kept; none for none.
+    fn undefined_list(&self, number: u64, barriers: &[crate::barriers::Texture]) -> Option<ID3D12CommandList> {
+        if barriers.is_empty() {
+            return None;
+        }
+        #[cfg(any(test, feature = "diagnostics"))]
+        crate::barriers::legacy::list_ahead();
+        self.ahead_list(number, "layer: textures taken out of their last layout", |list| {
+            crate::barriers::record_textures(list, barriers);
+            true
+        })
+    }
+
+    /// [`Host::sync_list`] with what `record` records (whether it could),
+    /// under `zone`.
+    fn ahead_list(
+        &self,
+        number: u64,
+        zone: &'static str,
+        record: impl FnOnce(&ID3D12GraphicsCommandList) -> bool,
+    ) -> Option<ID3D12CommandList> {
         let (lease, list) = self.small_list()?;
-        crate::cardzones::layer(&list, false, "layer: title's waits for earlier work, recorded again");
-        let recorded = crate::barriers::sync_on(&list).is_ok();
+        crate::cardzones::layer(&list, false, zone);
+        let recorded = record(&list);
         // (A list not sent is not closed for the card's times: they are
         // not read.)
         if recorded {
@@ -11495,9 +11847,13 @@ impl Host {
 
     /// Records small non-readback copies directly onto the `GRAPHICS` queue
     /// on UMA hosts so no SDMA copy queue submission or cross-queue fence is needed.
+    /// Not without enhanced barriers, which order the runs here: false, nothing recorded.
     fn copy_send_inline_graphics(&self, number: u64, copies: &[CopyRef<'_>]) -> bool {
         if copies.is_empty() {
             return true;
+        }
+        if crate::barriers::legacy::on() {
+            return false;
         }
         let info = |i: usize| {
             let c = &copies[i];
@@ -11677,8 +12033,10 @@ impl Host {
         };
         let mut first_list: Option<Small> = None;
         // (The AMD copy-queue hang `copy_enhanced_barrier` avoids is the
-        // copy queue's: small lists on the graphics queue keep the barrier.)
-        if copy_submission_path(opt, count, graphics || self.copy_enhanced_barrier)
+        // copy queue's: small lists on the graphics queue keep the barrier.
+        // Without enhanced barriers each run is a list on either queue.)
+        let one_list = (graphics || self.copy_enhanced_barrier) && !crate::barriers::legacy::on();
+        if copy_submission_path(opt, count, one_list)
             == CopySubmissionPath::SingleListGlobalBarrier
         {
             let Some((lease, list)) = open() else {
@@ -14687,7 +15045,15 @@ impl Host {
                     let named = list.named.lock().unwrap_or_else(|e| e.into_inner());
                     scopes.title(first, named.iter().map(|(&key, n)| (key, n.none)));
                 }
+                if crate::barriers::legacy::on()
+                    && let Some(ahead) = self.undefined_list(this_submission, &list.undefined_at_submission(this_submission))
+                {
+                    lists.push(Some(ahead));
+                }
                 list.layouts_submitted();
+                if crate::barriers::legacy::on() {
+                    list.promotions_submitted(this_submission);
+                }
                 lists.push(list.list.cast().ok());
                 // Frame generation's colour without the interface: a copy this list recorded
                 // before the title's interface composite is the frame's (`crate::hudless`).
@@ -15519,6 +15885,7 @@ impl HostList {
         }
         // On the thread that recorded it: its counts into the frame line's totals.
         self.draw_counts.flush();
+        self.mesh_counts.flush();
         self.closed_side(LEASE_LIST);
     }
 
@@ -15605,6 +15972,9 @@ impl HostList {
         self.zones.reset();
         self.named.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        if crate::barriers::legacy::on() {
+            self.from_undefined.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
         self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.has_away.store(false, Ordering::Relaxed);
         self.has_barrier.store(false, Ordering::Relaxed);
@@ -15708,6 +16078,19 @@ impl HostList {
     /// write after a read or another write, a read after a write, or the
     /// first ([`Named::last`]).
     pub(crate) fn uses(&self, resource: crate::object::This, copy: &std::sync::Arc<crate::resource::HostTexture>, wanted: u32) -> bool {
+        self.uses_part(resource, copy, None, wanted)
+    }
+
+    /// [`HostList::uses`] of subresource `sub` alone, where one is named:
+    /// told apart without enhanced barriers only.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
+    pub(crate) fn uses_part(
+        &self,
+        resource: crate::object::This,
+        copy: &std::sync::Arc<crate::resource::HostTexture>,
+        sub: Option<u32>,
+        wanted: u32,
+    ) -> bool {
         let legal = legal_for(copy.flags(), wanted);
         if copy.rest().is_some() {
             self.own_use(copy, wanted);
@@ -15736,6 +16119,9 @@ impl HostList {
             let new = n.seen & wanted != wanted || wanted == 0 && before != class;
             n.seen |= wanted;
             n.write |= write;
+            if crate::barriers::legacy::on() {
+                n.common.used(copy, sub.map_or(crate::barriers::WHOLE, |sub| [sub, 0, 0, 0, 0, 0]), legal);
+            }
             (before, new)
         };
         // Diagnostics: what the title's barriers say of the texture where
@@ -15805,8 +16191,19 @@ impl HostList {
             n.write |= written;
             n.none[0] |= barrier.sync[0] == crate::barriers::SYNC_NONE;
             n.none[1] |= terminal;
+            if crate::barriers::legacy::on() {
+                n.common.entered(copy, barrier);
+            }
         }
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).push((copy.clone(), barrier.sub, barrier.layout[1]));
+    }
+
+    /// Without enhanced barriers, behind [`HostList::layouts_submitted`]:
+    /// what the list leaves its textures promoted to.
+    fn promotions_submitted(&self, number: u64) {
+        for n in self.named.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            n.common.submitted(&n._copy, number);
+        }
     }
 
     /// The list is submitted, in the title's order: its textures are in
@@ -15816,6 +16213,95 @@ impl HostList {
         for (copy, sub, layout) in self.entries.lock().unwrap_or_else(|e| e.into_inner()).iter() {
             copy.stated(*sub, *layout);
         }
+    }
+
+    /// The layouts this list's own entries so far leave the subresources
+    /// `sub` (a barrier's range) of `copy` in, `None` where it has none:
+    /// `sub` as it is where they agree, else each subresource by its index.
+    pub(crate) fn left_in(
+        &self,
+        copy: &std::sync::Arc<crate::resource::HostTexture>,
+        sub: [u32; 6],
+    ) -> Vec<([u32; 6], Option<u32>)> {
+        let shape = copy.shape();
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let left: Vec<([u32; 6], Option<u32>)> = (0..shape.iter().product())
+            .filter(|&index| crate::barriers::subresource_in_range(shape, sub, index))
+            .map(|index| {
+                let last = entries.iter().rev().find(|(held, sub, _)| {
+                    std::sync::Arc::ptr_eq(held, copy) && crate::barriers::subresource_in_range(shape, *sub, index)
+                });
+                ([index, 0, 0, 0, 0, 0], last.map(|&(_, _, layout)| layout))
+            })
+            .collect();
+        match left.first() {
+            Some(&(_, first)) if left.iter().all(|&(_, layout)| layout == first) => vec![(sub, first)],
+            _ => left,
+        }
+    }
+
+    /// The list takes the subresources `sub` of `copy` into use out of no
+    /// layout, and has not named them before
+    /// ([`HostList::undefined_at_submission`]).
+    pub(crate) fn undefined(&self, copy: &std::sync::Arc<crate::resource::HostTexture>, sub: [u32; 6]) {
+        self.from_undefined.lock().unwrap_or_else(|e| e.into_inner()).push((copy.clone(), sub));
+    }
+
+    /// Without enhanced barriers: `barrier`, on `copy`, about to be recorded
+    /// here. Where it leaves the common layout and names no access of its own,
+    /// it names what this list did in it, by which D3D12 knows the state to
+    /// leave (`crate::barriers::legacy::Common`). `ahead` is given the barriers
+    /// to record before it.
+    pub(crate) fn leaves_common(
+        &self,
+        copy: &std::sync::Arc<crate::resource::HostTexture>,
+        barrier: &mut crate::barriers::Texture,
+        ahead: &mut Vec<crate::barriers::Texture>,
+    ) {
+        let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
+        named.entry(std::sync::Arc::as_ptr(copy) as usize).or_insert_with(|| Named::of(copy)).common.left(copy, barrier, ahead);
+    }
+
+    /// Behind [`HostList::leaves_common`], for a bracket of the layer's own in
+    /// a title list: `barrier` brings `copy` back.
+    pub(crate) fn back_in_common(
+        &self,
+        copy: &std::sync::Arc<crate::resource::HostTexture>,
+        barrier: &crate::barriers::Texture,
+    ) {
+        let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
+        named.entry(std::sync::Arc::as_ptr(copy) as usize).or_insert_with(|| Named::of(copy)).common.entered(copy, barrier);
+    }
+
+    /// Without enhanced barriers, as the list is submitted as part of
+    /// submission `number` and before [`HostList::layouts_submitted`]: the
+    /// barriers it needs ahead of it. Textures an earlier list has D3D12
+    /// promote are taken back to the common state where this one cannot have
+    /// known (`crate::barriers::legacy::Common`). And its first entry of a
+    /// texture may leave no layout whatever layout the lists submitted so far
+    /// left the texture in; a legacy barrier may not
+    /// (`crate::barriers::legacy`), so those are taken to none here.
+    fn undefined_at_submission(&self, number: u64) -> Vec<crate::barriers::Texture> {
+        let mut barriers = Vec::new();
+        for n in self.named.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            n.common.ahead(&n._copy, number, &mut barriers);
+        }
+        for (copy, sub) in self.from_undefined.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            let shape = copy.shape();
+            for (range, layout) in copy.layouts() {
+                if layout == crate::barriers::LAYOUT_UNDEFINED {
+                    continue;
+                }
+                // (`layouts` gives the whole texture or single subresources.)
+                let range = match range {
+                    crate::barriers::WHOLE => *sub,
+                    [index, ..] if crate::barriers::subresource_in_range(shape, *sub, index) => range,
+                    _ => continue,
+                };
+                barriers.push(crate::barriers::undefined(&copy.texture, range, layout));
+            }
+        }
+        barriers
     }
 
     /// The host layout `copy` is in at this point of the list's recording:
@@ -15938,7 +16424,14 @@ impl HostList {
         }
         crate::cardzones::own(self, "layer: depth textures and their twins");
         self.own_use(&twin.colour, if colour { COPY_DEST } else { COPY_SOURCE });
+        let around = crate::barriers::twin_copied(depth, sub, colour);
+        if let Some([there, _]) = around {
+            crate::barriers::record_textures(&self.list, &[there]);
+        }
         record_twin_copy(&self.list, depth, twin, sub, colour);
+        if let Some([_, back]) = around {
+            crate::barriers::record_textures(&self.list, &[back]);
+        }
         self.own_use(&twin.colour, UNORDERED_ACCESS);
         true
     }
@@ -16324,6 +16817,31 @@ impl HostList {
     /// Notes that a buffer or global barrier was recorded on this list.
     pub(crate) fn noted_barrier(&self) {
         self.has_barrier.store(true, Ordering::Relaxed);
+        self.breaks_mesh_run();
+    }
+
+    /// Something other than a draw is recorded: a mesh draw after it may read what it writes.
+    /// (Nothing where the card has mesh shaders.)
+    pub(crate) fn breaks_mesh_run(&self) {
+        when_mesh_emulated! {
+            #[cfg(test)]
+            if crate::draw::meshemu::RUNS.get() == crate::draw::meshemu::Runs::Endless {
+                return;
+            }
+            self.mesh_breaks.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// How often [`HostList::breaks_mesh_run`] was said of the list.
+    pub(crate) fn mesh_breaks(&self) -> u64 {
+        self.mesh_breaks.load(Ordering::Relaxed)
+    }
+
+    /// The list goes on where `before` was cut: the layouts `before` leaves its textures in are
+    /// the ones they have here ([`HostList::layout_of_now`]).
+    pub(crate) fn goes_on_from(&self, before: &HostList) {
+        let entries = before.entries.lock().unwrap_or_else(|e| e.into_inner());
+        self.entries.lock().unwrap_or_else(|e| e.into_inner()).extend(entries.iter().cloned());
     }
 
     /// Whether nothing recorded since the list was opened does any work:
@@ -16964,6 +17482,15 @@ impl HostList {
         let buffer = self.indirect_scratch(at.checked_add(size)?)?;
         self.deferred().indirect_used = at + size;
         Some((buffer, at))
+    }
+
+    /// Whether an earlier clamp of this recording wrote the scratch buffer
+    /// `scratch`, which is left to be fetched as indirect arguments then
+    /// (`crate::indirect`); one has from now on. (A buffer a bigger one
+    /// replaced lives until the reset: no other has its address before.)
+    pub(crate) fn clamped_into(&self, scratch: &ID3D12Resource) -> bool {
+        let scratch = scratch.as_raw() as usize;
+        std::mem::replace(&mut self.deferred().indirect_fetched, scratch) == scratch
     }
 
     /// The list uses the buffer object `object` (`crate::bufobj`) while a
@@ -19028,6 +19555,9 @@ impl Meter {
         self.plots.frame();
         crate::overlay::perf::frame();
         crate::cardzones::frame();
+        when_mesh_emulated! {
+            crate::mesh_counts::frame(now);
+        }
         let elapsed = now.saturating_duration_since(self.since);
         if elapsed < std::time::Duration::from_secs(1) {
             return;
@@ -19363,6 +19893,9 @@ impl Meter {
             crate::list::record_priority_line();
             crate::cardzones::report();
             crate::mesh_rest::line(frames);
+            when_mesh_emulated! {
+                crate::mesh_counts::line(line_frames);
+            }
             crate::shadow::memory_line();
             crate::shadow::owned_copy_stats_line();
             crate::descriptor::fill_line();
@@ -22647,6 +23180,9 @@ impl Host {
             settle_now(WHY_SYNC);
             crate::dlssfg::before_resize();
             crate::slfg::resizing();
+            when_mesh_emulated! {
+                crate::mesh_counts::forget();
+            }
             larp_core::hitches::add(larp_core::hitches::Counter::SwapChains, 1);
             let count = buffers();
             // SAFETY: no back buffer is held; every submission was waited for.
@@ -24486,6 +25022,11 @@ impl Host {
         size: u64,
         placement: Option<(&ID3D12Heap, u64)>,
     ) -> Option<ID3D12Resource> {
+        // The calls below take a first layout, which a device without enhanced
+        // barriers does not, not even a buffer's.
+        if crate::barriers::legacy::on() {
+            return self.title_buffer_in_state(size, placement);
+        }
         let device = self.device.cast::<ID3D12Device10>().ok()?;
         let desc = D3D12_RESOURCE_DESC1 {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -24530,6 +25071,37 @@ impl Host {
             Ok(()) => buffer,
             Err(error) => {
                 tracing::warn!(%error, size, placed = placement.is_some(), "host buffers: no GPU-owned title buffer");
+                None
+            }
+        }
+    }
+
+    /// [`Host::owned_title_buffer`] without enhanced barriers: in the common
+    /// state, which D3D12 promotes a buffer from at any use.
+    fn title_buffer_in_state(&self, size: u64, placement: Option<(&ID3D12Heap, u64)>) -> Option<ID3D12Resource> {
+        let Some((heap, offset)) = placement else {
+            return self.uav_buffer(Pool::Copies, size);
+        };
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: size.max(1),
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..Default::default()
+        };
+        let mut buffer: Option<ID3D12Resource> = None;
+        // SAFETY: a plain buffer in a live heap.
+        let made = unsafe {
+            self.device.CreatePlacedResource(heap, offset, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut buffer)
+        };
+        match made {
+            Ok(()) => buffer,
+            Err(error) => {
+                tracing::warn!(%error, size, placed = true, "host buffers: no GPU-owned title buffer");
                 None
             }
         }
@@ -26663,6 +27235,7 @@ pub(crate) mod pix_test_support {
             scratch: Mutex::default(),
             named: Mutex::default(),
             entries: Mutex::default(),
+            from_undefined: Mutex::default(),
             away: Mutex::default(),
             has_away: std::sync::atomic::AtomicBool::new(false),
             has_barrier: std::sync::atomic::AtomicBool::new(false),
@@ -26672,6 +27245,7 @@ pub(crate) mod pix_test_support {
             pass_state: std::sync::atomic::AtomicBool::new(false),
             mesh_bound: std::sync::atomic::AtomicBool::new(false),
             mesh_rests: std::sync::atomic::AtomicU64::new(0),
+            mesh_breaks: std::sync::atomic::AtomicU64::new(0),
             uses_changed: std::sync::atomic::AtomicU64::new(0),
             texture_writes: std::sync::atomic::AtomicU64::new(0),
             prelude: OnceLock::new(),
@@ -26696,6 +27270,7 @@ pub(crate) mod pix_test_support {
             queries: crate::query::OnList::default(),
             zones: crate::cardzones::OnList::default(),
             draw_counts: crate::draw::ListDrawCounts::new(),
+            mesh_counts: Default::default(),
             notes: Mutex::default(),
             pix_depth: AtomicU32::new(0),
             #[cfg(feature = "diagnostics")]

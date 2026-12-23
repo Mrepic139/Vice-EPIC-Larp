@@ -1648,6 +1648,24 @@ fn resolved_host_settings_change_both_keys() {
     check(SettingsKeyInputs { intel_forms: 1, ..base.settings });
 }
 
+/// The mesh emulation is in every key it is on for, whichever stage's, and in none it is not:
+/// a card without mesh shaders and one with them never read each other's translations.
+#[test]
+fn the_mesh_emulation_changes_both_keys_only_while_it_is_on() {
+    use larp_shader::emit::mesh_programs::{emulating, unordered};
+    let base = base_inputs();
+    let digests = || (settings_digest_from(&base.settings), build_digest(&base));
+    let (native, emulated) = (emulating(false, digests), emulating(true, digests));
+    assert_ne!(native.0, emulated.0);
+    assert_ne!(native.1, emulated.1);
+    assert_eq!(emulating(false, digests), native, "the emulation left nothing behind");
+    // Nor does what an emulated host lacks besides count on any other.
+    assert_eq!(emulating(false, || unordered(true, digests)), native);
+    let without = emulating(true, || unordered(true, digests));
+    assert_ne!(without.0, emulated.0);
+    assert_ne!(without.1, emulated.1);
+}
+
 #[allow(dead_code)]
 #[path = "../../../larp-shader/tests/page_boundaries/page_boundary_input.rs"]
 mod test_input;
