@@ -80,6 +80,7 @@ impl App {
         let legacy_active = legacy || self.settings.old_card;
         let detected = autotune::detected(&m, name.as_deref());
         let rows = overview_rows(&self.settings, legacy);
+        let recommended_in_use = current == recommended && (!legacy || self.settings.old_card);
         let print = autotune::fingerprint(&m, name.as_deref());
         let mut apply = false;
         let mut open = false;
@@ -109,7 +110,7 @@ impl App {
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if current == recommended {
+                    if recommended_in_use {
                         widgets::chip(ui, "IN USE", GOOD);
                     } else {
                         let label = if recommended == Profile::Potato { "Review" } else { "Apply" };
@@ -211,7 +212,7 @@ impl App {
                     crate::perfprofile::about_on(recommended, &m)
                 );
                 setting(ui, "Recommended for this PC", &recommended_line(recommended), |ui| {
-                    match recommended_act(current, recommended) {
+                    match recommended_act(current, recommended, legacy_gpu, self.settings.old_card) {
                         Rec::Apply => {
                             if button(ui, None, "Apply", true, true)
                                 .on_hover_text(format!("{hover} What changes shows here, with Undo."))
@@ -381,8 +382,8 @@ enum Rec {
     InUse,
 }
 
-fn recommended_act(current: Profile, recommended: Profile) -> Rec {
-    if current == recommended { Rec::InUse } else { Rec::Apply }
+fn recommended_act(current: Profile, recommended: Profile, legacy_required: bool, legacy_enabled: bool) -> Rec {
+    if current == recommended && (!legacy_required || legacy_enabled) { Rec::InUse } else { Rec::Apply }
 }
 
 /// The row's line: the profile and what it is for, short (its whole line
@@ -407,9 +408,11 @@ mod tests {
 
     #[test]
     fn the_recommended_row_offers_apply_until_it_is_in_use() {
-        assert_eq!(recommended_act(Profile::Custom, Profile::HighFps), Rec::Apply);
-        assert_eq!(recommended_act(Profile::Balanced, Profile::HighFps), Rec::Apply);
-        assert_eq!(recommended_act(Profile::HighFps, Profile::HighFps), Rec::InUse);
+        assert_eq!(recommended_act(Profile::Custom, Profile::HighFps, false, false), Rec::Apply);
+        assert_eq!(recommended_act(Profile::Balanced, Profile::HighFps, false, false), Rec::Apply);
+        assert_eq!(recommended_act(Profile::HighFps, Profile::HighFps, false, false), Rec::InUse);
+        assert_eq!(recommended_act(Profile::Potato, Profile::Potato, true, false), Rec::Apply);
+        assert_eq!(recommended_act(Profile::Potato, Profile::Potato, true, true), Rec::InUse);
         let bar = include_str!("perfprofile.rs");
         assert!(bar.contains("setting(ui, \"Recommended for this PC\""));
         assert!(bar.contains("\"Undo\""), "a pick shows what changed, with Undo");
