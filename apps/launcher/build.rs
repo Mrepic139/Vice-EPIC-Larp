@@ -178,7 +178,7 @@ fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// What Properties' Details tab and Task Manager read: ViceLarp's name and
+/// What Properties' Details tab and Task Manager read: the edition's name and
 /// the build's version (`LARP_BUILD` where the build sets it, as the
 /// launcher's own `VERSION` does; else the crate's), in numbers and words.
 fn version_info() -> Vec<u8> {
@@ -202,12 +202,12 @@ fn version_info() -> Vec<u8> {
     }
     let file_version = format!("{major}.{minor}.{patch}.0");
     let strings = [
-        ("FileDescription", "ViceLarp"),
+        ("FileDescription", "VICE-LARP-EPIC EDITION"),
         ("FileVersion", file_version.as_str()),
         ("InternalName", "ViceLarp"),
         ("LegalCopyright", "GPL-3.0-or-later"),
         ("OriginalFilename", "ViceLarp.exe"),
-        ("ProductName", "ViceLarp"),
+        ("ProductName", "VICE-LARP-EPIC EDITION"),
         ("ProductVersion", product.as_str()),
     ];
     let table = block(

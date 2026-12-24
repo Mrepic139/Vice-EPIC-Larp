@@ -1,10 +1,11 @@
 //! Potato mode: one switch for a weak PC (a card with 4 GB of its own
 //! memory, a processor with few cores), smooth over sharp.
 //!
-//! It only sets what the launcher already has, and only ever lowers: a
-//! setting already at or below potato's value is left as it is. The
-//! player's own values are kept in `launcher.ini` and put back when it is
-//! turned off, except where the player changed one since (theirs stays).
+//! It only sets what the launcher already has. Graphics settings only move
+//! downward; the legacy compatibility switch is enabled only when the card
+//! check says the fallback is needed. The player's own values are kept in
+//! `launcher.ini` and put back when it is turned off, except where the player
+//! changed one since (theirs stays).
 //! On top, streamed textures go two levels coarser (`LARP_TEXTURE_DETAIL`,
 //! the game's own variable) while it is on.
 //!
@@ -37,6 +38,7 @@ pub enum Field {
     CompileThreads,
     EvenPacing,
     CardTimes,
+    OldCard,
 }
 
 /// Every field, in the order the page lists them.
@@ -50,6 +52,7 @@ pub const FIELDS: &[Field] = &[
     Field::EvenPacing,
     Field::CompileThreads,
     Field::CardTimes,
+    Field::OldCard,
 ];
 
 /// Output sizes from the smallest, for "only ever lowers".
@@ -79,6 +82,7 @@ impl Field {
             Self::CompileThreads => "compile_threads",
             Self::EvenPacing => "even_pacing",
             Self::CardTimes => "card_times",
+            Self::OldCard => "old_card",
         }
     }
 
@@ -94,6 +98,7 @@ impl Field {
             Self::CompileThreads => "Shader compile threads",
             Self::EvenPacing => "Even frame pacing",
             Self::CardTimes => "Where frame time goes",
+            Self::OldCard => "Old graphics card compatibility",
         }
     }
 
@@ -106,7 +111,7 @@ impl Field {
             Self::UpscalerScale => config::UPSCALER_SCALES,
             Self::FrameGeneration => config::FRAME_GENERATIONS,
             Self::CompileThreads => config::COMPILE_THREADS,
-            Self::EvenPacing | Self::CardTimes => return None,
+            Self::EvenPacing | Self::CardTimes | Self::OldCard => return None,
         })
     }
 
@@ -122,6 +127,7 @@ impl Field {
             Self::CompileThreads => s.compile_threads.clone(),
             Self::EvenPacing => on_off(s.even_pacing).into(),
             Self::CardTimes => on_off(s.card_times).into(),
+            Self::OldCard => on_off(s.old_card).into(),
         }
     }
 
@@ -147,6 +153,7 @@ impl Field {
             Self::CompileThreads => s.compile_threads = v,
             Self::EvenPacing => s.even_pacing = v == "1",
             Self::CardTimes => s.card_times = v == "1",
+            Self::OldCard => s.old_card = v == "1",
         }
         true
     }
@@ -159,8 +166,8 @@ impl Field {
         }
     }
 
-    /// What potato mode sets this field to from `now`; `None` keeps `now`
-    /// (it is potato's value already, or lower).
+    /// What Potato mode sets this field to from `now`; `None` keeps it
+    /// (already at or below the profile value, or already enabled).
     pub fn potato(self, now: &str) -> Option<&'static str> {
         let to = match self {
             // The console's smaller memory profile.
@@ -197,6 +204,12 @@ impl Field {
             },
             Self::EvenPacing => "1",
             Self::CardTimes => "0",
+            Self::OldCard => {
+                if now == "1" {
+                    return None;
+                }
+                "1"
+            }
         };
         (to != now).then_some(to)
     }
@@ -213,9 +226,18 @@ pub struct Change {
 /// What turning potato mode on changes from `s`, the texture line last
 /// (it changes whatever the settings are).
 pub fn changes(s: &Settings) -> Vec<Change> {
+    changes_with_legacy(s, false)
+}
+
+/// The changes for a card that needs the legacy graphics path: its switch
+/// is included in the same review as the lower graphics settings.
+pub fn changes_with_legacy(s: &Settings, legacy_gpu: bool) -> Vec<Change> {
     let mut out: Vec<Change> = FIELDS
         .iter()
         .filter_map(|&f| {
+            if f == Field::OldCard && !legacy_gpu {
+                return None;
+            }
             let now = f.get(s);
             f.potato(&now).map(|to| Change {
                 name: f.name(),
@@ -244,12 +266,37 @@ fn texture_set_by_hand(s: &Settings) -> bool {
 /// Turns potato mode on: the values it changes are kept in
 /// `s.potato_backup` first. Nothing happens if it is on already.
 pub fn apply(s: &mut Settings) {
+    apply_with_legacy(s, false);
+}
+
+/// Applies Potato mode and, only for a card that needs it, enables the
+/// legacy graphics fallback in the same undoable settings backup.
+pub fn apply_with_legacy(s: &mut Settings, legacy_gpu: bool) {
     if s.potato {
+        if legacy_gpu && !s.old_card {
+            // Newer backups already hold the original value. Older ones do
+            // not; in that case, the current off value is the restore point.
+            if !s.potato_backup.split('|').any(|part| part.starts_with("old_card:")) {
+                let separator = if s.potato_backup.is_empty() { "" } else { "|" };
+                s.potato_backup.push_str(&format!("{separator}old_card:0"));
+            }
+            s.old_card = true;
+        }
         return;
     }
     let mut backup = Vec::new();
     for &f in FIELDS {
         let now = f.get(s);
+        if f == Field::OldCard {
+            // Keep the original switch value even when this card does not
+            // need the fallback. A later manual enable while Potato is on
+            // can then be undone without losing a value the player had.
+            backup.push(format!("{}:{now}", f.key()));
+            if legacy_gpu && now == "0" {
+                f.set(s, "1");
+            }
+            continue;
+        }
         if let Some(to) = f.potato(&now) {
             backup.push(format!("{}:{now}", f.key()));
             f.set(s, to);
@@ -452,6 +499,70 @@ mod tests {
         let kept = s.potato_backup.clone();
         apply(&mut s);
         assert_eq!(s.potato_backup, kept);
+    }
+
+    #[test]
+    fn legacy_compatibility_is_opt_in_and_restored_with_potato_mode() {
+        let before = mine();
+
+        let mut ordinary = before.clone();
+        apply(&mut ordinary);
+        assert!(!ordinary.old_card, "ordinary Potato mode must not enable the legacy path");
+        undo(&mut ordinary);
+        assert_eq!(ordinary, before);
+
+        let changes = changes_with_legacy(&before, true);
+        assert!(changes.iter().any(|c| {
+            c.name == "Old graphics card compatibility" && c.from == "Off" && c.to == "On"
+        }));
+
+        let mut legacy = before.clone();
+        apply_with_legacy(&mut legacy, true);
+        assert!(legacy.old_card);
+        assert!(legacy.potato_backup.split('|').any(|part| part == "old_card:0"));
+        assert_eq!(undo(&mut legacy), 9);
+        assert_eq!(legacy, before);
+    }
+
+    #[test]
+    fn legacy_compatibility_can_join_an_already_active_potato_backup() {
+        let before = mine();
+        let mut s = before.clone();
+        apply(&mut s);
+        assert!(!s.old_card);
+
+        apply_with_legacy(&mut s, true);
+        assert!(s.old_card);
+        assert!(s.potato_backup.split('|').any(|part| part == "old_card:0"));
+        assert_eq!(undo(&mut s), 9);
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn old_card_value_is_kept_for_later_manual_changes() {
+        let mut before = mine();
+        let mut s = before.clone();
+        apply(&mut s);
+        assert!(s.potato);
+        assert!(s.potato_backup.split('|').any(|part| part == "old_card:0"));
+
+        // A manual enable while Potato is active belongs to the profile's
+        // restore point, and is put back when the profile is undone.
+        s.old_card = true;
+        undo(&mut s);
+        assert!(!s.old_card);
+
+        // A switch that was already on before Potato remains the player's
+        // choice, even if it is toggled while the profile is active.
+        before.old_card = true;
+        let mut s = before.clone();
+        apply(&mut s);
+        assert!(s.old_card);
+        assert!(s.potato_backup.split('|').any(|part| part == "old_card:1"));
+        s.old_card = false;
+        s.old_card = true;
+        undo(&mut s);
+        assert!(s.old_card);
     }
 
     #[test]

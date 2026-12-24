@@ -21,7 +21,6 @@ use super::hero::{self, Action, Look};
 use super::play::{self, Do, READY, ReadyRow};
 use super::tokens::*;
 use super::widgets::{self as glass, Status};
-use super::framepath;
 use crate::{fmt, motion};
 
 /// How much of the next section shows at the first screen's foot, so the
@@ -397,11 +396,10 @@ fn told(rows: &[ReadyRow]) -> Option<usize> {
     })
 }
 
-/// What the panel takes before it was ever drawn: the next start, and the
-/// last run when one is kept.
+/// First-frame estimate for the performance overview and its next-start rows.
 fn panel_guess(run: bool) -> f32 {
-    let next = 2.0 * 20.0 + 24.0 + 12.0 + framepath::TALL_H + 14.0 + 3.0 * 36.0;
-    if run { next + 16.0 + 190.0 } else { next }
+    const PERFORMANCE_PANEL_H: f32 = 480.0;
+    if run { PERFORMANCE_PANEL_H + 16.0 + 190.0 } else { PERFORMANCE_PANEL_H }
 }
 
 /// The figure for a run's frames a second: whole, as the panel shows it
@@ -654,19 +652,18 @@ impl App {
         }
     }
 
-    /// The panel at the right: the next start (its picture's path and
-    /// three rows, each a click to its page), and under it the last run
-    /// when one is kept. Gives its height.
+    /// The panel at the right: the performance overview and next-start rows,
+    /// with the last run below when one is kept. Gives its height.
     fn play_panel(&mut self, ui: &mut Ui, r: Rect) -> f32 {
         let ctx = ui.ctx().clone();
         let p = ui.painter().clone();
         let slot = p.add(Shape::Noop);
-        let next = self.panel_card(ui, Rect::from_min_size(r.min, vec2(r.width(), 2000.0)), "g-panel-next", |app, ui| app.next_start(ui, true));
-        ground(&p, slot, next, PANEL_GROUND);
-        let mut h = next.height();
+        let performance = self.panel_card(ui, Rect::from_min_size(r.min, vec2(r.width(), 2000.0)), "g-panel-performance", |app, ui| app.next_start(ui, true));
+        ground(&p, slot, performance, PANEL_GROUND);
+        let mut h = performance.height();
         if self.settings.runs.last().is_some() {
             let slot = p.add(Shape::Noop);
-            let top = next.bottom() + 16.0;
+            let top = performance.bottom() + 16.0;
             let last = self.panel_card(ui, Rect::from_min_size(pos2(r.left(), top), vec2(r.width(), 2000.0)), "g-panel-last", |app, ui| app.last_run(ui, true));
             let card = ui.interact(last, Id::unique("g-panel-last-open"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             ground(&p, slot, last, PANEL_GROUND + 0.04 * glass::spring_to(&ctx, Id::unique("g-last-lit"), if card.hovered() { 1.0 } else { 0.0 }, HOVER));
@@ -689,19 +686,14 @@ impl App {
         Rect::from_min_size(r.min, vec2(r.width(), child.min_rect().height() + 2.0 * PAD))
     }
 
-    /// What the next start will be: the picture's path (`tall` in the
-    /// panel, `wide` in the column) and the profile, the mods and the
-    /// controls, each a click to its page.
+    /// The Play panel's performance overview, then the two other settings
+    /// that will be used at the next start.
     pub(in crate::ui) fn next_start(&mut self, ui: &mut Ui, tall: bool) {
         let ctx = ui.ctx().clone();
-        if tall {
-            ui.label(RichText::new("Next start").font(strong(HEADLINE)).color(TEXT));
-            ui.add_space(8.0);
-        }
-        let path = self.frame_path();
-        if tall { framepath::tall(ui, &path) } else { framepath::wide(ui, &path) }
-        ui.add_space(8.0);
-        let profile = crate::perfprofile::current(&self.settings, &self.tune_machine().0).name();
+        self.performance_overview(ui, tall);
+        ui.add_space(10.0);
+        ui.label(RichText::new("Next start").font(strong(HEADLINE)).color(TEXT));
+        ui.add_space(4.0);
         let mods = if !self.settings.mod_menu {
             "Off".to_owned()
         } else {
@@ -710,8 +702,7 @@ impl App {
                 n => n.to_string(),
             }
         };
-        let rows: [(&str, String, Page, &str); 3] = [
-            ("Profile", profile.to_owned(), Page::Graphics, "The graphics profile in force: Graphics"),
+        let rows: [(&str, String, Page, &str); 2] = [
             ("Mods on", mods, Page::Mods, "The mods that load: Mods"),
             ("Controls", short_controls(&self.settings.controls).to_owned(), Page::Controls, "Your pad and keys: Controls"),
         ];
@@ -727,15 +718,13 @@ impl App {
             p.text(pos2(r.left(), r.center().y), Align2::LEFT_CENTER, name, body(BODY), TEXT_2);
             let c = pos2(r.right() - 4.0 + 2.0 * t, r.center().y);
             p.line(vec![c + vec2(-2.5, -4.5), c + vec2(2.0, 0.0), c + vec2(-2.5, 4.5)], Stroke::new(1.5, mix(TEXT_2, TEXT, t)));
-            p.text(pos2(r.right() - 18.0, r.center().y), Align2::RIGHT_CENTER, value, strong(BODY), TEXT);
+            p.text(pos2(r.right() - 18.0, r.center().y), value, strong(BODY), TEXT);
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             glass::focus_ring(ui, &response, r.expand2(vec2(8.0, 0.0)), R_CONTROL);
             if response.on_hover_text(tip).clicked() {
                 go = Some(page);
             }
         }
-        // Frame generation past the display: a quiet line that opens the
-        // ways that fit it.
         if let Some((made, hz)) = self.past_screen().filter(|_| self.ready() && !self.game.phase().busy()) {
             ui.add_space(4.0);
             let words = super::super::fgrow::past_note(made, hz);

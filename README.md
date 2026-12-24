@@ -1,15 +1,25 @@
-# LarpCity V2 (AMD edition)
+# VICE-LARP-EPIC EDITION
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 
-**ViceLarp** is an unofficial build of [LarpCity](https://github.com/larpcity/larp)
-that merges the RDNA 4 fixes of [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd)
-and graphics-fidelity fixes from [Androtim/MiniXS](https://github.com/Androtim/MiniXS),
-adds frame rates above 60, starts faster, and ships a launcher (`ViceLarp.exe`, called `LarpCity.exe` before).
-It is tuned and tested for AMD Radeon (RX 9070 / 9070 XT, Navi 48) but runs on
-every card LarpCity runs on. It is not a LarpCity release: report V2 problems
-here, not upstream.
+**VICE-LARP-EPIC EDITION** is a user-maintained fork of [XcCVc/ViceLarp](https://github.com/XcCVc/ViceLarp), built on [LarpCity](https://github.com/larpcity/larp). It preserves the existing AMD rendering work and adds a distinct launcher identity plus a safer legacy-GPU setup flow. It is unofficial and is not endorsed by the game's publisher, AMD or NVIDIA.
 
+The inherited rendering path was primarily tuned and tested on AMD Radeon RX 9070 / 9070 XT (Navi 48). **RX 580 compatibility is experimental, not hardware-verified by this fork.** The RX 580 lacks hardware mesh shaders and ray tracing; the compatibility path requires Direct3D 12 and shader model 6.6, uses mesh emulation and runs without host ray tracing. Expect lower performance and visual differences; crashes remain possible. If the card check says the required shader model is unavailable, the fallback cannot make the game compatible.
+
+### RX 580 8 GB: conservative starting profile
+
+If the launcher card check offers **Old graphics card**, choose **Recommended for this PC**, review the Potato mode changes and apply them. On a card that needs the fallback, the confirmation now includes the compatibility switch and restores it when Potato mode is undone.
+
+- Console profile: **Series S**
+- Output: **1664 × 936** (or lower if needed)
+- Upscaler: **AMD FSR — Performance**
+- Frame generation: **Off**
+- Frame-rate cap: **30 fps**, with even pacing
+- Texture detail: **two levels down**
+- Shader compile threads: **Automatic**
+- Streaming / VRAM budget: **Automatic**; do not force a fixed allocation.
+
+With 32 GB of system RAM, keep shader compilation on Automatic. RAM capacity alone does not identify the CPU or its core count. These are conservative starting settings, not an FPS guarantee.
 ### What V2 adds
 
 | Area | Change |
@@ -17,7 +27,7 @@ here, not upstream.
 | **AMD / RDNA 4** | RDNA generation detected by PCI id (Navi 48 = RX 9070), driver-age warning; ports of larp-amd's fixes: split joins kept non-uniform on AMD (amdxc64 crash `c1eee35dbc50a9ef`), tile maps fenced after copies (9070 XT page fault), released render targets unpinned (frame-rate collapse after respawn at 4K), copy barriers and atomic placement budget. Mesh program `06a8af4c912176a2`, where every RX 9000 device-lost record stopped, is left out on RX 9000 by default (larp-amd a8ec6b5a; `LARP_AMD_LEAVE_OUT=off` draws it). |
 | **Over 60 fps** | F10 frame-rate cap `120`, `240` and `uncap`, or `LARP_FRAME_RATE` up to 1000 / `uncap`, drive larp's frame clock (a 30 Hz sequence keeps its pace) and add 120 Hz and the display's own refresh to the modes the game sees. Every run is measured: a whole-run frame-time line (average, median, 95th / 99th / 99.9th percentiles, 1 % and 0.1 % lows, long frames) goes to `play.log` every 15 s and at exit, the launcher shows it as **Last run**, and `LARP_FRAMETIMES=1` (Graphics → Frame-time log) keeps every frame in `logs\frametimes.csv`. |
 | **Faster starts** | Input held only for the pipelines the first frames draw (`LARP_PIPELINE_HOLD=drawn`), world-load pipelines kept, merged DirectStorage reads, intro skipped by default, translator cache key blind to comments, and launcher switches (controls, frame rate, window, language) no longer invalidate the warm-pipeline manifest. |
-| **Launcher** | `ViceLarp.exe`: a redesigned launcher (animated sidebar, hero, stat cards, toasts; remembers its window): game folder, card and recommended console, graphics / frame rate / upscaler / frame generation / controls pages, one-click Play with live output and logs, zip-logs on a crash, NVIDIA shader-heap and Defender fixes, clear cache. A **Ready check** on the Play page (after MiniXS-Launcher's preflight) looks at the Direct3D 12 runtime, FSR / DLSS files, the game's install folder, virtual memory and disk before you start, and fetches what is missing with one click: Microsoft's Agility SDK 1.620.2 and AMD's FidelityFX SDK 2.4.0 runtime, each file checked against a pinned SHA-256. |
+| **Launcher** | `ViceLarp.exe` (branded **VICE-LARP-EPIC EDITION**): a redesigned launcher (animated sidebar, hero, stat cards, toasts; remembers its window): game folder, card and recommended console, graphics / frame rate / upscaler / frame generation / controls pages, one-click Play with live output and logs, zip-logs on a crash, NVIDIA shader-heap and Defender fixes, clear cache. The Play page includes a performance overview with detected GPU, recommended profile and the actual graphics settings used at next start. A **Ready check** on the Play page (after MiniXS-Launcher's preflight) looks at the Direct3D 12 runtime, FSR / DLSS files, the game's install folder, virtual memory and disk before you start, and fetches what is missing with one click: Microsoft's Agility SDK 1.620.2 and AMD's FidelityFX SDK 2.4.0 runtime, each file checked against a pinned SHA-256. |
 | **Auto-detect & Mod Manager** | The Play page scans every drive for the game on first launch (and on demand) and offers the best match in one click — a scored, budgeted walk that skips system and hidden trees. A **Mod Manager** card lists every `.dll` / `.asi` across `mods\`, `bin\mods` and `%LOCALAPPDATA%\larp\mods`, toggles each on or off with a reversible `.off` rename, rescans and opens the folder, under a trust note (mods are native code). A master **Mod Menu** switch arms the GG Engine and the mod loader together. UX adapted, with credit, from the open-source launchers [VI-Launcher](https://github.com/Benflex1/VI-Launcher) (MPL-2.0), [AmericasLauncher](https://github.com/isaac-btw/AmericasLauncher) (GPL-3.0), [Ignition](https://github.com/zro-zro-zro-zro-zro/Ignition), [VISE](https://github.com/letilav0/VISE) and [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT) — ideas only, no code or assets taken. |
 | **GG Engine** | An in-game menu on **F11** (or `RB` + D-pad Up on a controller): a side panel in the launcher's look, as tall as the screen, with Home (live FPS sparkline), Visuals, Performance, Camera & driving, Controller, Overlay, Favorites and Mods tabs. Every row is a real setting, changed exactly as F10 changes it (live, or flagged for the next start); pin any row with F / Y. Mods get a C interface (`include/gg_engine.h`): export `gg_mod_init` and add switches, sliders, choices, buttons and read-outs that show up in the Mods tab and are kept across runs. See [docs/gg-engine.md](docs/gg-engine.md). |
 | **GG Mod** | A second in-game menu on **F9** (or `RB` + D-pad Down), separate from GG Engine and in the same side-panel look, with Player, Vehicle, Weapons, Teleport, World, Fun, Missions and Addons pages that mods fill through the same interface (`set_page`, version 2). The bundled **GG Extras** Kerosene addon fills them: god mode, never wanted, vehicle repair / power / indestructible, weapon sets, waypoint and blink teleports, time, weather, traffic, gravity, slow motion. The performance panel moved to **F2**. |
@@ -30,7 +40,7 @@ here, not upstream.
 
 1. Start from a working LarpCity **AMD FULL** package (`Larp\` with `bin\`, `cache\`, `data\`). If its `bin\D3D12\` or `bin\fsr\` is missing or outdated, the launcher's Ready check fetches them.
 2. Download the `vicelarp-<commit>` artifact from this repository's **Actions** tab (the latest green **CI** run on `main`) and copy its contents over `Larp\`: `ViceLarp.exe` to the root, `bin\larp.exe` and `bin\shader-replace\` into `bin\`. Keep `cache\` and `data\`.
-3. Run `Larp\ViceLarp.exe`, browse to the folder with `game_scarlett_master.exe`, press **Use recommended settings**, then **PLAY**.
+3. Run `Larp\ViceLarp.exe`, browse to the folder with `game_scarlett_master.exe`, review **Recommended for this PC** on Graphics, then **PLAY**.
 
 The `.bat` launchers keep working; [docs/v2/README-ViceLarp.txt](docs/v2/README-ViceLarp.txt) is the readme that ships in the artifact. What is proven in code and CI versus what you measure on your own card (the over-60-fps frame-clock tests, the AMD fixes) is recorded in [docs/v2/verification.md](docs/v2/verification.md).
 

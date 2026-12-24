@@ -21,7 +21,9 @@
 //! and frame generation on async compute, which no profile turns on (larp
 //! keeps both off by default under Wine).
 //!
-//! When it acts ([`offer`]): it only suggests, Apply or Not now, once for
+//! When the card check says the legacy graphics fallback is required,
+//! [`recommend_on`] selects Potato regardless of VRAM. When it acts
+//! ([`offer`]): it only suggests, Apply or Not now, once for
 //! each PC it has seen ([`fingerprint`]). One exception, asked for: on an RX
 //! 9070, a first start whose graphics were never picked, here or in F10,
 //! begins with its profile ([`is_default`]), and the first start's card says

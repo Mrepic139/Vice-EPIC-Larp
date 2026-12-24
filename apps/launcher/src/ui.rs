@@ -1850,27 +1850,27 @@ impl App {
             pos2(full.right(), full.bottom()),
         ));
         let slide = -18.0 * (1.0 - out);
-        // ViceLarp: "Vice" in the text's colour, "Larp" in the logo's pink.
+        // The edition name: "VICE" in the text's colour, the subtitle in neon.
         let word = widgets::paint_caps(
             &name,
             pos2(mark.right() + 9.0 + slide, cy),
             Align2::LEFT_CENTER,
-            "Vice",
-            15.0,
+            "VICE",
+            14.0,
             TEXT.gamma_multiply(out * shown),
         );
         let v2 = widgets::paint_caps(
             &name,
             pos2(word.right() + 1.0, cy),
             Align2::LEFT_CENTER,
-            "Larp",
-            15.0,
+            "-LARP-EPIC EDITION",
+            14.0,
             LOGO_PINK.gamma_multiply(out * shown),
         );
         ui.interact(word.union(v2), Id::unique("wordmark"), Sense::hover())
             .on_hover_text(match self.welcome.summary() {
-                Some(lines) => format!("ViceLarp, launcher {}\n\n{lines}", crate::VERSION),
-                None => format!("ViceLarp, launcher {}", crate::VERSION),
+                Some(lines) => format!("{}, launcher {}\n\n{lines}", crate::BRAND, crate::VERSION),
+                None => format!("{}, launcher {}", crate::BRAND, crate::VERSION),
             });
 
         // The pages, laid out first so the indicator can slide under them.

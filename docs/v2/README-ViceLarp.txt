@@ -1,10 +1,40 @@
-ViceLarp - LarpCity V2 (AMD edition)
-====================================
+VICE-LARP-EPIC EDITION
+======================
 
-An unofficial build of LarpCity (github.com/larpcity/larp) with the RDNA 4
-fixes of iceboerg00/larp-amd, graphics-fidelity fixes from Androtim/MiniXS,
-an uncapped frame rate, faster starts and a launcher, ViceLarp.exe.
-GPL-3.0-or-later. You need your own copy of the game.
+A user-maintained fork of XcCVc/ViceLarp, built on LarpCity. It preserves
+the existing AMD rendering work and adds a distinct launcher identity and
+a guarded legacy-GPU setup flow. It is unofficial. You need your own copy
+of the game.
+
+The launcher is branded VICE-LARP-EPIC EDITION; its executable remains
+ViceLarp.exe so existing installs and the updater keep working.
+
+RX 580 (8 GB) compatibility notes
+----------------------------------
+The RX 580 path is experimental, not hardware-verified by this fork. It
+requires Direct3D 12 and shader model 6.6, uses mesh emulation, and runs
+without host ray tracing. Expect lower performance and visual differences;
+crashes remain possible. If the card check says shader model 6.6 is missing,
+this fallback cannot make the card compatible.
+
+If the launcher offers Old graphics card, choose Recommended for this PC,
+review the Potato mode changes and apply them. The confirmation includes
+the legacy compatibility switch, and turning Potato mode off restores the
+previous value.
+
+Conservative starting values:
+  Console profile       Series S
+  Output                1664 x 936 (or lower if needed)
+  Upscaler              AMD FSR, Performance
+  Frame generation      Off
+  Frame-rate cap        30 fps, even pacing
+  Texture detail        Two levels down
+  Shader compile        Automatic
+  VRAM / streaming      Automatic; do not force a fixed allocation
+
+With 32 GB system RAM, keep shader compilation on Automatic. RAM capacity
+does not identify the CPU model or core count. These settings are a starting
+point, not a promise of a particular frame rate.
 
 Install
 -------

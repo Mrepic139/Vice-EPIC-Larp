@@ -1,6 +1,6 @@
 [package]
 name = "larpcity-launcher"
-description = "ViceLarp, the LarpCity V2 launcher: picks the game folder, the card's console and the graphics and controls, then starts bin\\larp.exe"
+description = "VICE-LARP-EPIC EDITION: an enhanced LarpCity launcher with graphics profiles, legacy GPU compatibility and game diagnostics"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

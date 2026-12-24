@@ -1,4 +1,4 @@
-//! ViceLarp's launcher (`ViceLarp.exe`): one window to pick the game
+//! VICE-LARP-EPIC EDITION (`ViceLarp.exe`): one window to pick the game
 //! folder, see the card and its recommended console, choose graphics,
 //! frame rate and controls, run fixes, and start `bin\larp.exe` with all of
 //! it, its output kept in `logs\` and zipped for a report when a run ends
@@ -99,6 +99,9 @@ mod sandboxed;
 mod welcome;
 mod whatsnew;
 
+/// The launcher's public name, used by its window, menus and welcome.
+pub(crate) const BRAND: &str = "VICE-LARP-EPIC EDITION";
+
 /// The build's version as it is shown and logged: `LARP_BUILD` where the
 /// build sets it (the release build does, as `bin\larp.exe`'s log header
 /// takes it), else the crate's own.
@@ -161,7 +164,7 @@ fn main() -> eframe::Result {
     // Maximized when it was closed maximized (on the screen it was on).
     let maximized = kept_settings.as_ref().is_some_and(|s| s.prefs.maximized);
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("ViceLarp")
+        .with_title(BRAND)
         .with_inner_size([1180.0, 780.0])
         .with_min_inner_size([960.0, 640.0])
         .with_icon(std::sync::Arc::new(ui::icon()));
@@ -177,7 +180,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "ViceLarp",
+        BRAND,
         options,
         Box::new(move |cc| Ok(Box::new(ui::App::new(cc, paths)))),
     )
@@ -219,7 +222,7 @@ fn on_screen(_: [f32; 4]) -> bool {
 
 #[cfg(not(any(windows, feature = "preview")))]
 fn main() {
-    eprintln!("The LarpCity launcher runs on Windows; on Linux, start larp through linux/run.sh.");
+    eprintln!("VICE-LARP-EPIC EDITION runs on Windows; on Linux, start larp through linux/run.sh.");
 }
 
 #[cfg(test)]
