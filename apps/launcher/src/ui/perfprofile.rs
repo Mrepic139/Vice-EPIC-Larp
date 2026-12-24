@@ -146,7 +146,7 @@ impl App {
                 });
             ui.add_space(4.0);
             ui.label(
-                RichText::new("Shader threads and VRAM/streaming allocation stay automatic.")
+                RichText::new("VRAM and streaming allocation stay automatic.")
                     .size(11.5)
                     .color(WEAK),
             );
@@ -346,7 +346,7 @@ fn profile_combo(ui: &mut egui::Ui, current: Profile, recommended: Profile, m: &
 fn overview_rows(
     settings: &crate::config::Settings,
     legacy_required: bool,
-) -> [(&'static str, String); 6] {
+) -> [(&'static str, String); 9] {
     [
         ("Console", crate::config::label(crate::config::CONSOLES, &settings.console)),
         ("Output", crate::config::label(crate::config::RESOLUTIONS, &settings.resolution)),
@@ -360,6 +360,15 @@ fn overview_rows(
         ),
         ("Frame cap", crate::config::label(crate::config::FRAME_RATES, &settings.frame_rate)),
         ("Frame generation", crate::config::label(crate::config::FRAME_GENERATIONS, &settings.frame_generation)),
+        (
+            "Frame pacing",
+            if settings.even_pacing { "Even".to_owned() } else { "Default".to_owned() },
+        ),
+        ("Shader compile", crate::config::label(crate::config::COMPILE_THREADS, &settings.compile_threads)),
+        (
+            "Texture detail",
+            if settings.potato { "2 levels lower (Potato)".to_owned() } else { "F10 menu decides".to_owned() },
+        ),
         ("Legacy path", legacy_words(legacy_required, settings.old_card).to_owned()),
     ]
 }
@@ -445,6 +454,9 @@ mod tests {
         assert_eq!(value("Upscaler / render"), upscaler_render.as_str());
         assert_eq!(value("Frame cap"), frame_cap.as_str());
         assert_eq!(value("Frame generation"), frame_generation.as_str());
+        assert_eq!(value("Frame pacing"), "Even");
+        assert_eq!(value("Shader compile"), "Automatic");
+        assert_eq!(value("Texture detail"), "2 levels lower (Potato)");
         assert_eq!(value("Legacy path"), "On (required)");
     }
 
