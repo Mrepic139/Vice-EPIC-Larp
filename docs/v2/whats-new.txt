@@ -8,6 +8,10 @@
 ; Under it, sections "[New]", "[Better]", "[Fixed]", "[Faster]", each with
 ; "- " lines; a line indented by two spaces carries on the one above.
 
+== 2026-12-24.1 | Play performance overview
+[Better]
+- Play now shows the detected graphics card, recommended and active profiles, and the actual output, upscaler, frame cap, frame generation, frame pacing, shader compilation, texture detail and legacy-path settings. A legacy profile is not marked "In use" until its required compatibility switch is enabled; Review takes you to the Graphics controls.
+
 == 2026-12-23.6 | VICE-LARP-EPIC EDITION and RX 580 setup
 [Better]
 - The launcher window, menu wordmark, About page, taskbar title and Windows
