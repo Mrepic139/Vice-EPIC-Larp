@@ -625,7 +625,7 @@ impl App {
         }
         self.glass_folder_section(ui);
         if below.panel {
-            gw::card_with(ui, "Next start", |_| {}, |ui| self.next_start(ui, false));
+            gw::card_with(ui, "Performance overview", |_| {}, |ui| self.next_start(ui, false));
             if !self.settings.runs.is_empty() {
                 gw::card_with(ui, "Last run", |ui| self.last_run_ago(ui), |ui| self.last_run(ui, false));
             }
